@@ -8,6 +8,8 @@ export interface DesktopSnapshot {
   marker: MarkerRuntimeStatus;
   lean: LeanRuntimeStatus;
   pdf_artifacts: PdfArtifactSummary[];
+  /** Materials with a provenance record, oldest first. */
+  materials?: MaterialSummary[];
   landscape_graph: IncidenceGraph;
   /** Phase2 scope=investigation projection marks (sandbox windows only). */
   investigation?: InvestigationSnapshot | null;
@@ -76,6 +78,32 @@ export interface PdfArtifactSummary {
 }
 
 export type PdfImportOutcome = "inserted" | "deduplicated";
+
+/** How a managed material entered the workspace. */
+export type MaterialOrigin = "user_import" | "web_extract" | "agent_generated";
+
+export interface MaterialSummary {
+  artifact_id: string;
+  filename: string | null;
+  media_type: string;
+  origin: MaterialOrigin;
+  recorded_at: string;
+}
+
+export interface MarkdownImportItem {
+  artifact_id: string;
+  content_hash: string;
+  byte_size: number;
+  filename: string;
+  outcome: PdfImportOutcome;
+  origin: MaterialOrigin;
+}
+
+export interface MarkdownImportBatch {
+  imported: MarkdownImportItem[];
+  failed: { filename: string; reason: string }[];
+  snapshot: DesktopSnapshot;
+}
 
 export interface PdfImportResult {
   artifact_id: string;

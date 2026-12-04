@@ -31,6 +31,7 @@ import {
 } from "./ink/links";
 import { ArtifactReader, type ReaderOpenOptions } from "./reader/reader";
 import { readingFocusOf, sourceNodeDetail } from "./reader/content";
+import { installMaterialDrop } from "./artifact/material-drop";
 import { findSourceArtifactNode, isCanonicalMarkdownId, readerTargetId, splitSourceItemsFrom } from "./reader/openable";
 import { mountReviewWorkspace } from "./review/workspace";
 import { AppShell } from "./shell/app-shell";
@@ -302,6 +303,7 @@ function renderSplitEmpty(primary: InkNoteLink | undefined): void {
     onOpenPrimary: () => { if (primary) openPrimaryInSplit(primary); },
     onOpenSource: (item) => void openSplitReader({ kind: "artifact", id: item.artifactId, title: item.label }),
     onImportPdf: () => void artifactController.importPdf(),
+    onImportMarkdown: () => void artifactController.importMarkdown(),
     onBackToMap: () => void inkWorkspace.close(),
   });
   inkPaneFocused = false;
@@ -596,6 +598,7 @@ artifactController = new ArtifactController(
     markerProblem: el.markerProblem,
     lastImport: el.lastImport,
     lastParse: el.lastParse,
+    materialList: el.materialList,
   },
   {
     showToast: (msg, kind) => shell.showToast(msg, kind),
@@ -603,8 +606,18 @@ artifactController = new ArtifactController(
     onSnapshotChanged: (snapshot) => renderSnapshot(snapshot),
     getSnapshot: () => currentSnapshot,
     onParseStateChanged: () => inspectorController.refreshIfUnlocked(),
+    onOpenMaterial: (artifactId, title) => openImportedMaterial(artifactId, title),
   },
 );
+
+/** A just-imported or listed material opens where the user is reading now. */
+function openImportedMaterial(artifactId: string, title: string): void {
+  if (inkOpen) {
+    if (inkSplit) void openSplitReader({ kind: "artifact", id: artifactId, title });
+    return;
+  }
+  void openMapReader({ kind: "artifact", id: artifactId, title }, () => true);
+}
 
 function renderSnapshot(snapshot: DesktopSnapshot, options: { preserveReader?: boolean } = {}): void {
   currentSnapshot = snapshot;
@@ -616,6 +629,7 @@ function renderSnapshot(snapshot: DesktopSnapshot, options: { preserveReader?: b
     workspaceRoot: snapshot.workspace_root,
   });
   artifactController.renderMarkerStatus(snapshot.marker);
+  artifactController.renderMaterials(snapshot.materials ?? []);
   renderLeanStatus(
     { state: el.leanState, summary: el.leanSummary, profiles: el.leanProfiles, problem: el.leanProblem },
     snapshot.lean,
@@ -683,6 +697,22 @@ async function loadSnapshot(options: { preserveReader?: boolean } = {}): Promise
 }
 
 el.importButton.addEventListener("click", () => void artifactController.importPdf());
+const setImportMenu = (open: boolean) => {
+  el.importMenu.hidden = !open;
+  el.importMoreButton.setAttribute("aria-expanded", String(open));
+};
+el.importMoreButton.addEventListener("click", (event) => {
+  event.stopPropagation();
+  setImportMenu(el.importMenu.hidden !== false);
+});
+document.addEventListener("click", (event) => {
+  if (!el.importMenu.hidden && !el.importMenu.contains(event.target as Node)) setImportMenu(false);
+});
+el.importMarkdownButton.addEventListener("click", () => {
+  setImportMenu(false);
+  void artifactController.importMarkdown();
+});
+installMaterialDrop((paths) => void artifactController.importMarkdownFiles(paths));
 
 eventBus.on("reader-opened", () => { pendingReaderAnchor = null; });
 eventBus.on("source-map-changed", (detail) => void loadSnapshot({ preserveReader: Boolean(detail && detail.preserveReader) }));

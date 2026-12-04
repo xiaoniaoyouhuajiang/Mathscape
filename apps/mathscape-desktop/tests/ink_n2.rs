@@ -695,3 +695,71 @@ fn markdown_errata_updates_ink_links_problem_cards_and_source_detail_reviews() {
             .contains("一致连续")
     );
 }
+
+#[test]
+fn imported_markdown_keeps_its_note_link_after_the_source_file_is_gone() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(".test-runs")
+        .join(format!(
+            "n2-imported-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    let workspace = root.join("workspace");
+    fs::create_dir_all(&root).unwrap();
+    let service = DesktopService::open_with_credential_store(
+        &workspace,
+        Arc::new(MemoryCredentialResolver::default()),
+    )
+    .unwrap();
+    let source = root.join("扩散模型笔记.md");
+    fs::write(&source, SOURCE).unwrap();
+    let artifact = service
+        .import_markdown(&source)
+        .unwrap()
+        .artifact_id()
+        .to_owned();
+    fs::rename(&source, root.join("moved.md")).unwrap();
+
+    let fixture = Fixture {
+        root,
+        service,
+        artifact,
+    };
+    let receipt = fixture
+        .service
+        .create_ink_note_from_context(fixture.context(
+            "ctx-imported",
+            "note-imported",
+            fixture.target(1, 1),
+        ))
+        .unwrap();
+    assert_eq!(receipt.note.title, "尝试 · 定理 3.2");
+    let InkLinkTarget::Markdown(linked) = &receipt.link.target else {
+        panic!("markdown target expected");
+    };
+    let linked = linked.clone();
+
+    // A restart later, the link still lands on the same block of the same bytes.
+    let reopened = DesktopService::open_with_credential_store(
+        &workspace,
+        Arc::new(MemoryCredentialResolver::default()),
+    )
+    .unwrap();
+    let links = reopened
+        .ink_markdown_links(fixture.artifact.clone())
+        .unwrap();
+    assert_eq!(links.links.len(), 1);
+    let InkLinkTarget::Markdown(target) = &links.links[0].link.target else {
+        panic!("markdown target expected");
+    };
+    assert_eq!(target, &linked);
+    let resolved = reopened
+        .resolve_ink_markdown_target(&fixture.target(1, 1))
+        .unwrap();
+    assert_eq!(resolved.label, "定理 3.2");
+    assert_eq!(resolved.block_ids, vec![fixture.blocks().1[1].0.clone()]);
+}

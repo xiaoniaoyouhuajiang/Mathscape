@@ -26,6 +26,7 @@ mod loogle_host;
 mod map_edit;
 mod markdown_errata;
 mod markdown_patch;
+mod material_import;
 mod registration;
 mod resident_log;
 mod sandbox;
@@ -62,6 +63,9 @@ pub use markdown_errata::{
 pub use markdown_patch::{
     DesktopMarkdownPatchPreview, DesktopMarkdownPatchReview, PreviewMarkdownPatchRequest,
     RunMarkdownPatchRequest, SubmitMarkdownPatchDecisionRequest,
+};
+pub use material_import::{
+    MarkdownImportBatch, MarkdownImportFailure, MarkdownImportItem, MaterialSummary,
 };
 pub use workspace_settings::{
     DiscoveryAdmissionPreference, SaveWorkspaceSettingsRequest, WORKSPACE_SETTINGS_VERSION,
@@ -253,6 +257,14 @@ impl DesktopService {
                 })
             })
             .collect();
+        let materials =
+            material_import::material_summaries(store.list_material_provenance()?, |artifact_id| {
+                catalog
+                    .artifacts()
+                    .iter()
+                    .find(|record| record.entity().header().stable_id().as_str() == artifact_id)
+                    .map(|record| record.entity().payload().media_type().as_str().to_owned())
+            });
         let landscape_projection = LandscapeProjector.project(
             LandscapeProjectionInput::from_snapshot(&landscape)
                 .with_display_lang(self.display_lang),
@@ -267,6 +279,7 @@ impl DesktopService {
             marker: self.marker_status(),
             lean: lean_runtime_status(&self.workspace_root),
             pdf_artifacts,
+            materials,
             landscape_graph,
             investigation,
         })
@@ -565,6 +578,9 @@ pub struct DesktopSnapshot {
     marker: MarkerRuntimeStatus,
     lean: LeanRuntimeStatus,
     pdf_artifacts: Vec<PdfArtifactSummary>,
+    /// Materials with a provenance record (user import, later web extract and
+    /// agent generated), oldest first.
+    materials: Vec<MaterialSummary>,
     landscape_graph: IncidenceGraph,
     /// Present inside a sandbox: which nodes/relations of `landscape_graph`
     /// are staged (「未审批」) and which accepted objects have competing
@@ -598,6 +614,10 @@ impl DesktopSnapshot {
 
     pub fn pdf_artifacts(&self) -> &[PdfArtifactSummary] {
         &self.pdf_artifacts
+    }
+
+    pub fn materials(&self) -> &[MaterialSummary] {
+        &self.materials
     }
 
     pub fn landscape_graph(&self) -> &IncidenceGraph {
@@ -852,8 +872,18 @@ pub enum DesktopServiceError {
     ParseAlreadyRunning,
     #[error("only PDF files can be imported: {0}")]
     UnsupportedImportType(PathBuf),
-    #[error("the selected PDF has no valid UTF-8 filename: {0}")]
+    #[error("the selected file has no valid UTF-8 filename: {0}")]
     InvalidFilename(PathBuf),
+    #[error("只能导入 .md / .markdown 文件：{0}")]
+    UnsupportedMarkdownImportType(PathBuf),
+    #[error("Markdown 超过 16 MiB，无法导入：{0}")]
+    MarkdownTooLarge(PathBuf),
+    #[error("Markdown 不是有效的 UTF-8 文本：{0}")]
+    MarkdownNotUtf8(PathBuf),
+    #[error("Markdown 文件没有内容：{0}")]
+    MarkdownEmpty(PathBuf),
+    #[error("无法读取 Markdown 文件 {path}：{reason}")]
+    MarkdownUnreadable { path: PathBuf, reason: String },
     #[error("Marker is not configured; set {MARKER_EXECUTABLE_ENVIRONMENT_VARIABLE}")]
     MarkerNotConfigured,
     #[error("Artifact does not exist in the current Workspace: {0}")]
@@ -1179,6 +1209,8 @@ pub fn run() {
             external_link::open_external_link,
             get_desktop_snapshot,
             choose_and_import_pdf,
+            material_import::choose_and_import_markdown,
+            material_import::import_markdown_files,
             get_active_parse,
             parse_pdf,
             ink::create_ink_document,

@@ -17,6 +17,7 @@ mod ink_snapshot_label;
 mod map_edit;
 mod markdown_errata;
 mod markdown_patch;
+mod material_provenance;
 mod proposals;
 mod questions;
 mod read;
@@ -83,6 +84,9 @@ pub use markdown_errata::{
     UpsertMarkdownErrataOutcome,
 };
 pub use markdown_patch::{StoredMarkdownPatchSet, StoredPatchApplication};
+pub use material_provenance::{
+    MaterialOrigin, MaterialProvenanceRecord, RecordMaterialProvenanceInput,
+};
 pub use proposals::ProposedChangeRecord;
 pub use proposals::{
     ChangeSetAcceptance, ChangeSetDecision, ChangeSetDependency, ChangeSetSelectionRef,
@@ -128,7 +132,9 @@ const MARKDOWN_ERRATA_MIGRATION: &str =
     include_str!("../../../migrations/0026_markdown_errata.sql");
 const PENDING_QUESTIONS_MIGRATION: &str =
     include_str!("../../../migrations/0027_pending_questions.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 27;
+const MATERIAL_PROVENANCE_MIGRATION: &str =
+    include_str!("../../../migrations/0028_material_provenance.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 28;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -455,6 +461,7 @@ impl SqliteArtifactStore {
         study_marks::validate_schema(&connection)?;
         markdown_errata::validate_schema(&connection)?;
         questions::validate_schema(&connection)?;
+        material_provenance::validate_schema(&connection)?;
         Ok(Self { connection })
     }
 
@@ -561,6 +568,19 @@ impl SqliteArtifactStore {
         input: &CreatePendingQuestionInput,
     ) -> Result<PendingQuestionRecord, SqliteStoreError> {
         questions::create_pending_question(&mut self.connection, input)
+    }
+
+    pub fn record_material_provenance(
+        &mut self,
+        input: &RecordMaterialProvenanceInput,
+    ) -> Result<MaterialProvenanceRecord, SqliteStoreError> {
+        material_provenance::record(&mut self.connection, input)
+    }
+
+    pub fn list_material_provenance(
+        &self,
+    ) -> Result<Vec<MaterialProvenanceRecord>, SqliteStoreError> {
+        material_provenance::list(&self.connection)
     }
 
     pub fn round_has_pending_question(&self, round_id: &str) -> Result<bool, SqliteStoreError> {
@@ -1093,6 +1113,20 @@ impl SqliteArtifactStore {
                 connection.pragma_update(None, "user_version", 27)?;
             }
         }
+        if version < 28 {
+            let applied: Option<String> = connection
+                .query_row(
+                    "SELECT name FROM schema_migrations WHERE version = 28",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if applied.is_none() {
+                connection.execute_batch(MATERIAL_PROVENANCE_MIGRATION)?;
+            } else {
+                connection.pragma_update(None, "user_version", 28)?;
+            }
+        }
         validate_registration_schema(&connection)?;
         connection.prepare("SELECT request_id, request_json, plan_fingerprint, commit_id, receipt_json FROM map_change_requests LIMIT 0")?;
         connection.prepare("SELECT commit_id, object_id, previous_revision, current_revision, action, reason FROM map_edit_operations LIMIT 0")?;
@@ -1112,6 +1146,7 @@ impl SqliteArtifactStore {
         study_marks::validate_schema(&connection)?;
         markdown_errata::validate_schema(&connection)?;
         questions::validate_schema(&connection)?;
+        material_provenance::validate_schema(&connection)?;
         Ok(Self { connection })
     }
 

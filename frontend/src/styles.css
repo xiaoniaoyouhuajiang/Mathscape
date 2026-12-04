@@ -320,6 +320,51 @@ code {
   font-size: 13px;
 }
 
+.import-menu-hint {
+  margin: 2px 0 4px;
+  padding: 0 10px;
+  color: var(--ms-text-muted);
+  font-size: 11px;
+}
+
+.material-list-items {
+  display: grid;
+  gap: 6px;
+  margin: 9px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.material-list-items li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.material-open {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ms-text);
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.material-open:hover,
+.material-open:focus-visible {
+  text-decoration: underline;
+}
+
+.material-origin {
+  flex: none;
+  color: var(--ms-text-muted);
+  font-size: 11px;
+}
+
 .canvas-panel {
   container-type: inline-size;
   position: relative;

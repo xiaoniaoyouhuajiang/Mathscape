@@ -89,11 +89,65 @@ extraCommands.set("get_canonical_reader_projection", () => ({
     ...gapPieces(),
   ],
 }));
+// A1: local Markdown import. The picker and a drop both answer with a batch;
+// the imported file then exists as a conversion-less text/markdown artifact.
+const importedParts = ["# 扩散模型笔记\n", "前向过程 $q(x_t\\mid x_0)$ 是确定的加噪。\n", "![示意图](images/forward.png)\n"];
+const importedSource = importedParts.join("\n");
+const importedBlocks = (() => {
+  const encoder = new TextEncoder();
+  let offset = 0;
+  return importedParts.map((part, index) => {
+    const length = encoder.encode(part).length;
+    const block = { id: "imp-b" + (index + 1), kind: index === 0 ? "heading" : "text", range: { start: offset, end: offset + length } };
+    offset += length + 1;
+    return block;
+  });
+})();
+const importedMarkdown = {
+  artifactId: "md-imported", filename: "扩散模型笔记.md", source: importedSource,
+  bytes: new TextEncoder().encode(importedSource),
+  // Survives a reload, like the workspace does.
+  get imported() { return sessionStorage.getItem("harness.markdownImported") === "1"; },
+  set imported(value: boolean) { sessionStorage.setItem("harness.markdownImported", value ? "1" : "0"); },
+  calls: [] as Array<{ command: string; paths: string[] | null }>,
+  /** What the next import answers: null = picker cancelled. */
+  next: "ok" as "ok" | "cancel" | "reject" | "duplicate",
+};
+const withImportedMaterial = <T extends { artifact_count: number; landscape_graph: { nodes: unknown[] } }>(value: T): T => {
+  if (!importedMarkdown.imported) return value;
+  value.artifact_count += 1;
+  value.landscape_graph.nodes.push({ id: "r-md-imported", element_kind: "entity", domain_id: importedMarkdown.artifactId, domain_kind: "SourceArtifact", relation_kind: null, layer: "source", label: importedMarkdown.filename, summary: "text/markdown · 80 bytes · available", lifecycle: "active", parent: null, boundary: false });
+  Object.assign(value, { materials: [{ artifact_id: importedMarkdown.artifactId, filename: importedMarkdown.filename, media_type: "text/markdown", origin: "user_import", recorded_at: "unix:1" }] });
+  return value;
+};
+const answerMarkdownImport = (command: string, paths: string[] | null) => {
+  importedMarkdown.calls.push({ command, paths });
+  if (importedMarkdown.next === "cancel") return null;
+  if (importedMarkdown.next === "reject") {
+    return { imported: [], failed: [{ filename: "latin1.md", reason: "Markdown 不是有效的 UTF-8 文本：/tmp/latin1.md" }], snapshot: withImportedMaterial(structuredClone(snapshot)) };
+  }
+  const outcome = importedMarkdown.next === "duplicate" ? "deduplicated" : "inserted";
+  importedMarkdown.imported = true;
+  return {
+    imported: [{ artifact_id: importedMarkdown.artifactId, content_hash: "sha256:imported", byte_size: importedMarkdown.bytes.length, filename: importedMarkdown.filename, outcome, origin: "user_import" }],
+    failed: [],
+    snapshot: withImportedMaterial(structuredClone(snapshot)),
+  };
+};
+extraCommands.set("choose_and_import_markdown", () => answerMarkdownImport("choose_and_import_markdown", null));
+extraCommands.set("import_markdown_files", (args) => answerMarkdownImport("import_markdown_files", args.paths as string[]));
+const dropFiles = (paths: string[]) => {
+  const internals = (window as unknown as { __TAURI_INTERNALS__: { runCallback: (id: number, data: unknown) => void } }).__TAURI_INTERNALS__;
+  const targets = windowEvents.listeners.filter(listener => listener.event === "tauri://drag-drop");
+  for (const { handler } of targets) internals.runCallback(handler, { event: "tauri://drag-drop", id: handler, payload: { paths, position: { x: 10, y: 10 } } });
+  return targets.length;
+};
+
 extraCommands.set("get_desktop_snapshot", () => {
   canonicalGap.snapshotLoads += 1;
   const custom = (window as unknown as { __CUSTOM_BUNDLE__?: { snapshot: unknown } }).__CUSTOM_BUNDLE__;
   if (custom?.snapshot) return structuredClone(custom.snapshot);
-  const value = structuredClone(snapshot);
+  const value = withImportedMaterial(structuredClone(snapshot));
   if (sessionStorage.getItem("harness.sandbox") === "1") value.landscape_graph.nodes.push(structuredClone(citeNode), structuredClone(citeArtNode));
   // The Markdown snapshots folded into one 「规范解析正文」 node, as the real map shows them.
   if (sessionStorage.getItem("harness.canonical") === "1") {
@@ -360,6 +414,7 @@ extraCommands.set("get_artifact_content_info", (args) => {
   if (id === "md-1") return { artifact_id: id, media_type: "text/markdown", byte_size: mdBytes.length, contexts: [{ conversion_id: "c1", paths: [{ path: "notes.md", artifact_id: "md-1" }] }] };
   if (id === "md-long") return { artifact_id: id, media_type: "text/markdown", byte_size: longBytes.length, contexts: [{ conversion_id: "c-long", paths: [{ path: "long.md", artifact_id: "md-long" }] }] };
   if (id === "pdf-notes") return { artifact_id: id, media_type: "application/pdf", byte_size: pdfBytes.length, contexts: [] };
+  if (id === importedMarkdown.artifactId && importedMarkdown.imported) return { artifact_id: id, media_type: "text/markdown", byte_size: importedMarkdown.bytes.length, contexts: [] };
   throw new Error("artifact not found: " + id);
 });
 extraCommands.set("read_artifact_bytes", (args) => {
@@ -368,10 +423,21 @@ extraCommands.set("read_artifact_bytes", (args) => {
   const length = Number(args.length ?? 0);
   if (id === "md-1") return mdBytes.slice(offset, offset + length).buffer;
   if (id === "md-long") return longBytes.slice(offset, offset + length).buffer;
+  if (id === importedMarkdown.artifactId) return importedMarkdown.bytes.slice(offset, offset + length).buffer;
   if (id === "pdf-notes") return pdfBytes.slice(offset, offset + length).buffer;
   return new ArrayBuffer(0);
 });
 extraCommands.set("get_markdown_document", (args) => {
+  if (String(args.artifactId) === importedMarkdown.artifactId) {
+    return {
+      schema_version: "mathscape.anchored-markdown.v1",
+      artifact_id: importedMarkdown.artifactId,
+      conversion_id: null,
+      source: importedMarkdown.source,
+      blocks: importedBlocks,
+      snapshot: { artifact_id: importedMarkdown.artifactId, conversion_id: null, content_hash: "sha256:imported", anchor_scheme: "mathscape-markdown-blocks-1", fingerprint: "fp-imported", byte_size: importedMarkdown.bytes.length },
+    };
+  }
   if (String(args.artifactId) === "md-long") {
     return {
       schema_version: "mathscape.anchored-markdown.v1",
@@ -965,6 +1031,7 @@ const core = (): Core => (document.querySelector("#graph") as unknown as { _cyre
 const appHarness = {
   documents: { a: a.document_id, b: b.document_id }, notes, links, behavior, storedDocuments: documents, noteCalls, unexpected,
   windowEvents, requestWindowClose,
+  importedMarkdown, dropFiles,
   sandboxCalls,
   harnessBackends,
   sandboxRound,

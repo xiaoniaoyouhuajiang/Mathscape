@@ -146,7 +146,7 @@ fn creates_and_reopens_the_versioned_artifact_schema() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 27);
+    assert_eq!(version, 28);
     assert_eq!(
         connection
             .query_row(
@@ -402,7 +402,7 @@ fn refuses_to_downgrade_an_unknown_future_schema() {
         SqliteArtifactStore::prepare(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 99,
-            supported: 27
+            supported: 28
         })
     ));
     cleanup(&directory);
@@ -423,7 +423,7 @@ fn upgrades_an_existing_artifact_pool_database_through_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 27);
+    assert_eq!(version, 28);
     assert_eq!(
         connection
             .query_row(
@@ -472,7 +472,7 @@ fn upgrades_an_llm_profile_database_to_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 27);
+    assert_eq!(version, 28);
     assert_eq!(
         connection
             .query_row(
@@ -519,7 +519,7 @@ fn upgrades_workspace_settings_database_to_discovery_runs() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        27
+        28
     );
     assert_eq!(
         connection
@@ -573,7 +573,7 @@ fn repairs_a_v5_discovery_schema_missing_result_fingerprint() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        27
+        28
     );
     let has_result_fingerprint = connection
         .prepare("PRAGMA table_info(discovery_runs)")
@@ -1159,7 +1159,7 @@ fn upgrading_to_v10_preserves_discovery_runs_and_their_children() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        27
+        28
     );
     let violations = connection
         .prepare("PRAGMA foreign_key_check")
@@ -1421,7 +1421,7 @@ fn pending_questions_migrates_from_v26_and_enforces_round_and_answer_invariants(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 26,
-            supported: 27
+            supported: 28
         })
     ));
 
@@ -1519,5 +1519,107 @@ fn pending_questions_migrates_from_v26_and_enforces_round_and_answer_invariants(
     assert_eq!(store.list_pending_questions(inv, false).unwrap().len(), 2);
 
     drop(store);
+    cleanup(&directory);
+}
+
+#[test]
+fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
+    use mathscape_store_sqlite::{MaterialOrigin, RecordMaterialProvenanceInput};
+
+    let directory = test_directory("material-provenance-v28");
+    let database = directory.join("catalog.sqlite3");
+    drop(SqliteArtifactStore::prepare(&database).unwrap());
+
+    // An existing workspace (or sandbox copy) from before 0028 upgrades in place.
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE material_provenance;
+             DELETE FROM schema_migrations WHERE version = 28;
+             PRAGMA user_version = 27;",
+        )
+        .unwrap();
+    drop(connection);
+    assert!(matches!(
+        SqliteArtifactStore::open(&database),
+        Err(SqliteStoreError::UnsupportedSchemaVersion {
+            actual: 27,
+            supported: 28
+        })
+    ));
+    let mut store = SqliteArtifactStore::prepare(&database).unwrap();
+    assert!(store.list_material_provenance().unwrap().is_empty());
+
+    let artifact = "mathscape:artifact/sha256/aa";
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "INSERT INTO artifacts(artifact_id, content_hash, byte_size, current_revision)
+             VALUES (?1, 'sha256:aa', 3, 'rev-1')",
+            [artifact],
+        )
+        .unwrap();
+    drop(connection);
+
+    let input =
+        |id: &str, origin: MaterialOrigin, filename: Option<&str>| RecordMaterialProvenanceInput {
+            provenance_id: format!("mathscape:material-provenance/{id}"),
+            artifact_id: artifact.into(),
+            origin,
+            original_filename: filename.map(str::to_owned),
+            recorded_at: format!("unix:170000010{id}"),
+            recorded_by: "mathscape-desktop".into(),
+        };
+    let first = store
+        .record_material_provenance(&input("1", MaterialOrigin::UserImport, Some("notes.md")))
+        .unwrap();
+    // The same arrival again returns the first record.
+    let again = store
+        .record_material_provenance(&input("2", MaterialOrigin::UserImport, Some("notes.md")))
+        .unwrap();
+    assert_eq!(again, first);
+    // Same bytes under another name, or arriving another way, are separate records.
+    store
+        .record_material_provenance(&input("3", MaterialOrigin::UserImport, Some("copy.md")))
+        .unwrap();
+    store
+        .record_material_provenance(&input("4", MaterialOrigin::WebExtract, Some("notes.md")))
+        .unwrap();
+    store
+        .record_material_provenance(&input("5", MaterialOrigin::AgentGenerated, None))
+        .unwrap();
+    let origins: Vec<_> = store
+        .list_material_provenance()
+        .unwrap()
+        .into_iter()
+        .map(|record| (record.origin, record.original_filename))
+        .collect();
+    assert_eq!(
+        origins,
+        [
+            (MaterialOrigin::UserImport, Some("notes.md".to_owned())),
+            (MaterialOrigin::UserImport, Some("copy.md".to_owned())),
+            (MaterialOrigin::WebExtract, Some("notes.md".to_owned())),
+            (MaterialOrigin::AgentGenerated, None),
+        ]
+    );
+
+    // A record cannot point at an artifact the catalog does not hold.
+    let mut orphan = input("6", MaterialOrigin::UserImport, Some("orphan.md"));
+    orphan.artifact_id = "mathscape:artifact/sha256/missing".into();
+    assert!(store.record_material_provenance(&orphan).is_err());
+    drop(store);
+    let connection = Connection::open(&database).unwrap();
+    assert!(
+        connection
+            .execute(
+                "INSERT INTO material_provenance
+                    (provenance_id, artifact_id, origin, recorded_at, recorded_by)
+                 VALUES ('p', ?1, 'scraped', 't', 'a')",
+                [artifact],
+            )
+            .is_err()
+    );
+    drop(connection);
     cleanup(&directory);
 }

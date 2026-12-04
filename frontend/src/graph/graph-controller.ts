@@ -732,7 +732,7 @@ export class GraphController {
         : "尚未导入材料";
       this.elements.emptyStateMessage.textContent = hasAnyData
         ? "尝试切换显示预设或勾选更多节点类型。"
-        : "导入第一份 PDF 后，节点会出现在这里。";
+        : "导入第一份 PDF 或 Markdown 后，节点会出现在这里。";
     }
 
     const isFullLabelNode = (node: NodeSingular) =>

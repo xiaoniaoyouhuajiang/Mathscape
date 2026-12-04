@@ -22,7 +22,7 @@ use mathscape_domain::{
     StableId,
 };
 use mathscape_llm::{CredentialRef, CredentialResolver, MemoryCredentialResolver};
-use mathscape_store_sqlite::{DiscoveryCheckpointStatus, SqliteArtifactStore};
+use mathscape_store_sqlite::{DiscoveryCheckpointStatus, MaterialOrigin, SqliteArtifactStore};
 use wiremock::{
     Mock, MockServer, Request, Respond, ResponseTemplate,
     matchers::{header, method, path},
@@ -1504,6 +1504,154 @@ fn rejects_non_pdf_imports_before_artifact_registration() {
         Err(DesktopServiceError::UnsupportedImportType(path)) if path == source
     ));
     assert_eq!(service.snapshot().unwrap().artifact_count(), 0);
+    directory.cleanup();
+}
+
+const IMPORTED_MARKDOWN: &str = "# 扩散模型笔记\n\n前向过程 $q(x_t\\mid x_0)$ 是确定的加噪。\n\n![示意图](images/forward.png)\n\n$$\nx_t = \\sqrt{\\bar\\alpha_t}\\,x_0 + \\sqrt{1-\\bar\\alpha_t}\\,\\epsilon\n$$\n";
+
+#[test]
+fn imports_local_markdown_as_a_managed_material_with_its_own_provenance() {
+    let directory = TestDirectory::create("markdown-import");
+    let source = directory.path().join("扩散模型笔记.md");
+    fs::write(&source, IMPORTED_MARKDOWN).unwrap();
+    let workspace = directory.path().join("workspace");
+    let service = DesktopService::open(&workspace).unwrap();
+
+    let batch = service
+        .import_markdown_files(std::slice::from_ref(&source))
+        .unwrap();
+    assert!(batch.failed().is_empty());
+    let [imported] = batch.imported() else {
+        panic!("one imported file expected");
+    };
+    assert_eq!(imported.outcome(), PdfImportOutcome::Inserted);
+    assert_eq!(imported.filename(), "扩散模型笔记.md");
+    assert!(
+        imported
+            .artifact_id()
+            .starts_with("mathscape:artifact/sha256/")
+    );
+    let artifact_id = imported.artifact_id().to_owned();
+    assert_eq!(batch.snapshot().artifact_count(), 1);
+    assert_eq!(batch.snapshot().conversion_count(), 0);
+    assert!(batch.snapshot().pdf_artifacts().is_empty());
+    assert_eq!(batch.snapshot().landscape_graph().nodes().len(), 1);
+    let [material] = batch.snapshot().materials() else {
+        panic!("one material expected");
+    };
+    assert_eq!(material.artifact_id(), artifact_id);
+    assert_eq!(material.filename(), Some("扩散模型笔记.md"));
+    assert_eq!(material.origin(), MaterialOrigin::UserImport);
+
+    // Same bytes again: one artifact, one provenance record.
+    let duplicate = service.import_markdown(&source).unwrap();
+    assert_eq!(duplicate.outcome(), PdfImportOutcome::Deduplicated);
+    assert_eq!(duplicate.artifact_id(), artifact_id);
+    // Same bytes under another name share the artifact but keep their own record.
+    let renamed = directory.path().join("diffusion-notes.markdown");
+    fs::copy(&source, &renamed).unwrap();
+    let renamed_import = service.import_markdown(&renamed).unwrap();
+    assert_eq!(renamed_import.outcome(), PdfImportOutcome::Deduplicated);
+    assert_eq!(renamed_import.artifact_id(), artifact_id);
+
+    // The workspace owns the bytes: moving the source away changes nothing.
+    fs::rename(&source, directory.path().join("moved.md")).unwrap();
+    fs::remove_file(&renamed).unwrap();
+    let reopened = DesktopService::open(&workspace).unwrap();
+    let snapshot = reopened.snapshot().unwrap();
+    assert_eq!(snapshot.artifact_count(), 1);
+    let filenames: Vec<_> = snapshot
+        .materials()
+        .iter()
+        .map(|material| material.filename().unwrap().to_owned())
+        .collect();
+    assert_eq!(filenames, ["扩散模型笔记.md", "diffusion-notes.markdown"]);
+    let info = serde_json::to_value(reopened.content_info(&artifact_id).unwrap()).unwrap();
+    assert_eq!(info["media_type"], "text/markdown");
+    assert_eq!(info["byte_size"], IMPORTED_MARKDOWN.len() as u64);
+    // No conversion run: the Reader opens it without a conversion context, and
+    // the image it did not bring along has no resource mapping to resolve to.
+    assert_eq!(info["contexts"], serde_json::json!([]));
+    let document = reopened.markdown_document(&artifact_id, None).unwrap();
+    assert_eq!(document.source, IMPORTED_MARKDOWN);
+    assert!(document.blocks.len() >= 4);
+
+    let stored = serde_json::to_string(&snapshot.materials()).unwrap();
+    assert!(
+        !stored.contains(directory.path().to_str().unwrap()),
+        "the source path is never recorded"
+    );
+    drop(reopened);
+    directory.cleanup();
+}
+
+#[test]
+fn markdown_import_rejects_unusable_files_without_leaving_anything_behind() {
+    let directory = TestDirectory::create("markdown-import-rejects");
+    let service = DesktopService::open(directory.path().join("workspace")).unwrap();
+    let write = |name: &str, bytes: &[u8]| {
+        let path = directory.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    };
+
+    let text = write("notes.txt", b"# not markdown by extension");
+    assert!(matches!(
+        service.import_markdown(&text),
+        Err(DesktopServiceError::UnsupportedMarkdownImportType(path)) if path == text
+    ));
+    let pdf = directory.path().join("analysis.pdf");
+    write_pdf(&pdf);
+    assert!(matches!(
+        service.import_markdown(&pdf),
+        Err(DesktopServiceError::UnsupportedMarkdownImportType(_))
+    ));
+    let latin1 = write("latin1.md", b"# caf\xe9\n");
+    assert!(matches!(
+        service.import_markdown(&latin1),
+        Err(DesktopServiceError::MarkdownNotUtf8(_))
+    ));
+    let blank = write("blank.md", b"\xEF\xBB\xBF \n\n");
+    assert!(matches!(
+        service.import_markdown(&blank),
+        Err(DesktopServiceError::MarkdownEmpty(_))
+    ));
+    let oversized = write("big.md", &vec![b'a'; 16 * 1024 * 1024 + 1]);
+    assert!(matches!(
+        service.import_markdown(&oversized),
+        Err(DesktopServiceError::MarkdownTooLarge(_))
+    ));
+    assert!(matches!(
+        service.import_markdown(directory.path().join("missing.md")),
+        Err(DesktopServiceError::MarkdownUnreadable { .. })
+    ));
+    assert!(matches!(
+        service.import_markdown(directory.path()),
+        Err(DesktopServiceError::UnsupportedMarkdownImportType(_))
+    ));
+
+    // One bad file in a drop does not keep the good one out.
+    let good = write("good.md", "\u{feff}# 好\n\n正文。\n".as_bytes());
+    let batch = service
+        .import_markdown_files(&[latin1.clone(), good, pdf.clone()])
+        .unwrap();
+    assert_eq!(batch.imported().len(), 1);
+    assert_eq!(batch.failed().len(), 2);
+    assert_eq!(batch.failed()[0].filename(), "latin1.md");
+    assert!(batch.failed()[0].reason().contains("UTF-8"));
+    assert_eq!(batch.snapshot().artifact_count(), 1);
+    assert_eq!(batch.snapshot().materials().len(), 1);
+    // The BOM is dropped so the first heading still parses.
+    let document = service
+        .markdown_document(batch.imported()[0].artifact_id(), None)
+        .unwrap();
+    assert_eq!(document.source, "# 好\n\n正文。\n");
+
+    // The PDF path is unchanged.
+    let imported_pdf = service.import_pdf(&pdf).unwrap();
+    assert_eq!(imported_pdf.outcome(), PdfImportOutcome::Inserted);
+    assert_eq!(imported_pdf.snapshot().pdf_artifacts().len(), 1);
+    assert_eq!(imported_pdf.snapshot().materials().len(), 1);
     directory.cleanup();
 }
 
