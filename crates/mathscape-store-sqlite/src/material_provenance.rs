@@ -93,7 +93,7 @@ pub(crate) fn record(
             "SELECT provenance_id, artifact_id, origin, original_filename, recorded_at, recorded_by
              FROM material_provenance
              WHERE artifact_id = ?1 AND origin = ?2 AND original_filename IS ?3
-             ORDER BY recorded_at ASC, provenance_id ASC
+             ORDER BY rowid ASC
              LIMIT 1",
             params![
                 input.artifact_id,
@@ -136,7 +136,7 @@ pub(crate) fn list(
     let mut statement = connection.prepare(
         "SELECT provenance_id, artifact_id, origin, original_filename, recorded_at, recorded_by
          FROM material_provenance
-         ORDER BY recorded_at ASC, provenance_id ASC",
+         ORDER BY rowid ASC",
     )?;
     let rows = statement.query_map([], row_fields)?;
     rows.map(|row| into_record(row?)).collect()
