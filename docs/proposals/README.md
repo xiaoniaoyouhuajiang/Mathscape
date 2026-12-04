@@ -14,7 +14,9 @@
 | [discovery-run-recovery-v1.md](discovery-run-recovery-v1.md) | 发现运行台账与结果恢复 | 未标注 | 2026-10-08 |
 | [frontend-code-refactor.md](frontend-code-refactor.md) | 前端架构稳定化整改 | Approved（整改阶段） | 2026-09-29 |
 | [handwriting-input-infrastructure-v1.md](handwriting-input-infrastructure-v1.md) | 手写输入基础设施 | P0/P0.1 至 P3.1（含 P3.1.1）已实现并经用户回归确认；P3.2 暂缓 | 2026-10-17 |
+| [ink-feynman-alignment-and-external-ingest-v0.1.md](ink-feynman-alignment-and-external-ingest-v0.1.md) | 手稿驱动费曼演绎对齐工作流与外部材料摄取 | 开发提案草案 | 2026-12-04 |
 | [ink-notebook-integration-v1.md](ink-notebook-integration-v1.md) | 手稿融入数学笔记本 | 开发提案草案 | 2026-10-27 |
 | [markdown-patch-v1.md](markdown-patch-v1.md) | 内容发现中的 Markdown 校对 | 未标注 | 2026-10-07 |
 | [markdown-pdf-backlink-v1.md](markdown-pdf-backlink-v1.md) | Markdown 到 PDF 精确回链 | 未标注 | 2026-10-07 |
+| [sage-probe-and-interactive-scene-v0.1.md](sage-probe-and-interactive-scene-v0.1.md) | SageMath 计算探针与声明式交互数学场景 | 开发提案草案 | 2026-12-04 |
 | [user-map-update-v1.md](user-map-update-v1.md) | 用户侧地图更新 | 未标注 | 2026-09-23 |
