@@ -71,6 +71,16 @@ test("a cancelled picker, a duplicate and a rejected file each say what happened
   await expect(page.locator("#material-list")).toBeHidden();
   await expect(page.locator("#reader")).toBeHidden();
 
+  // A rejected drop while reading leaves the Reader where it was.
+  await page.locator('#graph').waitFor();
+  await answerNext(page, "ok");
+  await pickMarkdown(page);
+  await expect(page.locator("#reader h1")).toHaveText("扩散模型笔记");
+  await answerNext(page, "reject");
+  await page.evaluate(() => window.appHarness.dropFiles(["/tmp/latin1.md"]));
+  await expect(toast).toContainText("latin1.md 未导入");
+  await expect(page.locator("#reader h1")).toHaveText("扩散模型笔记");
+
   await answerNext(page, "duplicate");
   await pickMarkdown(page);
   await expect(toast).toHaveText("扩散模型笔记.md 已存在，复用了原 Artifact");

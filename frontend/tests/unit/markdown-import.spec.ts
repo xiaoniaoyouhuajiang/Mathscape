@@ -23,15 +23,21 @@ describe("markdownImportSummary", () => {
       .toEqual({ message: "已导入 2 份 Markdown", kind: "success" });
   });
 
-  it("puts a failure first even when other files went in", () => {
+  it("names every rejected file with its own reason, even when other files went in", () => {
     const summary = markdownImportSummary({
       imported: [item("a.md")],
       failed: [{ filename: "b.md", reason: "不是有效的 UTF-8" }, { filename: "c.pdf", reason: "只能导入 .md" }],
     });
     expect(summary).toEqual({
-      message: "已导入 1 份；b.md 未导入：不是有效的 UTF-8（另有 1 个文件未导入）",
+      message: "已导入 1 份；b.md 未导入：不是有效的 UTF-8；c.pdf 未导入：只能导入 .md",
       kind: "error",
     });
+  });
+
+  it("counts the rest once the list would get too long", () => {
+    const failed = ["a", "b", "c", "d", "e"].map(name => ({ filename: name + ".md", reason: "空" }));
+    expect(markdownImportSummary({ imported: [], failed })?.message)
+      .toBe("a.md 未导入：空；b.md 未导入：空；c.md 未导入：空；另有 2 个文件未导入");
   });
 });
 

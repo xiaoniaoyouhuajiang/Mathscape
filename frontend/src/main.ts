@@ -603,7 +603,7 @@ artifactController = new ArtifactController(
   {
     showToast: (msg, kind) => shell.showToast(msg, kind),
     setBusy: (busy, msg) => shell.setBusy(busy, msg),
-    onSnapshotChanged: (snapshot) => renderSnapshot(snapshot),
+    onSnapshotChanged: (snapshot, options) => renderSnapshot(snapshot, options),
     getSnapshot: () => currentSnapshot,
     onParseStateChanged: () => inspectorController.refreshIfUnlocked(),
     onOpenMaterial: (artifactId, title) => openImportedMaterial(artifactId, title),

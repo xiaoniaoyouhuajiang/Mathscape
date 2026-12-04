@@ -28,7 +28,10 @@ export interface ArtifactControllerElements {
 export interface ArtifactControllerDelegate {
   showToast: (message: string, kind: "success" | "error") => void;
   setBusy: (busy: boolean, message?: string) => void;
-  onSnapshotChanged: (snapshot: DesktopSnapshot) => Promise<void> | void;
+  onSnapshotChanged: (
+    snapshot: DesktopSnapshot,
+    options?: { preserveReader?: boolean },
+  ) => Promise<void> | void;
   getSnapshot: () => DesktopSnapshot | undefined;
   onParseStateChanged?: () => void;
   /** Open a material in the Reader (after a single import, or from the list). */
@@ -39,19 +42,22 @@ export function materialOriginLabel(origin: MaterialOrigin): string {
   return t(`import.origin.${origin}`);
 }
 
+const MAX_NAMED_FAILURES = 3;
+
 /** Toast text for one pick or drop; failures win so they are never missed. */
 export function markdownImportSummary(
   batch: Pick<MarkdownImportBatch, "imported" | "failed">,
 ): { message: string; kind: "success" | "error" } | null {
   const { imported, failed } = batch;
   if (failed.length > 0) {
-    const first = failed[0];
-    const rest = failed.length > 1 ? t("import.markdown.failedRest", { count: failed.length - 1 }) : "";
-    const done = imported.length > 0 ? t("import.markdown.failedDone", { count: imported.length }) : "";
-    return {
-      message: t("import.markdown.failed", { done, filename: first.filename, reason: first.reason, rest }),
-      kind: "error",
-    };
+    // Every rejected file is named with its own reason, up to a readable few.
+    const named = failed.slice(0, MAX_NAMED_FAILURES)
+      .map(({ filename, reason }) => t("import.markdown.failed", { filename, reason }));
+    if (imported.length > 0) named.unshift(t("import.markdown.failedDone", { count: imported.length }));
+    if (failed.length > MAX_NAMED_FAILURES) {
+      named.push(t("import.markdown.failedRest", { count: failed.length - MAX_NAMED_FAILURES }));
+    }
+    return { message: named.join(t("import.markdown.failedSeparator")), kind: "error" };
   }
   if (imported.length === 0) return null;
   if (imported.length === 1) {
@@ -138,7 +144,10 @@ export class ArtifactController {
     try {
       const batch = await run();
       if (batch === null) return;
-      await this.delegate.onSnapshotChanged(batch.snapshot);
+      // A rejected file changes nothing; an import must not close what is being read.
+      if (batch.imported.length > 0) {
+        await this.delegate.onSnapshotChanged(batch.snapshot, { preserveReader: true });
+      }
       const last = batch.imported.at(-1);
       if (last) this.renderMarkdownImportResult(last);
       const summary = markdownImportSummary(batch);
