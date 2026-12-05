@@ -105,11 +105,22 @@ export interface BaselineRecheckReport {
   reason: string | null;
 }
 
+export interface MarkdownOutlineResult {
+  artifact_id: string;
+  created_units: number;
+  skipped_existing: number;
+  total_units: number;
+  snapshot: import("../artifact/types").DesktopSnapshot;
+}
+
 export const getSemanticObject = (objectId: string, includeStaged = true) =>
   safeInvoke<SemanticObjectDetail>("get_semantic_object", { objectId, includeStaged });
 
 export const getLearningView = (includeStaged = false) =>
   safeInvoke<LearningView>("semantic_learning_view", { includeStaged });
+
+export const scaffoldMarkdownOutline = (artifactId: string) =>
+  safeInvoke<MarkdownOutlineResult>("scaffold_markdown_outline", { artifactId });
 
 export const setStudyMarks = (updates: StudyMarkUpdate[]) =>
   safeInvoke<StudyMark[]>("set_study_marks", { updates });

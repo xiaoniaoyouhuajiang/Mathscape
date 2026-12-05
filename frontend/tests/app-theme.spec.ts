@@ -36,19 +36,19 @@ for (const theme of ["obsidian", "parchment", "slate"] as const) {
       await expect(logo).toBeVisible();
       await expect(logo).toHaveAttribute("aria-hidden", "true");
       expect((await logo.boundingBox())!.width).toBe(38);
-      for (const [text, surface] of [["#import-pdf", "#import-pdf"], [".tagline", ".topbar"], [".field-label", ".panel"]]) {
+      for (const [text, surface] of [["#import-more", "#import-more"], [".tagline", ".topbar"], [".field-label", ".panel"]]) {
         expect(await contrast(page, text, surface), text).toBeGreaterThanOrEqual(4.5);
       }
       await page.keyboard.press("Tab");
-      await page.locator("#import-pdf").focus();
-      const focus = await page.locator("#import-pdf").evaluate(button => {
+      await page.locator("#import-more").focus();
+      const focus = await page.locator("#import-more").evaluate(button => {
         const style = getComputedStyle(button);
         return { visible: button.matches(":focus-visible"), width: style.outlineWidth, type: style.outlineStyle };
       });
       expect(focus.visible).toBe(true);
       expect(focus.type).toBe("solid");
       expect(parseFloat(focus.width)).toBeGreaterThanOrEqual(2);
-      await page.locator("#import-pdf").evaluate(button => (button as HTMLButtonElement).blur());
+      await page.locator("#import-more").evaluate(button => (button as HTMLButtonElement).blur());
       await page.getByRole("button", { name: "总览", exact: true }).click();
       await expect.poll(() => page.evaluate(() => Object.keys(window.appHarness.labels()).length)).toBeGreaterThan(5);
       await page.getByRole("button", { name: "整理布局", exact: true }).click();

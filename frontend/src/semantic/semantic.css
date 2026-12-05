@@ -121,6 +121,13 @@
   border: 1px solid var(--ms-control-border); border-radius: 6px; padding: 3px 7px; font-size: 12px; cursor: pointer;
 }
 .study-hud-hint { font-size: 12px; color: var(--ms-text-secondary); }
+.study-empty-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.study-scaffold-btn {
+  border: 1px solid var(--ms-control-border); border-radius: 999px; background: var(--ms-action); color: var(--ms-action-text);
+  padding: 3px 11px; font-size: 11px; font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.study-scaffold-btn:hover:not(:disabled) { border-color: var(--ms-accent); background: var(--ms-action-hover); }
+.study-scaffold-btn:disabled { cursor: wait; opacity: 0.65; }
 .study-signal-pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .study-signal-pill, .study-drawer-toggle, .study-mini-btn, .study-exit-btn {
   border: 1px solid var(--ms-control-border); border-radius: 999px; background: var(--ms-panel-raised); color: var(--ms-text-secondary);

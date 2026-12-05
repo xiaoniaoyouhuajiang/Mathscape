@@ -250,6 +250,48 @@ fn is_dropped(element: &ElementRef<'_>) -> bool {
         ]
         .iter()
         .any(|class| has_class(element, class))
+        || is_animation_stub(element)
+}
+
+/// Pre-animation DOM placeholders (e.g. CSS bars animated from `data-from` to
+/// `data-to` by JS) hold stale initial numbers when read statically.
+fn is_animation_stub(element: &ElementRef<'_>) -> bool {
+    let value = element.value();
+    if value.attr("data-from").is_none() || value.attr("data-to").is_none() {
+        return false;
+    }
+    let structured =
+        Selector::parse("p, table, img, pre, ul, ol, details").expect("static selector");
+    element.select(&structured).next().is_none()
+}
+
+/// Accessible description on a non-`<img>` visual widget (such as a JS-drawn
+/// chart `<div role="img" aria-label="..."></div>`) that has no static text.
+fn accessible_img_label(element: &ElementRef<'_>) -> Option<String> {
+    let value = element.value();
+    if value.name() == "img" || value.attr("role") != Some("img") {
+        return None;
+    }
+    if !element.text().collect::<String>().trim().is_empty() {
+        return None;
+    }
+    value
+        .attr("aria-label")
+        .map(collapse)
+        .filter(|label| !label.is_empty())
+}
+
+fn push_inline_piece(buf: &mut String, piece: &str) {
+    if piece.is_empty() {
+        return;
+    }
+    let needs_space = (buf.ends_with(SLOT_CLOSE)
+        && piece.chars().next().is_some_and(|c| !c.is_whitespace()))
+        || (piece.starts_with(SLOT_OPEN) && buf.chars().last().is_some_and(|c| !c.is_whitespace()));
+    if needs_space {
+        buf.push(' ');
+    }
+    buf.push_str(piece);
 }
 
 fn is_block(name: &str) -> bool {
@@ -364,7 +406,7 @@ impl Walker {
                         if child.value().name() == "d-cite" && piece.is_empty() {
                             trim_space_before_empty_cite(&mut paragraph, child);
                         } else {
-                            paragraph.push_str(&piece);
+                            push_inline_piece(&mut paragraph, &piece);
                         }
                     }
                 }
@@ -446,6 +488,7 @@ impl Walker {
             }
             "hr" => "---".to_owned(),
             "table" => self.table(element),
+            "figure" => self.figure(element),
             "figcaption" | "summary" | "dt" => {
                 let text = collapse(&self.inline_children(element));
                 if text.is_empty() {
@@ -456,8 +499,250 @@ impl Walker {
                     format!("**{text}**")
                 }
             }
-            _ => self.blocks(element),
+            _ => {
+                if let Some(label) = accessible_img_label(&element) {
+                    escape_inline(&label)
+                } else {
+                    self.blocks(element)
+                }
+            }
         }
+    }
+
+    fn figure(&mut self, element: ElementRef<'_>) -> String {
+        if !should_compact_figure(&element) {
+            return self.blocks(element);
+        }
+        let mut captions = Vec::new();
+        let mut content_roots = Vec::new();
+        for child in element.children().filter_map(ElementRef::wrap) {
+            if is_dropped(&child) {
+                continue;
+            }
+            if child.value().name() == "figcaption" {
+                let cap = collapse(&self.inline_children(child));
+                if !cap.is_empty() {
+                    captions.push(format!("*{cap}*"));
+                }
+            } else {
+                content_roots.push(child);
+            }
+        }
+
+        let mut sections = Vec::new();
+        for root in content_roots {
+            self.collect_widget_sections(root, &mut sections);
+        }
+
+        let mut out = String::new();
+        if !sections.is_empty() {
+            let quoted = prefix_lines(&sections.join("\n\n"), "> ", "> ");
+            push_block(&mut out, &quoted);
+        }
+        for cap in captions {
+            push_block(&mut out, &cap);
+        }
+        out
+    }
+
+    /// Walks a non-prose visual widget (`<figure>` made of nested `<div>` cards
+    /// or CSS charts) and emits compact lines/bullets so it renders as one
+    /// readable blockquote instead of dozens of 1-word paragraphs.
+    fn collect_widget_sections(&mut self, element: ElementRef<'_>, sections: &mut Vec<String>) {
+        // Peel single-child wrapper `<div>`s (e.g. `<div class="teaser">`).
+        let mut current = element;
+        loop {
+            let children: Vec<ElementRef<'_>> = current
+                .children()
+                .filter_map(ElementRef::wrap)
+                .filter(|child| !is_dropped(child))
+                .collect();
+            let has_direct_text = current.children().any(|node| match node.value() {
+                Node::Text(text) => !text.trim().is_empty(),
+                _ => false,
+            });
+            if !has_direct_text
+                && children.len() == 1
+                && children[0].value().name() == "div"
+                && accessible_img_label(&children[0]).is_none()
+            {
+                current = children[0];
+            } else {
+                break;
+            }
+        }
+
+        let children: Vec<ElementRef<'_>> = current
+            .children()
+            .filter_map(ElementRef::wrap)
+            .filter(|child| !is_dropped(child))
+            .collect();
+        let has_direct_text = current.children().any(|node| match node.value() {
+            Node::Text(text) => !text.trim().is_empty(),
+            _ => false,
+        });
+
+        // Container of sibling cards (each child is a compound `<div>` with sub-divs).
+        if !has_direct_text
+            && children.len() >= 2
+            && children.iter().all(|c| c.value().name() == "div")
+            && children.iter().all(|c| has_nested_div(*c))
+        {
+            let mut items = Vec::new();
+            for card in children {
+                if let Some(line) = self.compact_widget_card(card) {
+                    items.push(format!("- {line}"));
+                }
+            }
+            if !items.is_empty() {
+                sections.push(items.join("\n"));
+            }
+            return;
+        }
+
+        // Mixed visual container: title / demo / legend / card groups.
+        let mut bullet_run: Vec<String> = Vec::new();
+        let flush_bullets = |run: &mut Vec<String>, out: &mut Vec<String>| {
+            if !run.is_empty() {
+                out.push(std::mem::take(run).join("\n"));
+            }
+        };
+        if !has_direct_text
+            && !children.is_empty()
+            && children.iter().any(|c| c.value().name() == "div")
+        {
+            for child in children {
+                if child.value().name() == "div" && has_nested_div(child) {
+                    let sub_divs: Vec<ElementRef<'_>> = child
+                        .children()
+                        .filter_map(ElementRef::wrap)
+                        .filter(|c| !is_dropped(c) && c.value().name() == "div")
+                        .collect();
+                    let sub_has_text = child.children().any(|node| match node.value() {
+                        Node::Text(text) => !text.trim().is_empty(),
+                        _ => false,
+                    });
+                    // Sub-container holding multiple sibling cards (e.g. `.cp-models`).
+                    if !sub_has_text
+                        && sub_divs.len() >= 2
+                        && sub_divs.iter().all(|c| has_nested_div(*c))
+                    {
+                        for card in sub_divs {
+                            if let Some(line) = self.compact_widget_card(card) {
+                                bullet_run.push(format!("- {line}"));
+                            }
+                        }
+                    } else if let Some(line) = self.compact_widget_card(child) {
+                        bullet_run.push(format!("- {line}"));
+                    }
+                } else {
+                    flush_bullets(&mut bullet_run, sections);
+                    let line = self.compact_widget_leaf(child);
+                    if !line.is_empty() {
+                        // First short line of a figure acts as its title.
+                        if sections.is_empty()
+                            && line.chars().count() <= 80
+                            && !line.contains(SLOT_OPEN)
+                            && !line.contains("**")
+                        {
+                            sections.push(format!("**{line}**"));
+                        } else {
+                            sections.push(line);
+                        }
+                    }
+                }
+            }
+            flush_bullets(&mut bullet_run, sections);
+            return;
+        }
+
+        let leaf = self.compact_widget_leaf(current);
+        if !leaf.is_empty() {
+            sections.push(leaf);
+        }
+    }
+
+    fn compact_widget_card(&mut self, card: ElementRef<'_>) -> Option<String> {
+        let mut pieces = Vec::new();
+        self.collect_widget_leaves(card, &mut pieces);
+        if pieces.is_empty() {
+            return None;
+        }
+        if pieces.len() == 1 {
+            return Some(pieces.remove(0));
+        }
+        let first = pieces.remove(0);
+        let rest = pieces.join(" · ");
+        if first.chars().count() <= 36 && !first.contains(SLOT_OPEN) && !first.contains("**") {
+            Some(format!("**{first}** — {rest}"))
+        } else {
+            Some(format!("{first} · {rest}"))
+        }
+    }
+
+    fn collect_widget_leaves(&mut self, element: ElementRef<'_>, pieces: &mut Vec<String>) {
+        if is_dropped(&element) {
+            return;
+        }
+        if let Some(label) = accessible_img_label(&element) {
+            pieces.push(escape_inline(&label));
+            return;
+        }
+        if has_nested_div(element) {
+            for child in element.children() {
+                match child.value() {
+                    Node::Text(text) => {
+                        let t = collapse(&inline_text(text));
+                        if !t.is_empty() {
+                            pieces.push(t);
+                        }
+                    }
+                    Node::Element(_) => {
+                        if let Some(el) = ElementRef::wrap(child) {
+                            self.collect_widget_leaves(el, pieces);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            let text = self.compact_widget_leaf(element);
+            if !text.is_empty() {
+                pieces.push(text);
+            }
+        }
+    }
+
+    /// Renders a leaf widget block (such as a legend row of adjacent `<span>`s
+    /// with no text node between them) without gluing adjacent spans together.
+    fn compact_widget_leaf(&mut self, element: ElementRef<'_>) -> String {
+        if let Some(label) = accessible_img_label(&element) {
+            return escape_inline(&label);
+        }
+        let children: Vec<_> = element.children().collect();
+        let has_any_text_node = children
+            .iter()
+            .any(|node| matches!(node.value(), Node::Text(text) if !text.is_empty()));
+        let span_elements: Vec<ElementRef<'_>> = children
+            .iter()
+            .copied()
+            .filter_map(ElementRef::wrap)
+            .filter(|el| !is_dropped(el))
+            .collect();
+        if !has_any_text_node
+            && span_elements.len() >= 2
+            && span_elements.iter().all(|el| el.value().name() == "span")
+        {
+            let parts: Vec<String> = span_elements
+                .into_iter()
+                .map(|el| collapse(&self.inline(el)))
+                .filter(|s| !s.is_empty())
+                .collect();
+            if parts.len() >= 2 {
+                return parts.join(" · ");
+            }
+        }
+        collapse(&self.inline_children(element))
     }
 
     fn table(&mut self, table: ElementRef<'_>) -> String {
@@ -526,7 +811,7 @@ impl Walker {
                         if child.value().name() == "d-cite" && piece.is_empty() {
                             trim_space_before_empty_cite(&mut out, child);
                         } else {
-                            out.push_str(&piece);
+                            push_inline_piece(&mut out, &piece);
                         }
                     }
                 }
@@ -617,8 +902,20 @@ impl Walker {
                 }
             }
             // A block inside inline content (e.g. a list in a link) keeps its text.
-            _ if is_block_element(&element) => format!(" {} ", collapse(&self.blocks(element))),
-            _ => self.inline_children(element),
+            _ if is_block_element(&element) => {
+                if let Some(label) = accessible_img_label(&element) {
+                    format!(" {} ", escape_inline(&label))
+                } else {
+                    format!(" {} ", collapse(&self.blocks(element)))
+                }
+            }
+            _ => {
+                if let Some(label) = accessible_img_label(&element) {
+                    escape_inline(&label)
+                } else {
+                    self.inline_children(element)
+                }
+            }
         }
     }
 
@@ -694,6 +991,53 @@ fn trim_space_before_empty_cite(buf: &mut String, cite: ElementRef<'_>) {
     if next_is_punct {
         buf.pop();
     }
+}
+
+fn has_nested_div(element: ElementRef<'_>) -> bool {
+    element
+        .children()
+        .filter_map(ElementRef::wrap)
+        .any(|child| !is_dropped(&child) && child.value().name() == "div")
+}
+
+fn has_dropped_ancestor(element: ElementRef<'_>, stop_at: ElementRef<'_>) -> bool {
+    for ancestor in element.ancestors().filter_map(ElementRef::wrap) {
+        if ancestor.id() == stop_at.id() {
+            break;
+        }
+        if is_dropped(&ancestor) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when a `<figure>` has no structured prose, table, list, code or
+/// `<details>` children, and instead consists of many short `<div>` fragments
+/// (CSS bar charts, multi-panel teaser widgets, JS-populated grids).
+fn should_compact_figure(figure: &ElementRef<'_>) -> bool {
+    let structured =
+        Selector::parse("p, table, pre, details, ul, ol, blockquote, h1, h2, h3, h4, h5, h6")
+            .expect("static selector");
+    if figure.select(&structured).next().is_some() {
+        return false;
+    }
+    let div_selector = Selector::parse("div").expect("static selector");
+    let mut leaf_divs = 0usize;
+    let mut total_chars = 0usize;
+    for div in figure.select(&div_selector) {
+        if is_dropped(&div) || has_dropped_ancestor(div, *figure) || has_nested_div(div) {
+            continue;
+        }
+        let len = accessible_img_label(&div)
+            .map(|label| label.chars().count())
+            .unwrap_or_else(|| text_len(&div));
+        if len > 0 {
+            leaf_divs += 1;
+            total_chars += len;
+        }
+    }
+    leaf_divs >= 4 && (total_chars / leaf_divs) <= 100
 }
 
 /// Text outside formulas is escaped; TeX the page left for MathJax
@@ -1021,5 +1365,64 @@ mod tests {
             !text.contains("Home") && !text.contains("Lang") && !text.contains("@article"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn interactive_widget_figures_compact_into_single_blockquotes() {
+        let filler = "weight space programming ".repeat(14);
+        let page = extract(
+            &format!(
+                r#"<body><article>
+                 <p>{filler}</p>
+                 <figure>
+                   <div class="teaser">
+                     <div class="panel">
+                       <div class="step">Read</div>
+                       <div class="task">Which game?</div>
+                       <div class="out"><img src="breakout.gif" alt="Breakout"><span>Breakout</span> <span>99%</span></div>
+                     </div>
+                     <div class="panel">
+                       <div class="step">Improve</div>
+                       <div class="task">Better math.</div>
+                       <div class="bars" data-from="7.9" data-to="48.1">
+                         <div><div><span>7.9%</span></div><div>base</div></div>
+                         <div><div><span>7.9%</span></div><div>edit</div></div>
+                       </div>
+                       <div class="out"><span>48.1%</span> <span>on MATH-500</span></div>
+                     </div>
+                   </div>
+                 </figure>
+                 <figure>
+                   <div class="chart">
+                     <div class="title">Where heads look</div>
+                     <div class="key"><span>copying head</span><span>other head</span></div>
+                     <div class="models">
+                       <div class="model"><div class="name">Python</div><div><div role="img" aria-label="Python: heads 2.1 and 3.1"></div><div>Astra</div></div></div>
+                       <div class="model"><div class="name">English</div><div><div role="img" aria-label="English: head 3.1"></div><div>Astra</div></div></div>
+                     </div>
+                   </div>
+                   <figcaption><b>Figure 1:</b> Matching heads.</figcaption>
+                 </figure>
+                 </article></body>"#
+            ),
+            &Url::parse("https://example.org/blog/post/").unwrap(),
+        );
+        let text = page.render(|i| format!("<img {i}>"));
+        assert!(
+            text.contains("> - **Read** — Which game? · <img 0> Breakout 99%"),
+            "{text}"
+        );
+        assert!(
+            text.contains("> - **Improve** — Better math. · 48.1% on MATH-500"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("7.9%"),
+            "stale pre-animation placeholder should drop: {text}"
+        );
+        assert!(text.contains("> **Where heads look**"), "{text}");
+        assert!(text.contains("> copying head · other head"), "{text}");
+        assert!(text.contains("Python: heads 2.1 and 3.1"), "{text}");
+        assert!(text.contains("***Figure 1:** Matching heads.*"), "{text}");
     }
 }
