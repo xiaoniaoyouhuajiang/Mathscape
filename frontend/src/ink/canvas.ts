@@ -22,6 +22,11 @@ export interface InkCanvasOptions {
   onPartialErase: (sourceStrokeId: string, fragments: InkStroke[]) => void;
   onTransform: (strokeIds: string[], matrix: InkTransform) => void;
   onSelection: (strokeIds: string[]) => void;
+  onViewportChange?: () => void;
+  onGestureChange?: (active: boolean) => void;
+  onSelectionDragMove?: (clientX: number, clientY: number) => boolean;
+  onSelectionDragDrop?: (strokeIds: string[], clientX: number, clientY: number) => boolean;
+  onSelectionDragCancel?: () => void;
   onMessage: (message: string) => void;
   onMetrics: (metrics: CanvasMetrics) => void;
 }
@@ -121,6 +126,8 @@ export class InkCanvas {
   private lassoDirty = false;
   private readonly halos = new WeakMap<InkStroke, { scale: number; halo: InkStroke }>();
   private transform: TransformState | undefined;
+  private dragOverDropTarget = false;
+  private lastDragClient: Point | undefined;
   private partialPreview = new Map<string, InkStroke[]>();
   private touches = new Map<number, Point>();
   private navigation: { id: number; x: number; y: number } | undefined;
@@ -255,6 +262,29 @@ export class InkCanvas {
   selectionCount(): number { return this.selectedStrokes().length; }
   /** Ids of the current page selection, in selection order. */
   selectedIds(): string[] { return this.selectedStrokes().map(stroke => stroke.id); }
+  /** Visible selected strokes in natural page order (for clip capture & thumbnails). */
+  selectedStrokesSnapshot(): InkStroke[] {
+    if (!this.selected.size) return [];
+    return this.visible().filter(stroke => this.selected.has(stroke.id));
+  }
+  /** Bounding box of the current selection in host CSS pixels (including 10px frame padding). */
+  selectionHostRect(): { left: number; top: number; right: number; bottom: number; width: number; height: number } | undefined {
+    if (this.options.tool() !== "select" || !this.selected.size || this.transform || this.lasso.length) return undefined;
+    const bounds = boundsFor(this.selectedStrokes());
+    if (!bounds) return undefined;
+    const pad = 10;
+    const left = bounds.minX * this.scale + this.offset.x - pad;
+    const top = bounds.minY * this.scale + this.offset.y - pad;
+    const right = bounds.maxX * this.scale + this.offset.x + pad;
+    const bottom = bounds.maxY * this.scale + this.offset.y + pad;
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+  private setActivePointer(id: number | undefined): void {
+    const wasActive = this.activePointer !== undefined;
+    const isActive = id !== undefined;
+    this.activePointer = id;
+    if (wasActive !== isActive) this.options.onGestureChange?.(isActive);
+  }
   /**
    * N3.0: erase every selected stroke with one multi-stroke `erase` command,
    * so a single undo restores them. Returns false when nothing was erased.
@@ -315,7 +345,7 @@ export class InkCanvas {
     for (let y = 40; y < page.height; y += 40) { settled.moveTo(0, y); settled.lineTo(page.width, y); }
     settled.stroke();
     this.pageClip(settled, page);
-    const selected = this.transform ? this.selected : new Set<string>();
+    const selected = this.transform && !this.dragOverDropTarget ? this.selected : new Set<string>();
     for (const stroke of visible) {
       if (this.wholeErase.has(stroke.id) || this.partialPreview.has(stroke.id) || selected.has(stroke.id)) continue;
       drawInkStroke(settled, stroke);
@@ -324,6 +354,7 @@ export class InkCanvas {
 
     this.drawPreviewLayer(page, visible);
     this.committedPoints = this.projection().pointCount;
+    this.options.onViewportChange?.();
     this.schedule();
   }
   private drawPreviewLayer(page: InkPage, visible: InkStroke[]): void {
@@ -336,7 +367,16 @@ export class InkCanvas {
         for (const fragment of fragments) drawInkStroke(preview, fragment);
         continue;
       }
-      if (this.transform && this.selected.has(stroke.id)) drawInkStroke(preview, transformedStroke(stroke, this.transform.matrix));
+      if (this.transform && this.selected.has(stroke.id)) {
+        if (this.dragOverDropTarget) {
+          preview.save();
+          preview.globalAlpha = 0.35;
+          drawInkStroke(preview, transformedStroke(stroke, this.transform.matrix));
+          preview.restore();
+        } else {
+          drawInkStroke(preview, transformedStroke(stroke, this.transform.matrix));
+        }
+      }
     }
     preview.restore();
   }
@@ -385,7 +425,9 @@ export class InkCanvas {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      const bounds = this.transform ? transformedBounds(this.selectedStrokes(), this.transform.matrix) : boundsFor(this.selectedStrokes());
+      const bounds = this.transform && !this.dragOverDropTarget
+        ? transformedBounds(this.selectedStrokes(), this.transform.matrix)
+        : boundsFor(this.selectedStrokes());
       if (bounds) this.drawSelectionOverlay(ctx, bounds);
     }
     if ((this.options.tool() === "erase" || this.options.tool() === "partial_erase") && this.eraserPoint) {
@@ -470,7 +512,7 @@ export class InkCanvas {
     if (world.x < 0 || world.y < 0 || world.x > page.width || world.y > page.height) return;
     if (!this.options.readOnly && this.options.document().operations.length >= 19_990) { this.options.onMessage("操作接近实验上限，请先导出并新建画板。"); return; }
     this.input.setPointerCapture(e.pointerId);
-    this.activePointer = e.pointerId;
+    this.setActivePointer(e.pointerId);
     this.metrics.lastPointer = e.pointerType || "unknown";
     this.touches.clear();
     const tool = this.options.tool();
@@ -485,11 +527,11 @@ export class InkCanvas {
       this.setCursor("canvas");
       return;
     }
-    if (this.projection().pointCount >= MAX_INK_POINTS) { this.activePointer = undefined; this.options.onMessage("样本达到实验上限，请导出并新建画板。"); return; }
+    if (this.projection().pointCount >= MAX_INK_POINTS) { this.setActivePointer(undefined); this.options.onMessage("样本达到实验上限，请导出并新建画板。"); return; }
     const pointerType = ["pen", "mouse", "touch"].includes(e.pointerType) ? e.pointerType as "pen" | "mouse" | "touch" : "unknown";
     let segmentId: string;
     try { segmentId = this.options.segmentId(); }
-    catch (error) { this.activePointer = undefined; this.options.onMessage(error instanceof Error ? error.message : String(error)); return; }
+    catch (error) { this.setActivePointer(undefined); this.options.onMessage(error instanceof Error ? error.message : String(error)); return; }
     this.active = { id: inkId(), page_id: page.id, capture_segment_id: segmentId, pointer_type: pointerType, status: "completed", brush: { ...this.options.brush() }, points: [] };
     this.samples(e);
     this.schedule();
@@ -530,8 +572,17 @@ export class InkCanvas {
         this.eraserPoint = world;
         if (tool === "erase") this.erase(world); else this.updatePartialPreview();
       } else if (tool === "select") {
-        if (this.transform) this.updateTransform(world);
-        else {
+        if (this.transform) {
+          this.lastDragClient = { x: e.clientX, y: e.clientY };
+          if (this.transform.mode === "drag" && this.options.onSelectionDragMove) {
+            const over = this.options.onSelectionDragMove(e.clientX, e.clientY);
+            if (over !== this.dragOverDropTarget) {
+              this.dragOverDropTarget = over;
+              this.refresh();
+            }
+          }
+          this.updateTransform(world);
+        } else {
           const last = this.lasso.at(-1);
           if (!last || distance(last, world) >= 1.5 / this.scale) { this.lasso.push(world); this.lassoDirty = true; }
         }
@@ -700,7 +751,16 @@ export class InkCanvas {
     if (tool === "select") {
       if (this.transform) {
         const ids = [...this.selected];
-        if (!this.options.readOnly && !sameMatrix(this.transform.matrix, identity)) this.options.onTransform(ids, this.transform.matrix);
+        if (
+          this.transform.mode === "drag" &&
+          this.lastDragClient &&
+          this.options.onSelectionDragDrop?.(ids, this.lastDragClient.x, this.lastDragClient.y)
+        ) {
+          // Dropped on Xiao-Pi's magnetic corner target: keep original strokes untouched in place.
+          this.dragOverDropTarget = false;
+        } else if (!this.options.readOnly && !sameMatrix(this.transform.matrix, identity)) {
+          this.options.onTransform(ids, this.transform.matrix);
+        }
       } else this.selectLasso();
     } else if (tool === "erase" && this.wholeErase.size) this.options.onErase([...this.wholeErase]);
     else if (tool === "partial_erase") this.finishPartial();
@@ -708,6 +768,9 @@ export class InkCanvas {
   }
   private up(e: PointerEvent, status: InkStroke["status"]): void {
     if (e.pointerId === this.activePointer) {
+      if (status === "completed" && this.transform?.mode === "drag") {
+        this.lastDragClient = { x: e.clientX, y: e.clientY };
+      }
       if (status === "completed" && this.active) this.samples(e);
       const stroke = this.active;
       if (stroke) {
@@ -724,7 +787,12 @@ export class InkCanvas {
     if (this.activePointer !== undefined) {
       try { this.input.releasePointerCapture(this.activePointer); } catch { /* synthetic test pointers */ }
     }
-    this.activePointer = undefined;
+    if (this.dragOverDropTarget) {
+      this.dragOverDropTarget = false;
+      this.options.onSelectionDragCancel?.();
+    }
+    this.lastDragClient = undefined;
+    this.setActivePointer(undefined);
     this.erasePath = [];
     this.eraserPoint = undefined;
     this.wholeErase.clear();
