@@ -132,7 +132,8 @@ fn meta_content(document: &Html, selector: &str) -> Option<String> {
 
 fn distill_authors(document: &Html) -> Option<String> {
     let script = select_first(document, "d-front-matter script[type=\"text/json\"]")?;
-    let json = serde_json::from_str::<serde_json::Value>(&script.text().collect::<String>()).ok()?;
+    let json =
+        serde_json::from_str::<serde_json::Value>(&script.text().collect::<String>()).ok()?;
     let names: Vec<String> = json
         .get("authors")?
         .as_array()?
@@ -1001,7 +1002,10 @@ mod tests {
         assert_eq!(page.title.as_deref(), Some("Weight-Space Programming"));
         assert_eq!(page.author.as_deref(), Some("Alice, Bob"));
         let text = page.render(|_| String::new());
-        assert!(text.starts_with("# Weight-Space Programming\n\n## Overview\n\n"), "{text}");
+        assert!(
+            text.starts_with("# Weight-Space Programming\n\n## Overview\n\n"),
+            "{text}"
+        );
         assert!(
             text.contains(
                 "Python code (Dataset on [GitHub](https://example.org/data).), tested thoroughly."
@@ -1009,7 +1013,13 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("\n\nCallout note.\n\n"), "{text}");
-        assert!(text.contains("| Model | Score |\n| --- | --- |\n| Base | 7.9 |"), "{text}");
-        assert!(!text.contains("Home") && !text.contains("Lang") && !text.contains("@article"), "{text}");
+        assert!(
+            text.contains("| Model | Score |\n| --- | --- |\n| Base | 7.9 |"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Home") && !text.contains("Lang") && !text.contains("@article"),
+            "{text}"
+        );
     }
 }

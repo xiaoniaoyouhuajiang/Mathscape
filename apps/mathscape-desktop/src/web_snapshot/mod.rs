@@ -955,14 +955,15 @@ mod tests {
         let loopback = SocketAddr::from(([127, 0, 0, 1], 0));
         let metadata = SocketAddr::from(([169, 254, 169, 254], 0));
 
-        assert_eq!(filter_resolved_addrs("rikiyat.github.io", [fake]), vec![fake]);
+        assert_eq!(
+            filter_resolved_addrs("rikiyat.github.io", [fake]),
+            vec![fake]
+        );
         assert_eq!(
             filter_resolved_addrs("rikiyat.github.io", [fake, public]),
             vec![public]
         );
-        assert!(
-            filter_resolved_addrs("rikiyat.github.io", [lan, loopback, metadata]).is_empty()
-        );
+        assert!(filter_resolved_addrs("rikiyat.github.io", [lan, loopback, metadata]).is_empty());
         assert!(filter_resolved_addrs("198.18.2.253", [fake]).is_empty());
         assert!(filter_resolved_addrs("localhost", [fake]).is_empty());
         assert!(filter_resolved_addrs("printer.local", [fake]).is_empty());
