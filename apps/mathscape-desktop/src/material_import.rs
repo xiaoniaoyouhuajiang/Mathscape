@@ -12,7 +12,11 @@ use std::{
 };
 
 use mathscape_artifact::{ArtifactImportOutcome, ArtifactMetadata, ArtifactPool};
-use mathscape_domain::{ActorRef, MediaType, RightsRecord, RightsStatus};
+use mathscape_domain::{
+    ActorRef, AnchoredMarkdown, ByteRange, DiscoveryUnitKind, ImpactPlanStatus, LayoutKind,
+    MarkdownLocator, MediaType, RightsRecord, RightsStatus, SourceSpanDraft, SourceUnitDraft,
+    SpanGranularity, StableId, UnitCompleteness, UserChangeOperation, UserChangeRequest,
+};
 use mathscape_orchestrator::MAX_MARKDOWN_BYTES;
 use mathscape_store_sqlite::{
     MaterialOrigin, MaterialProvenanceRecord, RecordMaterialProvenanceInput, SqliteArtifactStore,
@@ -134,6 +138,15 @@ pub struct MarkdownImportBatch {
     snapshot: DesktopSnapshot,
 }
 
+#[derive(Debug, Serialize)]
+pub struct MarkdownOutlineResult {
+    pub artifact_id: String,
+    pub created_units: usize,
+    pub skipped_existing: usize,
+    pub total_units: usize,
+    pub snapshot: DesktopSnapshot,
+}
+
 impl MarkdownImportBatch {
     pub fn imported(&self) -> &[MarkdownImportItem] {
         &self.imported
@@ -252,6 +265,324 @@ impl DesktopService {
             snapshot: self.snapshot()?,
         })
     }
+
+    /// Deterministically scaffolds chapter/section `SourceSemanticUnit`s from a
+    /// Markdown (or web-extract) artifact's headings so it can enter Study Mode
+    /// immediately without waiting for LLM discovery. Idempotent on repeated runs.
+    pub fn scaffold_markdown_outline(
+        &self,
+        artifact_id: &str,
+    ) -> Result<MarkdownOutlineResult, String> {
+        let stable_artifact = StableId::parse(artifact_id).map_err(|e| e.to_string())?;
+        let doc = self.markdown_document(artifact_id, None)?;
+        let store = SqliteArtifactStore::open(&self.workspace_root.join("mathscape.sqlite3"))
+            .map_err(|e| e.to_string())?;
+        let fallback_title = store
+            .list_material_provenance()
+            .ok()
+            .and_then(|records| {
+                records
+                    .into_iter()
+                    .find(|record| record.artifact_id == artifact_id)
+                    .and_then(|record| record.original_filename)
+            })
+            .unwrap_or_else(|| "全文".to_owned());
+        let sections = extract_markdown_outline_sections(&doc, &fallback_title);
+        if sections.is_empty() {
+            return Err("文档内容为空，无法生成章节骨架".to_owned());
+        }
+
+        let map_snapshot = store.map_edit_snapshot().map_err(|e| e.to_string())?;
+        let active_ids: std::collections::HashSet<&str> = map_snapshot
+            .objects
+            .iter()
+            .filter(|obj| obj.lifecycle == "active")
+            .map(|obj| obj.object_id.as_str())
+            .collect();
+
+        let mut span_ids = Vec::with_capacity(sections.len());
+        let mut unit_ids = Vec::with_capacity(sections.len());
+        for section in &sections {
+            let hash = outline_item_hash(
+                artifact_id,
+                section.byte_start,
+                section.byte_end,
+                &section.title,
+            );
+            span_ids.push(format!("mathscape:source-span/outline-{hash}"));
+            unit_ids.push(format!("mathscape:source-unit/outline-{hash}"));
+        }
+
+        let mut operations = Vec::new();
+        let mut created_units = 0usize;
+        let mut skipped_existing = 0usize;
+        for (idx, section) in sections.iter().enumerate() {
+            let span_id = &span_ids[idx];
+            let unit_id = &unit_ids[idx];
+            if active_ids.contains(unit_id.as_str()) {
+                skipped_existing += 1;
+                continue;
+            }
+            if !active_ids.contains(span_id.as_str()) {
+                let byte_range = ByteRange::new(section.byte_start as u64, section.byte_end as u64)
+                    .map_err(|e| e.to_string())?;
+                operations.push(UserChangeOperation::CreateSourceSpan {
+                    object_id: span_id.clone(),
+                    draft: SourceSpanDraft {
+                        granularity: SpanGranularity::Block,
+                        layout: if section.from_heading {
+                            LayoutKind::Heading
+                        } else {
+                            LayoutKind::Other
+                        },
+                        page: None,
+                        bounding_boxes: Vec::new(),
+                        marker_block_ids: section.block_ids.clone(),
+                        markdown: Some(MarkdownLocator::new(
+                            stable_artifact.clone(),
+                            byte_range,
+                            None,
+                        )),
+                        exact_text_artifact: None,
+                        normalized_text_hash: None,
+                    },
+                });
+            }
+            let parent = section.parent_index.map(|p| unit_ids[p].clone());
+            operations.push(UserChangeOperation::CreateSourceUnit {
+                object_id: unit_id.clone(),
+                draft: SourceUnitDraft {
+                    kind: DiscoveryUnitKind::Section,
+                    display_title: Some(section.title.clone()),
+                    parent,
+                    source_spans: vec![span_id.clone()],
+                    completeness: UnitCompleteness::Complete,
+                },
+            });
+            created_units += 1;
+        }
+
+        if !operations.is_empty() {
+            let req_hash = outline_item_hash(
+                artifact_id,
+                created_units,
+                sections.len(),
+                map_snapshot.base_commit.as_deref().unwrap_or("root"),
+            );
+            let request = UserChangeRequest {
+                request_id: format!("mathscape:change-request/outline-{req_hash}"),
+                base_commit: map_snapshot.base_commit,
+                reason: "按 Markdown 标题生成章节骨架".to_owned(),
+                operations,
+            };
+            let plan = crate::map_edit::plan(self, request.clone())?;
+            if plan.status != ImpactPlanStatus::Ready {
+                let detail = plan
+                    .diagnostics
+                    .iter()
+                    .map(|d| d.message.as_str())
+                    .collect::<Vec<_>>()
+                    .join("；");
+                return Err(format!("生成章节骨架受阻：{detail}"));
+            }
+            crate::map_edit::commit(self, request, plan.plan_fingerprint)?;
+        }
+
+        Ok(MarkdownOutlineResult {
+            artifact_id: artifact_id.to_owned(),
+            created_units,
+            skipped_existing,
+            total_units: sections.len(),
+            snapshot: self.snapshot().map_err(|e| e.to_string())?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OutlineSection {
+    title: String,
+    level: u8,
+    byte_start: usize,
+    byte_end: usize,
+    block_ids: Vec<String>,
+    parent_index: Option<usize>,
+    from_heading: bool,
+}
+
+fn outline_item_hash(artifact_id: &str, start: usize, end: usize, title: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(artifact_id.as_bytes());
+    hasher.update([0]);
+    hasher.update((start as u64).to_le_bytes());
+    hasher.update((end as u64).to_le_bytes());
+    hasher.update(title.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .take(12)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn clean_heading_title(raw: &str) -> String {
+    let mut text = raw.trim().trim_start_matches('#').trim();
+    text = text.trim_end_matches('#').trim();
+    // Unwrap simple Markdown links `[label](url)` -> `label`.
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        if let Some(close) = after_open.find("](") {
+            let label = &after_open[..close];
+            let after_mid = &after_open[close + 2..];
+            if let Some(end_paren) = after_mid.find(')') {
+                out.push_str(label);
+                rest = &after_mid[end_paren + 1..];
+                continue;
+            }
+        }
+        out.push('[');
+        rest = after_open;
+    }
+    out.push_str(rest);
+    let cleaned = out
+        .replace("**", "")
+        .replace("__", "")
+        .replace(['`', '*'], "");
+    cleaned
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(120)
+        .collect()
+}
+
+fn parse_atx_heading(slice: &str) -> Option<(u8, String)> {
+    let first_line = slice.lines().find(|line| !line.trim().is_empty())?.trim();
+    let hashes = first_line.bytes().take_while(|&b| b == b'#').count();
+    if hashes == 0 || hashes > 6 {
+        return None;
+    }
+    let title = clean_heading_title(&first_line[hashes..]);
+    (!title.is_empty()).then_some((hashes as u8, title))
+}
+
+fn extract_markdown_outline_sections(
+    doc: &AnchoredMarkdown,
+    fallback_title: &str,
+) -> Vec<OutlineSection> {
+    let source_len = doc.source.len();
+    if source_len == 0 || doc.blocks.is_empty() {
+        return Vec::new();
+    }
+    let mut headings: Vec<(u8, usize, String)> = Vec::new();
+    for block in &doc.blocks {
+        if block.kind != "heading" {
+            continue;
+        }
+        let start = block.range.start as usize;
+        let end = block.range.end as usize;
+        let Some(slice) = doc.source.get(start..end) else {
+            continue;
+        };
+        if let Some((level, title)) = parse_atx_heading(slice) {
+            headings.push((level, start, title));
+        }
+    }
+
+    // If the document has a single top-level H1 title plus deeper headings,
+    // use H2..H4 as the spine so the H1 doesn't duplicate the artifact header.
+    let h1_count = headings.iter().filter(|(lvl, _, _)| *lvl == 1).count();
+    let has_deeper = headings.iter().any(|(lvl, _, _)| *lvl >= 2 && *lvl <= 4);
+    let min_level = if h1_count <= 1 && has_deeper { 2 } else { 1 };
+    let selected: Vec<(u8, usize, String)> = headings
+        .into_iter()
+        .filter(|(lvl, _, _)| *lvl >= min_level && *lvl <= 4)
+        .collect();
+
+    if selected.is_empty() {
+        let mut end = source_len;
+        while end > 1 && doc.source.as_bytes()[end - 1].is_ascii_whitespace() {
+            end -= 1;
+        }
+        let block_ids: Vec<String> = doc.blocks.iter().map(|b| b.id.clone()).collect();
+        let title = clean_heading_title(fallback_title);
+        return vec![OutlineSection {
+            title: if title.is_empty() {
+                "全文".to_owned()
+            } else {
+                title
+            },
+            level: 1,
+            byte_start: (doc.blocks[0].range.start as usize).min(end.saturating_sub(1)),
+            byte_end: end,
+            block_ids,
+            parent_index: None,
+            from_heading: false,
+        }];
+    }
+
+    let mut sections: Vec<OutlineSection> = Vec::with_capacity(selected.len());
+    let mut stack: Vec<(u8, usize)> = Vec::new();
+    for (idx, (level, byte_start, title)) in selected.iter().enumerate() {
+        while stack
+            .last()
+            .is_some_and(|(prev_lvl, _)| *prev_lvl >= *level)
+        {
+            stack.pop();
+        }
+        let parent_index = stack.last().map(|(_, parent_idx)| *parent_idx);
+        stack.push((*level, idx));
+
+        let raw_end = selected[idx + 1..]
+            .iter()
+            .find(|(next_lvl, _, _)| *next_lvl <= *level)
+            .map(|(_, start, _)| *start)
+            .unwrap_or(source_len);
+        let mut byte_end = raw_end.min(source_len);
+        while byte_end > *byte_start + 1
+            && doc.source.as_bytes()[byte_end - 1].is_ascii_whitespace()
+        {
+            byte_end -= 1;
+        }
+        if byte_end <= *byte_start {
+            byte_end = (*byte_start + 1).min(source_len);
+        }
+
+        let mut block_ids: Vec<String> = doc
+            .blocks
+            .iter()
+            .filter(|b| {
+                let b_start = b.range.start as usize;
+                b_start >= *byte_start && b_start < byte_end
+            })
+            .map(|b| b.id.clone())
+            .collect();
+        if block_ids.is_empty()
+            && let Some(block) = doc
+                .blocks
+                .iter()
+                .find(|b| b.range.start as usize == *byte_start)
+        {
+            block_ids.push(block.id.clone());
+        }
+        if block_ids.is_empty() {
+            block_ids.push(doc.blocks[0].id.clone());
+        }
+
+        sections.push(OutlineSection {
+            title: title.clone(),
+            level: *level,
+            byte_start: *byte_start,
+            byte_end,
+            block_ids,
+            parent_index,
+            from_heading: true,
+        });
+    }
+    sections
 }
 
 fn read_bounded(source_path: &Path) -> Result<Vec<u8>, DesktopServiceError> {
@@ -330,6 +661,17 @@ pub(crate) async fn import_markdown_files(
     import_on_worker(state.service(), source_paths).await
 }
 
+#[tauri::command]
+pub(crate) async fn scaffold_markdown_outline(
+    state: State<'_, DesktopState>,
+    artifact_id: String,
+) -> Result<MarkdownOutlineResult, String> {
+    let service = state.service();
+    tauri::async_runtime::spawn_blocking(move || service.scaffold_markdown_outline(&artifact_id))
+        .await
+        .map_err(|error| format!("outline scaffold worker failed: {error}"))?
+}
+
 async fn import_on_worker(
     service: DesktopService,
     source_paths: Vec<PathBuf>,
@@ -338,4 +680,49 @@ async fn import_on_worker(
         .await
         .map_err(|error| format!("Markdown import worker failed: {error}"))?
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mathscape_orchestrator::anchor_markdown;
+
+    #[test]
+    fn extracts_nested_heading_sections_and_skips_single_h1_title() {
+        let md = "# Main Paper\n\nIntro paragraph.\n\n## Section A\n\nBody A.\n\n### Experiment 1\n\nExp 1.\n\n### Experiment 2\n\nExp 2.\n\n## Section B\n\nBody B.\n";
+        let doc = anchor_markdown(
+            StableId::parse("mathscape:artifact/sha256/0123456789abcdef").unwrap(),
+            None,
+            md.to_owned(),
+        )
+        .unwrap();
+        let sections = extract_markdown_outline_sections(&doc, "Main Paper");
+        let titles: Vec<&str> = sections.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            vec!["Section A", "Experiment 1", "Experiment 2", "Section B"]
+        );
+        assert_eq!(sections[0].parent_index, None);
+        assert_eq!(sections[1].parent_index, Some(0));
+        assert_eq!(sections[2].parent_index, Some(0));
+        assert_eq!(sections[3].parent_index, None);
+        assert!(sections.iter().all(|s| !s.block_ids.is_empty()));
+        assert!(sections[0].byte_end <= sections[3].byte_start);
+    }
+
+    #[test]
+    fn falls_back_to_single_section_when_markdown_has_no_headings() {
+        let md = "Just a note without headings.\n\nAnother paragraph.\n";
+        let doc = anchor_markdown(
+            StableId::parse("mathscape:artifact/sha256/fedcba9876543210").unwrap(),
+            None,
+            md.to_owned(),
+        )
+        .unwrap();
+        let sections = extract_markdown_outline_sections(&doc, "note.md");
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].title, "note.md");
+        assert!(!sections[0].from_heading);
+        assert_eq!(sections[0].block_ids.len(), 2);
+    }
 }

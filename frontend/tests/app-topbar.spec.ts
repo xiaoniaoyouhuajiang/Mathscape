@@ -1,6 +1,6 @@
 /**
  * 顶栏布局：无居中「视图」下拉组；搜索、手写、沙箱及主题 / 设置 / 帮助图标按钮与
- * 「导入 PDF」统一归于右端，导入 PDF 在最右。任何宽度下按钮文字都不换行。
+ * 统一「导入材料」主按钮归于右端，导入材料在最右。任何宽度下按钮文字都不换行。
  */
 import { expect, test, type Page } from "@playwright/test";
 
@@ -41,7 +41,7 @@ test.describe("top bar", () => {
     test(`no button text wraps at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 860 });
       await page.goto("/tests/app.html");
-      await expect(page.locator("#import-pdf")).toBeVisible();
+      await expect(page.locator("#import-more")).toBeVisible();
       await expect(page.locator("#view-menu-button")).toHaveCount(0);
       await expect(page.locator(".topbar-center")).toHaveCount(0);
       await expect(page.locator(".topbar-actions #ink-button")).toBeVisible();
@@ -50,10 +50,10 @@ test.describe("top bar", () => {
       expect(counts.length).toBeGreaterThan(3);
       for (const item of counts) expect(item.lines, `${item.id} @${width}`).toBeLessThanOrEqual(1);
       expect(await topbarFitsOneRow(page)).toBe(true);
-      // 导入 PDF 是最右边的按钮，且搜索 / 手写 / 沙箱按序位于右端区域。
+      // 统一「导入材料」下拉入口在最右边，且搜索 / 手写 / 沙箱按序位于右端区域。
       const rights = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".topbar-actions > *")]
         .filter((node) => node.offsetParent !== null).map((node) => ({ id: node.id, left: node.getBoundingClientRect().left, right: node.getBoundingClientRect().right })));
-      expect(rights.at(-1)?.id).toBe("import-pdf");
+      expect(rights.at(-1)?.id).toBe("import-menu-root");
       const searchLeft = rights.find((r) => r.id === "workspace-search-button")!.left;
       const inkLeft = rights.find((r) => r.id === "ink-button")!.left;
       const sandboxLeft = rights.find((r) => r.id === "sandbox-button")!.left;
@@ -63,7 +63,7 @@ test.describe("top bar", () => {
     });
   }
 
-  test("right-aligned controls: search, ink, sandbox, icon buttons, and import PDF without center view dropdown", async ({ page }) => {
+  test("right-aligned controls: search, ink, sandbox, icon buttons, and unified import menu without center view dropdown", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto("/tests/app.html");
     await expect(page.locator("#view-menu-button")).toHaveCount(0);
@@ -73,6 +73,11 @@ test.describe("top bar", () => {
     await expect(page.getByRole("button", { name: "帮助" })).toHaveAttribute("title", "帮助");
     await expect(page.locator("#workspace-search-button svg")).toBeVisible();
     await expect(page.locator("#workspace-search-button")).toContainText("搜索");
+    await expect(page.locator("#import-more")).toContainText("导入材料");
+    await page.locator("#import-more").click();
+    await expect(page.locator("#import-pdf")).toBeVisible();
+    await expect(page.locator("#import-markdown")).toBeVisible();
+    await expect(page.locator("#import-web-form")).toBeVisible();
   });
 
   test("sandbox banner hugs the left brand block while ink and sandbox stay right-aligned", async ({ page }) => {

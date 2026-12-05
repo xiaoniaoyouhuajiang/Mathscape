@@ -142,9 +142,12 @@ export class AppShell {
             <button id="tutorial-ep2-menu-item" type="button" role="menuitem">${t("tutorial.ep2.menuTitle")}</button>
           </div>
         </div>
-        <div class="help-menu import-menu">
-          <button id="import-more" class="icon-button" type="button" title="${t("import.menu.more")}" aria-label="${t("import.menu.more")}" aria-haspopup="menu" aria-expanded="false" aria-controls="import-menu"><span aria-hidden="true">▾</span></button>
+        <div id="import-menu-root" class="help-menu import-menu">
+          <button id="import-more" class="primary-button import-trigger" type="button" title="${t("import.menu.more")}" aria-haspopup="menu" aria-expanded="false" aria-controls="import-menu">
+            <span aria-hidden="true">＋</span> <span>${t("import.menu.trigger")}</span> <span class="import-trigger-caret" aria-hidden="true">▾</span>
+          </button>
           <div id="import-menu" class="help-menu-list" role="menu" hidden>
+            <button id="import-pdf" type="button" role="menuitem">${t("import.menu.pdf")}</button>
             <button id="import-markdown" type="button" role="menuitem">${t("import.menu.markdown")}</button>
             <p class="import-menu-hint">${t("import.menu.dropHint")}</p>
             <form id="import-web-form" class="import-web-form">
@@ -157,9 +160,6 @@ export class AppShell {
             </form>
           </div>
         </div>
-        <button id="import-pdf" class="primary-button" type="button">
-          <span aria-hidden="true">＋</span> 导入 PDF
-        </button>
       </div>
     </header>
 
@@ -452,7 +452,9 @@ export class AppShell {
     if (this.isParseActive()) {
       busy = true;
     }
-    const { importButton, importMarkdownButton, importWebSubmit, serviceState } = this.elements;
+    const { importButton, importMoreButton, importMarkdownButton, importWebSubmit, serviceState } = this.elements;
+    importMoreButton.disabled = busy;
+    importMoreButton.classList.toggle("is-busy", busy);
     importButton.disabled = busy;
     importButton.classList.toggle("is-busy", busy);
     importMarkdownButton.disabled = busy;

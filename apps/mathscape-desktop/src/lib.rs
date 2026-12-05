@@ -66,7 +66,8 @@ pub use markdown_patch::{
     RunMarkdownPatchRequest, SubmitMarkdownPatchDecisionRequest,
 };
 pub use material_import::{
-    MarkdownImportBatch, MarkdownImportFailure, MarkdownImportItem, MaterialSummary,
+    MarkdownImportBatch, MarkdownImportFailure, MarkdownImportItem, MarkdownOutlineResult,
+    MaterialSummary,
 };
 pub use web_snapshot::{
     WebImportError, WebImportItem, WebImportOptions, WebImportResult, WebSnapshotDetail,
@@ -1218,6 +1219,7 @@ pub fn run() {
             choose_and_import_pdf,
             material_import::choose_and_import_markdown,
             material_import::import_markdown_files,
+            material_import::scaffold_markdown_outline,
             web_snapshot::import_web_page,
             get_active_parse,
             parse_pdf,

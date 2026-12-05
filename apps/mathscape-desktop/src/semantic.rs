@@ -10,7 +10,7 @@ use mathscape_orchestrator::semantic_view::{
     learning_view_with_context, semantic_object_detail,
 };
 use mathscape_query::CanonicalAliasTable;
-use mathscape_store_sqlite::{SqliteArtifactStore, StudyMark, StudyMarkUpdate};
+use mathscape_store_sqlite::{MaterialOrigin, SqliteArtifactStore, StudyMark, StudyMarkUpdate};
 use tauri::State;
 
 use crate::{DesktopService, DesktopState};
@@ -155,12 +155,32 @@ pub fn learning_with_scope(
                 .collect()
         })
         .unwrap_or_default();
+    let registered_materials: Vec<String> = store
+        .list_material_provenance()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|record| {
+            matches!(
+                record.origin,
+                MaterialOrigin::UserImport | MaterialOrigin::WebExtract
+            )
+        })
+        .map(|record| {
+            artifact_aliases
+                .get(&record.artifact_id)
+                .cloned()
+                .unwrap_or(record.artifact_id)
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let ctx = LearningViewContext {
         artifact_aliases,
         study_marks,
         staged_ids,
         includes_staged: include_staged && overlay.is_some(),
         display_lang: service.display_lang,
+        registered_materials,
     };
     Ok(learning_view_with_context(&snapshot, &ctx))
 }
@@ -168,6 +188,12 @@ pub fn learning_with_scope(
 #[allow(dead_code)]
 pub fn learning(service: &DesktopService) -> Result<LearningView, String> {
     learning_with_scope(service, false)
+}
+
+impl DesktopService {
+    pub fn learning_view(&self, include_staged: bool) -> Result<LearningView, String> {
+        learning_with_scope(self, include_staged)
+    }
 }
 
 pub fn update_study_marks(

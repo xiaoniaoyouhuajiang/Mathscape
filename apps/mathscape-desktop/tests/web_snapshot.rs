@@ -389,3 +389,45 @@ async fn pages_that_cannot_be_saved_leave_nothing_behind() {
     assert!(snapshot.materials().is_empty());
     directory.cleanup();
 }
+
+#[tokio::test]
+async fn saved_web_page_enters_study_mode_and_scaffolds_outline_idempotently() {
+    let directory = TestDirectory::create("web-snapshot-study-outline");
+    let server = article_server().await;
+    let workspace = directory.path().join("workspace");
+    let service = DesktopService::open(&workspace).unwrap();
+    let requested = format!("{}/post/rank-nullity", server.uri());
+
+    let imported = service.import_web_page(&requested, local()).await.unwrap();
+    let artifact_id = imported.artifact_id().to_owned();
+
+    // Before scaffolding, the saved web page is already listed in Study Mode.
+    let before = service.learning_view(false).unwrap();
+    let mat_before = before
+        .materials
+        .iter()
+        .find(|m| m.artifact_id == artifact_id)
+        .expect("saved web page must appear in LearningView before discovery");
+    assert!(mat_before.outline_units.is_empty());
+
+    // Deterministic outline scaffolding creates anchored section units on the map.
+    let first = service.scaffold_markdown_outline(&artifact_id).unwrap();
+    assert!(first.created_units >= 1);
+    assert_eq!(first.skipped_existing, 0);
+    assert_eq!(first.total_units, first.created_units);
+
+    let after = service.learning_view(false).unwrap();
+    let mat_after = after
+        .materials
+        .iter()
+        .find(|m| m.artifact_id == artifact_id)
+        .unwrap();
+    assert_eq!(mat_after.outline_units.len(), first.total_units);
+
+    // Repeating scaffolding is idempotent and creates no duplicates.
+    let second = service.scaffold_markdown_outline(&artifact_id).unwrap();
+    assert_eq!(second.created_units, 0);
+    assert_eq!(second.skipped_existing, first.total_units);
+
+    directory.cleanup();
+}

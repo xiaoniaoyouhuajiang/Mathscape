@@ -56,6 +56,9 @@ export interface StudyHudDelegate {
   onFocusDomainObject: (domainId: string) => void;
   onSelectProjectionNode: (nodeId: string) => void;
   onExitStudy: () => void;
+  canScaffoldOutline?: (artifactId: string) => boolean;
+  onScaffoldOutline?: (artifactId: string) => Promise<void>;
+  onOpenMaterialReader?: (artifactId: string) => void;
   showToast: (message: string, kind: "success" | "error") => void;
 }
 
@@ -266,10 +269,14 @@ export class StudyHudController {
       const opt = document.createElement("option");
       opt.value = mat.artifact_id;
       const outline = mat.outline_units ?? [];
-      const mastered = outline.filter((u) => u.study_status === "mastered").length;
-      const aligned = outline.filter((u) => u.category !== "unaligned").length;
-      const masteredSuffix = mastered > 0 ? ` · 掌握 ${mastered}` : "";
-      opt.textContent = `${this.delegate.materialName(mat.artifact_id)}（${outline.length} 单元 · 对齐 ${aligned}${masteredSuffix}）`;
+      if (outline.length === 0) {
+        opt.textContent = `${this.delegate.materialName(mat.artifact_id)}（尚无单元）`;
+      } else {
+        const mastered = outline.filter((u) => u.study_status === "mastered").length;
+        const aligned = outline.filter((u) => u.category !== "unaligned").length;
+        const masteredSuffix = mastered > 0 ? ` · 掌握 ${mastered}` : "";
+        opt.textContent = `${this.delegate.materialName(mat.artifact_id)}（${outline.length} 单元 · 对齐 ${aligned}${masteredSuffix}）`;
+      }
       select.append(opt);
     }
     select.value = this.selectedMaterialId ?? "";
@@ -287,47 +294,78 @@ export class StudyHudController {
     const selectedMat = this.getSelectedMaterial();
     if (selectedMat) {
       const outline = selectedMat.outline_units ?? [];
-      const novelDiffCount = outline.filter(
-        (u) => u.category === "fresh" || u.targets.some((t) => t.only_differs_by.length > 0),
-      ).length;
-      const crossCount = outline.filter(
-        (u) => u.category === "seen_elsewhere" || u.category === "mastered_elsewhere",
-      ).length;
-      const unalignedCount = outline.filter((u) => u.category === "unaligned").length;
-      const debtCount = selectedMat.open_debts.length;
+      if (outline.length === 0) {
+        const emptyBar = textElement("div", "study-empty-actions", "");
+        emptyBar.append(textElement("span", "study-hud-hint", "尚无章节单元"));
+        if (this.delegate.canScaffoldOutline?.(selectedMat.artifact_id) && this.delegate.onScaffoldOutline) {
+          const scaffoldBtn = textElement("button", "study-scaffold-btn", "按标题生成章节骨架");
+          scaffoldBtn.type = "button";
+          scaffoldBtn.dataset.action = "scaffold-outline";
+          scaffoldBtn.onclick = async () => {
+            scaffoldBtn.disabled = true;
+            scaffoldBtn.textContent = "正在生成骨架…";
+            try {
+              await this.delegate.onScaffoldOutline!(selectedMat.artifact_id);
+              await this.reloadData(true);
+            } catch (error) {
+              this.delegate.showToast(errorMessage(error), "error");
+              this.renderHud();
+            }
+          };
+          emptyBar.append(scaffoldBtn);
+        }
+        if (this.delegate.onOpenMaterialReader) {
+          const readBtn = textElement("button", "study-mini-btn", "打开正文阅读");
+          readBtn.type = "button";
+          readBtn.dataset.action = "open-study-reader";
+          readBtn.onclick = () => this.delegate.onOpenMaterialReader!(selectedMat.artifact_id);
+          emptyBar.append(readBtn);
+        }
+        row.append(emptyBar);
+      } else {
+        const novelDiffCount = outline.filter(
+          (u) => u.category === "fresh" || u.targets.some((t) => t.only_differs_by.length > 0),
+        ).length;
+        const crossCount = outline.filter(
+          (u) => u.category === "seen_elsewhere" || u.category === "mastered_elsewhere",
+        ).length;
+        const unalignedCount = outline.filter((u) => u.category === "unaligned").length;
+        const debtCount = selectedMat.open_debts.length;
 
-      const pillsWrap = textElement("div", "study-signal-pills", "");
-      pillsWrap.setAttribute("role", "group");
-      pillsWrap.setAttribute("aria-label", "书脊高亮信号");
+        const pillsWrap = textElement("div", "study-signal-pills", "");
+        pillsWrap.setAttribute("role", "group");
+        pillsWrap.setAttribute("aria-label", "书脊高亮信号");
 
-      const signalSpecs: Array<{ mode: StudySignalMode; label: string; show: boolean }> = [
-        { mode: "all", label: `全部 (${outline.length})`, show: true },
-        { mode: "novel_and_diff", label: `已对齐/局部差异 (${novelDiffCount})`, show: novelDiffCount > 0 },
-        { mode: "cross_book", label: `跨书见过 (${crossCount})`, show: crossCount > 0 },
-        { mode: "unaligned", label: `尚未对齐 (${unalignedCount})`, show: unalignedCount > 0 },
-        { mode: "debts", label: `挂账 (${debtCount})`, show: debtCount > 0 },
-      ];
+        const signalSpecs: Array<{ mode: StudySignalMode; label: string; show: boolean }> = [
+          { mode: "all", label: `全部 (${outline.length})`, show: true },
+          { mode: "novel_and_diff", label: `已对齐/局部差异 (${novelDiffCount})`, show: novelDiffCount > 0 },
+          { mode: "cross_book", label: `跨书见过 (${crossCount})`, show: crossCount > 0 },
+          { mode: "unaligned", label: `尚未对齐 (${unalignedCount})`, show: unalignedCount > 0 },
+          { mode: "debts", label: `挂账 (${debtCount})`, show: debtCount > 0 },
+        ];
 
-      for (const spec of signalSpecs) {
-        if (!spec.show && this.signalMode !== spec.mode) continue;
-        const btn = textElement(
-          "button",
-          `study-signal-pill${this.signalMode === spec.mode ? " is-active" : ""}`,
-          spec.label,
-        );
-        btn.type = "button";
-        btn.dataset.studySignal = spec.mode;
-        btn.setAttribute("aria-pressed", String(this.signalMode === spec.mode));
-        btn.onclick = () => {
-          this.signalMode = this.signalMode === spec.mode && spec.mode !== "all" ? "all" : spec.mode;
-          this.renderHud();
-          this.delegate.onSelectSignal(this.signalMode);
-        };
-        pillsWrap.append(btn);
+        for (const spec of signalSpecs) {
+          if (!spec.show && this.signalMode !== spec.mode) continue;
+          const btn = textElement(
+            "button",
+            `study-signal-pill${this.signalMode === spec.mode ? " is-active" : ""}`,
+            spec.label,
+          );
+          btn.type = "button";
+          btn.dataset.studySignal = spec.mode;
+          btn.setAttribute("aria-pressed", String(this.signalMode === spec.mode));
+          btn.onclick = () => {
+            this.signalMode = this.signalMode === spec.mode && spec.mode !== "all" ? "all" : spec.mode;
+            this.renderHud();
+            this.delegate.onSelectSignal(this.signalMode);
+          };
+          pillsWrap.append(btn);
+        }
+        row.append(pillsWrap);
       }
-      row.append(pillsWrap);
 
       const convCount = selectedMat.conventions_detail?.length ?? selectedMat.new_conventions.length;
+      const debtCount = selectedMat.open_debts.length;
       if (convCount > 0 || debtCount > 0) {
         const drawerBtn = textElement(
           "button",

@@ -757,6 +757,31 @@ export function buildStudySpinePosture(
   }
 
   // 6. Compute readable Top-of-Spine camera framing box (starts at first non-mastered unit, ~7 rows tall)
+  if (placedCount === 0 && headerArtifact) {
+    return {
+      id: `study:material:${material.artifact_id}`,
+      positions,
+      inScopeNodeIds,
+      inScopeRelationIds,
+      spineArcOffsets,
+      spineTreeRelationKeys,
+      nodeClasses,
+      mutedRelationKeys,
+      hitRelationKeys,
+      camera: {
+        kind: "framing_box",
+        box: {
+          x1: SPINE_X - 240,
+          y1: TOP_Y - 220,
+          x2: SPINE_X + 240,
+          y2: TOP_Y + 120,
+        },
+        minZoom: 0.78,
+        maxZoom: 1.04,
+        padding: 40,
+      },
+    };
+  }
   let focusStartRow = 0;
   for (const [nodeId, rowIdx] of spineRowByNodeId) {
     const u = outlineByNodeId.get(nodeId);

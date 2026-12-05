@@ -91,3 +91,18 @@ test("a page that needs scripts says so, keeps the address and adds nothing", as
   await expect(page.locator("#reader")).toBeHidden();
   await expect(page.locator("#import-web-url")).toHaveValue("https://example.org/app");
 });
+
+test("a saved web page can enter study mode and scaffold its heading outline", async ({ page }) => {
+  await saveWebPage(page, "https://example.org/go");
+  await expect(page.locator("#material-list .material-study")).toBeVisible();
+
+  await page.locator("#material-list .material-study").click();
+  const hud = page.locator("#study-hud");
+  await expect(hud).toBeVisible();
+  await expect(hud.locator(".study-material-select")).toHaveValue("md-web");
+  await expect(hud.locator('[data-action="scaffold-outline"]')).toBeVisible();
+
+  await hud.locator('[data-action="scaffold-outline"]').click();
+  await expect(page.locator(".toast.is-visible")).toContainText("已按标题生成 1 个章节单元");
+  await expect(hud.locator('[data-study-signal="all"]')).toContainText("全部 (1)");
+});

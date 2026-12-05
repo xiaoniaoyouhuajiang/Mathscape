@@ -117,6 +117,9 @@ pub struct LearningViewContext {
     pub includes_staged: bool,
     /// Language in which shared objects are named.
     pub display_lang: mathscape_domain::DisplayLang,
+    /// Imported Markdown / web materials that should appear in Study Mode even
+    /// before any `SourceSemanticUnit` has been created for them.
+    pub registered_materials: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -307,6 +310,11 @@ pub fn learning_view_with_context(
 
     let mut by_material: BTreeMap<&str, LearningMaterial> = BTreeMap::new();
     for material in unit_material.values() {
+        by_material
+            .entry(material.as_str())
+            .or_insert_with(|| make_material(material));
+    }
+    for material in &ctx.registered_materials {
         by_material
             .entry(material.as_str())
             .or_insert_with(|| make_material(material));
@@ -965,5 +973,43 @@ mod tests {
                 .unwrap()
                 .contains('0')
         );
+    }
+
+    #[test]
+    fn includes_registered_materials_without_units_and_deduplicates_existing() {
+        let snapshot = MapEditSnapshot {
+            base_commit: None,
+            objects: vec![
+                obj(
+                    "mathscape:source-span/u1",
+                    "SourceSpan",
+                    json!({ "markdown": { "artifact": "md-existing", "byte_range": { "start": 0, "end": 10 } } }),
+                ),
+                obj(
+                    "mathscape:source-unit/u1",
+                    "SourceSemanticUnit",
+                    json!({ "kind": "section", "display_title": "Intro", "source_spans": ["mathscape:source-span/u1"] }),
+                ),
+            ],
+            adopted_by: BTreeMap::new(),
+        };
+        let ctx = LearningViewContext {
+            registered_materials: vec!["md-existing".into(), "web-fresh".into()],
+            ..LearningViewContext::default()
+        };
+        let view = learning_view_with_context(&snapshot, &ctx);
+        assert_eq!(view.materials.len(), 2);
+        let fresh = view
+            .materials
+            .iter()
+            .find(|m| m.artifact_id == "web-fresh")
+            .expect("registered material without units should appear");
+        assert!(fresh.outline_units.is_empty());
+        let existing = view
+            .materials
+            .iter()
+            .find(|m| m.artifact_id == "md-existing")
+            .unwrap();
+        assert_eq!(existing.outline_units.len(), 1);
     }
 }

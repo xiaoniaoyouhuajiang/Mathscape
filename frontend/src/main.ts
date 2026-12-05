@@ -53,6 +53,7 @@ import { installInkCloseGuard } from "./ink/close-guard";
 import { openProposalReview, reviewBeforeLeaving } from "./review/change-sets";
 import "./styles.css";
 import "./semantic/semantic.css";
+import { scaffoldMarkdownOutline } from "./semantic/api";
 import { StudyHudController } from "./semantic/study-hud";
 import { TutorialPlayer } from "./tutorial/player";
 import "./tutorial/tutorial.css";
@@ -607,6 +608,12 @@ artifactController = new ArtifactController(
     getSnapshot: () => currentSnapshot,
     onParseStateChanged: () => inspectorController.refreshIfUnlocked(),
     onOpenMaterial: (artifactId, title) => openImportedMaterial(artifactId, title),
+    onStudyMaterial: (artifactId) => {
+      void (async () => {
+        if (!(await showMap(() => true))) return;
+        graphController.enterStudyPosture(artifactId);
+      })();
+    },
   },
 );
 
@@ -696,11 +703,14 @@ async function loadSnapshot(options: { preserveReader?: boolean } = {}): Promise
   }
 }
 
-el.importButton.addEventListener("click", () => void artifactController.importPdf());
 const setImportMenu = (open: boolean) => {
   el.importMenu.hidden = !open;
   el.importMoreButton.setAttribute("aria-expanded", String(open));
 };
+el.importButton.addEventListener("click", () => {
+  setImportMenu(false);
+  void artifactController.importPdf();
+});
 el.importMoreButton.addEventListener("click", (event) => {
   event.stopPropagation();
   setImportMenu(el.importMenu.hidden !== false);
@@ -1048,7 +1058,35 @@ studyHud = new StudyHudController(el.canvasPanel, {
         nodes.filter((item) => item.element_kind === "entity"),
         artifactId,
       );
-    return node?.label ?? artifactId.replace(/^mathscape:artifact\/sha256\//, "").slice(0, 12);
+    const material = currentSnapshot?.materials?.find((item) => item.artifact_id === artifactId);
+    return (
+      node?.label ??
+      material?.filename ??
+      artifactId.replace(/^mathscape:artifact\/sha256\//, "").slice(0, 12)
+    );
+  },
+  canScaffoldOutline: (artifactId) => {
+    const material = currentSnapshot?.materials?.find((item) => item.artifact_id === artifactId);
+    if (material) return material.media_type === "text/markdown";
+    const node = currentSnapshot?.landscape_graph.nodes.find(
+      (item) => item.domain_id === artifactId && item.element_kind === "entity",
+    );
+    return Boolean(node?.summary?.includes("text/markdown") || node?.label.endsWith(".md"));
+  },
+  onScaffoldOutline: async (artifactId) => {
+    const result = await scaffoldMarkdownOutline(artifactId);
+    renderSnapshot(result.snapshot, { preserveReader: true });
+    shell.showToast(
+      result.created_units > 0
+        ? `已按标题生成 ${result.created_units} 个章节单元`
+        : "章节骨架已存在，未重复创建",
+      "success",
+    );
+  },
+  onOpenMaterialReader: (artifactId) => {
+    const material = currentSnapshot?.materials?.find((item) => item.artifact_id === artifactId);
+    const title = material?.filename ?? studyHud?.getSelectedMaterial()?.artifact_id ?? artifactId;
+    openImportedMaterial(artifactId, title);
   },
   hasStagedProposals: () =>
     Boolean(

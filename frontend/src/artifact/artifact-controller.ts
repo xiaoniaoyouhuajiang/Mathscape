@@ -38,6 +38,8 @@ export interface ArtifactControllerDelegate {
   onParseStateChanged?: () => void;
   /** Open a material in the Reader (after a single import, or from the list). */
   onOpenMaterial?: (artifactId: string, title: string) => void;
+  /** Enter Study Mode focused on a stored material. */
+  onStudyMaterial?: (artifactId: string) => void;
 }
 
 export function materialOriginLabel(origin: MaterialOrigin): string {
@@ -248,7 +250,17 @@ export class ArtifactController {
       open.onclick = () => this.delegate.onOpenMaterial?.(material.artifact_id, title);
       const origin = textElement("span", "material-origin", materialOriginLabel(material.origin));
       if (material.source_url) origin.title = material.source_url;
-      row.append(open, origin);
+      const meta = textElement("span", "material-meta", "");
+      meta.append(origin);
+      if (this.delegate.onStudyMaterial) {
+        const study = textElement("button", "material-study", t("import.materials.study"));
+        study.type = "button";
+        study.title = t("import.materials.studyTitle", { title });
+        study.dataset.artifactId = material.artifact_id;
+        study.onclick = () => this.delegate.onStudyMaterial?.(material.artifact_id);
+        meta.append(study);
+      }
+      row.append(open, meta);
       list.append(row);
     }
     materialList.replaceChildren(textElement("span", "field-label", t("import.materials.heading")), list);

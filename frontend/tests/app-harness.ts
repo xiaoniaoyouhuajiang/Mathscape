@@ -153,16 +153,44 @@ const webSnapshot = {
   source: webSource, bytes: new TextEncoder().encode(webSource),
   get imported() { return sessionStorage.getItem("harness.webImported") === "1"; },
   set imported(value: boolean) { sessionStorage.setItem("harness.webImported", value ? "1" : "0"); },
+  get scaffolded() { return sessionStorage.getItem("harness.webScaffolded") === "1"; },
+  set scaffolded(value: boolean) { sessionStorage.setItem("harness.webScaffolded", value ? "1" : "0"); },
   calls: [] as string[],
   next: "ok" as "ok" | "dynamic",
 };
-const withWebMaterial = <T extends { artifact_count: number }>(value: T): T => {
+const withWebMaterial = <T extends { artifact_count: number; landscape_graph?: { nodes: unknown[] } }>(value: T): T => {
   if (!webSnapshot.imported) return value;
   value.artifact_count += 3;
   const existing = (value as { materials?: unknown[] }).materials ?? [];
   Object.assign(value, { materials: [...existing, { artifact_id: webSnapshot.artifactId, filename: webSnapshot.title, media_type: "text/markdown", origin: "web_extract", recorded_at: "unix:2", source_url: webSnapshot.url }] });
+  if (value.landscape_graph && !value.landscape_graph.nodes.some((n) => (n as { id?: string }).id === "r-md-web")) {
+    value.landscape_graph.nodes.push({
+      id: "r-md-web", element_kind: "entity", domain_id: webSnapshot.artifactId, domain_kind: "SourceArtifact",
+      relation_kind: null, layer: "source", label: webSnapshot.title, summary: "text/markdown · web_extract",
+      lifecycle: "active", parent: null, boundary: false,
+    });
+  }
+  if (value.landscape_graph && webSnapshot.scaffolded && !value.landscape_graph.nodes.some((n) => (n as { id?: string }).id === "r-web-sec-1")) {
+    value.landscape_graph.nodes.push({
+      id: "r-web-sec-1", element_kind: "entity", domain_id: "mathscape:source-unit/outline-web-1", domain_kind: "SourceSemanticUnit",
+      relation_kind: null, layer: "source", label: "秩–零化度定理", summary: "section",
+      lifecycle: "active", parent: null, boundary: false,
+    });
+  }
   return value;
 };
+extraCommands.set("scaffold_markdown_outline", (args) => {
+  const artifactId = String(args.artifactId ?? args.artifact_id ?? "");
+  const already = webSnapshot.scaffolded;
+  if (artifactId === webSnapshot.artifactId) webSnapshot.scaffolded = true;
+  return {
+    artifact_id: artifactId,
+    created_units: already ? 0 : 1,
+    skipped_existing: already ? 1 : 0,
+    total_units: 1,
+    snapshot: withWebMaterial(withImportedMaterial(structuredClone(snapshot))),
+  };
+});
 extraCommands.set("import_web_page", (args) => {
   webSnapshot.calls.push(String(args.url));
   if (webSnapshot.next === "dynamic") {
@@ -378,8 +406,7 @@ extraCommands.set("set_study_marks", (args) => {
 extraCommands.set("semantic_learning_view", () => {
   const custom = (window as unknown as { __CUSTOM_BUNDLE__?: { learningView: unknown } }).__CUSTOM_BUNDLE__;
   if (custom?.learningView) return structuredClone(custom.learningView);
-  return {
-  materials: [
+  const materials: unknown[] = [
     {
       artifact_id: "md-1",
       units: [
@@ -438,8 +465,28 @@ extraCommands.set("semantic_learning_view", () => {
         },
       ],
     },
-  ],
-  };
+  ];
+  if (webSnapshot.imported) {
+    materials.push({
+      artifact_id: webSnapshot.artifactId,
+      units: [],
+      new_conventions: [],
+      conventions_detail: [],
+      open_debts: [],
+      outline_units: webSnapshot.scaffolded
+        ? [{
+            unit_id: "mathscape:source-unit/outline-web-1",
+            unit_title: "秩–零化度定理",
+            unit_kind: "section",
+            parent_unit: null,
+            study_status: "unread",
+            category: "unaligned",
+            targets: [],
+          }]
+        : [],
+    });
+  }
+  return { materials };
 });
 const longParts = Array.from({ length: 30 }, (_, i) => `## 第 ${i + 1} 节\n\n这是第 ${i + 1} 段用于验证长文档滚动锚定不漂移的正文内容，包含公式 $a_{${i + 1}} = ${i + 1}^2$。\n\n`);
 const longSource = longParts.join("");

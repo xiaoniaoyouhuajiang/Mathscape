@@ -438,10 +438,36 @@ code {
   text-decoration: underline;
 }
 
+.material-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
 .material-origin {
   flex: none;
   color: var(--ms-text-muted);
   font-size: 11px;
+}
+
+.material-study {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 999px;
+  background: var(--ms-panel-raised);
+  color: var(--ms-text-secondary);
+  font-size: 10.5px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.material-study:hover,
+.material-study:focus-visible {
+  border-color: var(--ms-accent);
+  background: var(--ms-selected);
+  color: var(--ms-accent);
 }
 
 .canvas-panel {
@@ -2014,7 +2040,9 @@ button.is-tablet-online::before {
 .topbar-icon { width: 14px; height: 14px; flex: 0 0 auto; }
 .topbar .icon-button { display: inline-grid; place-items: center; width: 34px; min-width: 34px; height: 34px; min-height: 34px; padding: 0; gap: 0; border: 1px solid var(--ms-control-border); border-radius: 9px; color: var(--ms-text-muted); background: var(--ms-panel); cursor: pointer; font-size: 15px; line-height: 1; }
 .topbar .icon-button:hover { border-color: var(--ms-accent); color: var(--ms-text); }
-.topbar #import-pdf { white-space: nowrap; }
+.topbar #import-more { white-space: nowrap; }
+.import-trigger { display: inline-flex; align-items: center; gap: 6px; }
+.import-trigger-caret { font-size: 11px; opacity: 0.85; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 @media (max-width: 1180px) {
