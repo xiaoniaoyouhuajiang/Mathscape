@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <title>秩–零化度定理 | 线性代数笔记</title>
+  <meta name="author" content="Ada Lovelace">
+  <script>document.title = "changed by script"; fetch("/track");</script>
+  <style>body { color: red }</style>
+</head>
+<body>
+  <nav><a href="/">首页</a> <a href="/about">关于</a></nav>
+  <article>
+    <h1>秩–零化度定理</h1>
+    <p>设 <em>T</em> 是有限维空间 <span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>V</mi></mrow><annotation encoding="application/x-tex">V</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">V</span></span> 上的线性映射，则有下面的<strong>维数公式</strong>。</p>
+    <span class="katex-display"><span class="katex"><span class="katex-mathml"><math display="block"><semantics><mrow></mrow><annotation encoding="application/x-tex">\dim V = \operatorname{rank} T + \operatorname{nullity} T</annotation></semantics></math></span></span></span>
+    <p>MathJax 写法 \(\ker T\) 与 $\operatorname{im} T$ 也保留。</p>
+    <figure>
+      <img src="img/kernel.png" alt="核与像的示意图">
+      <figcaption>图 1：核与像</figcaption>
+    </figure>
+    <table>
+      <tr><th>映射</th><th>秩</th><th>零化度</th></tr>
+      <tr><td>零映射</td><td>0</td><td>n</td></tr>
+      <tr><td>恒等映射</td><td>n</td><td>0</td></tr>
+    </table>
+    <p>同一张图再出现一次：<img src="/post/img/kernel.png" alt="重复"></p>
+    <p>矢量图 <img src="img/diagram.svg" alt="交换图">，缺失的图 <img src="img/missing.png" alt="不存在">，
+       站外内网图 <img src="http://127.0.0.1:1/secret.png" alt="内网">。</p>
+    <form action="/subscribe"><input name="email"><button>订阅</button></form>
+    <iframe src="https://example.org/embed"></iframe>
+    <p onclick="alert(1)">参考 <a href="https://example.org/axler">Axler 的书</a>与<a href="javascript:alert(1)">脚本链接</a>。</p>
+  </article>
+  <footer>© 2026 版权所有</footer>
+</body>
+</html>

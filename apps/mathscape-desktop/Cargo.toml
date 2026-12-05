@@ -10,6 +10,9 @@ build = "build.rs"
 axum.workspace = true
 axum-server.workspace = true
 rcgen.workspace = true
+encoding_rs.workspace = true
+reqwest.workspace = true
+scraper.workspace = true
 rustls.workspace = true
 getrandom.workspace = true
 if-addrs.workspace = true
@@ -36,7 +39,7 @@ secrecy.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 url.workspace = true
 
 [build-dependencies]
@@ -44,7 +47,7 @@ tauri-build.workspace = true
 
 [dev-dependencies]
 tokio-tungstenite.workspace = true
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+reqwest = { workspace = true, features = ["json"] }
 rusqlite.workspace = true
 lopdf.workspace = true
 tokio.workspace = true

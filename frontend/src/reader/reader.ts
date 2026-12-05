@@ -1,4 +1,4 @@
-import { contentInfo, getMarkdownUnitMarkers, readSmallFile, resolveProductPath, type ContentInfo } from "./content";
+import { contentInfo, getMarkdownUnitMarkers, readSmallFile, resolveProductPath, snapshotResourceArtifact, type ContentInfo } from "./content";
 import { t } from "../i18n";
 import { getSourceBacklink } from "./backlink";
 import { markdownRenderer } from "./markdown";
@@ -572,6 +572,8 @@ export class ArtifactReader {
             const path = resolveProductPath(base.path, placeholder.dataset.imageRef ?? "");
             context?.paths.filter(p => p.path === path).forEach(p => candidates.add(p.artifact_id));
           }
+          const stored = context ? null : snapshotResourceArtifact(info, placeholder.dataset.imageRef ?? "");
+          if (stored) candidates.add(stored);
           if (candidates.size !== 1) throw new Error("图片映射缺失或不明确");
           const imageInfo = await contentInfo([...candidates][0]);
           if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(imageInfo.media_type)) throw new Error("不支持的图片类型");
@@ -1945,8 +1947,9 @@ export class ArtifactReader {
       const placeholders = article.querySelectorAll<HTMLElement>("[data-image-ref]");
       for (const placeholder of placeholders) {
         if (generation !== this.generation || current !== version) return;
-        if (!context) {
-          // A material with no conversion run brought no resources along; say which one is missing.
+        const stored = context ? null : snapshotResourceArtifact(info, placeholder.dataset.imageRef ?? "");
+        if (!context && !stored) {
+          // A material with no conversion run and no stored resource: say which one is missing.
           placeholder.textContent = t("reader.image.notStored", { ref: placeholder.dataset.imageRef ?? "" });
           continue;
         }
@@ -1956,6 +1959,7 @@ export class ArtifactReader {
             const path = resolveProductPath(base.path, placeholder.dataset.imageRef ?? "");
             context?.paths.filter(p => p.path === path).forEach(p => candidates.add(p.artifact_id));
           }
+          if (stored) candidates.add(stored);
           if (candidates.size !== 1) throw new Error("图片映射缺失或不明确");
           const imageInfo = await contentInfo([...candidates][0]);
           if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(imageInfo.media_type)) throw new Error("不支持的图片类型");

@@ -36,6 +36,7 @@ mod search;
 mod semantic;
 mod skill_pack;
 pub use registration::RegistrationSourceContext;
+mod web_snapshot;
 mod workspace_settings;
 pub use backlink::{SourceBacklink, SourceBacklinkRequest};
 pub use canonical_parse::{CanonicalParseLeases, ParseCanonicalPagesRequest};
@@ -66,6 +67,10 @@ pub use markdown_patch::{
 };
 pub use material_import::{
     MarkdownImportBatch, MarkdownImportFailure, MarkdownImportItem, MaterialSummary,
+};
+pub use web_snapshot::{
+    WebImportError, WebImportItem, WebImportOptions, WebImportResult, WebSnapshotDetail,
+    WebSnapshotRawHtml, WebSnapshotResource, WebSnapshotSkippedResource,
 };
 pub use workspace_settings::{
     DiscoveryAdmissionPreference, SaveWorkspaceSettingsRequest, WORKSPACE_SETTINGS_VERSION,
@@ -880,6 +885,8 @@ pub enum DesktopServiceError {
     MarkdownTooLarge(PathBuf),
     #[error("Markdown 不是有效的 UTF-8 文本：{0}")]
     MarkdownNotUtf8(PathBuf),
+    #[error(transparent)]
+    WebImport(#[from] web_snapshot::WebImportError),
     #[error("Markdown 文件没有内容：{0}")]
     MarkdownEmpty(PathBuf),
     #[error("无法读取 Markdown 文件 {path}：{reason}")]
@@ -1211,6 +1218,7 @@ pub fn run() {
             choose_and_import_pdf,
             material_import::choose_and_import_markdown,
             material_import::import_markdown_files,
+            web_snapshot::import_web_page,
             get_active_parse,
             parse_pdf,
             ink::create_ink_document,

@@ -46,6 +46,10 @@ pub struct MaterialProvenanceRecord {
     pub origin: MaterialOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_filename: Option<String>,
+    /// Origin-specific fields as JSON (a web extract keeps its snapshot
+    /// manifest here); `None` for origins that need none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail_json: Option<String>,
     pub recorded_at: String,
     pub recorded_by: String,
 }
@@ -56,6 +60,7 @@ pub struct RecordMaterialProvenanceInput {
     pub artifact_id: String,
     pub origin: MaterialOrigin,
     pub original_filename: Option<String>,
+    pub detail_json: Option<String>,
     pub recorded_at: String,
     pub recorded_by: String,
 }
@@ -83,38 +88,55 @@ pub(crate) fn validate_schema(connection: &Connection) -> Result<(), SqliteStore
 
 /// Records one arrival. The same artifact arriving again the same way under
 /// the same filename returns the existing record instead of a duplicate.
+///
+/// A web extract is identified by its `provenance_id` alone (the caller
+/// derives it from the artifact and the page URL), so the same text saved
+/// from two addresses keeps two records even when the titles match.
 pub(crate) fn record(
     connection: &mut Connection,
     input: &RecordMaterialProvenanceInput,
 ) -> Result<MaterialProvenanceRecord, SqliteStoreError> {
     let transaction = connection.transaction()?;
-    let existing = transaction
-        .query_row(
-            "SELECT provenance_id, artifact_id, origin, original_filename, recorded_at, recorded_by
-             FROM material_provenance
-             WHERE artifact_id = ?1 AND origin = ?2 AND original_filename IS ?3
-             ORDER BY rowid ASC
-             LIMIT 1",
-            params![
-                input.artifact_id,
-                input.origin.as_str(),
-                input.original_filename
-            ],
-            row_fields,
-        )
-        .optional()?;
+    let existing = if input.origin == MaterialOrigin::WebExtract {
+        transaction
+            .query_row(
+                "SELECT provenance_id, artifact_id, origin, original_filename, detail_json, recorded_at, recorded_by
+                 FROM material_provenance
+                 WHERE provenance_id = ?1",
+                params![input.provenance_id],
+                row_fields,
+            )
+            .optional()?
+    } else {
+        transaction
+            .query_row(
+                "SELECT provenance_id, artifact_id, origin, original_filename, detail_json, recorded_at, recorded_by
+                 FROM material_provenance
+                 WHERE artifact_id = ?1 AND origin = ?2 AND original_filename IS ?3
+                 ORDER BY rowid ASC
+                 LIMIT 1",
+                params![
+                    input.artifact_id,
+                    input.origin.as_str(),
+                    input.original_filename
+                ],
+                row_fields,
+            )
+            .optional()?
+    };
     if let Some(fields) = existing {
         return into_record(fields);
     }
     transaction.execute(
         "INSERT INTO material_provenance
             (provenance_id, artifact_id, origin, original_filename, detail_json, recorded_at, recorded_by)
-         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             input.provenance_id,
             input.artifact_id,
             input.origin.as_str(),
             input.original_filename,
+            input.detail_json,
             input.recorded_at,
             input.recorded_by
         ],
@@ -125,6 +147,7 @@ pub(crate) fn record(
         artifact_id: input.artifact_id.clone(),
         origin: input.origin,
         original_filename: input.original_filename.clone(),
+        detail_json: input.detail_json.clone(),
         recorded_at: input.recorded_at.clone(),
         recorded_by: input.recorded_by.clone(),
     })
@@ -134,7 +157,7 @@ pub(crate) fn list(
     connection: &Connection,
 ) -> Result<Vec<MaterialProvenanceRecord>, SqliteStoreError> {
     let mut statement = connection.prepare(
-        "SELECT provenance_id, artifact_id, origin, original_filename, recorded_at, recorded_by
+        "SELECT provenance_id, artifact_id, origin, original_filename, detail_json, recorded_at, recorded_by
          FROM material_provenance
          ORDER BY rowid ASC",
     )?;
@@ -142,7 +165,15 @@ pub(crate) fn list(
     rows.map(|row| into_record(row?)).collect()
 }
 
-type RowFields = (String, String, String, Option<String>, String, String);
+type RowFields = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+);
 
 fn row_fields(row: &rusqlite::Row<'_>) -> rusqlite::Result<RowFields> {
     Ok((
@@ -152,16 +183,26 @@ fn row_fields(row: &rusqlite::Row<'_>) -> rusqlite::Result<RowFields> {
         row.get(3)?,
         row.get(4)?,
         row.get(5)?,
+        row.get(6)?,
     ))
 }
 
 fn into_record(fields: RowFields) -> Result<MaterialProvenanceRecord, SqliteStoreError> {
-    let (provenance_id, artifact_id, origin, original_filename, recorded_at, recorded_by) = fields;
+    let (
+        provenance_id,
+        artifact_id,
+        origin,
+        original_filename,
+        detail_json,
+        recorded_at,
+        recorded_by,
+    ) = fields;
     Ok(MaterialProvenanceRecord {
         provenance_id,
         artifact_id,
         origin: MaterialOrigin::parse(&origin)?,
         original_filename,
+        detail_json,
         recorded_at,
         recorded_by,
     })

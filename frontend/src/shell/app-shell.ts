@@ -9,6 +9,9 @@ export interface AppElements {
   importMoreButton: HTMLButtonElement;
   importMenu: HTMLElement;
   importMarkdownButton: HTMLButtonElement;
+  importWebForm: HTMLFormElement;
+  importWebUrl: HTMLInputElement;
+  importWebSubmit: HTMLButtonElement;
   sourceToggle: HTMLButtonElement;
   workspaceGrid: HTMLElement;
   serviceState: HTMLElement;
@@ -144,6 +147,14 @@ export class AppShell {
           <div id="import-menu" class="help-menu-list" role="menu" hidden>
             <button id="import-markdown" type="button" role="menuitem">${t("import.menu.markdown")}</button>
             <p class="import-menu-hint">${t("import.menu.dropHint")}</p>
+            <form id="import-web-form" class="import-web-form">
+              <label for="import-web-url">${t("import.menu.web")}</label>
+              <div class="import-web-row">
+                <input id="import-web-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" required placeholder="${t("import.menu.webPlaceholder")}">
+                <button id="import-web-submit" type="submit">${t("import.menu.webSubmit")}</button>
+              </div>
+              <p class="import-menu-hint">${t("import.menu.webHint")}</p>
+            </form>
           </div>
         </div>
         <button id="import-pdf" class="primary-button" type="button">
@@ -298,6 +309,9 @@ export class AppShell {
       importMoreButton: requiredElement<HTMLButtonElement>("#import-more", root),
       importMenu: requiredElement<HTMLElement>("#import-menu", root),
       importMarkdownButton: requiredElement<HTMLButtonElement>("#import-markdown", root),
+      importWebForm: requiredElement<HTMLFormElement>("#import-web-form", root),
+      importWebUrl: requiredElement<HTMLInputElement>("#import-web-url", root),
+      importWebSubmit: requiredElement<HTMLButtonElement>("#import-web-submit", root),
       sourceToggle: requiredElement<HTMLButtonElement>("#toggle-sources", root),
       workspaceGrid: requiredElement<HTMLElement>(".workspace-grid", root),
       serviceState: requiredElement<HTMLElement>("#service-state", root),
@@ -438,10 +452,11 @@ export class AppShell {
     if (this.isParseActive()) {
       busy = true;
     }
-    const { importButton, importMarkdownButton, serviceState } = this.elements;
+    const { importButton, importMarkdownButton, importWebSubmit, serviceState } = this.elements;
     importButton.disabled = busy;
     importButton.classList.toggle("is-busy", busy);
     importMarkdownButton.disabled = busy;
+    importWebSubmit.disabled = busy;
     if (busy) {
       serviceState.textContent = message;
     } else if (!serviceState.textContent?.includes("失败")) {

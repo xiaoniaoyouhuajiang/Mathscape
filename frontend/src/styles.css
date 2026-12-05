@@ -325,6 +325,85 @@ code {
   padding: 0 10px;
   color: var(--ms-text-muted);
   font-size: 11px;
+  line-height: 1.45;
+}
+
+.import-web-form {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 8px 10px 6px;
+  border-top: 1px solid var(--ms-border);
+  width: 312px;
+  max-width: calc(100vw - 32px);
+}
+
+.import-web-form label {
+  color: var(--ms-text-muted);
+  font-size: 11px;
+}
+
+.import-web-form .import-menu-hint {
+  margin: 0;
+  padding: 0;
+  white-space: normal;
+}
+
+.import-web-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.import-web-row input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 7px;
+  background: var(--ms-fragment-bg);
+  color: var(--ms-text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.import-web-row input::placeholder {
+  color: var(--ms-text-muted);
+}
+
+.import-web-row input:focus {
+  border-color: var(--ms-focus);
+}
+
+.import-web-row button {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 54px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 7px;
+  background: var(--ms-action);
+  color: var(--ms-action-text);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: 150ms ease;
+}
+
+.import-web-row button:hover:not(:disabled) {
+  border-color: var(--ms-accent);
+  background: var(--ms-action-hover);
+}
+
+.import-web-row button:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 
 .material-list-items {

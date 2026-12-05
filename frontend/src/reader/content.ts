@@ -8,6 +8,15 @@ export interface ContentInfo {
   ink_snapshot_id?: string;
   byte_size: number;
   contexts: { conversion_id: string; paths: ProductPath[] }[];
+  /** Images a web snapshot stored with its Markdown, by the path the text refers to. */
+  resources?: ProductPath[];
+}
+
+/** The stored image a web snapshot's Markdown refers to; `null` when there is none. */
+export function snapshotResourceArtifact(info: ContentInfo | undefined, reference: string): string | null {
+  const path = resolveProductPath("snapshot.md", reference);
+  if (path === null) return null;
+  return info?.resources?.find(resource => resource.path === path)?.artifact_id ?? null;
 }
 
 export interface SourceErrataReviewItem {
