@@ -712,6 +712,14 @@ el.importMarkdownButton.addEventListener("click", () => {
   setImportMenu(false);
   void artifactController.importMarkdown();
 });
+el.importWebForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const url = el.importWebUrl.value;
+  setImportMenu(false);
+  void artifactController.importWebPage(url).then((saved) => {
+    if (saved) el.importWebUrl.value = "";
+  });
+});
 installMaterialDrop((paths) => void artifactController.importMarkdownFiles(paths));
 
 eventBus.on("reader-opened", () => { pendingReaderAnchor = null; });

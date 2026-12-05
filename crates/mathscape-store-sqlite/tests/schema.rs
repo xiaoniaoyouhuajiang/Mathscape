@@ -1567,6 +1567,7 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
             artifact_id: artifact.into(),
             origin,
             original_filename: filename.map(str::to_owned),
+            detail_json: None,
             // Timestamps do not sort as text; the list keeps arrival order anyway.
             recorded_at: format!("unix:1700000100.{}", 9 - id.parse::<u32>().unwrap()),
             recorded_by: "mathscape-desktop".into(),

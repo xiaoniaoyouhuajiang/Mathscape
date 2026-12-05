@@ -14,6 +14,8 @@ import type {
   PdfArtifactSummary,
   PdfImportResult,
   PdfParseResult,
+  WebImportItem,
+  WebImportResult,
 } from "./types";
 
 export interface ArtifactControllerElements {
@@ -40,6 +42,21 @@ export interface ArtifactControllerDelegate {
 
 export function materialOriginLabel(origin: MaterialOrigin): string {
   return t(`import.origin.${origin}`);
+}
+
+function webImageCount(item: WebImportItem): string {
+  const { resources, skipped_resources: skipped } = item.detail;
+  return skipped.length > 0
+    ? t("import.web.imagesWithSkipped", { stored: resources.length, skipped: skipped.length })
+    : t("import.web.imagesStored", { stored: resources.length });
+}
+
+/** Toast text for a saved page; images that could not be stored are never silent. */
+export function webImportSummary(item: WebImportItem): { message: string; kind: "success" } {
+  const title = item.title;
+  const base = t(item.outcome === "inserted" ? "import.web.imported" : "import.web.deduplicated", { title });
+  const skipped = item.detail.skipped_resources.length;
+  return { message: skipped > 0 ? base + t("import.web.skippedSuffix", { count: skipped }) : base, kind: "success" };
 }
 
 const MAX_NAMED_FAILURES = 3;
@@ -137,6 +154,45 @@ export class ArtifactController {
       invoke<MarkdownImportBatch>("import_markdown_files", { paths }));
   }
 
+  /** Saves one static web page as a Markdown material and opens it. */
+  async importWebPage(url: string): Promise<boolean> {
+    const trimmed = url.trim();
+    if (!trimmed) return false;
+    this.delegate.setBusy(true, t("import.web.busy"));
+    try {
+      const result = await invoke<WebImportResult>("import_web_page", { url: trimmed });
+      const item = result.imported;
+      await this.delegate.onSnapshotChanged(result.snapshot, { preserveReader: true });
+      this.renderWebImportResult(item);
+      const summary = webImportSummary(item);
+      this.delegate.showToast(summary.message, summary.kind);
+      this.delegate.onOpenMaterial?.(item.artifact_id, item.title);
+      return true;
+    } catch (error: unknown) {
+      this.delegate.showToast(errorMessage(error), "error");
+      return false;
+    } finally {
+      this.delegate.setBusy(false);
+    }
+  }
+
+  renderWebImportResult(item: WebImportItem): void {
+    const { lastImport } = this.elements;
+    lastImport.classList.remove("is-empty");
+    lastImport.replaceChildren(
+      textElement("span", "field-label", t("import.last.heading")),
+      textElement("strong", "import-name", item.title),
+      definitionList([
+        [t("import.last.result"), t(item.outcome === "inserted" ? "import.last.inserted" : "import.last.deduplicated")],
+        [t("import.last.kind"), t("import.markdown.kind")],
+        [t("import.last.origin"), materialOriginLabel(item.origin)],
+        [t("import.web.address"), item.detail.final_url],
+        [t("import.web.images"), webImageCount(item)],
+        [t("import.web.rawHtml"), t(item.detail.raw_html ? "import.web.rawHtmlKept" : "import.web.rawHtmlNone")],
+      ]),
+    );
+  }
+
   private async runMarkdownImport(
     run: () => Promise<MarkdownImportBatch | null>,
   ): Promise<void> {
@@ -190,7 +246,9 @@ export class ArtifactController {
       open.title = t("import.materials.openTitle", { title });
       open.dataset.artifactId = material.artifact_id;
       open.onclick = () => this.delegate.onOpenMaterial?.(material.artifact_id, title);
-      row.append(open, textElement("span", "material-origin", materialOriginLabel(material.origin)));
+      const origin = textElement("span", "material-origin", materialOriginLabel(material.origin));
+      if (material.source_url) origin.title = material.source_url;
+      row.append(open, origin);
       list.append(row);
     }
     materialList.replaceChildren(textElement("span", "field-label", t("import.materials.heading")), list);

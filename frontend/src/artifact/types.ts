@@ -88,6 +88,8 @@ export interface MaterialSummary {
   media_type: string;
   origin: MaterialOrigin;
   recorded_at: string;
+  /** The page a web extract was saved from, after redirects. */
+  source_url?: string;
 }
 
 export interface MarkdownImportItem {
@@ -145,5 +147,30 @@ export interface PdfParseResult {
   elapsed_ms: number;
   outputs: ParsedArtifactOutput[];
   cleanup_warning: string | null;
+  snapshot: DesktopSnapshot;
+}
+
+export interface WebSnapshotDetail {
+  requested_url: string;
+  final_url: string;
+  fetched_at: string;
+  title: string | null;
+  author: string | null;
+  extractor: string;
+  raw_html: { artifact_id: string; byte_size: number } | null;
+  resources: { path: string; artifact_id: string; source_url: string }[];
+  skipped_resources: { reference: string; reason: string }[];
+}
+
+export interface WebImportItem {
+  artifact_id: string;
+  title: string;
+  outcome: "inserted" | "deduplicated";
+  origin: MaterialOrigin;
+  detail: WebSnapshotDetail;
+}
+
+export interface WebImportResult {
+  imported: WebImportItem;
   snapshot: DesktopSnapshot;
 }

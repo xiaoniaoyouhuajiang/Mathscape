@@ -40,9 +40,16 @@ pub struct MaterialSummary {
     media_type: String,
     origin: MaterialOrigin,
     recorded_at: String,
+    /// The page a web extract was saved from (after redirects).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_url: Option<String>,
 }
 
 impl MaterialSummary {
+    pub fn source_url(&self) -> Option<&str> {
+        self.source_url.as_deref()
+    }
+
     pub fn artifact_id(&self) -> &str {
         &self.artifact_id
     }
@@ -64,7 +71,10 @@ pub(crate) fn material_summaries(
         .into_iter()
         .filter_map(|record| {
             let media_type = media_type_of(&record.artifact_id)?;
+            let source_url =
+                crate::web_snapshot::WebSnapshotDetail::of(&record).map(|detail| detail.final_url);
             Some(MaterialSummary {
+                source_url,
                 artifact_id: record.artifact_id,
                 filename: record.original_filename,
                 media_type,
@@ -202,6 +212,7 @@ impl DesktopService {
             artifact_id: artifact_id.clone(),
             origin,
             original_filename: Some(filename.clone()),
+            detail_json: None,
             recorded_at: canonical_sync_timestamp().as_str().to_owned(),
             recorded_by: IMPORT_ACTOR.to_owned(),
         })?;

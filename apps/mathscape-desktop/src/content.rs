@@ -31,6 +31,10 @@ pub struct ArtifactContentInfo {
     pub(crate) byte_size: u64,
     content_hash: ContentHash,
     pub(crate) contexts: Vec<ContentContext>,
+    /// Images a web snapshot stored next to its Markdown, by the path the
+    /// Markdown refers to. Empty for anything else.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    resources: Vec<ProductPath>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ink_snapshot_id: Option<String>,
 }
@@ -795,8 +799,39 @@ pub(crate) fn content_info_at(
             paths,
         });
     }
+    let mut resources: Vec<ProductPath> = Vec::new();
+    for record in store
+        .list_material_provenance()
+        .map_err(|error| error.to_string())?
+    {
+        if record.artifact_id != id.as_str() {
+            continue;
+        }
+        let Some(detail) = crate::web_snapshot::WebSnapshotDetail::of(&record) else {
+            continue;
+        };
+        for resource in detail.resources {
+            let artifact_id = StableId::parse(&resource.artifact_id).map_err(|e| e.to_string())?;
+            // Only stored images are reachable through a snapshot manifest.
+            let is_image = catalog.artifacts().iter().any(|a| {
+                a.entity().header().stable_id() == &artifact_id
+                    && a.entity()
+                        .payload()
+                        .media_type()
+                        .as_str()
+                        .starts_with("image/")
+            });
+            if is_image && !resources.iter().any(|known| known.path == resource.path) {
+                resources.push(ProductPath {
+                    path: resource.path,
+                    artifact_id,
+                });
+            }
+        }
+    }
     Ok(ArtifactContentInfo {
         artifact_id: id.to_string(),
+        resources,
         media_type: artifact.media_type().to_string(),
         byte_size: artifact.byte_size(),
         content_hash: artifact.content_hash().clone(),

@@ -134,6 +134,54 @@ const answerMarkdownImport = (command: string, paths: string[] | null) => {
     snapshot: withImportedMaterial(structuredClone(snapshot)),
   };
 };
+// A2: a saved static web page. The backend did the fetching and cleaning; here
+// it answers with the stored snapshot (Markdown + one image + an unsaved one).
+const webSource = "# 秩–零化度定理\n\n维数公式 $\\dim V = \\operatorname{rank} T + \\operatorname{nullity} T$。\n\n![核与像](resources/0123abcd.png)\n\n*[图片未保存：交换图]*\n";
+const webBlocks = (() => {
+  const encoder = new TextEncoder();
+  let offset = 0;
+  return webSource.trimEnd().split("\n\n").map((part, index) => {
+    const length = encoder.encode(part).length;
+    const block = { id: "web-b" + (index + 1), kind: index === 0 ? "heading" : "text", range: { start: offset, end: offset + length } };
+    offset += length + 2;
+    return block;
+  });
+})();
+const webPng = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABh6FO1AAAAABJRU5ErkJggg=="), c => c.charCodeAt(0));
+const webSnapshot = {
+  artifactId: "md-web", imageId: "img-web", title: "秩–零化度定理 | 线性代数笔记", url: "https://example.org/post/rank-nullity",
+  source: webSource, bytes: new TextEncoder().encode(webSource),
+  get imported() { return sessionStorage.getItem("harness.webImported") === "1"; },
+  set imported(value: boolean) { sessionStorage.setItem("harness.webImported", value ? "1" : "0"); },
+  calls: [] as string[],
+  next: "ok" as "ok" | "dynamic",
+};
+const withWebMaterial = <T extends { artifact_count: number }>(value: T): T => {
+  if (!webSnapshot.imported) return value;
+  value.artifact_count += 3;
+  const existing = (value as { materials?: unknown[] }).materials ?? [];
+  Object.assign(value, { materials: [...existing, { artifact_id: webSnapshot.artifactId, filename: webSnapshot.title, media_type: "text/markdown", origin: "web_extract", recorded_at: "unix:2", source_url: webSnapshot.url }] });
+  return value;
+};
+extraCommands.set("import_web_page", (args) => {
+  webSnapshot.calls.push(String(args.url));
+  if (webSnapshot.next === "dynamic") {
+    throw new Error("静态提取不到正文：这个页面的内容多半要靠脚本生成。可以把内容另存为 Markdown 后导入");
+  }
+  webSnapshot.imported = true;
+  return {
+    imported: {
+      artifact_id: webSnapshot.artifactId, title: webSnapshot.title, outcome: "inserted", origin: "web_extract",
+      detail: {
+        requested_url: String(args.url), final_url: webSnapshot.url, fetched_at: "unix:2", title: webSnapshot.title, author: null,
+        extractor: "mathscape-web-extract/1", raw_html: { artifact_id: "html-web", byte_size: 2048 },
+        resources: [{ path: "resources/0123abcd.png", artifact_id: webSnapshot.imageId, source_url: "https://example.org/post/img/kernel.png" }],
+        skipped_resources: [{ reference: "img/diagram.svg", reason: "不是可显示的 PNG / JPEG / GIF / WebP 图片" }],
+      },
+    },
+    snapshot: withWebMaterial(withImportedMaterial(structuredClone(snapshot))),
+  };
+});
 extraCommands.set("choose_and_import_markdown", () => answerMarkdownImport("choose_and_import_markdown", null));
 extraCommands.set("import_markdown_files", (args) => answerMarkdownImport("import_markdown_files", args.paths as string[]));
 const dropFiles = (paths: string[]) => {
@@ -147,7 +195,7 @@ extraCommands.set("get_desktop_snapshot", () => {
   canonicalGap.snapshotLoads += 1;
   const custom = (window as unknown as { __CUSTOM_BUNDLE__?: { snapshot: unknown } }).__CUSTOM_BUNDLE__;
   if (custom?.snapshot) return structuredClone(custom.snapshot);
-  const value = withImportedMaterial(structuredClone(snapshot));
+  const value = withWebMaterial(withImportedMaterial(structuredClone(snapshot)));
   if (sessionStorage.getItem("harness.sandbox") === "1") value.landscape_graph.nodes.push(structuredClone(citeNode), structuredClone(citeArtNode));
   // The Markdown snapshots folded into one 「规范解析正文」 node, as the real map shows them.
   if (sessionStorage.getItem("harness.canonical") === "1") {
@@ -415,6 +463,8 @@ extraCommands.set("get_artifact_content_info", (args) => {
   if (id === "md-long") return { artifact_id: id, media_type: "text/markdown", byte_size: longBytes.length, contexts: [{ conversion_id: "c-long", paths: [{ path: "long.md", artifact_id: "md-long" }] }] };
   if (id === "pdf-notes") return { artifact_id: id, media_type: "application/pdf", byte_size: pdfBytes.length, contexts: [] };
   if (id === importedMarkdown.artifactId && importedMarkdown.imported) return { artifact_id: id, media_type: "text/markdown", byte_size: importedMarkdown.bytes.length, contexts: [] };
+  if (id === webSnapshot.artifactId && webSnapshot.imported) return { artifact_id: id, media_type: "text/markdown", byte_size: webSnapshot.bytes.length, contexts: [], resources: [{ path: "resources/0123abcd.png", artifact_id: webSnapshot.imageId }] };
+  if (id === webSnapshot.imageId && webSnapshot.imported) return { artifact_id: id, media_type: "image/png", byte_size: webPng.length, contexts: [] };
   throw new Error("artifact not found: " + id);
 });
 extraCommands.set("read_artifact_bytes", (args) => {
@@ -424,10 +474,22 @@ extraCommands.set("read_artifact_bytes", (args) => {
   if (id === "md-1") return mdBytes.slice(offset, offset + length).buffer;
   if (id === "md-long") return longBytes.slice(offset, offset + length).buffer;
   if (id === importedMarkdown.artifactId) return importedMarkdown.bytes.slice(offset, offset + length).buffer;
+  if (id === webSnapshot.artifactId) return webSnapshot.bytes.slice(offset, offset + length).buffer;
+  if (id === webSnapshot.imageId) return webPng.slice(offset, offset + length).buffer;
   if (id === "pdf-notes") return pdfBytes.slice(offset, offset + length).buffer;
   return new ArrayBuffer(0);
 });
 extraCommands.set("get_markdown_document", (args) => {
+  if (String(args.artifactId) === webSnapshot.artifactId) {
+    return {
+      schema_version: "mathscape.anchored-markdown.v1",
+      artifact_id: webSnapshot.artifactId,
+      conversion_id: null,
+      source: webSnapshot.source,
+      blocks: webBlocks,
+      snapshot: { artifact_id: webSnapshot.artifactId, conversion_id: null, content_hash: "sha256:web", anchor_scheme: "mathscape-markdown-blocks-1", fingerprint: "fp-web", byte_size: webSnapshot.bytes.length },
+    };
+  }
   if (String(args.artifactId) === importedMarkdown.artifactId) {
     return {
       schema_version: "mathscape.anchored-markdown.v1",
@@ -1031,7 +1093,7 @@ const core = (): Core => (document.querySelector("#graph") as unknown as { _cyre
 const appHarness = {
   documents: { a: a.document_id, b: b.document_id }, notes, links, behavior, storedDocuments: documents, noteCalls, unexpected,
   windowEvents, requestWindowClose,
-  importedMarkdown, dropFiles,
+  importedMarkdown, dropFiles, webSnapshot,
   sandboxCalls,
   harnessBackends,
   sandboxRound,

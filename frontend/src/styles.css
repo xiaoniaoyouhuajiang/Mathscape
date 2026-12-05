@@ -327,6 +327,35 @@ code {
   font-size: 11px;
 }
 
+.import-web-form {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 6px 10px 2px;
+  border-top: 1px solid var(--ms-border);
+  min-width: 280px;
+}
+
+.import-web-form label {
+  color: var(--ms-text-muted);
+  font-size: 11px;
+}
+
+.import-web-form .import-menu-hint {
+  padding: 0;
+  white-space: normal;
+}
+
+.import-web-row {
+  display: flex;
+  gap: 6px;
+}
+
+.import-web-row input {
+  flex: 1;
+  min-width: 0;
+}
+
 .material-list-items {
   display: grid;
   gap: 6px;
