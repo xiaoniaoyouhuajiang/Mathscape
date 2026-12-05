@@ -62,13 +62,19 @@ impl ExtractedPage {
     }
 }
 
+/// Brackets are written as entities: `\[` would open a formula in the Reader.
 pub(crate) fn escape_inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if matches!(c, '*' | '_' | '`' | '[' | ']') {
-            out.push('\\');
+        match c {
+            '[' => out.push_str("&#91;"),
+            ']' => out.push_str("&#93;"),
+            '*' | '_' | '`' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
         }
-        out.push(c);
     }
     out
 }
@@ -184,13 +190,17 @@ fn is_dropped(element: &ElementRef<'_>) -> bool {
     if is_math(element) {
         return false;
     }
+    // An aside is usually a sidebar, but some pages put their worked examples in one.
+    if value.name() == "aside" {
+        let examples = Selector::parse("table, pre, math, .katex").expect("static selector");
+        return element.select(&examples).next().is_none();
+    }
     matches!(
         value.name(),
         "script"
             | "style"
             | "nav"
             | "footer"
-            | "aside"
             | "form"
             | "button"
             | "input"
@@ -228,6 +238,7 @@ fn is_block(name: &str) -> bool {
         name,
         "p" | "div"
             | "section"
+            | "aside"
             | "article"
             | "main"
             | "header"
@@ -483,6 +494,26 @@ impl Walker {
         match name {
             "br" => "\\\n".to_owned(),
             "img" => self.image(element),
+            "sub" | "sup" => {
+                let inner = self.inline_children(element);
+                let text = inner.trim();
+                let mark = if name == "sub" { '_' } else { '^' };
+                // A citation marker is not an exponent.
+                if text.is_empty()
+                    || has_class(&element, "reference")
+                    || text.contains('[')
+                    || text.contains("&#91;")
+                {
+                    inner
+                } else if text
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || " +-−,=′".contains(c))
+                {
+                    format!("${mark}{{{}}}$", text.replace('−', "-").replace('′', "'"))
+                } else {
+                    format!("{}{mark}({text})", if name == "sub" { "\\" } else { "" })
+                }
+            }
             "strong" | "b" => wrap(&self.inline_children(element), "**"),
             "em" | "i" => wrap(&self.inline_children(element), "*"),
             "code" | "kbd" | "samp" | "tt" => {
@@ -501,7 +532,13 @@ impl Walker {
                     .value()
                     .attr("href")
                     .and_then(|href| self.base.join(href).ok())
-                    .filter(|url| matches!(url.scheme(), "http" | "https"));
+                    .filter(|url| matches!(url.scheme(), "http" | "https"))
+                    // A jump within the page (a footnote marker) has nowhere to go here.
+                    .filter(|url| {
+                        url.fragment().is_none()
+                            || url[..url::Position::AfterQuery]
+                                != self.base[..url::Position::AfterQuery]
+                    });
                 match href {
                     Some(url) if !text.trim().is_empty() && !text.contains(SLOT_OPEN) => {
                         format!(
@@ -604,10 +641,15 @@ fn inline_text(text: &str) -> String {
             }
         }
         let c = rest.chars().next().expect("non-empty");
-        if matches!(c, '*' | '_' | '`' | '[' | ']') {
-            out.push('\\');
+        match c {
+            '[' => out.push_str("&#91;"),
+            ']' => out.push_str("&#93;"),
+            '*' | '_' | '`' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
         }
-        out.push(c);
         rest = &rest[c.len_utf8()..];
     }
     out
@@ -631,10 +673,16 @@ fn math(element: ElementRef<'_>) -> String {
             .select(&annotation)
             .next()
             .map(|annotation| annotation.text().collect::<String>())
-            .unwrap_or_else(|| {
-                // No TeX kept: fall back to the formula's visible characters.
-                element.text().collect::<String>()
-            });
+            .or_else(|| wikipedia_tex(&element))
+            .or_else(|| {
+                element
+                    .value()
+                    .attr("alttext")
+                    .filter(|tex| !tex.trim().is_empty())
+                    .map(str::to_owned)
+            })
+            // No TeX kept: rebuild it from the formula's structure.
+            .unwrap_or_else(|| mathml_tex(element));
         let display = has_class(&element, "katex-display")
             || element.value().attr("display") == Some("block")
             || element
@@ -652,6 +700,75 @@ fn math(element: ElementRef<'_>) -> String {
     } else {
         format!("${}$", collapse(tex))
     }
+}
+
+/// MediaWiki keeps the TeX it rendered in `data-mw` on the formula element.
+fn wikipedia_tex(element: &ElementRef<'_>) -> Option<String> {
+    let data = serde_json::from_str::<serde_json::Value>(element.value().attr("data-mw")?).ok()?;
+    let tex = data.get("body")?.get("extsrc")?.as_str()?;
+    (!tex.trim().is_empty()).then(|| tex.to_owned())
+}
+
+/// Presentation MathML as TeX, so scripts, fractions and roots keep their place.
+fn mathml_tex(element: ElementRef<'_>) -> String {
+    let parts = || {
+        element
+            .children()
+            .filter_map(ElementRef::wrap)
+            .map(|child| format!("{{{}}}", mathml_tex(child)))
+            .collect::<Vec<_>>()
+    };
+    let arity = |count: usize| Some(parts()).filter(|parts| parts.len() == count);
+    let shaped = match element.value().name() {
+        "msub" => arity(2).map(|p| format!("{}_{}", p[0], p[1])),
+        "msup" => arity(2).map(|p| format!("{}^{}", p[0], p[1])),
+        "msubsup" => arity(3).map(|p| format!("{}_{}^{}", p[0], p[1], p[2])),
+        "munder" => arity(2).map(|p| format!("{}_{}", p[0], p[1])),
+        "mover" => arity(2).map(|p| format!("\\overset{}{}", p[1], p[0])),
+        "munderover" => arity(3).map(|p| format!("{}_{}^{}", p[0], p[1], p[2])),
+        "mfrac" => arity(2).map(|p| format!("\\frac{}{}", p[0], p[1])),
+        "mroot" => arity(2).map(|p| format!("\\sqrt[{}]{}", &p[1][1..p[1].len() - 1], p[0])),
+        "msqrt" => Some(format!("\\sqrt{{{}}}", parts().join(" "))),
+        "mtext" => Some(format!(
+            "\\text{{{}}}",
+            tex_text(&element.text().collect::<String>())
+        )),
+        "annotation" | "annotation-xml" => Some(String::new()),
+        _ => None,
+    };
+    shaped.unwrap_or_else(|| {
+        let mut tex = String::new();
+        for child in element.children() {
+            let piece = match child.value() {
+                Node::Text(text) => tex_text(text),
+                _ => ElementRef::wrap(child).map(mathml_tex).unwrap_or_default(),
+            };
+            if !piece.is_empty() {
+                if !tex.is_empty() {
+                    tex.push(' ');
+                }
+                tex.push_str(&piece);
+            }
+        }
+        tex
+    })
+}
+
+fn tex_text(text: &str) -> String {
+    let mut out = String::new();
+    for c in collapse(text).chars() {
+        match c {
+            '\\' => out.push_str("\\backslash "),
+            '{' | '}' | '%' | '#' | '&' | '$' | '_' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '^' => out.push_str("\\hat{}"),
+            '~' => out.push_str("\\sim "),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -729,6 +846,31 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("<img 0>\n\n*Fig 1*"), "{text}");
+    }
+
+    #[test]
+    fn formulas_without_an_annotation_keep_their_structure_and_citations_stay_inline() {
+        let text = markdown(
+            r##"<p>Then <math data-mw='{"name":"math","body":{"extsrc":"\\sum_{j=1}^{n-k} \\alpha_j T(w_j) = 0_W"}}'><mrow><mi>x</mi></mrow></math> holds<sup class="reference"><a href="#cite_note-2">[2]</a></sup>,
+               and <math><munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msub><mi>v</mi><mn>1</mn></msub><mfrac><mn>1</mn><mn>2</mn></mfrac></math> too,
+               with v<sub>1</sub> and x<sup>n−k</sup>.</p>
+               <aside><p>See this example.</p><table><tr><th>a</th></tr><tr><td>1</td></tr></table></aside>
+               <aside><p>Related posts you may like.</p></aside>"##,
+        );
+        assert!(
+            text.contains(r"$\sum_{j=1}^{n-k} \alpha_j T(w_j) = 0_W$ holds&#91;2&#93;,"),
+            "{text}"
+        );
+        assert!(
+            text.contains(r"${∑}_{j = 1}^{n} {v}_{1} \frac{1}{2}$ too"),
+            "{text}"
+        );
+        assert!(text.contains("v$_{1}$ and x$^{n-k}$."), "{text}");
+        assert!(
+            text.contains("| a |") && !text.contains("Related posts"),
+            "{text}"
+        );
+        assert!(!text.contains(r"\["), "{text}");
     }
 
     #[test]

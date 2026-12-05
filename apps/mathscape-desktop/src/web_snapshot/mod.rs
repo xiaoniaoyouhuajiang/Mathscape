@@ -696,6 +696,48 @@ impl DesktopService {
                 byte_size: stored.byte_size(),
             });
         }
+        let imported = pool.import_bytes(
+            prepared.markdown.as_bytes(),
+            metadata("text/markdown", Some(title.clone()))?,
+            actor()?,
+        )?;
+        let outcome = match imported.outcome() {
+            ArtifactImportOutcome::Inserted => PdfImportOutcome::Inserted,
+            ArtifactImportOutcome::Deduplicated => PdfImportOutcome::Deduplicated,
+        };
+        let artifact_id = imported.stable_id().as_str().to_owned();
+        let content_hash = imported.content_hash().as_str().to_owned();
+        let byte_size = imported.byte_size();
+        drop(pool);
+
+        let origin = MaterialOrigin::WebExtract;
+        let provenance_id = format!(
+            "mathscape:material-provenance/sha256/{}",
+            sha256_hex(&[
+                artifact_id.as_bytes(),
+                origin.as_str().as_bytes(),
+                prepared.page.final_url.as_str().as_bytes(),
+            ])
+        );
+        // Unchanged text from the same address: the first snapshot stands as it
+        // is, and this response is not archived a second time.
+        let known = SqliteArtifactStore::open(&self.workspace_root.join("mathscape.sqlite3"))?
+            .list_material_provenance()?
+            .into_iter()
+            .find(|record| record.provenance_id == provenance_id);
+        if let Some(detail) = known.as_ref().and_then(WebSnapshotDetail::of) {
+            return Ok(WebImportItem {
+                artifact_id,
+                content_hash,
+                byte_size,
+                title,
+                outcome,
+                origin,
+                detail,
+            });
+        }
+
+        let mut pool = ArtifactPool::open(&self.workspace_root)?;
         let raw_html = if options.archive_raw_html {
             let stored = pool.import_bytes(
                 &prepared.page.bytes,
@@ -710,18 +752,6 @@ impl DesktopService {
         } else {
             None
         };
-        let imported = pool.import_bytes(
-            prepared.markdown.as_bytes(),
-            metadata("text/markdown", Some(title.clone()))?,
-            actor()?,
-        )?;
-        let outcome = match imported.outcome() {
-            ArtifactImportOutcome::Inserted => PdfImportOutcome::Inserted,
-            ArtifactImportOutcome::Deduplicated => PdfImportOutcome::Deduplicated,
-        };
-        let artifact_id = imported.stable_id().as_str().to_owned();
-        let content_hash = imported.content_hash().as_str().to_owned();
-        let byte_size = imported.byte_size();
         drop(pool);
 
         let fetched_at = canonical_sync_timestamp().as_str().to_owned();
@@ -741,15 +771,6 @@ impl DesktopService {
             resources,
             skipped_resources: prepared.skipped,
         };
-        let origin = MaterialOrigin::WebExtract;
-        let provenance_id = format!(
-            "mathscape:material-provenance/sha256/{}",
-            sha256_hex(&[
-                artifact_id.as_bytes(),
-                origin.as_str().as_bytes(),
-                detail.final_url.as_bytes(),
-            ])
-        );
         let mut store = SqliteArtifactStore::open(&self.workspace_root.join("mathscape.sqlite3"))?;
         let record = store.record_material_provenance(&RecordMaterialProvenanceInput {
             provenance_id,
