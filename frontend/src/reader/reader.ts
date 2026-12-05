@@ -1945,6 +1945,11 @@ export class ArtifactReader {
       const placeholders = article.querySelectorAll<HTMLElement>("[data-image-ref]");
       for (const placeholder of placeholders) {
         if (generation !== this.generation || current !== version) return;
+        if (!context) {
+          // A material with no conversion run brought no resources along; say which one is missing.
+          placeholder.textContent = t("reader.image.notStored", { ref: placeholder.dataset.imageRef ?? "" });
+          continue;
+        }
         try {
           const candidates = new Set<string>();
           for (const base of bases) {

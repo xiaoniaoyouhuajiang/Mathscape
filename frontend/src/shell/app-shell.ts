@@ -6,6 +6,9 @@ import { mountThemeToggle } from "./theme-manager";
 export interface AppElements {
   shell: HTMLElement;
   importButton: HTMLButtonElement;
+  importMoreButton: HTMLButtonElement;
+  importMenu: HTMLElement;
+  importMarkdownButton: HTMLButtonElement;
   sourceToggle: HTMLButtonElement;
   workspaceGrid: HTMLElement;
   serviceState: HTMLElement;
@@ -29,6 +32,7 @@ export interface AppElements {
   emptyStateMessage: HTMLElement;
   nodeDetail: HTMLElement;
   lastImport: HTMLElement;
+  materialList: HTMLElement;
   lastParse: HTMLElement;
   discoveryRunsList: HTMLElement;
   refreshDiscoveryRunsButton: HTMLButtonElement;
@@ -135,6 +139,13 @@ export class AppShell {
             <button id="tutorial-ep2-menu-item" type="button" role="menuitem">${t("tutorial.ep2.menuTitle")}</button>
           </div>
         </div>
+        <div class="help-menu import-menu">
+          <button id="import-more" class="icon-button" type="button" title="${t("import.menu.more")}" aria-label="${t("import.menu.more")}" aria-haspopup="menu" aria-expanded="false" aria-controls="import-menu"><span aria-hidden="true">▾</span></button>
+          <div id="import-menu" class="help-menu-list" role="menu" hidden>
+            <button id="import-markdown" type="button" role="menuitem">${t("import.menu.markdown")}</button>
+            <p class="import-menu-hint">${t("import.menu.dropHint")}</p>
+          </div>
+        </div>
         <button id="import-pdf" class="primary-button" type="button">
           <span aria-hidden="true">＋</span> 导入 PDF
         </button>
@@ -188,8 +199,9 @@ export class AppShell {
         </section>
         <section id="last-import" class="import-card is-empty">
           <span class="field-label">最近一次导入</span>
-          <p>选择一份 PDF，将其复制到自包含 Artifact Pool。</p>
+          <p>选择一份 PDF 或 Markdown，将其复制到自包含 Artifact Pool。</p>
         </section>
+        <section id="material-list" class="import-card material-list" hidden></section>
         <section id="last-parse" class="import-card is-empty">
           <span class="field-label">最近一次解析</span>
           <p>选择图中的 PDF 节点以配置连续页码范围。</p>
@@ -252,7 +264,7 @@ export class AppShell {
         <section id="review-workspace" hidden></section>
         <div id="empty-state" class="empty-state">
           <strong id="empty-state-title">尚未导入材料</strong>
-          <span id="empty-state-message">导入第一份 PDF 后，节点会出现在这里。</span>
+          <span id="empty-state-message">导入第一份 PDF 或 Markdown 后，节点会出现在这里。</span>
         </div>
       </section>
 
@@ -283,6 +295,9 @@ export class AppShell {
     return {
       shell: requiredElement<HTMLElement>(".shell", root),
       importButton: requiredElement<HTMLButtonElement>("#import-pdf", root),
+      importMoreButton: requiredElement<HTMLButtonElement>("#import-more", root),
+      importMenu: requiredElement<HTMLElement>("#import-menu", root),
+      importMarkdownButton: requiredElement<HTMLButtonElement>("#import-markdown", root),
       sourceToggle: requiredElement<HTMLButtonElement>("#toggle-sources", root),
       workspaceGrid: requiredElement<HTMLElement>(".workspace-grid", root),
       serviceState: requiredElement<HTMLElement>("#service-state", root),
@@ -306,6 +321,7 @@ export class AppShell {
       emptyStateMessage: requiredElement<HTMLElement>("#empty-state-message", root),
       nodeDetail: requiredElement<HTMLElement>("#node-detail", root),
       lastImport: requiredElement<HTMLElement>("#last-import", root),
+      materialList: requiredElement<HTMLElement>("#material-list", root),
       lastParse: requiredElement<HTMLElement>("#last-parse", root),
       discoveryRunsList: requiredElement<HTMLElement>("#discovery-runs-list", root),
       refreshDiscoveryRunsButton: requiredElement<HTMLButtonElement>("#refresh-discovery-runs", root),
@@ -422,9 +438,10 @@ export class AppShell {
     if (this.isParseActive()) {
       busy = true;
     }
-    const { importButton, serviceState } = this.elements;
+    const { importButton, importMarkdownButton, serviceState } = this.elements;
     importButton.disabled = busy;
     importButton.classList.toggle("is-busy", busy);
+    importMarkdownButton.disabled = busy;
     if (busy) {
       serviceState.textContent = message;
     } else if (!serviceState.textContent?.includes("失败")) {

@@ -1,9 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { definitionList, formatDuration, textElement } from "../core/dom";
 import { errorMessage } from "../core/ipc";
+import { t } from "../i18n";
 import type {
   DesktopSnapshot,
+  MarkdownImportBatch,
+  MarkdownImportItem,
   MarkerProfileChoice,
+  MaterialOrigin,
+  MaterialSummary,
   MarkerRuntimeStatus,
   ParseRequest,
   PdfArtifactSummary,
@@ -17,14 +22,55 @@ export interface ArtifactControllerElements {
   markerProblem: HTMLElement;
   lastImport: HTMLElement;
   lastParse: HTMLElement;
+  materialList: HTMLElement;
 }
 
 export interface ArtifactControllerDelegate {
   showToast: (message: string, kind: "success" | "error") => void;
   setBusy: (busy: boolean, message?: string) => void;
-  onSnapshotChanged: (snapshot: DesktopSnapshot) => Promise<void> | void;
+  onSnapshotChanged: (
+    snapshot: DesktopSnapshot,
+    options?: { preserveReader?: boolean },
+  ) => Promise<void> | void;
   getSnapshot: () => DesktopSnapshot | undefined;
   onParseStateChanged?: () => void;
+  /** Open a material in the Reader (after a single import, or from the list). */
+  onOpenMaterial?: (artifactId: string, title: string) => void;
+}
+
+export function materialOriginLabel(origin: MaterialOrigin): string {
+  return t(`import.origin.${origin}`);
+}
+
+const MAX_NAMED_FAILURES = 3;
+
+/** Toast text for one pick or drop; failures win so they are never missed. */
+export function markdownImportSummary(
+  batch: Pick<MarkdownImportBatch, "imported" | "failed">,
+): { message: string; kind: "success" | "error" } | null {
+  const { imported, failed } = batch;
+  if (failed.length > 0) {
+    // Every rejected file is named with its own reason, up to a readable few.
+    const named = failed.slice(0, MAX_NAMED_FAILURES)
+      .map(({ filename, reason }) => t("import.markdown.failed", { filename, reason }));
+    if (imported.length > 0) named.unshift(t("import.markdown.failedDone", { count: imported.length }));
+    if (failed.length > MAX_NAMED_FAILURES) {
+      named.push(t("import.markdown.failedRest", { count: failed.length - MAX_NAMED_FAILURES }));
+    }
+    return { message: named.join(t("import.markdown.failedSeparator")), kind: "error" };
+  }
+  if (imported.length === 0) return null;
+  if (imported.length === 1) {
+    const [item] = imported;
+    return {
+      message: t(
+        item.outcome === "inserted" ? "import.markdown.imported" : "import.markdown.deduplicated",
+        { filename: item.filename },
+      ),
+      kind: "success",
+    };
+  }
+  return { message: t("import.markdown.importedMany", { count: imported.length }), kind: "success" };
 }
 
 export class ArtifactController {
@@ -76,6 +122,78 @@ export class ArtifactController {
     } finally {
       this.delegate.setBusy(false);
     }
+  }
+
+  /** File picker entry for local Markdown. */
+  async importMarkdown(): Promise<void> {
+    await this.runMarkdownImport(() =>
+      invoke<MarkdownImportBatch | null>("choose_and_import_markdown"));
+  }
+
+  /** Drag-and-drop entry: the same import, with the dropped paths. */
+  async importMarkdownFiles(paths: string[]): Promise<void> {
+    if (paths.length === 0) return;
+    await this.runMarkdownImport(() =>
+      invoke<MarkdownImportBatch>("import_markdown_files", { paths }));
+  }
+
+  private async runMarkdownImport(
+    run: () => Promise<MarkdownImportBatch | null>,
+  ): Promise<void> {
+    this.delegate.setBusy(true, t("import.markdown.busy"));
+    try {
+      const batch = await run();
+      if (batch === null) return;
+      // A rejected file changes nothing; an import must not close what is being read.
+      if (batch.imported.length > 0) {
+        await this.delegate.onSnapshotChanged(batch.snapshot, { preserveReader: true });
+      }
+      const last = batch.imported.at(-1);
+      if (last) this.renderMarkdownImportResult(last);
+      const summary = markdownImportSummary(batch);
+      if (summary) this.delegate.showToast(summary.message, summary.kind);
+      if (batch.imported.length === 1 && batch.failed.length === 0) {
+        this.delegate.onOpenMaterial?.(batch.imported[0].artifact_id, batch.imported[0].filename);
+      }
+    } catch (error: unknown) {
+      this.delegate.showToast(errorMessage(error), "error");
+    } finally {
+      this.delegate.setBusy(false);
+    }
+  }
+
+  renderMarkdownImportResult(item: MarkdownImportItem): void {
+    const { lastImport } = this.elements;
+    lastImport.classList.remove("is-empty");
+    lastImport.replaceChildren(
+      textElement("span", "field-label", t("import.last.heading")),
+      textElement("strong", "import-name", item.filename),
+      definitionList([
+        [t("import.last.result"), t(item.outcome === "inserted" ? "import.last.inserted" : "import.last.deduplicated")],
+        [t("import.last.kind"), t("import.markdown.kind")],
+        [t("import.last.origin"), materialOriginLabel(item.origin)],
+      ]),
+    );
+  }
+
+  /** Source panel list of stored materials: every provenance record, newest first. */
+  renderMaterials(materials: readonly MaterialSummary[]): void {
+    const { materialList } = this.elements;
+    materialList.hidden = materials.length === 0;
+    const list = document.createElement("ul");
+    list.className = "material-list-items";
+    for (const material of [...materials].reverse()) {
+      const title = material.filename ?? material.artifact_id;
+      const row = document.createElement("li");
+      const open = textElement("button", "material-open", title);
+      open.type = "button";
+      open.title = t("import.materials.openTitle", { title });
+      open.dataset.artifactId = material.artifact_id;
+      open.onclick = () => this.delegate.onOpenMaterial?.(material.artifact_id, title);
+      row.append(open, textElement("span", "material-origin", materialOriginLabel(material.origin)));
+      list.append(row);
+    }
+    materialList.replaceChildren(textElement("span", "field-label", t("import.materials.heading")), list);
   }
 
   renderMarkerStatus(marker: MarkerRuntimeStatus): void {

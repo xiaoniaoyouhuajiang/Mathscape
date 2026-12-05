@@ -1,7 +1,8 @@
+import { t } from "../i18n";
 /**
  * N3c: left-pane empty state when 并排阅读 has no reader document yet.
  * Offers opening the note's primary link (原文), picking a source artifact,
- * or importing a PDF — all without leaving split mode.
+ * or importing a PDF / Markdown file — all without leaving split mode.
  */
 export interface SplitSourceItem {
   artifactId: string;
@@ -17,6 +18,7 @@ export interface SplitEmptyOptions {
   onOpenPrimary: () => void;
   onOpenSource: (item: SplitSourceItem) => void;
   onImportPdf: () => void;
+  onImportMarkdown: () => void;
   onBackToMap: () => void;
 }
 
@@ -93,12 +95,17 @@ export function showSplitEmpty(host: HTMLElement, options: SplitEmptyOptions): v
   importBtn.className = "secondary-button";
   importBtn.textContent = "导入 PDF";
   importBtn.onclick = () => options.onImportPdf();
+  const importMarkdownBtn = document.createElement("button");
+  importMarkdownBtn.type = "button";
+  importMarkdownBtn.className = "secondary-button";
+  importMarkdownBtn.textContent = t("import.splitEmpty.markdown");
+  importMarkdownBtn.onclick = () => options.onImportMarkdown();
   const mapBtn = document.createElement("button");
   mapBtn.type = "button";
   mapBtn.className = "secondary-button";
   mapBtn.textContent = "回地图选材料";
   mapBtn.onclick = () => options.onBackToMap();
-  actions.append(importBtn, mapBtn);
+  actions.append(importBtn, importMarkdownBtn, mapBtn);
   card.append(actions);
   host.append(card);
 }
