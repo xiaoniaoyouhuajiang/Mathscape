@@ -95,6 +95,7 @@ pub(crate) fn extract(html: &str, page_url: &Url) -> ExtractedPage {
         .filter(|value| !value.is_empty());
     let author = meta_content(&document, "meta[name=\"author\"]")
         .or_else(|| meta_content(&document, "meta[property=\"article:author\"]"))
+        .or_else(|| distill_authors(&document))
         .filter(|value| !value.is_empty() && !value.starts_with("http"));
 
     let root = main_content(&document);
@@ -129,18 +130,33 @@ fn meta_content(document: &Html, selector: &str) -> Option<String> {
         .map(collapse)
 }
 
+fn distill_authors(document: &Html) -> Option<String> {
+    let script = select_first(document, "d-front-matter script[type=\"text/json\"]")?;
+    let json = serde_json::from_str::<serde_json::Value>(&script.text().collect::<String>()).ok()?;
+    let names: Vec<String> = json
+        .get("authors")?
+        .as_array()?
+        .iter()
+        .filter_map(|entry| entry.get("author").and_then(serde_json::Value::as_str))
+        .map(collapse)
+        .filter(|name| !name.is_empty())
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
 fn text_len(element: &ElementRef<'_>) -> usize {
     element.text().map(|text| text.trim().chars().count()).sum()
 }
 
 /// Where sites keep the text itself, most specific first; `<body>` when none
 /// of them holds real text.
-const MAIN_CONTENT_SELECTORS: [&str; 9] = [
+const MAIN_CONTENT_SELECTORS: [&str; 10] = [
     ".mw-parser-output",
     ".entry-content",
     ".post-content",
     ".article-content",
     ".markdown-body",
+    "d-article",
     "article",
     "main",
     "[role=\"main\"]",
@@ -217,6 +233,8 @@ fn is_dropped(element: &ElementRef<'_>) -> bool {
             | "svg"
             | "head"
             | "dialog"
+            | "d-front-matter"
+            | "d-bibliography"
     ) || value.attr("hidden").is_some()
         || value.attr("aria-hidden") == Some("true")
         || value.attr("role") == Some("navigation")
@@ -266,7 +284,28 @@ fn is_block(name: &str) -> bool {
             | "summary"
             | "center"
             | "address"
+            | "d-article"
+            | "d-title"
+            | "d-byline"
+            | "d-appendix"
+            | "d-code"
     )
+}
+
+fn is_block_element(element: &ElementRef<'_>) -> bool {
+    let name = element.value().name();
+    if is_block(name) {
+        return true;
+    }
+    // Custom elements (e.g. web components wrapping sections or cards) may
+    // host block-level children; flattening them inline would collapse all
+    // headings, paragraphs and tables inside into one line.
+    name.contains('-')
+        && !matches!(name, "d-footnote" | "d-cite")
+        && element
+            .children()
+            .filter_map(ElementRef::wrap)
+            .any(|child| !is_dropped(&child) && is_block_element(&child))
 }
 
 struct Walker {
@@ -315,12 +354,17 @@ impl Walker {
                     if is_dropped(&child) {
                         continue;
                     }
-                    if is_block(child.value().name()) && !is_math(&child) {
+                    if is_block_element(&child) && !is_math(&child) {
                         push_block(&mut out, &flush_inline(&mut paragraph));
                         let block = self.block(child);
                         push_block(&mut out, &block);
                     } else {
-                        paragraph.push_str(&self.inline(child));
+                        let piece = self.inline(child);
+                        if child.value().name() == "d-cite" && piece.is_empty() {
+                            trim_space_before_empty_cite(&mut paragraph, child);
+                        } else {
+                            paragraph.push_str(&piece);
+                        }
                     }
                 }
                 _ => {}
@@ -477,7 +521,12 @@ impl Walker {
                     if let Some(child) = ElementRef::wrap(child)
                         && !is_dropped(&child)
                     {
-                        out.push_str(&self.inline(child));
+                        let piece = self.inline(child);
+                        if child.value().name() == "d-cite" && piece.is_empty() {
+                            trim_space_before_empty_cite(&mut out, child);
+                        } else {
+                            out.push_str(&piece);
+                        }
                     }
                 }
                 _ => {}
@@ -550,8 +599,24 @@ impl Walker {
                     _ => text,
                 }
             }
+            "d-footnote" => {
+                let note = collapse(&self.blocks(element));
+                if note.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({note})")
+                }
+            }
+            "d-cite" => {
+                let inner = collapse(&self.inline_children(element));
+                if inner.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {inner}")
+                }
+            }
             // A block inside inline content (e.g. a list in a link) keeps its text.
-            _ if is_block(name) => format!(" {} ", collapse(&self.blocks(element))),
+            _ if is_block_element(&element) => format!(" {} ", collapse(&self.blocks(element))),
             _ => self.inline_children(element),
         }
     }
@@ -612,6 +677,22 @@ fn flush_inline(paragraph: &mut String) -> String {
         .join("\n")
         .trim()
         .to_owned()
+}
+
+fn trim_space_before_empty_cite(buf: &mut String, cite: ElementRef<'_>) {
+    if !buf.ends_with(' ') {
+        return;
+    }
+    let next_is_punct = cite.next_sibling().is_some_and(|next| match next.value() {
+        Node::Text(text) => text
+            .chars()
+            .next()
+            .is_some_and(|c| matches!(c, '.' | ',' | ':' | ';' | ')' | '!' | '?')),
+        _ => false,
+    });
+    if next_is_punct {
+        buf.pop();
+    }
 }
 
 /// Text outside formulas is escaped; TeX the page left for MathJax
@@ -895,5 +976,40 @@ mod tests {
             !text.contains("Deutsch") && !text.contains("edit"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn distill_articles_and_custom_block_elements_keep_structure() {
+        let filler = "neural network weights ".repeat(14);
+        let page = extract(
+            &format!(
+                r#"<html><head><title>Weight-Space Programming</title></head><body>
+                 <div class="masthead"><nav>Home</nav><details><summary>Lang</summary><ul><li>EN</li></ul></details></div>
+                 <d-front-matter><script type="text/json">{{"authors":[{{"author":"Alice"}},{{"author":"Bob"}}]}}</script></d-front-matter>
+                 <d-title><h1>Weight-Space Programming</h1></d-title>
+                 <d-article>
+                   <h2>Overview</h2>
+                   <p>{filler}Built on Python code<d-footnote>Dataset on <a href="https://example.org/data">GitHub</a>.</d-footnote>, tested thoroughly <d-cite key="ref1"></d-cite>.</p>
+                   <custom-callout><p>Callout note.</p></custom-callout>
+                   <table><tr><th>Model</th><th>Score</th></tr><tr><td>Base</td><td>7.9</td></tr></table>
+                 </d-article>
+                 <d-bibliography><script type="text/bibtex">@article{{ref1}}</script></d-bibliography>
+                 </body></html>"#
+            ),
+            &Url::parse("https://example.org/blog/post/").unwrap(),
+        );
+        assert_eq!(page.title.as_deref(), Some("Weight-Space Programming"));
+        assert_eq!(page.author.as_deref(), Some("Alice, Bob"));
+        let text = page.render(|_| String::new());
+        assert!(text.starts_with("# Weight-Space Programming\n\n## Overview\n\n"), "{text}");
+        assert!(
+            text.contains(
+                "Python code (Dataset on [GitHub](https://example.org/data).), tested thoroughly."
+            ),
+            "{text}"
+        );
+        assert!(text.contains("\n\nCallout note.\n\n"), "{text}");
+        assert!(text.contains("| Model | Score |\n| --- | --- |\n| Base | 7.9 |"), "{text}");
+        assert!(!text.contains("Home") && !text.contains("Lang") && !text.contains("@article"), "{text}");
     }
 }

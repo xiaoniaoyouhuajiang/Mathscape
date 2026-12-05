@@ -241,6 +241,53 @@ fn is_public_ip(ip: IpAddr) -> bool {
     }
 }
 
+fn is_local_domain(host: &str) -> bool {
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local")
+}
+
+/// RFC 2544 benchmarking addresses (`198.18.0.0/15`), widely used by local
+/// desktop TUN proxies in Fake-IP mode to route public domains through a
+/// virtual network interface. Not routed on LANs and never accepted as a
+/// literal IP URL in [`checked_url`].
+fn is_tun_fake_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            a == 198 && (18..20).contains(&b)
+        }
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .is_some_and(|v4| is_tun_fake_ip(IpAddr::V4(v4))),
+    }
+}
+
+fn filter_resolved_addrs(
+    host: &str,
+    addrs: impl IntoIterator<Item = SocketAddr>,
+) -> Vec<SocketAddr> {
+    let resolved: Vec<SocketAddr> = addrs.into_iter().collect();
+    let public: Vec<SocketAddr> = resolved
+        .iter()
+        .copied()
+        .filter(|addr| is_public_ip(addr.ip()))
+        .collect();
+    if !public.is_empty() {
+        return public;
+    }
+    let normalized = host.trim_end_matches('.');
+    if normalized.contains('.')
+        && normalized.parse::<IpAddr>().is_err()
+        && !is_local_domain(normalized)
+    {
+        return resolved
+            .into_iter()
+            .filter(|addr| is_tun_fake_ip(addr.ip()))
+            .collect();
+    }
+    Vec::new()
+}
+
 /// An address the importer may request: http(s), no credentials, and (unless
 /// allowed) not a literal local or private host. Names are checked when they
 /// resolve, see [`PublicResolver`].
@@ -263,10 +310,7 @@ fn checked_url(raw: &str, allow_private_hosts: bool) -> Result<Url, WebImportErr
         None => return Err(WebImportError::InvalidUrl(raw.to_owned())),
         Some(Host::Ipv4(ip)) => !is_public_ip(IpAddr::V4(ip)),
         Some(Host::Ipv6(ip)) => !is_public_ip(IpAddr::V6(ip)),
-        Some(Host::Domain(name)) => {
-            let name = name.trim_end_matches('.').to_ascii_lowercase();
-            name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local")
-        }
+        Some(Host::Domain(name)) => is_local_domain(name),
     };
     if private && !allow_private_hosts {
         return Err(WebImportError::PrivateHost(
@@ -276,8 +320,9 @@ fn checked_url(raw: &str, allow_private_hosts: bool) -> Result<Url, WebImportErr
     Ok(url)
 }
 
-/// Resolves names but drops every non-public address, so a public-looking
-/// name cannot point the request at the local network.
+/// Resolves names but drops loopback, LAN and link-local addresses, so a
+/// public-looking name cannot point the request at the local network while
+/// still working behind a desktop TUN proxy in Fake-IP mode (`198.18.0.0/15`).
 struct PublicResolver;
 
 impl Resolve for PublicResolver {
@@ -285,11 +330,11 @@ impl Resolve for PublicResolver {
         Box::pin(async move {
             let host = name.as_str().to_owned();
             let resolved = tokio::net::lookup_host((host.as_str(), 0)).await?;
-            let public: Vec<SocketAddr> = resolved.filter(|addr| is_public_ip(addr.ip())).collect();
-            if public.is_empty() {
+            let allowed = filter_resolved_addrs(&host, resolved);
+            if allowed.is_empty() {
                 return Err(format!("{host} 没有可访问的公网地址").into());
             }
-            Ok(Box::new(public.into_iter()) as Addrs)
+            Ok(Box::new(allowed.into_iter()) as Addrs)
         })
     }
 }
@@ -844,6 +889,7 @@ mod tests {
             "http://[fd00::1]/",
             "http://printer.local/",
             "http://0.0.0.0/",
+            "http://198.18.2.253/",
         ] {
             assert!(
                 matches!(
@@ -899,5 +945,27 @@ mod tests {
             None
         );
         assert_eq!(sniff_image(b"<html>"), None);
+    }
+
+    #[test]
+    fn resolver_allows_tun_fake_ip_for_public_domains_only() {
+        let fake = SocketAddr::from(([198, 18, 2, 253], 0));
+        let public = SocketAddr::from(([185, 199, 108, 153], 0));
+        let lan = SocketAddr::from(([192, 168, 1, 10], 0));
+        let loopback = SocketAddr::from(([127, 0, 0, 1], 0));
+        let metadata = SocketAddr::from(([169, 254, 169, 254], 0));
+
+        assert_eq!(filter_resolved_addrs("rikiyat.github.io", [fake]), vec![fake]);
+        assert_eq!(
+            filter_resolved_addrs("rikiyat.github.io", [fake, public]),
+            vec![public]
+        );
+        assert!(
+            filter_resolved_addrs("rikiyat.github.io", [lan, loopback, metadata]).is_empty()
+        );
+        assert!(filter_resolved_addrs("198.18.2.253", [fake]).is_empty());
+        assert!(filter_resolved_addrs("localhost", [fake]).is_empty());
+        assert!(filter_resolved_addrs("printer.local", [fake]).is_empty());
+        assert!(filter_resolved_addrs("intranet", [fake]).is_empty());
     }
 }

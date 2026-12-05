@@ -15,6 +15,33 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator("#import-web-form")).toBeHidden();
 });
 
+test("the web import input and save button stay inside the import menu popover", async ({ page }) => {
+  await page.locator("#import-more").click();
+  const menu = page.locator("#import-menu");
+  const input = page.locator("#import-web-url");
+  const submit = page.locator("#import-web-submit");
+  await expect(menu).toBeVisible();
+  await expect(input).toBeVisible();
+  await expect(submit).toBeVisible();
+
+  const [menuBox, inputBox, submitBox] = await Promise.all([
+    menu.boundingBox(),
+    input.boundingBox(),
+    submit.boundingBox(),
+  ]);
+  expect(menuBox).not.toBeNull();
+  expect(inputBox).not.toBeNull();
+  expect(submitBox).not.toBeNull();
+  if (!menuBox || !inputBox || !submitBox) return;
+
+  expect(inputBox.x).toBeGreaterThanOrEqual(menuBox.x);
+  expect(submitBox.x).toBeGreaterThanOrEqual(inputBox.x + inputBox.width);
+  expect(submitBox.x + submitBox.width).toBeLessThanOrEqual(menuBox.x + menuBox.width);
+  expect(submitBox.y).toBeGreaterThanOrEqual(menuBox.y);
+  expect(submitBox.y + submitBox.height).toBeLessThanOrEqual(menuBox.y + menuBox.height);
+  expect(submitBox.width).toBeLessThan(inputBox.width);
+});
+
 test("saving a web page lists it as a web extract and opens the cleaned text with its stored image", async ({ page }) => {
   const remote: string[] = [];
   page.on("request", request => { if (request.url().startsWith("https://example.org")) remote.push(request.url()); });

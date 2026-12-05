@@ -42,8 +42,8 @@ html.reduce-motion .tutorial-overlay * { transition: none !important; animation:
 .help-menu { position: relative; display: inline-block; }
 .help-menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; min-width: 240px; padding: 4px; border-radius: 8px; background: var(--ms-panel-raised); border: 1px solid rgba(158, 182, 255, 0.3); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
 .help-menu-list[hidden] { display: none; }
-.help-menu-list button { display: block; width: 100%; text-align: left; padding: 6px 10px; background: none; border: 0; color: var(--ms-text); cursor: pointer; }
-.help-menu-list button:hover, .help-menu-list button:focus-visible { background: var(--ms-accent-bg); }
+.help-menu-list > button { display: block; width: 100%; text-align: left; padding: 6px 10px; border-radius: 6px; background: none; border: 0; color: var(--ms-text); cursor: pointer; }
+.help-menu-list > button:hover, .help-menu-list > button:focus-visible { background: var(--ms-accent-bg); }
 /* 顶栏有 backdrop-filter（自成层叠上下文），菜单打开时把顶栏抬到地图之上。 */
 .topbar:has(.help-menu-list:not([hidden])) { position: relative; z-index: 30; }
 .tutorial-card a.tutorial-link { color: var(--ms-text-secondary); text-decoration: underline; }

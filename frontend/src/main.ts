@@ -708,13 +708,23 @@ el.importMoreButton.addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   if (!el.importMenu.hidden && !el.importMenu.contains(event.target as Node)) setImportMenu(false);
 });
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !el.importMenu.hidden) {
+    setImportMenu(false);
+    el.importMoreButton.focus();
+  }
+});
 el.importMarkdownButton.addEventListener("click", () => {
   setImportMenu(false);
   void artifactController.importMarkdown();
 });
 el.importWebForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const url = el.importWebUrl.value;
+  const url = el.importWebUrl.value.trim();
+  if (!url) {
+    el.importWebUrl.focus();
+    return;
+  }
   setImportMenu(false);
   void artifactController.importWebPage(url).then((saved) => {
     if (saved) el.importWebUrl.value = "";
