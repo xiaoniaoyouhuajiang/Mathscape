@@ -591,6 +591,7 @@ export class InkPiDock {
     };
 
     if (this.options.onSubmit) {
+      const wasBusy = this.baseState === "busy";
       this.setState("busy");
       this.submitBtn.disabled = true;
       try {
@@ -598,8 +599,9 @@ export class InkPiDock {
         this.noteInput.value = "";
         if (result !== "busy") this.setState("ready");
       } catch (error) {
-        // Rejected: the draft (clips and note) stays for another try.
-        this.setState("idle");
+        // Rejected: the draft (clips and note) stays for another try; an
+        // earlier round that is still running keeps the badge busy.
+        this.setState(wasBusy ? "busy" : "idle");
         const msg = error instanceof Error ? error.message : String(error);
         this.setFeedback(msg);
         this.options.onStatus?.(msg);

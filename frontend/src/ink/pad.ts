@@ -476,13 +476,15 @@ class InkPad {
     const payload=piTurnPayload(draft,this.document?.document_id,inkId());
     this.board?.finish();await this.enqueueTail;
     if(!await this.flush()||this.confirmed<payload.captured_head_seq)throw new Error(t("ink.pi.submitNeedSync"));
+    // A refused send must not hide the round this pad is still waiting on.
+    const waiting=this.piPending();
     this.setPiPending(payload.request_id);
     let status:PiTurnStatus;
     try{status=await this.transport!.submitPiTurn(payload);}
     catch(error){
       // A refusal is final; a lost connection is resolved by the reconnect query.
       if(error instanceof PadTransportError&&(error.code==="offline"||error.code==="ack_timeout"))throw new Error(t("ink.pi.submitOffline"));
-      this.setPiPending(undefined);throw error;
+      this.setPiPending(waiting);throw error;
     }
     for(const clip of draft.clips)this.clipStore.remove(clip.clip_id);
     return this.applyPiStatus(status)?"busy":undefined;
