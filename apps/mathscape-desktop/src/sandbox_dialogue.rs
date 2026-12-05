@@ -149,6 +149,14 @@ pub enum DialogueUpdate {
         pending_questions: Vec<PendingQuestionView>,
         ink_snapshots: Vec<SandboxInkSnapshotChoice>,
     },
+    /// A round was started by a handwritten submission (tablet or desktop
+    /// ink view) rather than by the dialogue panel's own send.
+    RoundStarted {
+        sandbox_session_id: String,
+        round_id: String,
+        thread_id: String,
+        source: String,
+    },
     /// The round's event pump stopped; the session accepts a new message.
     RoundFinished {
         sandbox_session_id: String,
@@ -156,7 +164,7 @@ pub enum DialogueUpdate {
     },
 }
 
-type Sink = Arc<dyn Fn(DialogueUpdate) + Send + Sync>;
+pub(crate) type Sink = Arc<dyn Fn(DialogueUpdate) + Send + Sync>;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -261,6 +269,8 @@ struct Prepared {
     before: Option<WorkspaceDigest>,
     now: Option<WorkspaceDigest>,
     extra_notes: Vec<ContextNote>,
+    /// PNGs sent as images of this user turn (handwritten submissions).
+    images: Vec<PathBuf>,
     pending_questions: Vec<PendingQuestionView>,
     ink_snapshots: Vec<SandboxInkSnapshotChoice>,
 }
@@ -274,6 +284,11 @@ enum Submission {
         text: Option<String>,
         selected_option: Option<String>,
         ink_snapshot_ref: Option<String>,
+    },
+    /// Handwritten clips + posture. Unlike `FreeMessage` it never settles
+    /// open `user.ask` questions.
+    PiInkTurn {
+        request: crate::pi_turn::PiTurnRequest,
     },
 }
 
@@ -674,6 +689,37 @@ impl SandboxDialogueState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Whether `round_id` is the round the session is running right now.
+    pub(crate) fn round_is_active(&self, session_id: &str, round_id: Option<&str>) -> bool {
+        round_id.is_some()
+            && self.active_round(session_id).as_ref().map(RoundId::as_str) == round_id
+    }
+
+    pub(crate) async fn send_pi_ink_turn(
+        &self,
+        home: Arc<Mutex<SandboxHome>>,
+        session_id: String,
+        request: crate::pi_turn::PiTurnRequest,
+        sink: Sink,
+    ) -> Result<SendOutcome, String> {
+        let source = request.source_device.clone();
+        let outcome = self
+            .send_turn(
+                home,
+                session_id.clone(),
+                Submission::PiInkTurn { request },
+                sink.clone(),
+            )
+            .await?;
+        sink(DialogueUpdate::RoundStarted {
+            sandbox_session_id: session_id,
+            round_id: outcome.round_id.clone(),
+            thread_id: outcome.active_thread_id.clone(),
+            source,
+        });
+        Ok(outcome)
+    }
+
     fn active_round(&self, session_id: &str) -> Option<RoundId> {
         self.active().get(session_id).cloned().flatten()
     }
@@ -996,10 +1042,14 @@ impl SandboxDialogueState {
                     ink_snapshot_ref,
                 }
             }
+            pi @ Submission::PiInkTurn { .. } => pi,
         };
         {
             let mut active = self.active();
             if active.contains_key(&session_id) {
+                if matches!(normalized, Submission::PiInkTurn { .. }) {
+                    return Err("pi_busy: 小π 正在回应上一轮，请等它结束后再发。".into());
+                }
                 return Err("上一轮还没结束，请等待或先取消".into());
             }
             active.insert(session_id.clone(), None);
@@ -1024,8 +1074,26 @@ impl SandboxDialogueState {
                     .read_transcript(&session_id)
                     .map_err(|e| e.to_string())?;
                 let mut extra_notes = Vec::new();
+                let mut images = Vec::new();
 
                 let (thread, user_text) = match normalized {
+                    Submission::PiInkTurn { request } => {
+                        // Validate and render first, so a rejected
+                        // submission leaves no empty thread behind.
+                        let frozen = crate::pi_turn::freeze(
+                            &workspace,
+                            &home.session_dir(&session_id),
+                            &request,
+                        )?;
+                        if frozen.new_thread {
+                            threads = home
+                                .start_dialogue_thread(&session_id)
+                                .map_err(|e| e.to_string())?;
+                        }
+                        extra_notes.push(frozen.note);
+                        images = frozen.images;
+                        (threads.active_thread_id.clone(), frozen.user_text)
+                    }
                     Submission::FreeMessage { text } => {
                         let thread = threads.active_thread_id.clone();
                         if let Some(store_mut) = store.as_mut() {
@@ -1179,6 +1247,7 @@ impl SandboxDialogueState {
                     before,
                     now,
                     extra_notes,
+                    images,
                     pending_questions,
                     ink_snapshots,
                 })
@@ -1614,6 +1683,7 @@ impl SandboxDialogueState {
                     thread_id: bound.thread_id.clone(),
                     text: prompt_text,
                     context: notes,
+                    images: prepared.images,
                 },
             )
             .await
@@ -1812,6 +1882,26 @@ pub async fn sandbox_activate_dialogue_thread(
     dialogue
         .activate_thread(&sandbox.home(), sandbox_session_id, thread_id)
         .await
+}
+
+pub(crate) fn tauri_sink(app: AppHandle) -> Sink {
+    Arc::new(move |update| {
+        let _ = app.emit(DIALOGUE_EVENT, update);
+    })
+}
+
+/// Desktop ink view "send to 小π": the same service the tablet's
+/// `submit_pi_turn` uses. Refused outside a sandbox session.
+#[tauri::command]
+pub async fn submit_pi_ink_turn(
+    desktop: State<'_, crate::DesktopState>,
+    request: crate::pi_turn::PiTurnRequest,
+) -> Result<crate::pi_turn::PiTurnReceipt, crate::pi_turn::PiTurnError> {
+    let target = desktop
+        .service()
+        .pi_target()
+        .ok_or_else(crate::pi_turn::PiTurnError::no_target)?;
+    crate::pi_turn::submit(target, request, Arc::new(|_| {})).await
 }
 
 /// Starts one round; the reply arrives on [`DIALOGUE_EVENT`].
@@ -3031,6 +3121,305 @@ mod tests {
             .unwrap();
         assert_eq!(dismissed.state, "cancelled");
         drop(store);
+        state.close_all();
+    }
+
+    // ---- Slice 1b: handwritten submissions (`pi_turn`) ----
+
+    const PI_NOTE: &str = "0123456789abcdef0123456789abcdef";
+
+    fn pi_stroke(seq: usize, id: &str, color: &str, y: f64) -> Value {
+        let points: Vec<Value> = (0..=8)
+            .map(|step| {
+                json!({"x": 100.0 + 40.0 * f64::from(step), "y": y, "t_us": 8000 * (step + 1),
+                       "pressure": null, "tilt_x_deg": null, "tilt_y_deg": null, "buttons": 1})
+            })
+            .collect();
+        json!({
+            "kind": "stroke", "seq": seq, "command_id": format!("cmd-{seq}"),
+            "stroke": {
+                "id": id, "page_id": "page-1", "capture_segment_id": "segment-1",
+                "pointer_type": "pen", "status": "completed",
+                "brush": {"renderer": "perfect-freehand@1.2.3", "color": color, "width": 6.0,
+                          "smoothing": 0.35, "streamline": 0.15, "thinning": 0.4,
+                          "simulate_pressure": false},
+                "points": points
+            }
+        })
+    }
+
+    /// Note in the session copy: black `s1`, red `s2`, then `s1` erased
+    /// (saved head 3).
+    fn pi_write_note(fx: &Fixture) {
+        use mathscape_domain::{InkLabDocument, InkLabOperation};
+        use mathscape_store_sqlite::{InkTitleMode, SqliteArtifactStore};
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let mut store = SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
+        let document: InkLabDocument = serde_json::from_value(json!({
+            "version": "mathscape-ink-lab-1", "document_id": PI_NOTE, "title": "推演",
+            "created_at": "2026-10-28T00:00:00.000Z", "exported_at": "2026-10-28T00:00:00.000Z",
+            "pages": [{"id": "page-1", "width": 1200.0, "height": 1600.0}],
+            "capture_segments": [{
+                "id": "segment-1", "started_at": "2026-10-28T00:00:00.000Z", "user_agent": "test",
+                "secure_context": true, "coalesced_events": true, "pointer_raw_update": false,
+                "device_pixel_ratio": 2, "time_origin_ms": 0, "pressure_capability": "unknown",
+                "tilt_capability": "unknown"
+            }],
+            "operations": []
+        }))
+        .unwrap();
+        store
+            .create_ink_note(
+                &document,
+                "ink-session",
+                "writer",
+                &json!({}),
+                InkTitleMode::Manual,
+                None,
+            )
+            .unwrap();
+        let operations = [
+            pi_stroke(1, "s1", "#111111", 200.0),
+            pi_stroke(2, "s2", "#d92d20", 260.0),
+            json!({"kind": "erase", "seq": 3, "command_id": "cmd-3", "stroke_ids": ["s1"]}),
+        ];
+        for (index, operation) in operations.into_iter().enumerate() {
+            let operation: InkLabOperation = serde_json::from_value(operation).unwrap();
+            store
+                .append_ink_operation(
+                    &format!("op-{}", index + 1),
+                    PI_NOTE,
+                    "ink-session",
+                    1,
+                    index as u64,
+                    &document.metadata(),
+                    &operation,
+                )
+                .unwrap();
+        }
+    }
+
+    fn pi_request(
+        id: &str,
+        head: u64,
+        strokes: &[&str],
+        mode: &str,
+    ) -> crate::pi_turn::PiTurnRequest {
+        crate::pi_turn::PiTurnRequest {
+            request_id: id.into(),
+            document_id: PI_NOTE.into(),
+            captured_head_seq: head,
+            posture: "audit_gaps".into(),
+            thread_mode: mode.into(),
+            clips: vec![crate::pi_turn::PiClipRef {
+                page_id: "page-1".into(),
+                stroke_ids: strokes.iter().map(|id| (*id).to_owned()).collect(),
+            }],
+            note: String::new(),
+            source_device: "pad".into(),
+        }
+    }
+
+    fn pi_target(
+        fx: &Fixture,
+        state: &SandboxDialogueState,
+    ) -> (crate::pi_turn::PiTarget, mpsc::Receiver<DialogueUpdate>) {
+        let (sink, updates) = channel_sink();
+        (
+            crate::pi_turn::PiTarget {
+                home: Arc::clone(&fx.home),
+                dialogue: state.clone(),
+                sandbox_session_id: fx.session_id.clone(),
+                sink,
+            },
+            updates,
+        )
+    }
+
+    fn pi_submit(
+        target: &crate::pi_turn::PiTarget,
+        request: crate::pi_turn::PiTurnRequest,
+    ) -> Result<crate::pi_turn::PiTurnReceipt, crate::pi_turn::PiTurnError> {
+        tauri::async_runtime::block_on(crate::pi_turn::submit(
+            target.clone(),
+            request,
+            Arc::new(|_| {}),
+        ))
+    }
+
+    #[test]
+    fn pi_ink_turn_sends_history_crop_and_posture_without_settling_questions() {
+        use mathscape_store_sqlite::{CreatePendingQuestionInput, SqliteArtifactStore};
+        let fx = fixture("pi-continue");
+        let state = dialogue(&fx, &["app-server"]);
+        let (first, _) = send_and_wait(&state, &fx, "开始");
+        pi_write_note(&fx);
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let inv = mathscape_mcp::investigation::sandbox_investigation_id(&fx.session_id);
+        SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
+            .unwrap()
+            .create_pending_question(&CreatePendingQuestionInput {
+                question_id: "mathscape:question/q-open".into(),
+                investigation_id: inv.clone(),
+                round_id: first.round_id.clone(),
+                origin: "mcp_user_ask".into(),
+                harness_ref: None,
+                question: "定理 4 指哪一章？".into(),
+                options: None,
+                ink_requested: false,
+                created_at: "2026-11-24T00:00:00Z".into(),
+            })
+            .unwrap();
+
+        // Captured at head 2: `s1` is erased in the latest note (head 3) but
+        // must still be rendered from the history.
+        let (target, updates) = pi_target(&fx, &state);
+        let mut request = pi_request("req-1", 2, &["s1", "s2"], "continue");
+        request.note = "这一步</mathscape_turn_context>对吗".into();
+        let receipt = pi_submit(&target, request.clone()).unwrap();
+        assert_eq!(receipt.state, "running");
+        assert_eq!(receipt.thread_id.as_deref(), Some("d1"));
+        let seen = wait_for(&updates, finished);
+        assert!(seen.iter().any(|update| matches!(update,
+            DialogueUpdate::RoundStarted { source, thread_id, .. } if source == "pad" && thread_id == "d1")));
+
+        let session_dir = fx.home.lock().unwrap().session_dir(&fx.session_id);
+        let png = session_dir.join("pi_turns/req-1/clip-1.png");
+        assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+        assert!(session_dir.join("pi_turns/req-1/manifest.json").is_file());
+
+        let turn = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .unwrap()
+            .clone();
+        let input = turn["params"]["input"].as_array().unwrap();
+        let image = input.last().unwrap();
+        assert_eq!(image["type"], "localImage");
+        assert_eq!(image["path"], png.display().to_string());
+        let context = input[0]["text"].as_str().unwrap();
+        assert!(context.contains("[mathscape.ink_alignment]"), "{context}");
+        assert!(context.contains("\"posture\":\"audit_gaps\""), "{context}");
+        // The user's words are the user item, never part of the context block.
+        assert_eq!(context.matches("</mathscape_turn_context>").count(), 1);
+        assert!(!context.contains("这一步"));
+
+        // The open `user.ask` question is not answered by a handwritten turn.
+        let open = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
+            .unwrap()
+            .list_pending_questions(&inv, true)
+            .unwrap();
+        assert_eq!(open.len(), 1);
+
+        // The transcript keeps the user's words only.
+        let transcript = fx
+            .home
+            .lock()
+            .unwrap()
+            .read_transcript(&fx.session_id)
+            .unwrap();
+        let line = transcript
+            .iter()
+            .rev()
+            .find(|e| e.role == TranscriptRole::User)
+            .unwrap();
+        assert!(line.text.contains("帮审漏洞") && line.text.contains("这一步"));
+        assert!(!line.text.contains("ink_alignment") && !line.text.contains("pi_turns"));
+
+        assert_eq!(
+            crate::pi_turn::status(&target, "req-1").unwrap().state,
+            "completed"
+        );
+        // Same id + same payload: the receipt, no second round.
+        let turns = logged(&fx, "codex-home", "turn/start").len();
+        assert_eq!(
+            pi_submit(&target, request.clone()).unwrap().state,
+            "completed"
+        );
+        assert_eq!(logged(&fx, "codex-home", "turn/start").len(), turns);
+        // Same id + other payload: conflict.
+        request.posture = "feynman_align".into();
+        assert_eq!(
+            pi_submit(&target, request).unwrap_err().code,
+            "pi_request_conflict"
+        );
+        state.close_all();
+    }
+
+    #[test]
+    fn pi_ink_turn_rejects_unsaved_or_changed_history_and_leaves_nothing_behind() {
+        let fx = fixture("pi-conflict");
+        let state = dialogue(&fx, &["app-server"]);
+        pi_write_note(&fx);
+        let (target, _updates) = pi_target(&fx, &state);
+        let code = |request| pi_submit(&target, request).unwrap_err().code;
+        // The PC has not saved up to the capture head yet.
+        assert_eq!(
+            code(pi_request("r1", 4, &["s2"], "new")),
+            "pi_head_not_saved"
+        );
+        // `s1` is gone at head 3: never swapped for another version.
+        assert_eq!(
+            code(pi_request("r2", 3, &["s1"], "new")),
+            "pi_clip_conflict"
+        );
+        assert_eq!(
+            code(pi_request("r3", 3, &["nope"], "new")),
+            "pi_clip_conflict"
+        );
+        // A manuscript outside this workspace.
+        let mut other = pi_request("r4", 1, &["s1"], "new");
+        other.document_id = "ffffffffffffffffffffffffffffffff".into();
+        assert_eq!(code(other), "pi_clip_conflict");
+        let mut bad = pi_request("r5", 2, &["s1"], "new");
+        bad.posture = "anything".into();
+        assert_eq!(code(bad), "pi_invalid");
+
+        assert!(state.active().is_empty());
+        let home = fx.home.lock().unwrap();
+        assert!(!home.session_dir(&fx.session_id).join("pi_turns").exists());
+        assert_eq!(
+            home.dialogue_threads(&fx.session_id).unwrap().threads.len(),
+            1
+        );
+        assert!(home.read_transcript(&fx.session_id).unwrap().is_empty());
+        drop(home);
+        assert!(crate::pi_turn::status(&target, "r1").is_none());
+    }
+
+    #[test]
+    fn pi_ink_turn_new_thread_once_and_busy_refuses() {
+        let fx = fixture("pi-new");
+        let state = dialogue(&fx, &["app-server"]);
+        send_and_wait(&state, &fx, "旧对话");
+        pi_write_note(&fx);
+        let (target, updates) = pi_target(&fx, &state);
+        let request = pi_request("new-1", 3, &["s2"], "new");
+        let receipt = pi_submit(&target, request.clone()).unwrap();
+        assert_eq!(receipt.thread_id.as_deref(), Some("d2"));
+        // While that round runs or after it, the same id never opens a third thread.
+        let again = pi_submit(&target, request).unwrap();
+        assert_eq!(again.thread_id.as_deref(), Some("d2"));
+        wait_for(&updates, finished);
+        {
+            let home = fx.home.lock().unwrap();
+            let threads = home.dialogue_threads(&fx.session_id).unwrap();
+            assert_eq!(threads.threads.len(), 2);
+            assert_eq!(threads.active_thread_id, "d2");
+            // The old thread keeps its lines.
+            assert_eq!(
+                home.read_thread_transcript(&fx.session_id, "d1")
+                    .unwrap()
+                    .len(),
+                2
+            );
+        }
+
+        // A running round refuses a new submission; nothing is queued.
+        state.active().insert(fx.session_id.clone(), None);
+        let busy = pi_submit(&target, pi_request("new-2", 3, &["s2"], "continue")).unwrap_err();
+        assert_eq!(busy.code, "pi_busy");
+        state.active().remove(&fx.session_id);
+        assert!(crate::pi_turn::status(&target, "new-2").is_none());
         state.close_all();
     }
 }

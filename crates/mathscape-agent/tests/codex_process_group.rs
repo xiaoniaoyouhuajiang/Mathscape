@@ -262,6 +262,7 @@ fn one_turn(executor: &CodexExecutor, key: &str) {
             thread_id: thread.thread_id,
             text: "hi".into(),
             context: vec![],
+            images: vec![],
         },
     ))
     .unwrap();

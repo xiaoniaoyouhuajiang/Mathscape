@@ -39,8 +39,9 @@ use super::map::{
 use super::rollout::{find_rollout, restore_rollout};
 use super::session::{
     CodexConfig, EventBus, Incoming, absolute_path, error_code, error_text, harness,
-    initialize_message, parse_incoming, response_id, rpc_error_message, skill_roots_message,
-    thread_resume_message, thread_start_message, turn_context_text, turn_start_message,
+    initialize_message, local_image_items, parse_incoming, response_id, rpc_error_message,
+    skill_roots_message, thread_resume_message, thread_start_message, turn_context_text,
+    turn_start_message,
 };
 use crate::{
     AgentError, AgentEvent, ApprovalDecision, ApprovalHandler, ApprovalRequest, ContextNote,
@@ -883,7 +884,7 @@ impl Driver {
             &super::model::cached_catalog(home.as_deref()),
         );
         let cwd = absolute_path(&self.spec.workspace).display().to_string();
-        let params = turn_start_message(
+        let mut params = turn_start_message(
             0,
             &prompt.thread_id,
             &inputs,
@@ -892,6 +893,9 @@ impl Driver {
             effort.as_deref(),
         )["params"]
             .clone();
+        if let Some(input) = params["input"].as_array_mut() {
+            input.extend(local_image_items(&prompt.images));
+        }
         match self.call("turn/start", params) {
             Ok(result) => {
                 let turn_id = result

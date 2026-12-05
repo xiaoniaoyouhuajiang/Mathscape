@@ -27,6 +27,7 @@ mod map_edit;
 mod markdown_errata;
 mod markdown_patch;
 mod material_import;
+mod pi_turn;
 mod registration;
 mod resident_log;
 mod sandbox;
@@ -1289,6 +1290,7 @@ pub fn run() {
             sandbox_dialogue::sandbox_new_dialogue_thread,
             sandbox_dialogue::sandbox_activate_dialogue_thread,
             sandbox_dialogue::sandbox_send_message,
+            sandbox_dialogue::submit_pi_ink_turn,
             sandbox_dialogue::sandbox_answer_question,
             sandbox_dialogue::sandbox_dismiss_question,
             sandbox_dialogue::sandbox_cancel_round

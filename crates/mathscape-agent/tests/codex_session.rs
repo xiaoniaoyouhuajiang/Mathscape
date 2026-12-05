@@ -131,6 +131,7 @@ fn prompt(thread: &str, text: &str, context: Vec<ContextNote>) -> Prompt {
         thread_id: thread.into(),
         text: text.into(),
         context,
+        images: vec![],
     }
 }
 

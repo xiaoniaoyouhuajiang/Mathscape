@@ -340,6 +340,7 @@ pub fn sandbox_workspace_status(desktop: State<'_, DesktopState>) -> WorkspaceSt
 /// mother workspace are not written.
 #[tauri::command]
 pub async fn sandbox_enter_session(
+    app: tauri::AppHandle,
     sandbox: State<'_, SandboxState>,
     desktop: State<'_, DesktopState>,
     dialogue: State<'_, SandboxDialogueState>,
@@ -357,10 +358,18 @@ pub async fn sandbox_enter_session(
     let Some(workspace_root) = session.workspace_root.clone() else {
         return Err("该沙箱没有隔离工作区".into());
     };
+    // Handwritten submissions from this workspace's tablets go to this session.
+    let pi_target = crate::pi_turn::PiTarget {
+        home: sandbox.home(),
+        dialogue: dialogue.inner().clone(),
+        sandbox_session_id: session.sandbox_session_id.clone(),
+        sink: crate::sandbox_dialogue::tauri_sink(app),
+    };
     if desktop
         .in_window_sandbox()
         .is_some_and(|current| current.sandbox_session_id == session.sandbox_session_id)
     {
+        desktop.service().set_pi_target(Some(pi_target));
         return Ok(workspace_status(&desktop));
     }
     desktop
@@ -373,6 +382,7 @@ pub async fn sandbox_enter_session(
             }),
         )
         .await?;
+    desktop.service().set_pi_target(Some(pi_target));
     Ok(workspace_status(&desktop))
 }
 

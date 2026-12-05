@@ -23,6 +23,7 @@ mathscape-agent.workspace = true
 mathscape-artifact.workspace = true
 mathscape-domain.workspace = true
 mathscape-graph.workspace = true
+mathscape-ink-raster.workspace = true
 mathscape-mcp.workspace = true
 mathscape-llm = { workspace = true, features = ["keyring"] }
 mathscape-orchestrator.workspace = true

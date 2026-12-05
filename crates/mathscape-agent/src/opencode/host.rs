@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -242,6 +243,14 @@ impl Driver {
                 blocks.push(json!({"type":"text","text":text}));
             }
             blocks.push(json!({"type":"text","text":job.prompt.text}));
+            for path in &job.prompt.images {
+                let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+                blocks.push(json!({
+                    "type":"image",
+                    "mimeType":"image/png",
+                    "data":base64::engine::general_purpose::STANDARD.encode(bytes),
+                }));
+            }
             let id = self.rpc.start(
                 "session/prompt",
                 json!({"sessionId":job.prompt.thread_id,"prompt":blocks}),

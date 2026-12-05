@@ -96,6 +96,8 @@ impl Env {
     }
 }
 fn prompt(executor: &OpenCodeExecutor, thread: &str) -> RoundId {
+    let image = std::env::temp_dir().join(format!("mathscape-acp-clip-{}.png", std::process::id()));
+    std::fs::write(&image, b"\x89PNG").unwrap();
     block_on(executor.prompt(
         "test-session",
         Prompt {
@@ -105,6 +107,7 @@ fn prompt(executor: &OpenCodeExecutor, thread: &str) -> RoundId {
                 key: "mathscape.workspace_delta".into(),
                 text: "new context".into(),
             }],
+            images: vec![image],
         },
     ))
     .unwrap()
@@ -283,9 +286,13 @@ fn lazy_resident_sessions_round_file_context_and_injected_config() {
     assert!(!env.spec().workspace.join("opencode.json").exists());
     let prompts = env.calls("session/prompt");
     let blocks = prompts[0]["params"]["prompt"].as_array().unwrap();
-    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks.len(), 3);
     assert!(blocks[0]["text"].as_str().unwrap().contains("new context"));
     assert_eq!(blocks[1]["text"], "hello");
+    // ACP image content block: base64 PNG after the user text.
+    assert_eq!(blocks[2]["type"], "image");
+    assert_eq!(blocks[2]["mimeType"], "image/png");
+    assert_eq!(blocks[2]["data"], "iVBORw==");
     block_on(executor.close_session("test-session")).unwrap();
     assert!(executor.live_sessions().is_empty());
 }
@@ -606,6 +613,7 @@ fn opencode_live_native_policy() {
             thread_id: thread,
             text,
             context: vec![],
+            images: vec![],
         },
     ))
     .unwrap();
