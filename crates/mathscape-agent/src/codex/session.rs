@@ -665,6 +665,14 @@ pub(crate) fn turn_start_message(
     })
 }
 
+/// App-server v2 `UserInput::LocalImage` items, one per PNG path.
+pub(crate) fn local_image_items(images: &[std::path::PathBuf]) -> Vec<Value> {
+    images
+        .iter()
+        .map(|path| json!({ "type": "localImage", "path": path.display().to_string() }))
+        .collect()
+}
+
 pub(crate) fn initialize_message(id: u64) -> Value {
     json!({
         "method": "initialize",

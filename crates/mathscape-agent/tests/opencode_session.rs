@@ -105,6 +105,7 @@ fn prompt(executor: &OpenCodeExecutor, thread: &str) -> RoundId {
                 key: "mathscape.workspace_delta".into(),
                 text: "new context".into(),
             }],
+            images: vec![],
         },
     ))
     .unwrap()
@@ -606,6 +607,7 @@ fn opencode_live_native_policy() {
             thread_id: thread,
             text,
             context: vec![],
+            images: vec![],
         },
     ))
     .unwrap();

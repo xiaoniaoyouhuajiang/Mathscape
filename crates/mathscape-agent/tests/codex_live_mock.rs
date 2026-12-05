@@ -180,6 +180,7 @@ fn ask(
             thread_id: thread.into(),
             text: text.into(),
             context,
+            images: vec![],
         },
     ))
     .unwrap();

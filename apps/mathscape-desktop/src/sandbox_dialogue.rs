@@ -149,6 +149,14 @@ pub enum DialogueUpdate {
         pending_questions: Vec<PendingQuestionView>,
         ink_snapshots: Vec<SandboxInkSnapshotChoice>,
     },
+    /// A round was started by a handwritten submission (tablet or desktop
+    /// ink view) rather than by the dialogue panel's own send.
+    RoundStarted {
+        sandbox_session_id: String,
+        round_id: String,
+        thread_id: String,
+        source: String,
+    },
     /// The round's event pump stopped; the session accepts a new message.
     RoundFinished {
         sandbox_session_id: String,
@@ -156,7 +164,7 @@ pub enum DialogueUpdate {
     },
 }
 
-type Sink = Arc<dyn Fn(DialogueUpdate) + Send + Sync>;
+pub(crate) type Sink = Arc<dyn Fn(DialogueUpdate) + Send + Sync>;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -261,6 +269,8 @@ struct Prepared {
     before: Option<WorkspaceDigest>,
     now: Option<WorkspaceDigest>,
     extra_notes: Vec<ContextNote>,
+    /// PNGs sent as images of this user turn (handwritten submissions).
+    images: Vec<PathBuf>,
     pending_questions: Vec<PendingQuestionView>,
     ink_snapshots: Vec<SandboxInkSnapshotChoice>,
 }
@@ -274,6 +284,11 @@ enum Submission {
         text: Option<String>,
         selected_option: Option<String>,
         ink_snapshot_ref: Option<String>,
+    },
+    /// Handwritten clips + posture. Unlike `FreeMessage` it never settles
+    /// open `user.ask` questions.
+    PiInkTurn {
+        request: crate::pi_turn::PiTurnRequest,
     },
 }
 
@@ -674,6 +689,37 @@ impl SandboxDialogueState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Whether `round_id` is the round the session is running right now.
+    pub(crate) fn round_is_active(&self, session_id: &str, round_id: Option<&str>) -> bool {
+        round_id.is_some()
+            && self.active_round(session_id).as_ref().map(RoundId::as_str) == round_id
+    }
+
+    pub(crate) async fn send_pi_ink_turn(
+        &self,
+        home: Arc<Mutex<SandboxHome>>,
+        session_id: String,
+        request: crate::pi_turn::PiTurnRequest,
+        sink: Sink,
+    ) -> Result<SendOutcome, String> {
+        let source = request.source_device.clone();
+        let outcome = self
+            .send_turn(
+                home,
+                session_id.clone(),
+                Submission::PiInkTurn { request },
+                sink.clone(),
+            )
+            .await?;
+        sink(DialogueUpdate::RoundStarted {
+            sandbox_session_id: session_id,
+            round_id: outcome.round_id.clone(),
+            thread_id: outcome.active_thread_id.clone(),
+            source,
+        });
+        Ok(outcome)
+    }
+
     fn active_round(&self, session_id: &str) -> Option<RoundId> {
         self.active().get(session_id).cloned().flatten()
     }
@@ -996,10 +1042,14 @@ impl SandboxDialogueState {
                     ink_snapshot_ref,
                 }
             }
+            pi @ Submission::PiInkTurn { .. } => pi,
         };
         {
             let mut active = self.active();
             if active.contains_key(&session_id) {
+                if matches!(normalized, Submission::PiInkTurn { .. }) {
+                    return Err("pi_busy: 小π 正在回应上一轮，请等它结束后再发。".into());
+                }
                 return Err("上一轮还没结束，请等待或先取消".into());
             }
             active.insert(session_id.clone(), None);
@@ -1024,8 +1074,26 @@ impl SandboxDialogueState {
                     .read_transcript(&session_id)
                     .map_err(|e| e.to_string())?;
                 let mut extra_notes = Vec::new();
+                let mut images = Vec::new();
 
                 let (thread, user_text) = match normalized {
+                    Submission::PiInkTurn { request } => {
+                        // Validate and render first, so a rejected
+                        // submission leaves no empty thread behind.
+                        let frozen = crate::pi_turn::freeze(
+                            &workspace,
+                            &home.session_dir(&session_id),
+                            &request,
+                        )?;
+                        if frozen.new_thread {
+                            threads = home
+                                .start_dialogue_thread(&session_id)
+                                .map_err(|e| e.to_string())?;
+                        }
+                        extra_notes.push(frozen.note);
+                        images = frozen.images;
+                        (threads.active_thread_id.clone(), frozen.user_text)
+                    }
                     Submission::FreeMessage { text } => {
                         let thread = threads.active_thread_id.clone();
                         if let Some(store_mut) = store.as_mut() {
@@ -1179,6 +1247,7 @@ impl SandboxDialogueState {
                     before,
                     now,
                     extra_notes,
+                    images,
                     pending_questions,
                     ink_snapshots,
                 })
@@ -1614,6 +1683,7 @@ impl SandboxDialogueState {
                     thread_id: bound.thread_id.clone(),
                     text: prompt_text,
                     context: notes,
+                    images: prepared.images,
                 },
             )
             .await
@@ -1812,6 +1882,26 @@ pub async fn sandbox_activate_dialogue_thread(
     dialogue
         .activate_thread(&sandbox.home(), sandbox_session_id, thread_id)
         .await
+}
+
+pub(crate) fn tauri_sink(app: AppHandle) -> Sink {
+    Arc::new(move |update| {
+        let _ = app.emit(DIALOGUE_EVENT, update);
+    })
+}
+
+/// Desktop ink view "send to 小π": the same service the tablet's
+/// `submit_pi_turn` uses. Refused outside a sandbox session.
+#[tauri::command]
+pub async fn submit_pi_ink_turn(
+    desktop: State<'_, crate::DesktopState>,
+    request: crate::pi_turn::PiTurnRequest,
+) -> Result<crate::pi_turn::PiTurnReceipt, crate::pi_turn::PiTurnError> {
+    let target = desktop
+        .service()
+        .pi_target()
+        .ok_or_else(crate::pi_turn::PiTurnError::no_target)?;
+    crate::pi_turn::submit(target, request, Arc::new(|_| {})).await
 }
 
 /// Starts one round; the reply arrives on [`DIALOGUE_EVENT`].

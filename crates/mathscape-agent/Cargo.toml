@@ -17,6 +17,7 @@ name = "mathscape-acp-fixture"
 path = "src/bin/acp_fixture.rs"
 
 [dependencies]
+base64.workspace = true
 chrono = { workspace = true, features = ["serde"] }
 futures.workspace = true
 mathscape-resident.workspace = true
