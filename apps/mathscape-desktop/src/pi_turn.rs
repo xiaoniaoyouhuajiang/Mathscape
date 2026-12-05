@@ -232,10 +232,10 @@ fn stroke_input(stroke: &InkLabStroke, opacity: f32) -> Option<InkStrokeInput> {
 
 fn posture_label(posture: &str) -> &'static str {
     match posture {
-        "audit_gaps" => "查漏洞",
-        "stuck_diagnose" => "卡点诊断",
-        "compare_routes" => "比较路线",
-        _ => "费曼对齐",
+        "audit_gaps" => "帮审漏洞",
+        "stuck_diagnose" => "卡壳点拨",
+        "compare_routes" => "路线对比",
+        _ => "演绎对齐",
     }
 }
 

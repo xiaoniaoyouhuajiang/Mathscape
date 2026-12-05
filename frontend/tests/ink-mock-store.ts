@@ -395,6 +395,11 @@ mockIPC(async (command, payload) => {
     snapshots.get(request.document_id)!.push(snapshot);
     return snapshot;
   }
+  if (command === "submit_pi_ink_turn") {
+    const request = args.request as { request_id: string };
+    piTurns.push(structuredClone(request));
+    return { request_id: request.request_id, state: "running", seq: 1, thread_id: "d1" };
+  }
   const extra = extraCommands.get(command);
   if (extra) return extra(args);
   throw new Error(`Unexpected Ink command: ${command}`);
@@ -403,5 +408,7 @@ mockIPC(async (command, payload) => {
 
 /** Extra commands a harness adds (e.g. the app shell's snapshot). */
 export const extraCommands = new Map<string, (args: Record<string, unknown>) => unknown>();
+/** Slice 1b: requests the desktop ink view sent to the shared submission service. */
+export const piTurns: Array<Record<string, unknown>> = [];
 export { snapshotLabelCalls, exportBehavior };
 export { a, b, documents, sessions, snapshots, evidence, evidenceRequests, calls, notes, noteCalls, noteState, behavior, links, linkCalls, exports, sourceLabels, overlayCalls };

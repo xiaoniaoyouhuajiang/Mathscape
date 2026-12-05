@@ -1166,6 +1166,15 @@ mod tests {
     }
 
     #[test]
+    fn local_image_items_follow_app_server_user_input_shape() {
+        let items = local_image_items(&[std::path::PathBuf::from("/tmp/clip-1.png")]);
+        assert_eq!(
+            items,
+            vec![json!({"type": "localImage", "path": "/tmp/clip-1.png"})]
+        );
+    }
+
+    #[test]
     fn turn_start_forwards_selected_effort() {
         let hi = ["hi".to_owned()];
         let message = turn_start_message(3, "thr_1", &hi, "/tmp/ws", Some("m"), Some("xhigh"));

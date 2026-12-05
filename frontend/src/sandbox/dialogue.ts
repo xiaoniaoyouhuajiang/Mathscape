@@ -178,6 +178,7 @@ type DialogueUpdate =
       pending_questions: PendingQuestionView[];
       ink_snapshots: SandboxInkSnapshotChoice[];
     }
+  | { kind: "round_started"; sandbox_session_id: string; round_id: string; thread_id: string; source: string }
   | { kind: "round_finished"; sandbox_session_id: string; round_id: string };
 
 type Toast = (message: string, kind: "success" | "error") => void;
@@ -1373,6 +1374,9 @@ export class SandboxDialogueDock {
         this.inkSnapshots = update.ink_snapshots ?? [];
         this.renderQuestionDeck();
         break;
+      case "round_started":
+        void this.showExternalRound(update.round_id, update.thread_id);
+        break;
       case "round_finished":
         if (this.activeRoundId === update.round_id) this.activeRoundId = null;
         this.cite?.scenes?.idle?.();
@@ -1384,6 +1388,31 @@ export class SandboxDialogueDock {
         this.renderQuestionDeck();
         break;
     }
+  }
+
+  /**
+   * A handwritten submission (tablet or ink view) started a round: reveal
+   * the dock and follow it. The composer keeps its draft and is not focused.
+   */
+  private async showExternalRound(roundId: string, threadId: string): Promise<void> {
+    const sessionId = this.sessionId;
+    if (!sessionId) return;
+    this.activeRoundId = roundId;
+    this.floatHandle.hidden = true;
+    this.root.hidden = false;
+    this.root.classList.remove("is-collapsed");
+    this.applyGeometry();
+    // A new thread (or a view of an older one) needs the session re-read;
+    // the active thread already received this round's lines live.
+    if (threadId !== this.activeThreadId || this.viewThreadId !== this.activeThreadId) {
+      try {
+        const dialogue = await invoke<SessionDialogue>("sandbox_session_dialogue", { sandboxSessionId: sessionId });
+        if (this.sessionId === sessionId) this.adopt(dialogue, true);
+      } catch {
+        /* The live stream still shows the round. */
+      }
+    }
+    this.renderAll();
   }
 
   private async send(): Promise<void> {

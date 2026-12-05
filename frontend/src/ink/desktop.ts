@@ -49,7 +49,7 @@ import {
 import { InkOutbox, InkOutboxFlushError, type InkOutboxItem } from "./outbox";
 import { InkEvidencePanel } from "./evidence-panel";
 import { LOCALE_CHANGED, t } from "../i18n/core";
-import { buildInkClip, DESKTOP_CLIPS_KEY, InkClipTrayStore, type InkClip } from "./clips";
+import { buildInkClip, DESKTOP_CLIPS_KEY, InkClipTrayStore, piTurnPayload, piTurnStateMessage, type InkClip, type PiSubmissionDraft, type PiTurnStatus } from "./clips";
 import { InkLassoMenu } from "./lasso-menu";
 import { InkPiDock } from "./pi-dock";
 import "./pi-clip-ui.css";
@@ -1655,6 +1655,7 @@ export class DesktopInkWorkspace {
       storageKeyPrefix: "mathscape:ink-desktop-pi",
       currentDocumentId: () => this.documentState?.document_id,
       onLocateClip: clip => this.locateClip(clip),
+      onSubmit: draft => this.submitToPi(draft),
       onStatus: message => this.status(message, false),
     });
     this.lassoMenu = new InkLassoMenu({
@@ -1676,6 +1677,24 @@ export class DesktopInkWorkspace {
       this.lassoMenu?.refreshCopy();
       this.piDock?.refreshCopy();
     });
+  }
+
+  /** Slice 1b: same backend service as the tablet's `submit_pi_turn`; the reply streams in the 小π dock. */
+  private async submitToPi(draft: PiSubmissionDraft): Promise<void> {
+    const documentId = this.documentState?.document_id;
+    const payload = piTurnPayload(draft, documentId, inkId());
+    if (!this.readOnly && !await this.flush()) throw new Error(t("ink.pi.submitNeedSync"));
+    let status: PiTurnStatus;
+    try {
+      status = await safeInvoke<PiTurnStatus>("submit_pi_ink_turn", { request: { ...payload, document_id: documentId, source_device: "desktop" } });
+    } catch (error) {
+      const message = (error as { message?: unknown } | null)?.message;
+      throw new Error(typeof message === "string" ? message : String(error));
+    }
+    for (const clip of draft.clips) this.clipStore.remove(clip.clip_id);
+    const message = piTurnStateMessage(status);
+    this.piDock?.setFeedback(message);
+    this.status(message, false);
   }
 
   private stageSelectionToPi(openTray: boolean): boolean {

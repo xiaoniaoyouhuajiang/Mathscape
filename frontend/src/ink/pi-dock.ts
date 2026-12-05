@@ -26,7 +26,8 @@ export interface InkPiDockOptions {
   pinnedTheme?: "obsidian" | "parchment" | "slate";
   currentDocumentId: () => string | undefined;
   onLocateClip?: (clip: InkClip) => void;
-  onSubmit?: (draft: PiSubmissionDraft) => void | Promise<void>;
+  /** Resolve `"busy"` to keep the badge busy until a later `setState`; throw a user-facing Error to reject. */
+  onSubmit?: (draft: PiSubmissionDraft) => void | "busy" | Promise<void | "busy">;
   onStatus?: (message: string) => void;
 }
 
@@ -593,11 +594,17 @@ export class InkPiDock {
       this.setState("busy");
       this.submitBtn.disabled = true;
       try {
-        await this.options.onSubmit(draft);
-        this.setState("ready");
+        const result = await this.options.onSubmit(draft);
+        this.noteInput.value = "";
+        if (result !== "busy") this.setState("ready");
+      } catch (error) {
+        // Rejected: the draft (clips and note) stays for another try.
+        this.setState("idle");
+        const msg = error instanceof Error ? error.message : String(error);
+        this.setFeedback(msg);
+        this.options.onStatus?.(msg);
       } finally {
         this.submitBtn.disabled = false;
-        if (this.baseState === "busy") this.setState("idle");
       }
       return;
     }

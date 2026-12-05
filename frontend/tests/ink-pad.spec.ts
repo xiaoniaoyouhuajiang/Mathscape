@@ -514,25 +514,15 @@ test("Slice 1a drag-to-Pi captures clip without moving original strokes and Xiao
   await tray.getByRole("button",{name:"开新对话",exact:true}).click();
   await tray.locator(".ink-pi-note-input").fill("这一步奇异值分解怎么对应到权重");
 
-  await page.evaluate(()=>{
-    (window as unknown as {__piSubmitDraft?:unknown}).__piSubmitDraft=undefined;
-    window.addEventListener("mathscape:pi-ink-submit",(event:Event)=>{
-      (window as unknown as {__piSubmitDraft?:unknown}).__piSubmitDraft=(event as CustomEvent).detail;
-    },{once:true});
-  });
-
+  // Slice 1b: the fixture PC sits in the mother workspace (no dialogue to
+  // receive it), so the real WSS submission is refused and the draft stays.
   await tray.locator('[data-action="submit-pi"]').click();
-  const draft=await page.evaluate(()=>(window as unknown as {__piSubmitDraft?:{
-    posture:string;thread_mode:string;source_device:string;user_note:string;clips:Array<{label:string}>;
-  }}).__piSubmitDraft);
-  expect(draft).toMatchObject({
-    posture:"stuck_diagnose",
-    thread_mode:"new",
-    source_device:"ipad_inkpad",
-    user_note:"这一步奇异值分解怎么对应到权重",
-  });
-  expect(draft?.clips).toHaveLength(2);
-  expect(draft?.clips[0].label).toBe("关键卡壳步");
+  await expect(tray.locator(".ink-pi-feedback")).toContainText("请先在电脑上进入目标沙箱");
+  await expect(tray.locator(".ink-clip-card")).toHaveCount(2);
+  await expect(tray.locator(".ink-pi-note-input")).toHaveValue("这一步奇异值分解怎么对应到权重");
+  await expect(page.locator("#pad-board .ink-pi-dock")).not.toHaveClass(/is-busy/);
+  // Nothing was written to the manuscript.
+  expect((await control("status")).document.document.operations).toHaveLength(2);
 
   // Reload preserves clips, renamed label, posture, and thread preference.
   await page.reload();

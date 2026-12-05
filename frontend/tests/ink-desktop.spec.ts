@@ -301,18 +301,17 @@ test("Slice 1a desktop lasso micro-menu, drag-to-Pi without moving strokes, and 
   expect(await tray.locator(".ink-clip-thumb").first().getAttribute("src")).toMatch(/^data:image\/png;base64,/);
 
   await tray.getByRole("button", { name: "帮审漏洞", exact: true }).click();
-  await page.evaluate(() => {
-    (window as unknown as { __desktopPiDraft?: unknown }).__desktopPiDraft = undefined;
-    window.addEventListener("mathscape:pi-ink-submit", (event: Event) => {
-      (window as unknown as { __desktopPiDraft?: unknown }).__desktopPiDraft = (event as CustomEvent).detail;
-    }, { once: true });
-  });
+  // Slice 1b: the desktop entry calls the shared submission service with ids
+  // and the capture head only (no pixels, boxes or colours).
   await tray.locator('[data-action="submit-pi"]').click();
-  const draft = await page.evaluate(() => (window as unknown as { __desktopPiDraft?: {
-    posture: string; thread_mode: string; source_device: string; clips: unknown[];
-  } }).__desktopPiDraft);
-  expect(draft).toMatchObject({ posture: "audit_gaps", thread_mode: "continue", source_device: "desktop" });
-  expect(draft?.clips).toHaveLength(1);
+  await expect(tray.locator(".ink-pi-feedback")).toContainText("电脑已接收");
+  const sent = await page.evaluate(() => window.inkDesktopHarness.piTurns);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ posture: "audit_gaps", thread_mode: "continue", source_device: "desktop", captured_head_seq: 2, note: "" });
+  expect(Object.keys(sent[0]).sort()).toEqual(["captured_head_seq", "clips", "document_id", "note", "posture", "request_id", "source_device", "thread_mode"]);
+  expect(Object.keys((sent[0].clips as object[])[0]).sort()).toEqual(["page_id", "stroke_ids"]);
+  // Accepted clips leave the tray.
+  await expect(tray.locator(".ink-clip-card")).toHaveCount(0);
   await tray.locator('[data-action="close-tray"]').click();
   await expect(tray).toBeHidden();
 

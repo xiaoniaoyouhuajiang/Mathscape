@@ -1162,6 +1162,52 @@ async fn trashing_closes_the_tablet_with_an_old_pad_compatible_code_and_restore_
     f.cleanup().await;
 }
 
+/// Slice 1b: the frames are additive on `mathscape-ink-lan-2`. In the mother
+/// workspace there is no dialogue to receive a submission, so it is refused
+/// with a code the pad shows while keeping its draft; nothing is written.
+#[tokio::test]
+async fn pi_turn_frames_are_advertised_and_refused_without_a_sandbox_dialogue() {
+    let f = Fixture::new("pi-turn").await;
+    f.pair().await;
+    let mut socket = f.socket("client-pi").await;
+    let context = next(&mut socket).await;
+    assert_eq!(context["type"], "session_context");
+    assert_eq!(context["protocol_version"], "mathscape-ink-lan-2");
+    assert_eq!(context["capabilities"]["pi_turn"], true);
+    assert_eq!(context["pi_target_available"], false);
+
+    send_json(
+        &mut socket,
+        json!({"type":"submit_pi_turn","request_id":"pi-1","captured_head_seq":0,"posture":"audit_gaps","thread_mode":"continue","clips":[{"page_id":"page-1","stroke_ids":["s1"]}],"note":""}),
+    )
+    .await;
+    let refused = next(&mut socket).await;
+    assert_eq!(refused["type"], "pi_turn_rejected");
+    assert_eq!(refused["request_id"], "pi-1");
+    assert_eq!(refused["code"], "pi_no_target");
+
+    // A pad cannot name another manuscript or send pixels: unknown fields are invalid.
+    send_json(
+        &mut socket,
+        json!({"type":"submit_pi_turn","request_id":"pi-2","document_id":"other","captured_head_seq":0,"posture":"audit_gaps","thread_mode":"continue","clips":[]}),
+    )
+    .await;
+    assert_eq!(next(&mut socket).await["code"], "invalid_message");
+
+    send_json(
+        &mut socket,
+        json!({"type":"pi_turn_status","request_id":"pi-1"}),
+    )
+    .await;
+    let status = next(&mut socket).await;
+    assert_eq!(status["type"], "pi_turn_status");
+    assert_eq!(status["state"], "unknown");
+
+    // The ordinary channel still works on the same socket.
+    send_json(&mut socket, json!({"type":"ping"})).await;
+    assert_eq!(next(&mut socket).await["type"], "pong");
+}
+
 #[tokio::test]
 async fn tablet_and_desktop_renames_use_revisions_and_reach_each_other() {
     let f = Fixture::new("rename").await;

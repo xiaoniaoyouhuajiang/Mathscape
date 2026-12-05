@@ -55,6 +55,50 @@ export interface PiSubmissionDraft {
   submitted_at: string;
 }
 
+/** Wire body shared by WSS `submit_pi_turn` and Tauri `submit_pi_ink_turn`. */
+export interface PiTurnPayload {
+  request_id: string;
+  captured_head_seq: number;
+  posture: PiAlignmentPosture;
+  thread_mode: PiThreadMode;
+  clips: { page_id: string; stroke_ids: string[] }[];
+  note: string;
+}
+
+/** Server states of one submission; `unknown` = the PC never accepted it. */
+export type PiTurnState = "running" | "completed" | "failed" | "cancelled" | "interrupted" | "unknown";
+export interface PiTurnStatus { request_id: string; state: PiTurnState; seq: number; message?: string | null }
+
+/**
+ * Turns a dock draft into the wire body. Only ids and the capture head are
+ * sent; the PC renders the crop from its own saved history. Throws a
+ * user-facing message when the draft cannot be sent as one submission.
+ */
+export function piTurnPayload(draft: PiSubmissionDraft, documentId: string | undefined, requestId: string): PiTurnPayload {
+  if (!draft.clips.length) throw new Error(t("ink.pi.submitNeedClip"));
+  if (!documentId || draft.clips.some(clip => clip.document_id !== documentId)) throw new Error(t("ink.pi.submitOtherDoc"));
+  return {
+    request_id: requestId,
+    captured_head_seq: Math.max(...draft.clips.map(clip => clip.captured_head_seq)),
+    posture: draft.posture,
+    thread_mode: draft.thread_mode,
+    clips: draft.clips.map(clip => ({ page_id: clip.page_id, stroke_ids: [...clip.stroke_ids] })),
+    note: draft.user_note,
+  };
+}
+
+/** Dock feedback line for a server state. */
+export function piTurnStateMessage(status: PiTurnStatus): string {
+  switch (status.state) {
+    case "running": return t("ink.pi.submitRunning");
+    case "completed": return t("ink.pi.submitDone");
+    case "cancelled": return t("ink.pi.submitCancelled");
+    case "interrupted": return t("ink.pi.submitInterrupted");
+    case "unknown": return t("ink.pi.submitUnknown");
+    default: return status.message || t("ink.pi.submitFailed");
+  }
+}
+
 export interface PiPostureSpec {
   readonly id: PiAlignmentPosture;
   readonly labelKey: MessageKey;
