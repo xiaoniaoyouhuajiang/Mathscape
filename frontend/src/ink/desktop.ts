@@ -48,6 +48,11 @@ import {
 } from "./persistence";
 import { InkOutbox, InkOutboxFlushError, type InkOutboxItem } from "./outbox";
 import { InkEvidencePanel } from "./evidence-panel";
+import { LOCALE_CHANGED, t } from "../i18n/core";
+import { buildInkClip, DESKTOP_CLIPS_KEY, InkClipTrayStore, type InkClip } from "./clips";
+import { InkLassoMenu } from "./lasso-menu";
+import { InkPiDock } from "./pi-dock";
+import "./pi-clip-ui.css";
 import { eventBus } from "../core/events";
 import type { InkSelection } from "./persistence";
 import { errorCode, safeInvoke } from "../core/ipc";
@@ -159,6 +164,10 @@ export class DesktopInkWorkspace {
   private pendingCount = 0;
   private brushColor = loadInkColor(DESKTOP_COLOR_KEY);
   private palette?: InkPalette;
+  private readonly clipStore = new InkClipTrayStore(DESKTOP_CLIPS_KEY);
+  private piDock: InkPiDock | undefined;
+  private lassoMenu: InkLassoMenu | undefined;
+  private gestureActive = false;
   private brushWidth = 4;
   private fingerWriting = false;
   private metrics: CanvasMetrics = { pointerEvents: 0, coalescedSamples: 0, cancelled: 0, lastPointer: "—", frameMs: 0, activePoints: 0 };
@@ -418,6 +427,7 @@ export class DesktopInkWorkspace {
     this.palette = createInkPalette({ storageKey: DESKTOP_COLOR_KEY, idPrefix: "desktop-ink", onChange: color => { this.brushColor = color; } });
     this.brushColor = this.palette.value();
     element(this.host, "#desktop-ink-palette-host").replaceWith(this.palette.element);
+    this.initPiWidgets();
     element<HTMLInputElement>(this.host, "#desktop-ink-width").addEventListener("input", event => {
       this.brushWidth = Number((event.target as HTMLInputElement).value);
       element<HTMLOutputElement>(this.host, "#desktop-ink-width-value").value = String(this.brushWidth);
@@ -616,6 +626,9 @@ export class DesktopInkWorkspace {
     this.board?.finish();
     this.board?.dispose();
     this.board = undefined;
+    this.gestureActive = false;
+    this.lassoMenu?.hide();
+    this.piDock?.setReceiving(false);
     this.evidencePanel?.dispose();
     this.evidencePanel = undefined;
     element(this.host, "#desktop-ink-evidence").hidden = true;
@@ -1262,6 +1275,9 @@ export class DesktopInkWorkspace {
     if (revision !== this.navigationRevision) return;
     this.board?.finish();
     this.board?.dispose();
+    this.gestureActive = false;
+    this.lassoMenu?.hide();
+    this.piDock?.setReceiving(false);
     this.evidencePanel?.dispose();
     this.evidencePanel = undefined;
     this.selectedStrokeIds = [];
@@ -1302,11 +1318,18 @@ export class DesktopInkWorkspace {
       onErase: strokeIds => this.commit({ kind: "erase", stroke_ids: strokeIds }),
       onPartialErase: (sourceStrokeId, fragments) => this.commit(fragments.length ? { kind: "partial_erase", source_stroke_id: sourceStrokeId, fragments } : { kind: "erase", stroke_ids: [sourceStrokeId] }),
       onTransform: (strokeIds, matrix) => this.commit({ kind: "transform", stroke_ids: strokeIds, matrix }),
-      onSelection: ids => { this.selectedStrokeIds = ids; this.selectionMode = "lasso"; this.evidencePanel?.update(); this.renderSummary(); },
+      onSelection: ids => { this.selectedStrokeIds = ids; this.selectionMode = "lasso"; this.evidencePanel?.update(); this.lassoMenu?.update(); this.renderSummary(); },
+      onViewportChange: () => this.lassoMenu?.update(),
+      onGestureChange: active => { this.gestureActive = active; if (active) this.lassoMenu?.hide(); else this.lassoMenu?.update(); },
+      onSelectionDragMove: (clientX, clientY) => { const hit = this.piDock?.hitTestDropZone(clientX, clientY) ?? false; this.piDock?.setReceiving(hit); return hit; },
+      onSelectionDragDrop: (_ids, clientX, clientY) => { const hit = this.piDock?.hitTestDropZone(clientX, clientY) ?? false; this.piDock?.setReceiving(false); if (!hit) return false; this.stageSelectionToPi(false); return true; },
+      onSelectionDragCancel: () => { this.piDock?.setReceiving(false); },
       onMessage: message => this.status(message, false),
       onMetrics: metrics => { this.metrics = metrics; this.renderSummary(); },
     });
+    this.piDock?.render();
     this.board.refresh();
+    this.lassoMenu?.update();
     this.renderPanState();
     this.renderSummary();
     this.setReadOnlyControls(readOnly);
@@ -1620,12 +1643,100 @@ export class DesktopInkWorkspace {
     this.renderSummary();
   }
 
-  private restyleSelection(): void {
+  private initPiWidgets(): void {
+    const boardHost = element(this.host, "#desktop-ink-board");
+    this.piDock?.dispose();
+    this.lassoMenu?.dispose();
+    this.piDock = new InkPiDock({
+      host: boardHost,
+      store: this.clipStore,
+      sourceDevice: "desktop",
+      idPrefix: "desktop-ink-pi",
+      storageKeyPrefix: "mathscape:ink-desktop-pi",
+      currentDocumentId: () => this.documentState?.document_id,
+      onLocateClip: clip => this.locateClip(clip),
+      onStatus: message => this.status(message, false),
+    });
+    this.lassoMenu = new InkLassoMenu({
+      host: boardHost,
+      getAnchorRect: () => this.board?.selectionHostRect(),
+      getSelectionCount: () => this.board?.selectionCount() ?? 0,
+      isReadOnly: () => this.readOnly,
+      isVisible: () => Boolean(this.documentState && this.board && this.tool === "select" && !this.panning() && !this.gestureActive),
+      getCurrentColor: () => this.brushColor,
+      onStageToPi: () => { this.stageSelectionToPi(false); },
+      onSendToPi: () => { this.stageSelectionToPi(true); },
+      onRecolor: color => {
+        this.palette?.set(color);
+        this.restyleSelection(color);
+      },
+      onDelete: () => this.deleteSelection(),
+    });
+    window.addEventListener(LOCALE_CHANGED, () => {
+      this.lassoMenu?.refreshCopy();
+      this.piDock?.refreshCopy();
+    });
+  }
+
+  private stageSelectionToPi(openTray: boolean): boolean {
+    if (!this.documentState || !this.board) return false;
+    const strokes = this.board.selectedStrokesSnapshot();
+    if (!strokes.length) {
+      this.status(t("ink.pi.statusNoSelection"), false);
+      return false;
+    }
+    const pageIndex = Math.max(1, this.documentState.pages.findIndex(page => page.id === this.currentPage) + 1);
+    const clip = buildInkClip({
+      documentId: this.documentState.document_id,
+      documentTitle: this.documentState.title,
+      pageId: this.currentPage,
+      pageIndex,
+      capturedHeadSeq: this.documentState.operations.length,
+      strokes,
+      defaultIndex: this.clipStore.nextIndex(),
+    });
+    if (!clip) return false;
+    const { duplicate } = this.clipStore.add(clip);
+    this.piDock?.pulseReceived();
+    const msg = duplicate ? t("ink.pi.statusDuplicate") : t("ink.pi.statusStaged", { count: this.clipStore.count() });
+    this.status(msg, false);
+    this.piDock?.setFeedback(msg);
+    if (openTray) this.piDock?.setOpen(true);
+    return true;
+  }
+
+  private locateClip(clip: InkClip): void {
+    if (!this.documentState || clip.document_id !== this.documentState.document_id) {
+      const msg = t("ink.pi.statusOtherDocLocate", { title: clip.document_title || t("ink.pi.clipOtherDoc") });
+      this.piDock?.setFeedback(msg);
+      this.status(msg, false);
+      return;
+    }
+    this.panTool = false;
+    this.setTool("select");
+    if (this.currentPage !== clip.page_id && this.documentState.pages.some(page => page.id === clip.page_id)) {
+      this.currentPage = clip.page_id;
+      this.renderPages();
+      this.board?.fit();
+    }
+    this.board?.setSelection(clip.stroke_ids);
+    if (!(this.board?.selectionCount() ?? 0)) {
+      const msg = t("ink.pi.statusStrokesMissing");
+      this.piDock?.setFeedback(msg);
+      this.status(msg, false);
+    }
+    this.board?.refresh();
+    this.lassoMenu?.update();
+    this.renderSummary();
+  }
+
+  private restyleSelection(color = this.brushColor): void {
     if (!this.canDeleteSelection() || !this.documentState) return;
     const ids = this.board?.selectedIds() ?? this.selectedStrokeIds;
     if (!ids.length) return;
-    this.commit({ kind: "restyle", stroke_ids: ids, color: this.brushColor });
+    this.commit({ kind: "restyle", stroke_ids: ids, color });
     this.board?.setSelection(ids);
+    this.lassoMenu?.update();
     this.renderSummary();
   }
 
@@ -1682,6 +1793,7 @@ export class DesktopInkWorkspace {
     const board = this.host.querySelector<HTMLElement>("#desktop-ink-board");
     if (board) board.dataset.pan = this.panning() ? (this.spaceHeld ? "space" : "tool") : "off";
     this.board?.refreshCursor();
+    this.lassoMenu?.update();
   }
 
   /**
@@ -1843,6 +1955,7 @@ export class DesktopInkWorkspace {
     element<HTMLButtonElement>(this.host, "#desktop-ink-redo").disabled = this.readOnly || !projection.redo.length;
     element<HTMLButtonElement>(this.host, "#desktop-ink-delete-selection").disabled = !this.canDeleteSelection();
     element<HTMLButtonElement>(this.host, "#desktop-ink-restyle").disabled = !this.canDeleteSelection();
+    this.lassoMenu?.update();
     this.renderPushButtonState();
     element(this.host, "#desktop-ink-summary").textContent = projection.visible.length + " 笔 · " + (projection.pointCount + this.metrics.activePoints) + " 点 · head " + this.logicalHead;
     this.renderViewState();

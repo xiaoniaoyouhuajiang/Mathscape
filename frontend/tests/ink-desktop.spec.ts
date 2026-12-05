@@ -233,3 +233,98 @@ test("P3.1.1 setup for a manuscript held by another tablet needs an explicit tra
   const args=await page.evaluate(()=>(window as unknown as {inkDesktopHarness:Harness}).inkDesktopHarness.behavior.pairingArgs);
   expect(args.at(-1)).toMatchObject({setup:true,confirmTransfer:true});
 });
+
+async function lassoCenter(page: Page): Promise<void> {
+  const box = (await page.locator("#desktop-ink-board .ink-input").boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x - 110, y - 90);
+  await page.mouse.down();
+  for (const [px, py] of [[x + 110, y - 90], [x + 110, y + 90], [x - 110, y + 90], [x - 110, y - 85]]) {
+    await page.mouse.move(px, py, { steps: 6 });
+  }
+  await page.mouse.up();
+}
+
+test("Slice 1a desktop lasso micro-menu, drag-to-Pi without moving strokes, and read-only snapshot gating", async ({ page }) => {
+  await expect.poll(() => page.evaluate(() => window.inkDesktopHarness.workspace.currentDocumentId())).toBeTruthy();
+  const badge = page.locator("#desktop-ink-pi-badge");
+  await expect(badge).toBeVisible();
+  await expect(badge.locator(".pi-mascot-svg")).toBeVisible();
+
+  // Draw a stroke and lasso-select it.
+  await writeLine(page, 0);
+  await expect(page.locator("#ink-save-badge")).toContainText("head 1");
+  await page.locator("#desktop-ink-select").click();
+  await lassoCenter(page);
+
+  const menu = page.locator("#desktop-ink-board .ink-lasso-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("button", { name: "收进小π", exact: true })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "交给小π", exact: true })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "改色", exact: true })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "删除", exact: true })).toBeVisible();
+
+  // Inline recolor via micro-menu commits one restyle op.
+  await menu.getByRole("button", { name: "改色", exact: true }).click();
+  await menu.locator('.ink-lasso-swatch[data-recolor-swatch="#2e7d32"]').click();
+  await expect(page.locator("#ink-save-badge")).toContainText("head 2");
+  const lastOpKind = await page.evaluate(() => {
+    const h = window.inkDesktopHarness;
+    const ops = h.storedDocuments.get(h.documents.a)!.operations;
+    return { count: ops.length, last: ops.at(-1) };
+  });
+  expect(lastOpKind.count).toBe(2);
+  expect(lastOpKind.last).toMatchObject({ kind: "restyle", color: "#2e7d32" });
+
+  // Drag selected stroke directly onto Xiao-Pi badge: captures clip WITHOUT moving strokes (no transform op).
+  const canvasBox = (await page.locator("#desktop-ink-board .ink-input").boundingBox())!;
+  const badgeBox = (await badge.boundingBox())!;
+  await page.mouse.move(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(badgeBox.x + badgeBox.width / 2, badgeBox.y + badgeBox.height / 2, { steps: 12 });
+  await expect(page.locator("#desktop-ink-board .ink-pi-dock")).toHaveClass(/is-receiving/);
+  await page.mouse.up();
+
+  await expect(badge.locator(".ink-pi-count")).toHaveText("1");
+  await expect(page.locator("#ink-save-badge")).toContainText("head 2");
+  const opCountAfterDrop = await page.evaluate(() => {
+    const h = window.inkDesktopHarness;
+    return h.storedDocuments.get(h.documents.a)!.operations.length;
+  });
+  expect(opCountAfterDrop).toBe(2);
+
+  // Open Xiao-Pi tray, verify thumbnail + postures + submit payload.
+  await badge.click();
+  const tray = page.locator("#desktop-ink-pi-tray");
+  await expect(tray).toBeVisible();
+  await expect(tray.locator(".ink-clip-card")).toHaveCount(1);
+  expect(await tray.locator(".ink-clip-thumb").first().getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+
+  await tray.getByRole("button", { name: "帮审漏洞", exact: true }).click();
+  await page.evaluate(() => {
+    (window as unknown as { __desktopPiDraft?: unknown }).__desktopPiDraft = undefined;
+    window.addEventListener("mathscape:pi-ink-submit", (event: Event) => {
+      (window as unknown as { __desktopPiDraft?: unknown }).__desktopPiDraft = (event as CustomEvent).detail;
+    }, { once: true });
+  });
+  await tray.locator('[data-action="submit-pi"]').click();
+  const draft = await page.evaluate(() => (window as unknown as { __desktopPiDraft?: {
+    posture: string; thread_mode: string; source_device: string; clips: unknown[];
+  } }).__desktopPiDraft);
+  expect(draft).toMatchObject({ posture: "audit_gaps", thread_mode: "continue", source_device: "desktop" });
+  expect(draft?.clips).toHaveLength(1);
+  await tray.locator('[data-action="close-tray"]').click();
+  await expect(tray).toBeHidden();
+
+  // In read-only snapshot mode, recolor & delete are hidden while stage/send to Pi stay available.
+  await page.getByRole("button", { name: "保存快照", exact: true }).click();
+  await page.locator("#ink-dialog [data-choice=ok]").click();
+  await page.locator("#ink-snapshot-list .ink-session-item").click();
+  await expect(page.locator("#ink-editability-badge")).toHaveText("只读");
+  await lassoCenter(page);
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("button", { name: "收进小π", exact: true })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "交给小π", exact: true })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "改色", exact: true })).toBeHidden();
+  await expect(menu.getByRole("button", { name: "删除", exact: true })).toBeHidden();
+});

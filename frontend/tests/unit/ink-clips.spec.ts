@@ -1,0 +1,183 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildInkClip,
+  computeStrokeBbox,
+  extractStrokeColors,
+  InkClipTrayStore,
+  MAX_INK_CLIPS,
+} from "../../src/ink/clips";
+import type { InkStroke } from "../../src/ink/model";
+
+function makeStroke(id: string, color: string, points: Array<[number, number]>, width = 4): InkStroke {
+  return {
+    id,
+    page_id: "page-1",
+    capture_segment_id: "seg-1",
+    pointer_type: "pen",
+    status: "completed",
+    brush: {
+      renderer: "perfect-freehand@1.2.3",
+      color,
+      width,
+      smoothing: 0.35,
+      streamline: 0.15,
+      thinning: 0.4,
+      simulate_pressure: false,
+    },
+    points: points.map(([x, y], index) => ({
+      x,
+      y,
+      t_us: index * 1000,
+      pressure: 0.5,
+      tilt_x_deg: null,
+      tilt_y_deg: null,
+      buttons: 1,
+    })),
+  };
+}
+
+class MemoryStorage {
+  private readonly data = new Map<string, string>();
+  failThumbnailWrite = false;
+  getItem(key: string): string | null {
+    return this.data.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    if (this.failThumbnailWrite && value.includes("data:image/")) {
+      throw new Error("QuotaExceededError");
+    }
+    this.data.set(key, value);
+  }
+}
+
+describe("ink clips model and tray store", () => {
+  it("computes padded bounding boxes and deduplicates stroke colors in order", () => {
+    const s1 = makeStroke("s1", "#C62828", [[10, 20], [50, 40]], 6);
+    const s2 = makeStroke("s2", "#193a66", [[30, 10], [80, 90]], 4);
+    const s3 = makeStroke("s3", "#c62828", [[40, 50]], 4);
+
+    expect(computeStrokeBbox([])).toBeUndefined();
+    expect(computeStrokeBbox([s1, s2])).toEqual({
+      x: 7,
+      y: 8,
+      width: 75,
+      height: 84,
+    });
+    expect(extractStrokeColors([s1, s2, s3])).toEqual(["#c62828", "#193a66"]);
+  });
+
+  it("builds clips with sanitized labels and deduplicates identical captures", () => {
+    const storage = new MemoryStorage();
+    const store = new InkClipTrayStore("test:clips", storage);
+    const s1 = makeStroke("s1", "#193a66", [[10, 10], [40, 30]]);
+    const s2 = makeStroke("s2", "#2e7d32", [[20, 20], [60, 50]]);
+
+    const clip1 = buildInkClip({
+      documentId: "doc-1",
+      documentTitle: "Lemma 2",
+      pageId: "page-1",
+      pageIndex: 1,
+      capturedHeadSeq: 5,
+      strokes: [s1, s2],
+      label: "  引理\t2  ",
+      thumbnailDataUrl: "data:image/png;base64,AAA",
+    })!;
+    expect(clip1.label).toBe("引理 2");
+    expect(clip1.colors).toEqual(["#193a66", "#2e7d32"]);
+
+    const firstAdd = store.add(clip1);
+    expect(firstAdd.duplicate).toBe(false);
+    expect(store.count()).toBe(1);
+
+    // Same strokes in reversed order at same head_seq should deduplicate and refresh.
+    store.setChecked(clip1.clip_id, false);
+    expect(store.checkedCount()).toBe(0);
+
+    const clipDup = buildInkClip({
+      documentId: "doc-1",
+      documentTitle: "Lemma 2",
+      pageId: "page-1",
+      pageIndex: 1,
+      capturedHeadSeq: 5,
+      strokes: [s2, s1],
+      thumbnailDataUrl: "data:image/png;base64,BBB",
+    })!;
+    const secondAdd = store.add(clipDup);
+    expect(secondAdd.duplicate).toBe(true);
+    expect(store.count()).toBe(1);
+    expect(store.checkedCount()).toBe(1);
+    expect(store.all()[0].thumbnail_data_url).toBe("data:image/png;base64,BBB");
+
+    // Different head_seq is treated as a distinct snapshot clip.
+    const clipLater = buildInkClip({
+      documentId: "doc-1",
+      documentTitle: "Lemma 2",
+      pageId: "page-1",
+      pageIndex: 1,
+      capturedHeadSeq: 6,
+      strokes: [s1, s2],
+      defaultIndex: store.nextIndex(),
+      thumbnailDataUrl: "",
+    })!;
+    expect(store.add(clipLater).duplicate).toBe(false);
+    expect(store.count()).toBe(2);
+  });
+
+  it("supports rename, remove, clear, persistence reload, cap eviction, and quota fallback", () => {
+    const storage = new MemoryStorage();
+    const store = new InkClipTrayStore("test:clips-cap", storage);
+    let notifications = 0;
+    const unsubscribe = store.subscribe(() => { notifications += 1; });
+
+    for (let i = 0; i < MAX_INK_CLIPS + 3; i++) {
+      const stroke = makeStroke(`stroke-${i}`, "#193a66", [[i * 10, 0], [i * 10 + 5, 10]]);
+      const clip = buildInkClip({
+        documentId: "doc-1",
+        documentTitle: "Notes",
+        pageId: "page-1",
+        pageIndex: 1,
+        capturedHeadSeq: i,
+        strokes: [stroke],
+        label: `Clip ${i}`,
+        thumbnailDataUrl: "data:image/png;base64,AAA",
+      })!;
+      store.add(clip);
+    }
+
+    expect(store.count()).toBe(MAX_INK_CLIPS);
+    expect(store.all()[0].label).toBe("Clip 3");
+    expect(notifications).toBe(MAX_INK_CLIPS + 3);
+
+    const targetId = store.all()[0].clip_id;
+    expect(store.rename(targetId, "卡壳处")).toBe(true);
+    expect(store.all()[0].label).toBe("卡壳处");
+
+    // Reload from persisted storage.
+    const reloaded = new InkClipTrayStore("test:clips-cap", storage);
+    expect(reloaded.count()).toBe(MAX_INK_CLIPS);
+    expect(reloaded.all()[0].label).toBe("卡壳处");
+
+    // Quota fallback drops thumbnails rather than failing persistence.
+    storage.failThumbnailWrite = true;
+    const extra = buildInkClip({
+      documentId: "doc-2",
+      documentTitle: "Notes 2",
+      pageId: "page-2",
+      pageIndex: 2,
+      capturedHeadSeq: 1,
+      strokes: [makeStroke("extra", "#c62828", [[0, 0], [10, 10]])],
+      label: "Quota clip",
+      thumbnailDataUrl: "data:image/png;base64,HUGE",
+    })!;
+    reloaded.add(extra);
+    const reloadedAfterQuota = new InkClipTrayStore("test:clips-cap", storage);
+    expect(reloadedAfterQuota.all().at(-1)?.label).toBe("Quota clip");
+    expect(reloadedAfterQuota.all().at(-1)?.thumbnail_data_url).toBeUndefined();
+
+    expect(store.remove(targetId)).toBe(true);
+    expect(store.count()).toBe(MAX_INK_CLIPS - 1);
+    store.clear();
+    expect(store.count()).toBe(0);
+    unsubscribe();
+  });
+});

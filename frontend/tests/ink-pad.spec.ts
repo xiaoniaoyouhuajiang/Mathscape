@@ -425,3 +425,121 @@ test("one-tap stale cache cleanup removes zero-pending revoked shells while keep
   expect(remaining.some(text=>text.startsWith(titleA))).toBe(false);
   expect(remaining.some(text=>text.startsWith(titleB))).toBe(true);
 });
+
+test("Slice 1a lasso micro-menu supports inline recolor and delete with single undo on InkPad",async({page})=>{
+  await writeLine(page,-35);await writeLine(page,35);
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 2");
+  await page.getByRole("button",{name:"套索选择",exact:true}).click();
+  await lassoAll(page);
+
+  const menu=page.locator("#pad-board .ink-lasso-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("button",{name:"收进小π",exact:true})).toBeVisible();
+  await expect(menu.getByRole("button",{name:"交给小π",exact:true})).toBeVisible();
+  await expect(menu.getByRole("button",{name:"改色",exact:true})).toBeVisible();
+  await expect(menu.getByRole("button",{name:"删除",exact:true})).toBeVisible();
+
+  await menu.getByRole("button",{name:"改色",exact:true}).click();
+  const swatches=menu.locator(".ink-lasso-swatch");
+  await expect(swatches).toHaveCount(6);
+  await menu.locator('.ink-lasso-swatch[data-recolor-swatch="#c62828"]').click();
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 3");
+  const restyleOp=(await control("status")).document.document.operations.at(-1);
+  expect(restyleOp.kind).toBe("restyle");
+  expect(restyleOp.color).toBe("#c62828");
+  expect(restyleOp.stroke_ids).toHaveLength(2);
+
+  await menu.getByRole("button",{name:"删除",exact:true}).click();
+  await expect(menu).toBeHidden();
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 4");
+  const eraseOp=(await control("status")).document.document.operations.at(-1);
+  expect(eraseOp.kind).toBe("erase");
+  expect(eraseOp.stroke_ids).toHaveLength(2);
+
+  await page.getByRole("button",{name:"撤销",exact:true}).click();
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 5");
+  expect((await control("status")).document.document.operations.at(-1).kind).toBe("undo");
+});
+
+test("Slice 1a drag-to-Pi captures clip without moving original strokes and Xiao-Pi tray persists across reload",async({page})=>{
+  const badge=page.locator("#pad-pi-badge");
+  await expect(badge).toBeVisible();
+  await expect(badge.locator(".pi-mascot-svg")).toBeVisible();
+
+  await writeLine(page,-25);
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 1");
+  await page.getByRole("button",{name:"套索选择",exact:true}).click();
+  await lassoAll(page);
+
+  // Drag from selection center directly onto Xiao-Pi's corner badge.
+  const canvasBox=(await page.locator("#pad-board .ink-input").boundingBox())!;
+  const badgeBox=(await badge.boundingBox())!;
+  const startX=canvasBox.x+canvasBox.width/2;
+  const startY=canvasBox.y+canvasBox.height/2-25;
+  const dropX=badgeBox.x+badgeBox.width/2;
+  const dropY=badgeBox.y+badgeBox.height/2;
+
+  await page.mouse.move(startX,startY);
+  await page.mouse.down();
+  await page.mouse.move(dropX,dropY,{steps:12});
+  await expect(page.locator("#pad-board .ink-pi-dock")).toHaveClass(/is-receiving/);
+  await page.mouse.up();
+
+  // Original stroke MUST NOT move: still only 1 operation (no transform op).
+  await expect(badge.locator(".ink-pi-count")).toHaveText("1");
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 1");
+  const opsAfterDrop=(await control("status")).document.document.operations;
+  expect(opsAfterDrop).toHaveLength(1);
+  expect(opsAfterDrop[0].kind).toBe("stroke");
+
+  // Draw a second stroke, lasso it, and click "交给小π" to open the tray.
+  await page.getByRole("button",{name:"笔",exact:true}).click();
+  await writeLine(page,45);
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 2");
+  await page.getByRole("button",{name:"套索选择",exact:true}).click();
+  await lassoAll(page);
+  await page.locator("#pad-board .ink-lasso-menu").getByRole("button",{name:"交给小π",exact:true}).click();
+
+  const tray=page.locator("#pad-pi-tray");
+  await expect(tray).toBeVisible();
+  await expect(tray.locator(".ink-clip-card")).toHaveCount(2);
+  const firstThumbSrc=await tray.locator(".ink-clip-thumb").first().getAttribute("src");
+  expect(firstThumbSrc).toMatch(/^data:image\/png;base64,/);
+
+  // Rename clip #1, switch posture & thread mode, add note, and verify submission payload.
+  const labelInput=tray.locator(".ink-clip-label-input").first();
+  await labelInput.fill("关键卡壳步");
+  await labelInput.press("Enter");
+  await tray.getByRole("button",{name:"卡壳点拨",exact:true}).click();
+  await tray.getByRole("button",{name:"开新对话",exact:true}).click();
+  await tray.locator(".ink-pi-note-input").fill("这一步奇异值分解怎么对应到权重");
+
+  await page.evaluate(()=>{
+    (window as unknown as {__piSubmitDraft?:unknown}).__piSubmitDraft=undefined;
+    window.addEventListener("mathscape:pi-ink-submit",(event:Event)=>{
+      (window as unknown as {__piSubmitDraft?:unknown}).__piSubmitDraft=(event as CustomEvent).detail;
+    },{once:true});
+  });
+
+  await tray.locator('[data-action="submit-pi"]').click();
+  const draft=await page.evaluate(()=>(window as unknown as {__piSubmitDraft?:{
+    posture:string;thread_mode:string;source_device:string;user_note:string;clips:Array<{label:string}>;
+  }}).__piSubmitDraft);
+  expect(draft).toMatchObject({
+    posture:"stuck_diagnose",
+    thread_mode:"new",
+    source_device:"ipad_inkpad",
+    user_note:"这一步奇异值分解怎么对应到权重",
+  });
+  expect(draft?.clips).toHaveLength(2);
+  expect(draft?.clips[0].label).toBe("关键卡壳步");
+
+  // Reload preserves clips, renamed label, posture, and thread preference.
+  await page.reload();
+  await expect(page.locator("#pad-connection")).toContainText("电脑已连接");
+  await expect(page.locator("#pad-pi-badge .ink-pi-count")).toHaveText("2");
+  await page.locator("#pad-pi-badge").click();
+  await expect(page.locator("#pad-pi-tray .ink-clip-label-input").first()).toHaveValue("关键卡壳步");
+  await expect(page.locator("#pad-pi-tray").getByRole("button",{name:"卡壳点拨",exact:true})).toHaveAttribute("aria-pressed","true");
+  await expect(page.locator("#pad-pi-tray").getByRole("button",{name:"开新对话",exact:true})).toHaveAttribute("aria-pressed","true");
+});
