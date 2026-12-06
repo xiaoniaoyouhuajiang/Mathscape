@@ -531,7 +531,9 @@ fn tools_list_order_and_text_are_fixed() {
             "get_change_set",
             "material.locate",
             "list_change_sets",
-            "user.ask"
+            "user.ask",
+            "sage.docs",
+            "sage.probe"
         ]
     );
     for tool in tools {

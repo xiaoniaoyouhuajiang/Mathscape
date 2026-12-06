@@ -1,8 +1,8 @@
 # SageMath 计算探针与声明式交互数学场景提案 v0.1
 
-状态：开发提案草案，2026-12-04。本文面向 Mathscape 的**中间层数学计算验证**与**高审美交互式可视化/动画渲染**提出架构与契约草案；不直接替代 [Lean 工具契约 v0](../lean-tool-contract.md) 或 EMIR/RDTX 核心规范，实施前需结合本文第 8 节待决项冻结版本化接口。
+状态：开发提案草案（2026-12-06 修订：吸收 `VeryMath/AI4Math-Sagemath-skill` 调研启示，增补纯 Python 语法契约、`sage.docs` 运行时自省检索与认识论显式标注，启动 Slice 1 落地）。本文面向 Mathscape 的**中间层数学计算验证**与**高审美交互式可视化/动画渲染**提出架构与契约草案；不直接替代 [Lean 工具契约 v0](../lean-tool-contract.md) 或 EMIR/RDTX 核心规范，实施前需结合本文第 8 节待决项冻结版本化接口。
 
-参考基础：[架构](../architecture.md)、[Lean 工具契约 v0](../lean-tool-contract.md)、[Phase 0 契约](../phase0-contract.md)、[核心工作流基础设施扩展草案 v0.1](core-workflow-foundations-extension-v0.1.md)、外部调研《“解释展开”的引导设计 · 内置数学动画引擎》（2026-10-27）以及与本文配对的[手稿驱动费曼演绎对齐提案 v0.1](ink-feynman-alignment-and-external-ingest-v0.1.md)。
+参考基础：[架构](../architecture.md)、[Lean 工具契约 v0](../lean-tool-contract.md)、[Phase 0 契约](../phase0-contract.md)、[核心工作流基础设施扩展草案 v0.1](core-workflow-foundations-extension-v0.1.md)、外部调研《“解释展开”的引导设计 · 内置数学动画引擎》（2026-10-27）、外部调研 `VeryMath/AI4Math-Sagemath-skill`（2026-12-06）以及与本文配对的[手稿驱动费曼演绎对齐提案 v0.1](ink-feynman-alignment-and-external-ingest-v0.1.md)。
 
 ---
 
@@ -31,8 +31,8 @@
 
 | 能力域 | 当前代码库事实 | 缺口 |
 | --- | --- | --- |
-| 外部计算后端 | `mathscape-tool-lean` 已冻结受管 Profile 探测、环境指纹、argv-safe 执行与不可变验收回执；`mathscape-resident` 已具备子进程守护（`supervisor.rs` / `child.rs`） | 尚无 `mathscape-tool-sage`；单次 `sage -c` 冷启动耗时约 `10s`，直接按次拉起无法支撑高频探针与交互实验 |
-| MCP 校验工具 | `mathscape-mcp/src/tools/` 已有 `lean.rs`、`stage.rs`、`propose.rs`、`ask.rs` | 缺少面向 Agent 的只读符号/数值探针工具 `sage.probe` 与声明式动画提案工具 `scene.propose` / `scene.get` |
+| 外部计算后端 | `mathscape-tool-lean` 已冻结受管 Profile 探测、环境指纹、argv-safe 执行与不可变验收回执；`mathscape-resident` 已具备子进程守护（`supervisor.rs` / `child.rs`） | 尚无 `mathscape-tool-sage`；单次 `sage -python` 冷启动耗时约 `2–10s`，直接按次拉起无法支撑高频探针与交互实验 |
+| MCP 校验工具 | `mathscape-mcp/src/tools/` 已有 `lean.rs`、`stage.rs`、`propose.rs`、`ask.rs` | 缺少面向 Agent 的只读运行时 API 检索工具 `sage.docs`、符号/数值探针工具 `sage.probe` 与声明式动画提案工具 `scene.propose` / `scene.get` |
 | 场景播放器 | `frontend/src/sandbox/scene/types.ts` 已跑通声明式 `ToolScene` 地图回放；`frontend/package.json` 已有 `katex 0.18`、`cytoscape 3.34`、`perfect-freehand 1.2` | 缺少面向数学对象本身的 **Math Scene IR**（矩阵分步高亮、轻 3D 子空间变换、2D 等高线/参数板、证明影片与手稿叠加同步） |
 | 出版级排版 | 阅读器使用 `markdown-it + katex`，擅长实时 DOM 渲染 | 缺少离线出版级长文讲义/探针报告导出能力（`typst` Rust crate 尚未接入） |
 
@@ -44,7 +44,7 @@
    - **SageMath 只管算准**：负责精确符号化简、有理矩阵运算、核空间/正交补/SVD、符号微积分与拉格朗日求解、数值反例搜索，并输出纯结构化 JSON（标准 LaTeX 字符串 + 精确坐标/关键帧数组），绝不输出终端 ASCII 排版或静态粗糙位图作为主展示。
    - **前端只管演活**：前端预置少量高质量通用数学可视化原语组件，按已校验的 Scene IR JSON 做 60fps 交互渲染；连续参数滑块（如拖动 $\alpha \in [0, 6]$ 观察向量穿过超平面）在浏览器端直接基于 SageMath 算好的精确基点做实时插值，零往返延迟。
 2. **认识论双轴隔离（严守 EMIR §9.1 / RDTX §2.3 / PB-INV-05）**
-   - `sage.probe` 产出的回执永远标记为 `computational_probe`（区分 `symbolic_exact` 与 `numerical_sample`），**不得**冒充或提升 `kernel_verified`；
+   - `sage.probe` 产出的回执永远标记为 `computational_probe`，且强制拆分两项独立标签：**后端身份** `backend_kind: "sagemath" | "sympy_fallback"` 与 **精确性等级** `exactness: "exact_symbolic" | "numeric_float"`（请求 `symbolic_exact` 时若代码中混入浮点或数值类型自动降标并附诊断告警），**严禁**静默降级、把数值抽查说成严格证明，或冒充/提升 `kernel_verified`；
    - 所有 Math Scene 的 `epistemic_status` 严格枚举为 `illustration | numeric_check | sourced_figure`，Rust 校验器硬性拒绝任何声称 `proof` 或 `verified` 的场景提案；UI 播放区常驻「示意 / 计算检验，非形式证明」标签及 `assumptions_shown` / `caveats`。
 3. **先预测，再演示（主动认知原则）**
    - 遵循教育认知研究（Tversky 2002；Hundhausen 2002）：仅在“变化或变换过程本身是学习目标”时使用动画，静态结构关系用静态图或逐步高亮；Scene IR 一等支持 `predict` 字段，引导用户在播放或拖动滑块前先做直觉预测。
@@ -57,8 +57,9 @@
 
 ```mermaid
 flowchart LR
-    A["Agent (探索 / 审债 / 跨域折射)"] -->|"1. sage.probe\n符号验算 / 反例搜索 / 合成实验"| SAGE["mathscape-tool-sage\n(常驻 Resident Worker)"]
-    SAGE -->|"不可变 SageProbeReceipt\n(exact LaTeX + 数值帧 + pass/fail)"| A
+    A["Agent (探索 / 审债 / 跨域折射)"] -->|"0. sage.docs\n运行时查签名与文档"| SAGE["mathscape-tool-sage\n(常驻 Resident Worker)"]
+    A -->|"1. sage.probe\n纯 Python 符号验算 / 反例搜索"| SAGE
+    SAGE -->|"不可变 SageProbeReceipt\n(exact LaTeX + 精确性标签 + pass/fail)"| A
     A -->|"2. scene.propose\n受约束 Scene IR JSON"| SCENE["mathscape-scene (Rust)\nSchema 校验 / 引用闭合 / 版面 lint / resvg"]
     SCENE -->|"diagnostics 或已哈希 Scene Artifact"| POOL["ArtifactPool + Evidence\n(kind = illustration / numeric_check)"]
     POOL --> FE["Mathscape Frontend (TS/WebView)\nMath Scene Player"]
@@ -75,46 +76,69 @@ flowchart LR
 
 完全对齐 [Lean 工具契约 v0](../lean-tool-contract.md) 的受管 Profile 纪律，新增独立 crate `crates/mathscape-tool-sage` 及 MCP 工具 `crates/mathscape-mcp/src/tools/sage.rs`。
 
-### 5.1 受管 Profile 发现与降级策略
+### 5.1 受管 Profile 发现、真计算冒烟自检与降级策略
 
-按以下优先级只读探测本地计算环境并计算确定性 `profile_fingerprint`：
-1. 环境变量 `MATHSCAPE_SAGE_BINARY` 或工作区受管配置 `.mathscape/sage/profiles/profile.json`；
-2. macOS 标准应用路径 `/Applications/SageMath-*.app/Contents/Frameworks/Sage.framework/Versions/Current/venv/bin/sage`（如本机已验证的 `SageMath-10-10.app`）；
-3. `PATH` 中的 `sage` 可执行文件；
-4. **轻量降级后端（Fallback）**：若用户未安装数 GB 的 SageMath，允许降级至受管轻量 Python（`sympy + numpy`）Profile，在回执中显式标注 `backend_kind: "sympy_fallback"`，不静默伪装为完整 SageMath。
+按以下优先级只读探测本地计算环境、执行**真实计算冒烟检查**（而非仅检查二进制存在），并计算确定性 `profile_fingerprint`：
+1. 环境变量 `MATHSCAPE_SAGE_BINARY`（`sage` 入口，自动以 `-python` 启动）/ `MATHSCAPE_SAGE_PYTHON`（直接指向带 Sage 或 SymPy 的 Python 可执行文件）或工作区受管配置 `.mathscape/sage/profiles/profile.json`；
+2. macOS 标准应用路径 `/Applications/SageMath-*.app/Contents/Frameworks/Sage.framework/Versions/Current/local/bin/sage`（须经 `sage -python` 启动以自动挂载 `local/bin` 下的 `gap`/`pari`/`singular` 等子后端；如本机已实测验证的 `SageMath-10-10.app`，冷启动仅约 `2.0s`）；
+3. `PATH` 中的 `sage` 可执行文件及常见 conda 环境（`sagemath-env` / `sage_env` / `sage` / `sagemath`）；
+4. **轻量降级后端（Fallback）**：若用户未安装数 GB 的 SageMath，允许降级至本机带 `sympy`（可选 `numpy`）的 Python Profile，在回执与 UI 中显式标注 `backend_kind: "sympy_fallback"`，不静默伪装为完整 SageMath。
 
-### 5.2 常驻 Worker 生命周期（复用 `mathscape-resident`）
+**真实计算冒烟检查（Smoke Test）**：候选解释器必须通过最小符号冒烟（Sage 后端：`factor(2024)` + `PolynomialRing(QQ, names=('x',))` + `Matrix(ZZ, [[1, 2], [3, 4]]).det() == -2`；SymPy 降级后端：`sympy.factorint(2024)` + `sympy.Matrix([[1, 2], [3, 4]]).det() == -2`）才视为可用 Profile，避免坏环境或缺失 `gap` 动态依赖在调用时才暴露。
 
-实测单次 `sage -c` 冷启动耗时约 `10` 秒，因此必须依托 `mathscape-resident`（`supervisor.rs`）维护单个长寿命受控子进程：
-- **通信协议**：stdin/stdout 行分隔 JSON-RPC（单请求严格隔离局部命名空间 `exec(code, fresh_sandbox_globals)`，防止前后请求变量串味）；
+### 5.2 纯 Python 语法契约与预检（吸收 `AI4Math-Sagemath-skill` 教训）
+
+`sage.probe` 统一运行在**标准纯 Python 语法**的常驻 Sage/SymPy Worker 中（**不经过** Sage REPL preparser），从根源避免预处理器对字面整数、切片和第三方库造成的隐蔽冲突：
+- **显式母环/域构造**：写 `QQ(1) / QQ(3)`、`PolynomialRing(QQ, names=("x",))`、`Matrix(QQ, ...)`、`GF(7)`，**禁止** `R.<x> = QQ[]` 等 preparser 语法；
+- **幂运算必须用 `**`**：在纯 Python 中 `^` 是按位异或而非幂运算。Rust 侧在执行前运行轻量静态预检（`lint.rs`）：遇到 `.<...>` 语法直接返回可操作错误诊断；检测到表达式中疑似把 `^` 当作幂运算时给出结构化告警，避免静默算出错误数字；
+- **禁止静默隐式浮点**：纯 Python 里的 `1/3` 会产出 `float` 而非有理数 `QQ(1)/QQ(3)`。Worker 执行完成后检查断言与结构化结果中是否混入 `float`/`RDF`/`RealNumber`/`numpy.floating`，在回执中诚实报告 `exactness: "exact_symbolic" | "numeric_float"`。
+
+### 5.3 常驻 Worker 生命周期（复用 `mathscape-resident`）
+
+单次 `sage -python` 冷启动耗时约 `2–10` 秒，因此依托 `mathscape-resident`（`Supervisor` / `ResidentChild`）维护单个长寿命受控子进程（由 MCP 服务进程按需懒启动、并在同一会话的多轮调用间保持热态）：
+- **通信协议**：stdin/stdout 行分隔 JSON-RPC，支持 `op: "docs"`（运行时自省查 API）与 `op: "probe"`（在隔离局部命名空间 `exec(code, fresh_sandbox_globals)` 中执行探针，防止前后请求变量串味）；
 - **性能目标**：冷启预热一次后，单次符号化简、核空间计算或小型矩阵实验延迟降至 **`10ms–100ms`**；
 - **安全与资源边界**：
-  - 禁用网络访问与任意文件系统写入（仅允许读写专属 profile scratch 目录，支持只读加载工作区已登记的 `.npy` / JSON 证据）；
-  - 单次探针硬超时（默认 `15s`，上限 `60s`）与内存配额保护；超时或异常崩溃由 `supervisor` 强杀并自动重建干净 Worker，绝不拖垮 Desktop 主进程；
-  - 针对 SageMath 预处理器常见陷阱（如字面整数转为 `Integer` 导致 Python `random.Random` 报 `TypeError`），Worker 在内置 prelude 中提供安全辅助工具（如 `safe_rng(seed)`、`to_latex_matrix(M)`、`emit_result(payload)`）。
+  - 静态拒绝高危模块导入与网络/系统调用（`subprocess`、`socket`、`urllib`、`http`、`requests`、`ctypes`、`os.system`、`shutil.rmtree` 等），并限制单次代码体积（上限 `64 KiB`）；
+  - 单次探针硬超时（默认 `15s`，上限 `60s`）与输出字节上限保护；超时或异常崩溃由 `Supervisor` 整组强杀并自动重建干净 Worker，绝不拖垮 Desktop 主进程；
+  - Worker 在内置 prelude 中提供统一辅助函数：`assert_eq(name, lhs, rhs, latex=None)`、`assert_true(name, cond, latex=None)`、`emit_latex(name, expr_or_str)`、`emit_table(name, data)`、`emit_scene_payload(data)`、`to_latex(expr)`、`safe_rng(seed)`（确保 Sage/SymPy 两种后端都能产出一致的结构化回执）。
 
-### 5.3 MCP 工具：`sage.probe` 契约草案
+### 5.4 MCP 工具：`sage.docs` 与 `sage.probe` 契约
 
-输入参数（只读，不修改地图状态）：
+与 `mathlib.search` → `lean.check` 的「先查再验」双工具范式严格镜像，提供一对只读 MCP 工具（不修改工作区地图）：
+
+1. **`sage.docs`（运行时 API 与文档检索）**：
+   - 输入：`{ "query": "PolynomialRing", "symbol": "PolynomialRing", "limit": 8, "profile_id": "auto" }`（`query` 与 `symbol` 二选一或同时提供）；
+   - 实现：直接调用常驻 Worker 对**当前真实加载的 SageMath / SymPy 命名空间**执行 `inspect` / `sageinspect` 运行时自省检索——零静态文件膨胀（不引入数千个静态 `.rst`/`.md` 语料），且与本机 Sage 10.10 或 SymPy 版本 **100% 同步**；
+   - 输出：匹配符号的精确签名、模块来源、纯 Python 风格文档摘录，供 Agent 在不熟悉冷门构造器或关键字参数时“先查再写”，避免凭记忆盲猜。
+
+2. **`sage.probe`（纯 Python 符号与数值探针）**：
+   - 输入参数（只读，不修改地图状态）：
 ```json
 {
-  "profile_id": "sage-10.10-local",
+  "profile_id": "auto",
   "purpose": "verify_identity | find_counterexample | check_cross_domain_bridge | compute_scene_data",
   "target_refs": ["mathscape:semantic/...", "mathscape:pb_bridge/..."],
-  "code": "alpha = var('alpha')\nv = matrix(QQ, 3, 1, [1/3, 2/3, 2/3])\n...",
+  "code": "alpha = var('alpha')\nv = Matrix(QQ, [[QQ(1)/QQ(3)], [QQ(2)/QQ(3)], [QQ(2)/QQ(3)]])\nassert_eq('unit_norm', (v.T * v)[0, 0], QQ(1))\nemit_latex('P_alpha', identity_matrix(QQ, 3) - alpha * v * v.T)\n",
   "timeout_ms": 15000,
   "expect_mode": "symbolic_exact | numerical_sample"
 }
 ```
 
-输出回执（`SageProbeReceipt v0`，不可变落盘至 profile-local receipt store，大结果走 `artifact.stage`）：
+   - 输出回执（`SageProbeReceipt v0`，不可变落盘至工作区 `.mathscape/sage/receipts/<sha256>.json`）：
 ```json
 {
   "schema_version": "sage_probe_receipt v0",
   "receipt_id": "mathscape:sage-receipt/...",
-  "profile": { "id": "sage-10.10-local", "backend_kind": "sagemath", "fingerprint": "sha256:..." },
-  "status": "ok | assertion_failed | runtime_error | timeout",
-  "epistemic_grade": "symbolic_exact | numerical_sample",
+  "profile": {
+    "id": "sage-10.10-local",
+    "backend_kind": "sagemath",
+    "version": "SageMath version 10.10",
+    "fingerprint": "sha256:..."
+  },
+  "status": "ok | assertion_failed | runtime_error | timeout | lint_rejected",
+  "epistemic_grade": "computational_probe",
+  "exactness": "exact_symbolic | numeric_float",
   "assertions": [
     { "name": "orthogonality_zero_damage", "passed": true, "latex": "u^\\top (W' - W) = 0" }
   ],
@@ -123,12 +147,21 @@ flowchart LR
     "numeric_tables": {},
     "scene_payload": {}
   },
+  "diagnostics": [],
   "stdout_excerpt": "...",
   "elapsed_ms": 42
 }
 ```
 
-### 5.4 `sage.probe` 的三类核心业务消费者
+### 5.5 Agent 引导纪律（`references/sage-probe-guide.md`）
+
+在 `skills/mathscape-worknet/references/sage-probe-guide.md` 中固化四条实操纪律：
+1. **先查后写**：不确定 Sage/SymPy 构造器或参数名时，先调 `sage.docs` 查运行时签名，再写 `sage.probe`；不靠猜测反复撞错；
+2. **绝不信任失败或截断的运行**：`status != "ok"` 时必须排错重跑或如实向用户报告“验证未通过”，绝不从半截报错输出推断结论；
+3. **不跨领域混用同名符号**：检索到不同数学领域的同名函数时，核对模块路径后再调用；
+4. **把计算输出翻译回数学语言**：回复用户时将 `sage.probe` 的精确结果翻译回用户手稿/教材的记号与数学语言，并用显式语言区分“符号精确验证”“数值抽查”与“形式化证明”（详细回执与 LaTeX 矩阵默认折叠在小π的 KaTeX 探针卡中展示，保持对话清爽）。
+
+### 5.6 `sage.probe` 的三类核心业务消费者
 
 1. **手稿审债反例搜寻（配合 RDTX `I6`）**：当用户手稿出现隐含定义域漏洞（例如范德蒙恒等式未写 $k \le n$ 延拓约定），Agent 调用 `sage.probe` 构造精确反例见证（$n=1, m=2, r=2 \implies C_1^2$ 阶乘越界），作为可复现证据呈现；
 2. **跨域关联合理性快检（配合 `EMIR-PB` 与跨学科虫洞游走）**：当 Agent 从高代正交投影跳到凸优化曲率斜投影 $P_M = I - \frac{M^{-1}vv^\top}{v^\top M^{-1}v}$ 时，先静默跑符号探针验证 $P_M^2 = P_M$、$v^\top P_M = 0$ 及非正交样本下的损失降幅，通过后才展示，杜绝伪数学幻觉；
@@ -176,8 +209,8 @@ flowchart LR
 
 ## 7. 分阶段交付切片与黄金验收用例
 
-### Slice 1：后端大脑先落地（`mathscape-tool-sage` + `sage.probe`）
-- **交付范围**：受管 Sage Profile 自动探测（支持 `SageMath-10-10.app` 与 `sympy` 降级）+ `mathscape-resident` 常驻 Worker + MCP `sage.probe` + 对话流内置 KaTeX 探针结果卡片（展示断言通过态、精确 LaTeX 矩阵与耗时，取代原始 `print()` 文本）。
+### Slice 1：后端大脑先落地（`mathscape-tool-sage` + `sage.docs` + `sage.probe`）
+- **交付范围**：受管 Sage Profile 自动探测与真计算冒烟自检（支持 `SageMath-10-10.app`、`PATH`/conda 及 `sympy` 降级）+ 纯 Python 语法预检 + `mathscape-resident` 常驻 Worker + MCP `sage.docs` & `sage.probe` + worknet skill `sage-probe-guide.md` + 小π对话流内置 KaTeX 探针结果卡片（展示断言通过态、精确 LaTeX 矩阵、`backend_kind`/`exactness` 认识论标签与耗时，取代原始 `print()` 文本）。
 - **黄金验收用例 1（手稿审债反例）**：针对《母函数》范德蒙恒等式手稿，$n=1, m=2, r=2$ 触发 `sage.probe` 自动验出狭义阶乘定义越界并生成不可变回执。
 - **黄金验收用例 2（跨域关联探针）**：针对 *Weight-Space Programming* 的广义投影算子 $P_\alpha = I - \alpha vv^\top$ 与曲率斜投影 $P_M$，`sage.probe` 在 `100ms` 内完成正交补零干扰符号证明与 $P_M^2 = P_M$ 校验。
 

@@ -16,6 +16,7 @@ mod outline;
 mod pdf_image;
 mod propose;
 mod read;
+mod sage;
 mod search;
 mod stage;
 
@@ -63,6 +64,8 @@ pub const GET_CHANGE_SET: &str = "get_change_set";
 pub const MATERIAL_LOCATE: &str = "material.locate";
 pub const LIST_CHANGE_SETS: &str = "list_change_sets";
 pub const USER_ASK: &str = "user.ask";
+pub const SAGE_DOCS: &str = "sage.docs";
+pub const SAGE_PROBE: &str = "sage.probe";
 
 /// Version of the `tools/list` table (names, descriptions, input schemas)
 /// that the bundled `mathscape-worknet` skill is written against; the skill
@@ -98,7 +101,11 @@ pub const USER_ASK: &str = "user.ask";
 /// `local_symbols`, `representation_core` and `representation_binding`;
 /// `workspace.search` adds `representation_core`; `graph.get` /
 /// `graph.neighborhood` add `representation_core` and `binds_representation`.
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/21";
+/// `/22`: SageMath / SymPy computational probe layer (Proposal 1 Slice 1):
+/// adds read-only `sage.docs` (live runtime API introspection) and `sage.probe`
+/// (pure-Python symbolic/numerical probe with immutable `SageProbeReceipt v0`,
+/// explicit `backend_kind` and `exactness`, never `kernel_verified`).
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/22";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -130,7 +137,7 @@ pub fn tool_table_fingerprint() -> String {
 }
 
 /// Stable `tools/list` order. New tools are appended; existing entries stay put.
-pub const TOOL_NAMES: [&str; 16] = [
+pub const TOOL_NAMES: [&str; 18] = [
     WORKSPACE_SEARCH,
     MATERIAL_READ,
     MATERIAL_GREP,
@@ -147,6 +154,8 @@ pub const TOOL_NAMES: [&str; 16] = [
     MATERIAL_LOCATE,
     LIST_CHANGE_SETS,
     USER_ASK,
+    SAGE_DOCS,
+    SAGE_PROBE,
 ];
 
 /// MCP `annotations` for the read-only tools.
@@ -217,6 +226,8 @@ pub fn tool_definitions() -> Vec<Value> {
         locate::definition(),
         propose::list_definition(),
         ask::definition(),
+        sage::docs_definition(),
+        sage::probe_definition(),
     ]
     .into_iter()
     .map(with_annotations)
@@ -267,6 +278,8 @@ pub fn call(
         MATERIAL_LOCATE => structured(locate::call(workspace, arguments)),
         LIST_CHANGE_SETS => structured(propose::list(workspace, arguments)),
         USER_ASK => structured(ask::call(workspace, arguments)),
+        SAGE_DOCS => structured(sage::docs(workspace, arguments)),
+        SAGE_PROBE => structured(sage::probe(workspace, arguments)),
         _ => None,
     }
 }
@@ -320,8 +333,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/21",
-        "1ff8d0e5607165909bcc8c70742c1e5c59f06820deb5cb2bea82ef2e5c00f87e",
+        "mathscape-mcp/22",
+        "4c620d70ee80ab910c4bbe8b34f671f07922cc6d76e13d317a6f6d24cb1d30d4",
     );
 
     #[test]

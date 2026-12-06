@@ -88,6 +88,12 @@ import {
   type TurnUsage,
   type TurnView,
 } from "./steps";
+import {
+  extractSageProbeCode,
+  isSageProbeTool,
+  parseSageProbeReceipt,
+  renderSageReceiptCard,
+} from "./sage-card";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
 import "../review/change-sets.css";
 
@@ -1819,9 +1825,32 @@ export class SandboxDialogueDock {
     if (process.running) status.classList.add("is-running");
     item.append(status);
     item.append(this.renderProcess(process, resolve));
+    const sageDeck = this.renderSageDeck(process);
+    if (sageDeck) item.append(sageDeck);
     if (text !== null) item.append(messageBody(role, text, resolve));
     else if (pending) item.append(el("div", "sandbox-line-pending", pending));
     return item;
+  }
+
+  /** Default-collapsed KaTeX probe receipt badges directly in the turn bubble (Proposal 1 SP-D3). */
+  private renderSageDeck(process: TurnView): HTMLElement | null {
+    const cards: HTMLElement[] = [];
+    for (const step of process.steps) {
+      if (step.toolName && !isSageProbeTool(step.toolName)) continue;
+      const receipt = parseSageProbeReceipt(step.rawOutput);
+      if (!receipt) continue;
+      cards.push(
+        renderSageReceiptCard(receipt, {
+          code: extractSageProbeCode(step.rawInput),
+          collapsible: true,
+          defaultOpen: false,
+        }),
+      );
+    }
+    if (cards.length === 0) return null;
+    const deck = el("div", "sandbox-sage-deck");
+    deck.append(...cards);
+    return deck;
   }
 
   private renderProcess(process: TurnView, resolve: CiteResolver | undefined): HTMLElement {
@@ -1913,6 +1942,19 @@ export class SandboxDialogueDock {
 
   private renderStepDetail(step: ToolStep, resolve: CiteResolver | undefined): HTMLElement {
     const detail = el("div", "sandbox-step-detail");
+    const sageReceipt =
+      !step.toolName || isSageProbeTool(step.toolName)
+        ? parseSageProbeReceipt(step.rawOutput)
+        : null;
+    if (sageReceipt) {
+      detail.append(
+        renderSageReceiptCard(sageReceipt, {
+          code: extractSageProbeCode(step.rawInput),
+          collapsible: false,
+        }),
+      );
+      return detail;
+    }
     const block = (label: string, value: string | undefined) => {
       if (!value) return;
       const pre = el("pre", "sandbox-step-pre");

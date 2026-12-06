@@ -63,7 +63,7 @@ export interface PiTurnPayload {
   captured_head_seq: number;
   posture: PiAlignmentPosture;
   thread_mode: PiThreadMode;
-  clips: { page_id: string; stroke_ids: string[] }[];
+  clips: { page_id: string; stroke_ids: string[]; label?: string }[];
   note: string;
 }
 
@@ -84,7 +84,12 @@ export function piTurnPayload(draft: PiSubmissionDraft, documentId: string | und
     captured_head_seq: Math.max(...draft.clips.map(clip => clip.captured_head_seq)),
     posture: draft.posture,
     thread_mode: draft.thread_mode,
-    clips: draft.clips.map(clip => ({ page_id: clip.page_id, stroke_ids: [...clip.stroke_ids] })),
+    clips: draft.clips.map(clip => {
+      const label = normalizeClipLabel(clip.label);
+      return label
+        ? { page_id: clip.page_id, stroke_ids: [...clip.stroke_ids], label }
+        : { page_id: clip.page_id, stroke_ids: [...clip.stroke_ids] };
+    }),
     note: draft.user_note,
   };
 }
