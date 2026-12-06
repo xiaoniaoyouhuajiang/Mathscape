@@ -282,6 +282,11 @@ enum Control {
         document_id: String,
         payload: Value,
     },
+    /// Slice 1b: `pi_turn_status` for the tablet writing this document.
+    PiStatus {
+        document_id: String,
+        payload: Value,
+    },
 }
 /// Old pads only fence on known codes. Trash therefore reuses
 /// `writer_revoked` and adds a `reason` that new pads show specifically (D7).
@@ -315,6 +320,9 @@ struct Live {
     setup: Mutex<Option<SetupState>>,
     control: broadcast::Sender<Control>,
     connections: Arc<Semaphore>,
+    /// Sandbox session that receives handwritten submissions; `None` in the
+    /// mother workspace.
+    pi_target: Mutex<Option<crate::pi_turn::PiTarget>>,
 }
 impl Live {
     fn new() -> Self {
@@ -328,6 +336,7 @@ impl Live {
             setup: Mutex::new(None),
             control,
             connections: Arc::new(Semaphore::new(16)),
+            pi_target: Mutex::new(None),
         }
     }
     fn online_tablet_count(&self) -> usize {
@@ -656,6 +665,22 @@ enum ClientMessage {
         title: String,
         expected_title_revision: u64,
     },
+    /// Slice 1b: send lassoed strokes of the leased note to 小π on the PC.
+    /// Old pads never send it; the reply is `pi_turn_status` or
+    /// `pi_turn_rejected`, and later states arrive as `pi_turn_status`.
+    SubmitPiTurn {
+        request_id: String,
+        captured_head_seq: u64,
+        posture: String,
+        thread_mode: String,
+        clips: Vec<crate::pi_turn::PiClipRef>,
+        #[serde(default)]
+        note: String,
+    },
+    /// Reconnect query for a submission the pad has no terminal state for.
+    PiTurnStatus {
+        request_id: String,
+    },
     Ping,
 }
 /// Remote rename outcome mapped to a wire reply.
@@ -834,7 +859,7 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState) {
         .await;
         return;
     }
-    let mut full = json!({"type":"session_context","protocol_version":INK_LAN_PROTOCOL_VERSION,"lease":lease,"note":document.note,"document":document.document,"head_seq":document.head_seq,"limits":{"operation_bytes":INK_LAN_OPERATION_BYTES,"document_bytes":INK_LAN_DOCUMENT_BYTES,"queue_bytes":INK_LAN_DOCUMENT_BYTES}});
+    let mut full = json!({"type":"session_context","protocol_version":INK_LAN_PROTOCOL_VERSION,"lease":lease,"note":document.note,"document":document.document,"head_seq":document.head_seq,"capabilities":{"pi_turn":true},"pi_target_available":state.live.pi_target.lock().unwrap().is_some(),"limits":{"operation_bytes":INK_LAN_OPERATION_BYTES,"document_bytes":INK_LAN_DOCUMENT_BYTES,"queue_bytes":INK_LAN_DOCUMENT_BYTES}});
     if let Ok(key) = state
         .live
         .load_or_create_standby_key(state.service.workspace_root())
@@ -891,6 +916,10 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState) {
                     if !send(socket, payload.clone()).await {break;}
                     continue;
                 }
+                if let Ok(Control::PiStatus{document_id,payload})=&event {
+                    if document_id==&lease.document_id && !send(socket, payload.clone()).await {break;}
+                    continue;
+                }
                 if let Ok(Control::ProblemCard{document_id,payload})=&event {
                     // §10: only the tablet writing this note sees its card.
                     if document_id==&lease.document_id && !send(socket, payload.clone()).await {break;}
@@ -942,6 +971,33 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState) {
                                     Some(rename_reply(&request_id,result))
                                 }
                                 Err(_)=>Some(error("service_unavailable","电脑暂时无法改名，请稍后重试。")),
+                            }
+                        }
+                        ClientMessage::SubmitPiTurn{request_id,captured_head_seq,posture,thread_mode,clips,note}=>{
+                            // The note is the leased one: a pad can never name another manuscript.
+                            let target=state.live.pi_target.lock().unwrap().clone();
+                            match target {
+                                None=>Some(pi_error(&request_id,&crate::pi_turn::PiTurnError::no_target())),
+                                Some(target)=>{
+                                    let request=crate::pi_turn::PiTurnRequest{request_id:request_id.clone(),document_id:lease.document_id.clone(),captured_head_seq,posture,thread_mode,clips,note,source_device:"pad".into()};
+                                    let live=state.live.clone();
+                                    let notify:crate::pi_turn::PiNotify=Arc::new(move|receipt|{let _=live.control.send(Control::PiStatus{document_id:receipt.document_id.clone(),payload:pi_status_payload(receipt)});});
+                                    match crate::pi_turn::submit(target,request,notify).await {
+                                        Ok(receipt)=>Some(pi_status_payload(&receipt)),
+                                        Err(error)=>Some(pi_error(&request_id,&error)),
+                                    }
+                                }
+                            }
+                        }
+                        ClientMessage::PiTurnStatus{request_id}=>{
+                            let target=state.live.pi_target.lock().unwrap().clone();
+                            let receipt=match target {
+                                Some(target)=>{let id=request_id.clone();tokio::task::spawn_blocking(move||crate::pi_turn::status(&target,&id)).await.ok().flatten()}
+                                None=>None,
+                            };
+                            match receipt {
+                                Some(receipt) if receipt.document_id==lease.document_id=>Some(pi_status_payload(&receipt)),
+                                _=>Some(json!({"type":"pi_turn_status","request_id":request_id,"state":"unknown","seq":0})),
                             }
                         }
                         ClientMessage::Ping=>Some(json!({"type":"pong"})),
@@ -1647,7 +1703,22 @@ impl DesktopService {
     }
 }
 
+fn pi_status_payload(receipt: &crate::pi_turn::PiTurnReceipt) -> Value {
+    json!({
+        "type":"pi_turn_status","request_id":receipt.request_id,"state":receipt.state,
+        "seq":receipt.seq,"thread_id":receipt.thread_id,"message":receipt.message,
+    })
+}
+fn pi_error(request_id: &str, error: &crate::pi_turn::PiTurnError) -> Value {
+    json!({"type":"pi_turn_rejected","request_id":request_id,"code":error.code,"message":error.message})
+}
 impl DesktopService {
+    pub(crate) fn set_pi_target(&self, target: Option<crate::pi_turn::PiTarget>) {
+        *self.ink_lan.live.pi_target.lock().unwrap() = target;
+    }
+    pub(crate) fn pi_target(&self) -> Option<crate::pi_turn::PiTarget> {
+        self.ink_lan.live.pi_target.lock().unwrap().clone()
+    }
     /// Called after a desktop rename so tablets and the setup page follow it.
     pub(crate) fn ink_note_renamed(&self, note: &InkNoteState) {
         note_changed(&self.ink_lan.live, note);

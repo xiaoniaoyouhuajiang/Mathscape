@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区中帮助用户搭建可回溯的数学地图（来源锚定、多分支守卫、约定卡符号表、表示核与表示绑定、欠账与证明上下文）。用户在 Mathscape 沙箱或调查中请求阅读材料、整理对象或构建工作网时使用。
 metadata:
-  version: "0.8.0"
+  version: "0.8.1"
   tool_schema_version: "mathscape-mcp/21"
 ---
 
-# Mathscape 数学地图构建 skill v0.8.0
+# Mathscape 数学地图构建 skill v0.8.1
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -442,5 +442,7 @@ Agent 不得：
 规范和案例的逻辑编号、路径和版本见 `references/reference-index.md`。小黄的完整实践报告副本是 `references/rdtx_try.md`；它可以帮助理解 T04、T08、T12、T18 的具体例子，但案例正文和论文链接不能替代逐边证据。
 
 `reference-index.md` 中的 workspace 路径不是隐含的全局文件系统访问。宿主必须显式提供 `workspace_root`；Agent 只能在该根目录下读取索引列出的 `docs/` 或 `docs/proposals/` 路径。`docs/` 中提案目录之外的文档是当前工程契约和实现事实的候选来源，`docs/proposals/` 是设计背景，不能覆盖运行时工具能力。根目录未提供、文件不存在或版本无法核对时，记录 `reference_unavailable`，不要凭名称或旧记忆补内容。
+
+本轮 `<mathscape_turn_context>` 里出现 `[mathscape.ink_alignment]` 时，用户是从手稿圈选片段发来的：先读 `references/ink-alignment-postures.md`，按其中该姿态的纪律回应。
 
 当前 skill 的详细创建规则见 `references/creation-rules.md`，I1–I7 检查动作见 `references/checks-i1-i7.md`。它们是工作规则，不表示语义工具已经实现。

@@ -1,4 +1,4 @@
-import { t } from "../i18n/core";
+import { getLocale, t } from "../i18n/core";
 import { createPiMascotSvg } from "../sandbox/pi-mascot";
 import {
   PI_POSTURES,
@@ -14,6 +14,7 @@ import {
   type PiSubmissionDraft,
   type PiThreadMode,
 } from "./clips";
+import { SpeechDictationController } from "./speech";
 
 export type PiDockCorner = "bottom-right" | "bottom-left" | "top-right" | "top-left";
 
@@ -26,7 +27,8 @@ export interface InkPiDockOptions {
   pinnedTheme?: "obsidian" | "parchment" | "slate";
   currentDocumentId: () => string | undefined;
   onLocateClip?: (clip: InkClip) => void;
-  onSubmit?: (draft: PiSubmissionDraft) => void | Promise<void>;
+  /** Resolve `"busy"` to keep the badge busy until a later `setState`; throw a user-facing Error to reject. */
+  onSubmit?: (draft: PiSubmissionDraft) => void | "busy" | Promise<void | "busy">;
   onStatus?: (message: string) => void;
 }
 
@@ -59,6 +61,7 @@ export class InkPiDock {
   private readonly dropPillEl: HTMLSpanElement;
   private readonly trayTitleEl: HTMLElement;
   private readonly trayCountEl: HTMLSpanElement;
+  private readonly clearSentBtn: HTMLButtonElement;
   private readonly clearBtn: HTMLButtonElement;
   private readonly closeBtn: HTMLButtonElement;
   private readonly listEl: HTMLDivElement;
@@ -69,8 +72,11 @@ export class InkPiDock {
   private readonly threadContinueBtn: HTMLButtonElement;
   private readonly threadNewBtn: HTMLButtonElement;
   private readonly noteInput: HTMLInputElement;
+  private readonly micBtn: HTMLButtonElement;
   private readonly submitBtn: HTMLButtonElement;
   private readonly feedbackEl: HTMLParagraphElement;
+  private readonly speech: SpeechDictationController;
+  private speechPrefix = "";
 
   private corner: PiDockCorner;
   private posture: PiAlignmentPosture;
@@ -78,6 +84,7 @@ export class InkPiDock {
   private baseState: Exclude<PiBadgeState, "receiving"> = "idle";
   private receiving = false;
   private open = false;
+  private submitting = false;
   private receivePulseTimer: number | undefined;
   private suppressNextClick = false;
   private dragState: {
@@ -178,6 +185,15 @@ export class InkPiDock {
 
     const headerActions = document.createElement("div");
     headerActions.className = "ink-pi-tray-header-actions";
+    this.clearSentBtn = document.createElement("button");
+    this.clearSentBtn.type = "button";
+    this.clearSentBtn.className = "ink-pi-ghost-btn";
+    this.clearSentBtn.dataset.action = "clear-sent-clips";
+    this.clearSentBtn.hidden = true;
+    this.clearSentBtn.addEventListener("click", () => {
+      this.options.store.clearSent();
+    });
+
     this.clearBtn = document.createElement("button");
     this.clearBtn.type = "button";
     this.clearBtn.className = "ink-pi-ghost-btn";
@@ -193,7 +209,7 @@ export class InkPiDock {
     this.closeBtn.dataset.action = "close-tray";
     this.closeBtn.addEventListener("click", () => this.setOpen(false));
 
-    headerActions.append(this.clearBtn, this.closeBtn);
+    headerActions.append(this.clearSentBtn, this.clearBtn, this.closeBtn);
     header.append(titleWrap, headerActions);
 
     this.listEl = document.createElement("div");
@@ -254,13 +270,65 @@ export class InkPiDock {
       }
     });
 
+    this.micBtn = document.createElement("button");
+    this.micBtn.type = "button";
+    this.micBtn.className = "ink-pi-mic-btn";
+    this.micBtn.dataset.action = "voice-dictate";
+    this.micBtn.setAttribute("aria-pressed", "false");
+    this.micBtn.innerHTML =
+      '<svg class="ink-pi-mic-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<rect x="9" y="3" width="6" height="11" rx="3" />' +
+      '<path d="M5 11a7 7 0 0 0 14 0" />' +
+      '<line x1="12" y1="18" x2="12" y2="21" />' +
+      '<line x1="9" y1="21" x2="15" y2="21" />' +
+      "</svg>";
+
+    this.speech = new SpeechDictationController({
+      getLang: () => (getLocale() === "en" ? "en-US" : "zh-CN"),
+      onStateChange: listening => {
+        this.micBtn.classList.toggle("is-listening", listening);
+        this.micBtn.setAttribute("aria-pressed", String(listening));
+        this.micBtn.setAttribute("aria-label", t(listening ? "ink.pi.micStopAria" : "ink.pi.micStartAria"));
+        if (listening) {
+          this.setFeedback(t("ink.pi.micListening"));
+        } else if (this.feedbackEl.textContent === t("ink.pi.micListening")) {
+          this.setFeedback("");
+        }
+      },
+      onTranscript: (text, isFinal) => {
+        const prefix = this.speechPrefix;
+        const needsSpace = Boolean(prefix) && /[A-Za-z0-9]$/.test(prefix) && /^[A-Za-z0-9]/.test(text);
+        this.noteInput.value = prefix ? `${prefix}${needsSpace ? " " : ""}${text}` : text;
+        if (isFinal) {
+          this.noteInput.focus();
+          this.noteInput.setSelectionRange(this.noteInput.value.length, this.noteInput.value.length);
+        }
+      },
+      onError: kind => {
+        const msg = kind === "denied"
+          ? t("ink.pi.micDenied")
+          : kind === "no_speech"
+            ? t("ink.pi.micNoSpeech")
+            : t("ink.pi.micUnavailable");
+        this.setFeedback(msg);
+        this.options.onStatus?.(msg);
+      },
+    });
+    this.micBtn.hidden = !this.speech.isSupported();
+    this.micBtn.addEventListener("click", () => {
+      if (!this.speech.isListening()) {
+        this.speechPrefix = this.noteInput.value.trim();
+      }
+      this.speech.toggle();
+    });
+
     this.submitBtn = document.createElement("button");
     this.submitBtn.type = "button";
     this.submitBtn.className = "ink-pi-submit-btn";
     this.submitBtn.dataset.action = "submit-pi";
     this.submitBtn.addEventListener("click", () => void this.submit());
 
-    submitRow.append(this.noteInput, this.submitBtn);
+    submitRow.append(this.noteInput, this.micBtn, this.submitBtn);
 
     this.feedbackEl = document.createElement("p");
     this.feedbackEl.className = "ink-pi-feedback";
@@ -338,7 +406,11 @@ export class InkPiDock {
     this.trayEl.hidden = !open;
     this.badgeBtn.setAttribute("aria-expanded", String(open));
     this.dockEl.classList.toggle("is-open", open);
-    if (open) this.render();
+    if (!open) this.speech.stop();
+    if (open) {
+      this.micBtn.hidden = !this.speech.isSupported();
+      this.render();
+    }
   }
 
   isOpen(): boolean {
@@ -367,6 +439,8 @@ export class InkPiDock {
     this.dropPillEl.textContent = t("ink.pi.dropHint");
     this.trayEl.setAttribute("aria-label", t("ink.pi.trayAria"));
     this.trayTitleEl.textContent = t("ink.pi.trayTitle");
+    this.clearSentBtn.textContent = t("ink.pi.trayClearSent");
+    this.clearSentBtn.title = t("ink.pi.trayClearSentTitle");
     this.clearBtn.textContent = t("ink.pi.trayClear");
     this.closeBtn.textContent = t("ink.pi.trayClose");
     this.postureGroupEl.setAttribute("aria-label", t("ink.pi.postureGroupAria"));
@@ -381,6 +455,8 @@ export class InkPiDock {
     this.threadNewBtn.textContent = t("ink.pi.thread.new");
     this.noteInput.placeholder = t("ink.pi.notePlaceholder");
     this.noteInput.setAttribute("aria-label", t("ink.pi.noteAria"));
+    this.micBtn.title = t("ink.pi.micTitle");
+    this.micBtn.setAttribute("aria-label", t(this.speech.isListening() ? "ink.pi.micStopAria" : "ink.pi.micStartAria"));
     this.render();
   }
 
@@ -388,11 +464,14 @@ export class InkPiDock {
     const clips = this.options.store.all();
     const total = clips.length;
     const checkedCount = clips.filter(clip => clip.checked).length;
+    const sentCount = clips.filter(clip => Boolean(clip.last_sent_at)).length;
 
     this.badgeBtn.setAttribute("aria-label", t("ink.pi.badgeAria", { count: total }));
     this.countEl.textContent = String(total);
     this.countEl.hidden = total === 0;
+    this.countEl.classList.toggle("is-all-sent", total > 0 && checkedCount === 0);
     this.trayCountEl.textContent = t("ink.pi.trayCount", { count: total });
+    this.clearSentBtn.hidden = sentCount === 0;
     this.clearBtn.disabled = total === 0;
 
     // Posture chips
@@ -433,6 +512,7 @@ export class InkPiDock {
   }
 
   dispose(): void {
+    this.speech.dispose();
     this.unsubscribeStore();
     window.removeEventListener("keydown", this.onKeyDown);
     if (this.receivePulseTimer !== undefined) window.clearTimeout(this.receivePulseTimer);
@@ -445,6 +525,7 @@ export class InkPiDock {
     card.className = "ink-clip-card";
     card.dataset.clipId = clip.clip_id;
     card.classList.toggle("is-unchecked", !clip.checked);
+    card.classList.toggle("is-sent", Boolean(clip.last_sent_at));
 
     const check = document.createElement("input");
     check.type = "checkbox";
@@ -514,6 +595,15 @@ export class InkPiDock {
     info.textContent = `${t("ink.pi.clipPage", { page: clip.page_index })} · ${t("ink.pi.clipStrokes", { count: clip.stroke_ids.length })}`;
     metaRow.append(info);
 
+    if (clip.last_sent_at) {
+      const sentTag = document.createElement("span");
+      sentTag.className = "ink-clip-sent-badge";
+      sentTag.textContent = (clip.sent_count ?? 1) > 1
+        ? t("ink.pi.clipSentCountBadge", { count: clip.sent_count ?? 1 })
+        : t("ink.pi.clipSentBadge");
+      metaRow.append(sentTag);
+    }
+
     if (activeDocId && clip.document_id !== activeDocId) {
       const otherTag = document.createElement("span");
       otherTag.className = "ink-clip-other-doc";
@@ -570,7 +660,28 @@ export class InkPiDock {
     this.dockEl.classList.toggle("is-ready", !this.receiving && this.baseState === "ready");
   }
 
+  /**
+   * Direct-send shortcut triggered from the lasso micro-menu's `[ 直发小π ]`:
+   * sends ONLY this single captured clip immediately with the current default
+   * posture and `continue` thread mode, never dragging along unrelated staged
+   * clips. If the submission is rejected, opens the tray so the saved clip and
+   * reason are immediately visible.
+   */
+  async submitDirect(clip: InkClip): Promise<boolean> {
+    this.speech.stop();
+    const draft: PiSubmissionDraft = {
+      posture: this.posture,
+      thread_mode: "continue",
+      source_device: this.options.sourceDevice,
+      clips: [clip],
+      user_note: "",
+      submitted_at: new Date().toISOString(),
+    };
+    return this.dispatchDraft(draft, { clearNoteOnSuccess: false, openTrayOnError: true });
+  }
+
   private async submit(): Promise<void> {
+    this.speech.stop();
     const clips = this.options.store.checked();
     const note = this.noteInput.value.trim();
     if (!clips.length && !note) {
@@ -588,30 +699,50 @@ export class InkPiDock {
       user_note: note,
       submitted_at: new Date().toISOString(),
     };
+    await this.dispatchDraft(draft, { clearNoteOnSuccess: true, openTrayOnError: false });
+  }
 
+  private async dispatchDraft(
+    draft: PiSubmissionDraft,
+    behavior: { clearNoteOnSuccess: boolean; openTrayOnError: boolean },
+  ): Promise<boolean> {
     if (this.options.onSubmit) {
+      if (this.submitting) return false;
+      this.submitting = true;
+      const wasBusy = this.baseState === "busy";
       this.setState("busy");
       this.submitBtn.disabled = true;
       try {
-        await this.options.onSubmit(draft);
-        this.setState("ready");
+        const result = await this.options.onSubmit(draft);
+        if (behavior.clearNoteOnSuccess) this.noteInput.value = "";
+        if (result !== "busy") this.setState("ready");
+        return true;
+      } catch (error) {
+        // Rejected: the draft (clips and note) stays for another try; an
+        // earlier round that is still running keeps the badge busy.
+        this.setState(wasBusy ? "busy" : "idle");
+        const msg = error instanceof Error ? error.message : String(error);
+        this.setFeedback(msg);
+        this.options.onStatus?.(msg);
+        if (behavior.openTrayOnError) this.setOpen(true);
+        return false;
       } finally {
+        this.submitting = false;
         this.submitBtn.disabled = false;
-        if (this.baseState === "busy") this.setState("idle");
       }
-      return;
     }
 
     // Slice 1a decoupled seam: emit a well-typed event for Slice 1b WSS / Tauri IPC handlers.
     window.dispatchEvent(new CustomEvent<PiSubmissionDraft>("mathscape:pi-ink-submit", { detail: draft }));
     this.setState("ready");
     const msg = t("ink.pi.statusReadySlice1b", {
-      clips: clips.length,
-      posture: postureLabel(this.posture),
-      thread: threadModeLabel(this.threadMode),
+      clips: draft.clips.length,
+      posture: postureLabel(draft.posture),
+      thread: threadModeLabel(draft.thread_mode),
     });
     this.setFeedback(msg);
     this.options.onStatus?.(msg);
+    return true;
   }
 
   private onBadgePointerDown(event: PointerEvent): void {

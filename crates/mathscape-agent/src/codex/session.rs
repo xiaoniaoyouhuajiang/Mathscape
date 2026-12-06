@@ -665,6 +665,14 @@ pub(crate) fn turn_start_message(
     })
 }
 
+/// App-server v2 `UserInput::LocalImage` items, one per PNG path.
+pub(crate) fn local_image_items(images: &[std::path::PathBuf]) -> Vec<Value> {
+    images
+        .iter()
+        .map(|path| json!({ "type": "localImage", "path": path.display().to_string() }))
+        .collect()
+}
+
 pub(crate) fn initialize_message(id: u64) -> Value {
     json!({
         "method": "initialize",
@@ -1155,6 +1163,15 @@ mod tests {
         assert_eq!(message["params"]["input"][0]["text"], "explain 紧集");
         assert!(message["params"].get("model").is_none());
         assert!(message["params"].get("effort").is_none());
+    }
+
+    #[test]
+    fn local_image_items_follow_app_server_user_input_shape() {
+        let items = local_image_items(&[std::path::PathBuf::from("/tmp/clip-1.png")]);
+        assert_eq!(
+            items,
+            vec![json!({"type": "localImage", "path": "/tmp/clip-1.png"})]
+        );
     }
 
     #[test]

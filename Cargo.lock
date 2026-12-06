@@ -3365,6 +3365,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 name = "mathscape-agent"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "futures",
  "mathscape-artifact",
@@ -3415,6 +3416,7 @@ dependencies = [
  "mathscape-artifact",
  "mathscape-domain",
  "mathscape-graph",
+ "mathscape-ink-raster",
  "mathscape-llm",
  "mathscape-mcp",
  "mathscape-orchestrator",

@@ -39,6 +39,8 @@ export interface InkClip {
   label: string;
   checked: boolean;
   created_at: string;
+  last_sent_at?: string;
+  sent_count?: number;
 }
 
 /**
@@ -53,6 +55,50 @@ export interface PiSubmissionDraft {
   clips: InkClip[];
   user_note: string;
   submitted_at: string;
+}
+
+/** Wire body shared by WSS `submit_pi_turn` and Tauri `submit_pi_ink_turn`. */
+export interface PiTurnPayload {
+  request_id: string;
+  captured_head_seq: number;
+  posture: PiAlignmentPosture;
+  thread_mode: PiThreadMode;
+  clips: { page_id: string; stroke_ids: string[] }[];
+  note: string;
+}
+
+/** Server states of one submission; `unknown` = the PC never accepted it. */
+export type PiTurnState = "running" | "completed" | "failed" | "cancelled" | "interrupted" | "unknown";
+export interface PiTurnStatus { request_id: string; state: PiTurnState; seq: number; message?: string | null }
+
+/**
+ * Turns a dock draft into the wire body. Only ids and the capture head are
+ * sent; the PC renders the crop from its own saved history. Throws a
+ * user-facing message when the draft cannot be sent as one submission.
+ */
+export function piTurnPayload(draft: PiSubmissionDraft, documentId: string | undefined, requestId: string): PiTurnPayload {
+  if (!draft.clips.length) throw new Error(t("ink.pi.submitNeedClip"));
+  if (!documentId || draft.clips.some(clip => clip.document_id !== documentId)) throw new Error(t("ink.pi.submitOtherDoc"));
+  return {
+    request_id: requestId,
+    captured_head_seq: Math.max(...draft.clips.map(clip => clip.captured_head_seq)),
+    posture: draft.posture,
+    thread_mode: draft.thread_mode,
+    clips: draft.clips.map(clip => ({ page_id: clip.page_id, stroke_ids: [...clip.stroke_ids] })),
+    note: draft.user_note,
+  };
+}
+
+/** Dock feedback line for a server state. */
+export function piTurnStateMessage(status: PiTurnStatus): string {
+  switch (status.state) {
+    case "running": return t("ink.pi.submitRunning");
+    case "completed": return t("ink.pi.submitDone");
+    case "cancelled": return t("ink.pi.submitCancelled");
+    case "interrupted": return t("ink.pi.submitInterrupted");
+    case "unknown": return t("ink.pi.submitUnknown");
+    default: return status.message || t("ink.pi.submitFailed");
+  }
 }
 
 export interface PiPostureSpec {
@@ -251,6 +297,12 @@ function parseStoredClip(raw: unknown): InkClip | undefined {
   const thumbnail = typeof item.thumbnail_data_url === "string" && item.thumbnail_data_url.startsWith("data:image/")
     ? item.thumbnail_data_url
     : undefined;
+  const lastSentAt = typeof item.last_sent_at === "string" && item.last_sent_at.trim()
+    ? item.last_sent_at
+    : undefined;
+  const sentCount = typeof item.sent_count === "number" && Number.isFinite(item.sent_count) && item.sent_count >= 1
+    ? Math.trunc(item.sent_count)
+    : lastSentAt ? 1 : undefined;
   return {
     clip_id: item.clip_id,
     document_id: item.document_id,
@@ -265,6 +317,8 @@ function parseStoredClip(raw: unknown): InkClip | undefined {
     label: label || t("ink.pi.clipDefaultLabel", { index: 1 }),
     checked: typeof item.checked === "boolean" ? item.checked : true,
     created_at: typeof item.created_at === "string" ? item.created_at : new Date().toISOString(),
+    ...(lastSentAt ? { last_sent_at: lastSentAt } : {}),
+    ...(sentCount ? { sent_count: sentCount } : {}),
   };
 }
 
@@ -296,6 +350,10 @@ export class InkClipTrayStore {
     return this.clips.reduce((acc, clip) => acc + (clip.checked ? 1 : 0), 0);
   }
 
+  sentCount(): number {
+    return this.clips.reduce((acc, clip) => acc + (clip.last_sent_at ? 1 : 0), 0);
+  }
+
   nextIndex(): number {
     return Math.max(this.serial, this.clips.length) + 1;
   }
@@ -323,11 +381,45 @@ export class InkClipTrayStore {
     };
     this.clips.push(stored);
     while (this.clips.length > MAX_INK_CLIPS) {
-      this.clips.shift();
+      // Evict oldest already-sent & unchecked clips first so active unsent drafts stay safe.
+      const evictIndex = this.pickEvictionIndex();
+      this.clips.splice(evictIndex, 1);
     }
     this.persist();
     this.notify();
     return { clip: { ...stored }, duplicate: false };
+  }
+
+  /**
+   * Marks submitted clips as sent and automatically unchecks them so they
+   * remain available as reusable bookmarks without being resent accidentally.
+   */
+  markSent(clipIds: readonly string[], sentAt = new Date().toISOString()): number {
+    if (!clipIds.length) return 0;
+    const ids = new Set(clipIds);
+    let updated = 0;
+    for (const clip of this.clips) {
+      if (!ids.has(clip.clip_id)) continue;
+      clip.last_sent_at = sentAt;
+      clip.sent_count = (clip.sent_count ?? 0) + 1;
+      clip.checked = false;
+      updated++;
+    }
+    if (!updated) return 0;
+    this.persist();
+    this.notify();
+    return updated;
+  }
+
+  /** Removes only clips that have already been sent, preserving unsent drafts. */
+  clearSent(): number {
+    const before = this.clips.length;
+    this.clips = this.clips.filter(clip => !clip.last_sent_at);
+    const removed = before - this.clips.length;
+    if (!removed) return 0;
+    this.persist();
+    this.notify();
+    return removed;
   }
 
   remove(clipId: string): boolean {
@@ -369,6 +461,22 @@ export class InkClipTrayStore {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
+  }
+
+  private pickEvictionIndex(): number {
+    // Only consider clips earlier than the newly pushed tail clip.
+    const limit = Math.max(1, this.clips.length - 1);
+    const predicates: Array<(clip: InkClip) => boolean> = [
+      clip => Boolean(clip.last_sent_at) && !clip.checked,
+      clip => Boolean(clip.last_sent_at),
+      clip => !clip.checked,
+    ];
+    for (const match of predicates) {
+      for (let i = 0; i < limit; i++) {
+        if (match(this.clips[i])) return i;
+      }
+    }
+    return 0;
   }
 
   private notify(): void {

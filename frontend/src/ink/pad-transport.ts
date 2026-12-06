@@ -1,13 +1,14 @@
 import { inkId, type InkDocument, type InkStroke } from "./model";
 import type { InkOperationAck, InkOutboxItem } from "./outbox";
 import type { PadBinding, PadLease } from "./pad-store";
+import type { PiTurnPayload, PiTurnStatus } from "./clips";
 
 export const INK_LAN_PROTOCOL="mathscape-ink-lan-2";
 export class PadTransportError extends Error { constructor(readonly code:string,message:string,readonly details:Record<string,unknown>={}){super(message);} }
 /** N1 note metadata; older desktops omit it and the document title is used. */
 export interface PadNote { document_id:string;title:string;title_mode:"auto"|"manual";title_revision:number;lifecycle:"active"|"trashed";lifecycle_revision:number }
 export const TRASHED_REASON="document_trashed";
-export interface PadContext { type:"session_context";protocol_version:string;lease:PadLease;note?:PadNote;document:InkDocument;head_seq:number;limits:{operation_bytes:number;document_bytes:number;queue_bytes:number};problem_card?:PadProblemCard|null;standby_token?:string }
+export interface PadContext { type:"session_context";protocol_version:string;lease:PadLease;note?:PadNote;document:InkDocument;head_seq:number;limits:{operation_bytes:number;document_bytes:number;queue_bytes:number};problem_card?:PadProblemCard|null;standby_token?:string;capabilities?:{pi_turn?:boolean};pi_target_available?:boolean }
 /** N3a: desktop push-switch offer. */
 export interface PadSwitchOffer { type:"switch_offer";offer_id:string;document_id:string;title:string;pairing_token:string;expires_at:number;requires_takeover:boolean;message:string }
 /** N3b: primary-link excerpt. Markdown is rendered locally with the shared math renderer. */
@@ -44,6 +45,8 @@ export class InkPadTransport {
     private readonly onNote:(note:PadNote)=>void=()=>{},
     private readonly onSwitchOffer:(offer:PadSwitchOffer)=>void=()=>{},
     private readonly onProblemCard:(card:PadProblemCard|null,documentId:string)=>void=()=>{},
+    /** Slice 1b: later states of a submission (and answers to `queryPiTurn`). */
+    private readonly onPiStatus:(status:PiTurnStatus)=>void=()=>{},
   ) {}
   isReady():boolean{return this.ready;}
   connect():void {
@@ -98,6 +101,14 @@ export class InkPadTransport {
       const id=message.request_id as string,task=this.pending.get(id);
       if(task){clearTimeout(task.timer);this.pending.delete(id);task.resolve(message);}return;
     }
+    if(message.type==="pi_turn_status"||message.type==="pi_turn_rejected") {
+      const id=message.request_id as string,task=this.pending.get(id);
+      if(task){clearTimeout(task.timer);this.pending.delete(id);
+        if(message.type==="pi_turn_rejected")task.reject(new PadTransportError(String(message.code),String(message.message??"电脑没有接收这次提交。"),message));
+        else task.resolve(message);
+      }else if(message.type==="pi_turn_status")this.onPiStatus(message as unknown as PiTurnStatus);
+      return;
+    }
     if(message.type==="operation_conflict") {
       const code=String(message.code),error=new PadTransportError(message.reason===TRASHED_REASON?TRASHED_REASON:code,String(message.message??"请求未完成。"),message);
       const id=message.request_id as string,task=this.pending.get(id);
@@ -124,12 +135,12 @@ export class InkPadTransport {
     this.raw({type:"preview_stroke",stroke:{...stroke,points}});
   }
   report(pending_count:number,locally_durable:boolean,page_id:string):void {this.raw({type:"client_status",pending_count,locally_durable,secure_context:window.isSecureContext,page_id});}
-  private request(id:string,message:unknown):Promise<Record<string,unknown>> {
+  private request(id:string,message:unknown,timeoutMs=30000):Promise<Record<string,unknown>> {
     if(!this.ready||this.socket?.readyState!==WebSocket.OPEN)return Promise.reject(new PadTransportError("offline","电脑尚未连接，待同步内容已保留。"));
     const json=JSON.stringify(message);
     if(new TextEncoder().encode(json).byteLength>16*1024*1024)return Promise.reject(new PadTransportError("operation_limit","单次操作超过传输上限，请导出恢复草稿。"));
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{this.pending.delete(id);reject(new PadTransportError("ack_timeout","尚未收到电脑的保存确认，将保留原请求后重试。"));this.socket?.close();},30000);
+      const timer=setTimeout(()=>{this.pending.delete(id);reject(new PadTransportError("ack_timeout","尚未收到电脑的保存确认，将保留原请求后重试。"));this.socket?.close();},timeoutMs);
       this.pending.set(id,{resolve,reject,timer});this.socket!.send(json);
     });
   }
@@ -143,6 +154,10 @@ export class InkPadTransport {
     const message=await this.request(id,{type:"rename_request",request_id:id,title,expected_title_revision:expected});
     return message.note as PadNote;
   }
+  /** Resolves with the first server state; rejects with the server's code when refused. Starting the agent can take a while. */
+  async submitPiTurn(payload:PiTurnPayload):Promise<PiTurnStatus> {return await this.request(payload.request_id,{type:"submit_pi_turn",...payload},120000) as unknown as PiTurnStatus;}
+  /** The answer arrives on `onPiStatus`. */
+  queryPiTurn(id:string):void {this.raw({type:"pi_turn_status",request_id:id});}
   async snapshot(id:string,head:number):Promise<Record<string,unknown>> {return this.request(id,{type:"snapshot_request",request_id:id,expected_head:head});}
   close():void {this.closed=true;this.ready=false;if(this.retry)clearTimeout(this.retry);if(this.heartbeat)clearInterval(this.heartbeat);for(const task of this.pending.values()){clearTimeout(task.timer);task.reject(new PadTransportError("offline","连接已关闭，原操作保留在本机。"));}this.pending.clear();this.socket?.close();}
 }

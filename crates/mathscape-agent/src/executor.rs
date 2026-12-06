@@ -184,6 +184,8 @@ pub struct Prompt {
     /// The user message (or a rebuilt prompt after a context fallback).
     pub text: String,
     pub context: Vec<ContextNote>,
+    /// PNG files sent to the model as image items of this user turn.
+    pub images: Vec<std::path::PathBuf>,
 }
 
 /// Approval request forwarded to an [`ApprovalHandler`].
@@ -323,6 +325,7 @@ pub trait AgentExecutor: Send + Sync {
                         thread_id: thread.thread_id,
                         text: request.input_ref,
                         context: Vec::new(),
+                        images: Vec::new(),
                     },
                 )
                 .await
