@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区中帮助用户搭建可回溯的数学地图（来源锚定、多分支守卫、约定卡符号表、表示核与表示绑定、欠账与证明上下文）。用户在 Mathscape 沙箱或调查中请求阅读材料、整理对象或构建工作网时使用。
 metadata:
-  version: "0.8.1"
-  tool_schema_version: "mathscape-mcp/21"
+  version: "0.8.2"
+  tool_schema_version: "mathscape-mcp/22"
 ---
 
-# Mathscape 数学地图构建 skill v0.8.1
+# Mathscape 数学地图构建 skill v0.8.2
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -55,6 +55,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
   → graph.neighborhood（默认即启用 preset: "heuristic" 跨书启发邻域：0 步长附着文件溯源/约定卡/挂账，1 步长走书内证明与跨书语义桥 aligns/binds_representation/uses_entity/of_concept/paid_by，并在非种子 Theory 书架与外部材料封面上自动止步防爆炸；推荐 depth: 2 触发跨书联想；若仅看单书结构可传 preset: "structural"，仅看抽象语义网可传 preset: "semantic_only"）
   → material.read / material.grep
   → ink.page_image 或 pdf.page_image（需要看版式或手稿时）
+  → sage.docs → sage.probe（需要秒级符号验算、反例见证或跨域公式快检时；见 references/sage-probe-guide.md）
 ```
 
 命中只告诉你“有这个对象”，原文正文必须通过 `content_ref` 回链读取；共享对象、对齐线、账和约定卡的结构化内容直接由 `graph.get` 的 `semantic` 字段给出。没有可靠 locator 时不能猜字节范围，也不能把模型摘要写进图节点来代替正文。
@@ -140,7 +141,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 不要把文档中的计划能力当成当前 API。每轮先看本轮实际挂载的工具列表。
 
-已实现的读工具通常包括：`workspace.search`、`graph.get`、`graph.neighborhood`、`material.read`、`material.grep`、`material.locate`、`pdf.outline`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`。
+已实现的读工具通常包括：`workspace.search`、`graph.get`、`graph.neighborhood`、`material.read`、`material.grep`、`material.locate`、`pdf.outline`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`sage.docs`、`sage.probe`。
 
 `artifact.stage` 是受 round 约束的文件暂存能力。它可以保存对象卡、工作网草案、Lean 文件和检查报告，但不会登记正式 Artifact、地图节点或关系。
 

@@ -4,12 +4,16 @@
 //! tool call then opens a fresh catalog connection, like the desktop
 //! commands do, so results reflect concurrent edits from the desktop app.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
 use mathscape_agent::{CommandRunner, SystemCommandRunner, ToolError, ToolErrorCode};
 use mathscape_artifact::{ArtifactPool, ArtifactPoolError, WorkspaceRoot};
 use mathscape_store_sqlite::{SqliteArtifactStore, SqliteStoreError};
 use mathscape_tool_lean::{LeanProfileRootSource, LeanProfileStore, discover_profile_root};
+use mathscape_tool_sage::{SageProfile, SageReceiptStore, SageResident};
 
 use crate::tools::EnsurePolicy;
 
@@ -31,6 +35,7 @@ pub struct McpWorkspace {
     capability_runner: Box<dyn CommandRunner>,
     ensure_policy: EnsurePolicy,
     lean_profile_store: Option<LeanProfileStore>,
+    sage_resident: Arc<Mutex<SageResident>>,
 }
 
 impl McpWorkspace {
@@ -39,6 +44,7 @@ impl McpWorkspace {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, WorkspaceOpenError> {
         let root = WorkspaceRoot::open(path)?;
         SqliteArtifactStore::open(&root.database_path())?;
+        let workspace_path = root.path().to_path_buf();
         Ok(Self {
             root,
             round: None,
@@ -49,6 +55,7 @@ impl McpWorkspace {
             capability_runner: Box::new(SystemCommandRunner::default()),
             ensure_policy: EnsurePolicy::default(),
             lean_profile_store: None,
+            sage_resident: Arc::new(Mutex::new(SageResident::new(Some(workspace_path)))),
         })
     }
 
@@ -93,6 +100,21 @@ impl McpWorkspace {
     pub fn with_lean_profile_store(mut self, store: LeanProfileStore) -> Self {
         self.lean_profile_store = Some(store);
         self
+    }
+
+    /// Overrides the managed SageMath / SymPy profile used by `sage.docs` and
+    /// `sage.probe` (tests and explicit bindings).
+    pub fn with_sage_profile(mut self, profile: SageProfile) -> Self {
+        self.sage_resident = Arc::new(Mutex::new(SageResident::with_profile(profile)));
+        self
+    }
+
+    pub(crate) fn sage_resident(&self) -> &Mutex<SageResident> {
+        self.sage_resident.as_ref()
+    }
+
+    pub(crate) fn sage_receipt_store(&self) -> SageReceiptStore {
+        SageReceiptStore::for_workspace(self.root.path())
     }
 
     pub(crate) fn ensure_policy(&self) -> EnsurePolicy {

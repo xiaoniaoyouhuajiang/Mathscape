@@ -348,6 +348,13 @@ pub(crate) fn round_harness_for_investigation(
     if let Some(entry) = loogle_socket.clone() {
         harness.env.push(entry);
     }
+    for sage_var in ["MATHSCAPE_SAGE_BINARY", "MATHSCAPE_SAGE_PYTHON"] {
+        if let Ok(value) = env::var(sage_var)
+            && !value.trim().is_empty()
+        {
+            harness.env.push((sage_var.to_owned(), value));
+        }
+    }
     if let Some(investigation_id) = investigation_id.filter(|value| !value.trim().is_empty()) {
         harness.env.push((
             "MATHSCAPE_INVESTIGATION_ID".to_owned(),
@@ -2544,7 +2551,7 @@ mod tests {
         let record = home.session(&fx.session_id).unwrap();
         assert_eq!(record.backend, "codex");
         assert_eq!(record.tool_allowlist, sandbox_tool_allowlist());
-        assert_eq!(record.tool_allowlist.len(), 15);
+        assert_eq!(record.tool_allowlist.len(), 17);
         let export = home.export_session(&fx.session_id, None, None).unwrap();
         assert!(export.export_dir.join(EVENTS_FILE).is_file());
         drop(home);

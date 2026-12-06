@@ -27,6 +27,7 @@
 - 回应围绕用户写下的结构展开，沿用他的记号，不用另一套讲法盖过去。
 - 不修改、不重写用户的手稿。
 - 结论要能回到图上的具体位置（哪一行、哪个符号、哪个 `clips[].label`）。
+- 若要核验手稿中的具体代数恒等式、矩阵性质或构造边界反例（尤其在 `audit_gaps` / `compare_routes`），可先静默调用 `sage.probe`（必要时先 `sage.docs` 查纯 Python API，见 `references/sage-probe-guide.md`）确认后再回复，并如实区分符号验算与数值抽查。
 
 ## `feynman_align` 演绎对齐
 

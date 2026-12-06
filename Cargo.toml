@@ -38,6 +38,7 @@ mathscape-sandbox = { path = "crates/mathscape-sandbox" }
 mathscape-store-sqlite = { path = "crates/mathscape-store-sqlite" }
 mathscape-tool-lean = { path = "crates/mathscape-tool-lean" }
 mathscape-tool-marker = { path = "crates/mathscape-tool-marker" }
+mathscape-tool-sage = { path = "crates/mathscape-tool-sage" }
 mathscape-validation = { path = "crates/mathscape-validation" }
 lopdf = "0.42"
 # pdf.page_image rasterizer: pure Rust, forbids unsafe, no native library.

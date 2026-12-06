@@ -19,6 +19,12 @@
  */
 import { t } from "../i18n";
 import type { AgentEventLike } from "./format";
+import {
+  extractSageProbePurpose,
+  isSageDocsTool,
+  isSageProbeTool,
+  sagePurposeLabel,
+} from "./sage-card";
 
 export type StepKind =
   | "search"
@@ -42,6 +48,7 @@ export type StepStatus =
 export interface ToolStep {
   id: string;
   kind: StepKind;
+  toolName?: string;
   title: string;
   status: StepStatus;
   rawInput?: string;
@@ -163,7 +170,7 @@ function pretty(value: unknown): string {
 function kindFor(tool: string, rawType: string): StepKind {
   if (rawType === "commandExecution" || tool === "shell") return "execute";
   if (rawType === "fileChange" || tool === "file_change") return "file";
-  if (tool.includes("search") || tool.includes("grep")) return "search";
+  if (isSageDocsTool(tool) || tool.includes("search") || tool.includes("grep")) return "search";
   if (tool.includes("read") || tool.includes("outline") || tool.includes("image") || tool.includes("page")) {
     return "read";
   }
@@ -211,6 +218,15 @@ function titleFor(tool: string, args: string, rawType: string, payload?: Record<
     return q
       ? t("sandbox.ask.stepTitleWithQuestion", { question: clip(q, 34) })
       : t("sandbox.ask.stepTitle");
+  }
+  if (isSageProbeTool(tool)) {
+    const purpose = extractSageProbePurpose(payload ?? {}, args);
+    return purpose
+      ? t("sandbox.sage.probeStepWithPurpose", { purpose: sagePurposeLabel(purpose) })
+      : t("sandbox.sage.probeStepTitle");
+  }
+  if (isSageDocsTool(tool)) {
+    return t("sandbox.sage.docsStepTitle");
   }
   return tool || "工具";
 }
@@ -387,6 +403,7 @@ function upsert(steps: ToolStep[], step: ToolStep): void {
     ...step,
     rawInput: step.rawInput || prev.rawInput,
     rawOutput: step.rawOutput || prev.rawOutput,
+    toolName: step.toolName || prev.toolName,
     error: step.error || prev.error,
     startedAt: prev.startedAt ?? step.startedAt,
     kind: step.kind === "approval" || step.kind === "error" ? prev.kind : step.kind,
@@ -485,6 +502,7 @@ export function buildTurnProcess(
       upsert(steps, {
         id,
         kind: kindFor(tool, rawType),
+        toolName: tool,
         title: titleFor(tool, args, rawType, payload),
         status: keep,
         rawInput: inputText(payload) || args,
