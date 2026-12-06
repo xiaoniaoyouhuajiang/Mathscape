@@ -367,6 +367,10 @@ button.ink-pi-badge:hover:not(:disabled) {
   display: none;
 }
 
+.ink-pi-count.is-all-sent {
+  background: var(--pi-text-muted);
+}
+
 .ink-pi-drop-pill {
   padding: 5px 11px;
   border-radius: 999px;
@@ -470,6 +474,10 @@ button.ink-pi-ghost-btn:hover:not(:disabled) {
 button.ink-pi-ghost-btn:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+button.ink-pi-ghost-btn[hidden] {
+  display: none;
 }
 
 .ink-pi-clip-list {
@@ -592,6 +600,16 @@ button.ink-pi-ghost-btn:disabled {
   background: var(--pi-surface-subtle);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ink-clip-sent-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--pi-accent-soft);
+  color: var(--pi-accent);
+  font-size: 10.5px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -748,6 +766,46 @@ button.ink-pi-thread-btn.is-active:hover:not(:disabled) {
   outline: none;
 }
 
+@keyframes ink-pi-mic-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(180, 50, 42, 0.42); }
+  70% { box-shadow: 0 0 0 8px rgba(180, 50, 42, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(180, 50, 42, 0); }
+}
+
+button.ink-pi-mic-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--pi-border);
+  border-radius: 8px;
+  background: var(--pi-surface-solid);
+  color: var(--pi-text-muted);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+button.ink-pi-mic-btn[hidden] {
+  display: none;
+}
+
+button.ink-pi-mic-btn:hover:not(:disabled) {
+  background: var(--pi-surface-solid);
+  border-color: var(--pi-accent);
+  color: var(--pi-accent);
+}
+
+button.ink-pi-mic-btn.is-listening,
+button.ink-pi-mic-btn.is-listening:hover:not(:disabled) {
+  background: var(--pi-danger-soft);
+  border-color: var(--pi-danger);
+  color: var(--pi-danger);
+  animation: ink-pi-mic-pulse 1.2s ease-out infinite;
+}
+
 button.ink-pi-submit-btn {
   min-height: 32px;
   padding: 5px 13px;
@@ -817,6 +875,11 @@ button.ink-pi-submit-btn:hover:not(:disabled) {
   .ink-pi-note-input {
     min-height: 34px;
   }
+
+  button.ink-pi-mic-btn {
+    width: 34px;
+    height: 34px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -824,7 +887,8 @@ button.ink-pi-submit-btn:hover:not(:disabled) {
   .ink-pi-dock.is-receiving .ink-pi-badge,
   .ink-pi-dock.is-just-received .ink-pi-badge,
   .ink-pi-dock.is-busy .pi-bot-spark,
-  .ink-pi-dock.is-busy .pi-bot-spark-halo {
+  .ink-pi-dock.is-busy .pi-bot-spark-halo,
+  button.ink-pi-mic-btn.is-listening {
     animation: none;
     transition: none;
   }

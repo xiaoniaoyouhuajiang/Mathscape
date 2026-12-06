@@ -260,7 +260,7 @@ test("Slice 1a desktop lasso micro-menu, drag-to-Pi without moving strokes, and 
   const menu = page.locator("#desktop-ink-board .ink-lasso-menu");
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("button", { name: "收进小π", exact: true })).toBeVisible();
-  await expect(menu.getByRole("button", { name: "交给小π", exact: true })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "直发小π", exact: true })).toBeVisible();
   await expect(menu.getByRole("button", { name: "改色", exact: true })).toBeVisible();
   await expect(menu.getByRole("button", { name: "删除", exact: true })).toBeVisible();
 
@@ -310,10 +310,83 @@ test("Slice 1a desktop lasso micro-menu, drag-to-Pi without moving strokes, and 
   expect(sent[0]).toMatchObject({ posture: "audit_gaps", thread_mode: "continue", source_device: "desktop", captured_head_seq: 2, note: "" });
   expect(Object.keys(sent[0]).sort()).toEqual(["captured_head_seq", "clips", "document_id", "note", "posture", "request_id", "source_device", "thread_mode"]);
   expect(Object.keys((sent[0].clips as object[])[0]).sort()).toEqual(["page_id", "stroke_ids"]);
-  // Accepted clips leave the tray.
-  await expect(tray.locator(".ink-clip-card")).toHaveCount(0);
+
+  // Accepted clips STAY in the tray as unchecked "已发" bookmarks so they can be reused.
+  await expect(tray.locator(".ink-clip-card")).toHaveCount(1);
+  await expect(tray.locator(".ink-clip-sent-badge").first()).toHaveText("已发");
+  await expect(tray.locator(".ink-clip-check").first()).not.toBeChecked();
+  await expect(tray.locator('[data-action="clear-sent-clips"]')).toBeVisible();
   await tray.locator('[data-action="close-tray"]').click();
   await expect(tray).toBeHidden();
+
+  // Direct-send `[ 直发小π ]` sends ONLY the newly selected clip immediately
+  // without dragging along unrelated staged drafts and without forcing the tray open.
+  await page.locator("#desktop-ink-pen").click();
+  await writeLine(page, 65);
+  await expect(page.locator("#ink-save-badge")).toContainText("head 3");
+  await page.locator("#desktop-ink-select").click();
+  // Re-check clip #1 inside the tray? No, stage an unsent clip on stroke 1, then direct-send stroke 2!
+  const box = (await page.locator("#desktop-ink-board .ink-input").boundingBox())!;
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await page.mouse.move(cx - 110, cy + 35);
+  await page.mouse.down();
+  for (const [px, py] of [[cx + 110, cy + 35], [cx + 110, cy + 95], [cx - 110, cy + 95], [cx - 110, cy + 40]]) {
+    await page.mouse.move(px, py, { steps: 6 });
+  }
+  await page.mouse.up();
+  await expect(menu).toBeVisible();
+  await menu.getByRole("button", { name: "直发小π", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.inkDesktopHarness.piTurns.length)).toBe(2);
+  const directTurn = await page.evaluate(() => window.inkDesktopHarness.piTurns[1]);
+  expect(directTurn).toMatchObject({ posture: "audit_gaps", thread_mode: "continue", source_device: "desktop" });
+  expect(directTurn.clips).toHaveLength(1);
+  // Tray did not force-open over the canvas; opening it shows both sent clips and supports clearSent.
+  await expect(tray).toBeHidden();
+  await badge.click();
+  await expect(tray.locator(".ink-clip-card")).toHaveCount(2);
+  await expect(tray.locator(".ink-clip-sent-badge")).toHaveCount(2);
+  await tray.locator('[data-action="clear-sent-clips"]').click();
+  await expect(tray.locator(".ink-clip-card")).toHaveCount(0);
+  await tray.locator('[data-action="close-tray"]').click();
+
+  // Web Speech API graceful fallback: hidden when unsupported, visible & transcribes when available.
+  await page.evaluate(() => {
+    const host = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
+    host.SpeechRecognition = undefined;
+    host.webkitSpeechRecognition = undefined;
+  });
+  await badge.click();
+  const micBtn = tray.locator('[data-action="voice-dictate"]');
+  await expect(micBtn).toBeHidden();
+  await tray.locator('[data-action="close-tray"]').click();
+
+  await page.evaluate(() => {
+    class MockRecognition {
+      lang = "";
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 1;
+      onstart: (() => void) | null = null;
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        this.onstart?.();
+        setTimeout(() => {
+          this.onresult?.({ results: [{ isFinal: true, length: 1, 0: { transcript: "这里 SVD 怎么对应权重" } }] });
+          this.onend?.();
+        }, 20);
+      }
+      stop() { this.onend?.(); }
+      abort() { this.onend?.(); }
+    }
+    (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition = MockRecognition;
+  });
+  await badge.click();
+  await expect(micBtn).toBeVisible();
+  await micBtn.click();
+  await expect(tray.locator(".ink-pi-note-input")).toHaveValue("这里 SVD 怎么对应权重");
+  await tray.locator('[data-action="close-tray"]').click();
 
   // In read-only snapshot mode, recolor & delete are hidden while stage/send to Pi stay available.
   await page.getByRole("button", { name: "保存快照", exact: true }).click();
@@ -323,7 +396,7 @@ test("Slice 1a desktop lasso micro-menu, drag-to-Pi without moving strokes, and 
   await lassoCenter(page);
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("button", { name: "收进小π", exact: true })).toBeVisible();
-  await expect(menu.getByRole("button", { name: "交给小π", exact: true })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "直发小π", exact: true })).toBeVisible();
   await expect(menu.getByRole("button", { name: "改色", exact: true })).toBeHidden();
   await expect(menu.getByRole("button", { name: "删除", exact: true })).toBeHidden();
 });

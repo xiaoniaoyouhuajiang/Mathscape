@@ -17,6 +17,7 @@ export interface InkLassoMenuOptions {
   isReadOnly: () => boolean;
   isVisible: () => boolean;
   getCurrentColor: () => string;
+  getSendPostureLabel?: () => string;
   onStageToPi: () => void;
   onSendToPi: () => void;
   onRecolor: (color: string) => void;
@@ -144,12 +145,17 @@ export class InkLassoMenu {
     this.stageBtn.textContent = t("ink.lasso.stage");
     this.stageBtn.title = t("ink.lasso.stageTitle");
     this.sendBtn.textContent = t("ink.lasso.send");
-    this.sendBtn.title = t("ink.lasso.sendTitle");
+    this.updateSendTitle();
     this.recolorLabel.textContent = t("ink.lasso.recolor");
     this.recolorBtn.title = t("ink.lasso.recolorTitle");
     this.swatchBar.setAttribute("aria-label", t("ink.lasso.recolorPaletteAria"));
     this.deleteBtn.textContent = t("ink.lasso.delete");
     this.deleteBtn.title = t("ink.lasso.deleteTitle");
+  }
+
+  private updateSendTitle(): void {
+    const posture = this.options.getSendPostureLabel?.() ?? t("ink.pi.posture.feynman_align");
+    this.sendBtn.title = t("ink.lasso.sendTitle", { posture });
   }
 
   hide(): void {
@@ -167,6 +173,8 @@ export class InkLassoMenu {
       this.hide();
       return;
     }
+
+    this.updateSendTitle();
 
     const readOnly = this.options.isReadOnly();
     this.sepEl.hidden = readOnly;

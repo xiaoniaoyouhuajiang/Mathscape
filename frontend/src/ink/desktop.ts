@@ -49,7 +49,7 @@ import {
 import { InkOutbox, InkOutboxFlushError, type InkOutboxItem } from "./outbox";
 import { InkEvidencePanel } from "./evidence-panel";
 import { LOCALE_CHANGED, t } from "../i18n/core";
-import { buildInkClip, DESKTOP_CLIPS_KEY, InkClipTrayStore, piTurnPayload, piTurnStateMessage, type InkClip, type PiSubmissionDraft, type PiTurnStatus } from "./clips";
+import { buildInkClip, DESKTOP_CLIPS_KEY, InkClipTrayStore, piTurnPayload, piTurnStateMessage, postureLabel, type InkClip, type PiSubmissionDraft, type PiTurnStatus } from "./clips";
 import { InkLassoMenu } from "./lasso-menu";
 import { InkPiDock } from "./pi-dock";
 import "./pi-clip-ui.css";
@@ -1322,7 +1322,7 @@ export class DesktopInkWorkspace {
       onViewportChange: () => this.lassoMenu?.update(),
       onGestureChange: active => { this.gestureActive = active; if (active) this.lassoMenu?.hide(); else this.lassoMenu?.update(); },
       onSelectionDragMove: (clientX, clientY) => { const hit = this.piDock?.hitTestDropZone(clientX, clientY) ?? false; this.piDock?.setReceiving(hit); return hit; },
-      onSelectionDragDrop: (_ids, clientX, clientY) => { const hit = this.piDock?.hitTestDropZone(clientX, clientY) ?? false; this.piDock?.setReceiving(false); if (!hit) return false; this.stageSelectionToPi(false); return true; },
+      onSelectionDragDrop: (_ids, clientX, clientY) => { const hit = this.piDock?.hitTestDropZone(clientX, clientY) ?? false; this.piDock?.setReceiving(false); if (!hit) return false; this.stageSelectionToPi(); return true; },
       onSelectionDragCancel: () => { this.piDock?.setReceiving(false); },
       onMessage: message => this.status(message, false),
       onMetrics: metrics => { this.metrics = metrics; this.renderSummary(); },
@@ -1665,8 +1665,9 @@ export class DesktopInkWorkspace {
       isReadOnly: () => this.readOnly,
       isVisible: () => Boolean(this.documentState && this.board && this.tool === "select" && !this.panning() && !this.gestureActive),
       getCurrentColor: () => this.brushColor,
-      onStageToPi: () => { this.stageSelectionToPi(false); },
-      onSendToPi: () => { this.stageSelectionToPi(true); },
+      getSendPostureLabel: () => postureLabel(this.piDock?.getPosture() ?? "feynman_align"),
+      onStageToPi: () => { this.stageSelectionToPi(); },
+      onSendToPi: () => { void this.sendSelectionDirectlyToPi(); },
       onRecolor: color => {
         this.palette?.set(color);
         this.restyleSelection(color);
@@ -1691,18 +1692,18 @@ export class DesktopInkWorkspace {
       const message = (error as { message?: unknown } | null)?.message;
       throw new Error(typeof message === "string" ? message : String(error));
     }
-    for (const clip of draft.clips) this.clipStore.remove(clip.clip_id);
+    this.clipStore.markSent(draft.clips.map(clip => clip.clip_id));
     const message = piTurnStateMessage(status);
     this.piDock?.setFeedback(message);
     this.status(message, false);
   }
 
-  private stageSelectionToPi(openTray: boolean): boolean {
-    if (!this.documentState || !this.board) return false;
+  private captureSelectionClip(): { clip: InkClip; duplicate: boolean } | undefined {
+    if (!this.documentState || !this.board) return undefined;
     const strokes = this.board.selectedStrokesSnapshot();
     if (!strokes.length) {
       this.status(t("ink.pi.statusNoSelection"), false);
-      return false;
+      return undefined;
     }
     const pageIndex = Math.max(1, this.documentState.pages.findIndex(page => page.id === this.currentPage) + 1);
     const clip = buildInkClip({
@@ -1714,14 +1715,25 @@ export class DesktopInkWorkspace {
       strokes,
       defaultIndex: this.clipStore.nextIndex(),
     });
-    if (!clip) return false;
-    const { duplicate } = this.clipStore.add(clip);
+    if (!clip) return undefined;
+    return this.clipStore.add(clip);
+  }
+
+  private stageSelectionToPi(): boolean {
+    const added = this.captureSelectionClip();
+    if (!added) return false;
     this.piDock?.pulseReceived();
-    const msg = duplicate ? t("ink.pi.statusDuplicate") : t("ink.pi.statusStaged", { count: this.clipStore.count() });
+    const msg = added.duplicate ? t("ink.pi.statusDuplicate") : t("ink.pi.statusStaged", { count: this.clipStore.count() });
     this.status(msg, false);
     this.piDock?.setFeedback(msg);
-    if (openTray) this.piDock?.setOpen(true);
     return true;
+  }
+
+  private async sendSelectionDirectlyToPi(): Promise<void> {
+    const added = this.captureSelectionClip();
+    if (!added) return;
+    this.piDock?.pulseReceived();
+    await this.piDock?.submitDirect(added.clip);
   }
 
   private locateClip(clip: InkClip): void {

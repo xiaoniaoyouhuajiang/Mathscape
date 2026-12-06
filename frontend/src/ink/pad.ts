@@ -11,7 +11,7 @@ import { isDeleteKey,isTypingTarget } from "./keys";
 import { createInkPalette,INK_DEFAULT_COLOR,PAD_COLOR_KEY,type InkPalette } from "./palette";
 import { problemCardMarkdown } from "./problem-card";
 import { LOCALE_CHANGED,t } from "../i18n/core";
-import { buildInkClip,InkClipTrayStore,PAD_CLIPS_KEY,piTurnPayload,piTurnStateMessage,type InkClip,type PiSubmissionDraft,type PiTurnStatus } from "./clips";
+import { buildInkClip,InkClipTrayStore,PAD_CLIPS_KEY,piTurnPayload,piTurnStateMessage,postureLabel,type InkClip,type PiSubmissionDraft,type PiTurnStatus } from "./clips";
 import { InkLassoMenu } from "./lasso-menu";
 import { InkPiDock } from "./pi-dock";
 import "./lab.css";
@@ -179,8 +179,9 @@ class InkPad {
       isReadOnly:()=>this.fenced,
       isVisible:()=>Boolean(this.document&&this.board&&this.tool==="select"&&!this.gestureActive),
       getCurrentColor:()=>this.palette?.value()??INK_DEFAULT_COLOR,
-      onStageToPi:()=>{this.stageSelectionToPi(false);},
-      onSendToPi:()=>{this.stageSelectionToPi(true);},
+      getSendPostureLabel:()=>postureLabel(this.piDock?.getPosture()??"feynman_align"),
+      onStageToPi:()=>{this.stageSelectionToPi();},
+      onSendToPi:()=>{void this.sendSelectionDirectlyToPi();},
       onRecolor:color=>this.recolorSelection(color),
       onDelete:()=>{if(!this.document||this.fenced||this.tool!=="select")return;this.board?.deleteSelection();this.lassoMenu?.update();this.summary();},
     });
@@ -195,10 +196,10 @@ class InkPad {
     this.lassoMenu?.update();
     this.summary();
   }
-  private stageSelectionToPi(openTray:boolean):boolean {
-    if(!this.document||!this.board)return false;
+  private captureSelectionClip():{clip:InkClip;duplicate:boolean}|undefined {
+    if(!this.document||!this.board)return undefined;
     const strokes=this.board.selectedStrokesSnapshot();
-    if(!strokes.length){this.message(t("ink.pi.statusNoSelection"));return false;}
+    if(!strokes.length){this.message(t("ink.pi.statusNoSelection"));return undefined;}
     const pageIndex=Math.max(1,this.document.pages.findIndex(page=>page.id===this.page)+1);
     const clip=buildInkClip({
       documentId:this.document.document_id,
@@ -209,14 +210,23 @@ class InkPad {
       strokes,
       defaultIndex:this.clipStore.nextIndex(),
     });
-    if(!clip)return false;
-    const {duplicate}=this.clipStore.add(clip);
+    if(!clip)return undefined;
+    return this.clipStore.add(clip);
+  }
+  private stageSelectionToPi():boolean {
+    const added=this.captureSelectionClip();
+    if(!added)return false;
     this.piDock?.pulseReceived();
-    const msg=duplicate?t("ink.pi.statusDuplicate"):t("ink.pi.statusStaged",{count:this.clipStore.count()});
+    const msg=added.duplicate?t("ink.pi.statusDuplicate"):t("ink.pi.statusStaged",{count:this.clipStore.count()});
     this.message(msg);
     this.piDock?.setFeedback(msg);
-    if(openTray)this.piDock?.setOpen(true);
     return true;
+  }
+  private async sendSelectionDirectlyToPi():Promise<void> {
+    const added=this.captureSelectionClip();
+    if(!added)return;
+    this.piDock?.pulseReceived();
+    await this.piDock?.submitDirect(added.clip);
   }
   private locateClip(clip:InkClip):void {
     if(!this.document||clip.document_id!==this.document.document_id){
@@ -244,7 +254,7 @@ class InkPad {
   private mount(document:InkDocument,pageId?:string):void {
     this.board?.dispose();this.gestureActive=false;this.lassoMenu?.hide();this.piDock?.setReceiving(false);this.document=document;this.page=document.pages.some(page=>page.id===pageId)?pageId!:document.pages[0].id;this.segment=undefined;
     this.board=new InkCanvas(element("#pad-board"),{document:()=>this.document!,page:()=>this.document!.pages.find(page=>page.id===this.page)!,segmentId:()=>this.segmentId(),brush:()=>this.brush(),tool:()=>this.tool,fingerWriting:()=>element<HTMLInputElement>("#pad-finger").checked,readOnly:this.fenced,refitOnResize:true,
-      onStroke:stroke=>this.commit({kind:"stroke",stroke}),onErase:stroke_ids=>this.commit({kind:"erase",stroke_ids}),onPartialErase:(source_stroke_id,fragments)=>this.commit(fragments.length?{kind:"partial_erase",source_stroke_id,fragments}:{kind:"erase",stroke_ids:[source_stroke_id]}),onTransform:(stroke_ids,matrix)=>this.commit({kind:"transform",stroke_ids,matrix}),onSelection:()=>{this.lassoMenu?.update();this.summary();},onViewportChange:()=>this.lassoMenu?.update(),onGestureChange:active=>{this.gestureActive=active;if(active)this.lassoMenu?.hide();else this.lassoMenu?.update();},onSelectionDragMove:(clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(hit);return hit;},onSelectionDragDrop:(_ids,clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(false);if(!hit)return false;this.stageSelectionToPi(false);return true;},onSelectionDragCancel:()=>{this.piDock?.setReceiving(false);},onMetrics:metrics=>{this.metrics=metrics;if(performance.now()-this.lastMetricsSummary>=100){this.lastMetricsSummary=performance.now();this.summary();}},onMessage:message=>this.message(message),onPreview:stroke=>this.transport?.preview(stroke)});
+      onStroke:stroke=>this.commit({kind:"stroke",stroke}),onErase:stroke_ids=>this.commit({kind:"erase",stroke_ids}),onPartialErase:(source_stroke_id,fragments)=>this.commit(fragments.length?{kind:"partial_erase",source_stroke_id,fragments}:{kind:"erase",stroke_ids:[source_stroke_id]}),onTransform:(stroke_ids,matrix)=>this.commit({kind:"transform",stroke_ids,matrix}),onSelection:()=>{this.lassoMenu?.update();this.summary();},onViewportChange:()=>this.lassoMenu?.update(),onGestureChange:active=>{this.gestureActive=active;if(active)this.lassoMenu?.hide();else this.lassoMenu?.update();},onSelectionDragMove:(clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(hit);return hit;},onSelectionDragDrop:(_ids,clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(false);if(!hit)return false;this.stageSelectionToPi();return true;},onSelectionDragCancel:()=>{this.piDock?.setReceiving(false);},onMetrics:metrics=>{this.metrics=metrics;if(performance.now()-this.lastMetricsSummary>=100){this.lastMetricsSummary=performance.now();this.summary();}},onMessage:message=>this.message(message),onPreview:stroke=>this.transport?.preview(stroke)});
     element("#pad-title").textContent=document.title;this.pages();this.controls();this.piDock?.render();this.board.refresh();this.lassoMenu?.update();
   }
   /** Tear down the canvas before clearing the document so callbacks cannot read `.pages` on undefined. */
@@ -486,7 +496,7 @@ class InkPad {
       if(error instanceof PadTransportError&&(error.code==="offline"||error.code==="ack_timeout"))throw new Error(t("ink.pi.submitOffline"));
       this.setPiPending(waiting);throw error;
     }
-    for(const clip of draft.clips)this.clipStore.remove(clip.clip_id);
+    this.clipStore.markSent(draft.clips.map(clip=>clip.clip_id));
     return this.applyPiStatus(status)?"busy":undefined;
   }
   /** Returns true while the round is still running. Only server states move the badge. */

@@ -180,4 +180,73 @@ describe("ink clips model and tray store", () => {
     expect(store.count()).toBe(0);
     unsubscribe();
   });
+
+  it("retains sent clips as unchecked bookmarks, supports clearSent, and evicts sent clips before unsent drafts", () => {
+    const storage = new MemoryStorage();
+    const store = new InkClipTrayStore("test:clips-sent", storage);
+
+    const addedIds: string[] = [];
+    for (let i = 0; i < MAX_INK_CLIPS; i++) {
+      const clip = buildInkClip({
+        documentId: "doc-1",
+        documentTitle: "Notes",
+        pageId: "page-1",
+        pageIndex: 1,
+        capturedHeadSeq: i,
+        strokes: [makeStroke(`s-${i}`, "#193a66", [[i * 10, 0], [i * 10 + 5, 10]])],
+        label: `Clip ${i}`,
+        thumbnailDataUrl: "",
+      })!;
+      store.add(clip);
+      addedIds.push(clip.clip_id);
+    }
+
+    // Mark clip #4 as sent (keeps it in tray, unchecks it, records sent_count).
+    expect(store.markSent([addedIds[4]], "2026-12-06T04:00:00Z")).toBe(1);
+    expect(store.count()).toBe(MAX_INK_CLIPS);
+    expect(store.sentCount()).toBe(1);
+    expect(store.checkedCount()).toBe(MAX_INK_CLIPS - 1);
+    expect(store.all()[4]).toMatchObject({
+      label: "Clip 4",
+      checked: false,
+      last_sent_at: "2026-12-06T04:00:00Z",
+      sent_count: 1,
+    });
+
+    // Re-marking increments sent_count and persists across reload.
+    store.setChecked(addedIds[4], true);
+    expect(store.markSent([addedIds[4]], "2026-12-06T04:05:00Z")).toBe(1);
+    const reloaded = new InkClipTrayStore("test:clips-sent", storage);
+    expect(reloaded.all()[4]).toMatchObject({
+      checked: false,
+      last_sent_at: "2026-12-06T04:05:00Z",
+      sent_count: 2,
+    });
+
+    // Adding a 13th clip evicts the sent & unchecked Clip 4 instead of unsent Clip 0!
+    const overflow = buildInkClip({
+      documentId: "doc-1",
+      documentTitle: "Notes",
+      pageId: "page-1",
+      pageIndex: 1,
+      capturedHeadSeq: 99,
+      strokes: [makeStroke("s-99", "#c62828", [[0, 0], [10, 10]])],
+      label: "Fresh clip",
+      thumbnailDataUrl: "",
+    })!;
+    reloaded.add(overflow);
+    expect(reloaded.count()).toBe(MAX_INK_CLIPS);
+    const labels = reloaded.all().map(c => c.label);
+    expect(labels).toContain("Clip 0");
+    expect(labels).not.toContain("Clip 4");
+    expect(labels.at(-1)).toBe("Fresh clip");
+
+    // clearSent removes only sent clips and preserves unsent drafts.
+    const secondId = reloaded.all()[1].clip_id;
+    reloaded.markSent([secondId]);
+    expect(reloaded.sentCount()).toBe(1);
+    expect(reloaded.clearSent()).toBe(1);
+    expect(reloaded.sentCount()).toBe(0);
+    expect(reloaded.count()).toBe(MAX_INK_CLIPS - 1);
+  });
 });

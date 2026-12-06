@@ -435,7 +435,7 @@ test("Slice 1a lasso micro-menu supports inline recolor and delete with single u
   const menu=page.locator("#pad-board .ink-lasso-menu");
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("button",{name:"收进小π",exact:true})).toBeVisible();
-  await expect(menu.getByRole("button",{name:"交给小π",exact:true})).toBeVisible();
+  await expect(menu.getByRole("button",{name:"直发小π",exact:true})).toBeVisible();
   await expect(menu.getByRole("button",{name:"改色",exact:true})).toBeVisible();
   await expect(menu.getByRole("button",{name:"删除",exact:true})).toBeVisible();
 
@@ -492,21 +492,29 @@ test("Slice 1a drag-to-Pi captures clip without moving original strokes and Xiao
   expect(opsAfterDrop).toHaveLength(1);
   expect(opsAfterDrop[0].kind).toBe("stroke");
 
-  // Draw a second stroke, lasso it, and click "交给小π" to open the tray.
+  // Draw a second stroke, lasso it, and click "收进小π": silently stages without opening the tray.
   await page.getByRole("button",{name:"笔",exact:true}).click();
   await writeLine(page,45);
   await expect(page.locator("#pad-desktop-status")).toContainText("head 2");
   await page.getByRole("button",{name:"套索选择",exact:true}).click();
   await lassoAll(page);
-  await page.locator("#pad-board .ink-lasso-menu").getByRole("button",{name:"交给小π",exact:true}).click();
+  await page.locator("#pad-board .ink-lasso-menu").getByRole("button",{name:"收进小π",exact:true}).click();
 
   const tray=page.locator("#pad-pi-tray");
+  await expect(tray).toBeHidden();
+  await expect(badge.locator(".ink-pi-count")).toHaveText("2");
+
+  // Direct-send `[ 直发小π ]` attempts immediate WSS submission; since the
+  // fixture PC is in the mother workspace, it is refused and opens the tray
+  // with the refusal reason while preserving both staged clips.
+  await page.locator("#pad-board .ink-lasso-menu").getByRole("button",{name:"直发小π",exact:true}).click();
   await expect(tray).toBeVisible();
+  await expect(tray.locator(".ink-pi-feedback")).toContainText("请先在电脑上进入目标沙箱");
   await expect(tray.locator(".ink-clip-card")).toHaveCount(2);
   const firstThumbSrc=await tray.locator(".ink-clip-thumb").first().getAttribute("src");
   expect(firstThumbSrc).toMatch(/^data:image\/png;base64,/);
 
-  // Rename clip #1, switch posture & thread mode, add note, and verify submission payload.
+  // Rename clip #1, switch posture & thread mode, add note, and retry via tray submit.
   const labelInput=tray.locator(".ink-clip-label-input").first();
   await labelInput.fill("关键卡壳步");
   await labelInput.press("Enter");
@@ -514,8 +522,6 @@ test("Slice 1a drag-to-Pi captures clip without moving original strokes and Xiao
   await tray.getByRole("button",{name:"开新对话",exact:true}).click();
   await tray.locator(".ink-pi-note-input").fill("这一步奇异值分解怎么对应到权重");
 
-  // Slice 1b: the fixture PC sits in the mother workspace (no dialogue to
-  // receive it), so the real WSS submission is refused and the draft stays.
   await tray.locator('[data-action="submit-pi"]').click();
   await expect(tray.locator(".ink-pi-feedback")).toContainText("请先在电脑上进入目标沙箱");
   await expect(tray.locator(".ink-clip-card")).toHaveCount(2);
