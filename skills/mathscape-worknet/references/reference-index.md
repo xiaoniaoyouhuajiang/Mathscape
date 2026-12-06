@@ -20,6 +20,7 @@
 | ref_id | 内容 | 首选路径 | 说明 |
 |---|---|---|---|
 | `primer` | 白话入门 | `references/reader-primer.md` | 第一次接触时先读 |
+| `ink-alignment-postures` | 手稿片段对齐四姿态纪律 | `references/ink-alignment-postures.md` | 本轮含 `[mathscape.ink_alignment]` 时走快车道直接按姿态回应 |
 | `EMIR-0.2` | 来源—语义—对齐中间表示 | `docs/rdtx/emir-source-semantics-alignment.md` | 定义来源层、语义层、对齐层和成熟度 |
 | `RDTX-0.1-draft` | R/D/T/X 工作网规范 | `docs/rdtx/rdtx-map-construction-spec.md` | 设计草案，不是冻结数据库 Schema |
 | `RDTX-TRY` | 小黄的完整实践报告 | `references/rdtx_try.md`（副本来自 workspace `docs/rdtx_try.md`） | 17 篇论文、18 个工具、案例和 R/D/T/X 拆解；T04/T08/T12/T18 的工具卡在报告第 4 节附近 |

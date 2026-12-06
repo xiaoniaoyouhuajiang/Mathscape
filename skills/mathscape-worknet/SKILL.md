@@ -32,6 +32,8 @@ D 不是跨表示的万能边，T 不是改名，X 不能隐藏需要证明的�
 
 ## 1. 第一次收到任务时怎么开始
 
+> **手稿对齐快车道**：若本轮 `<mathscape_turn_context>` 含 `[mathscape.ink_alignment]`，这是用户从手稿圈选片段发来的对齐/审证/点拨回合。**跳过下面常规建图开场（不要先建 `worknet_run`）**，直接读 `references/ink-alignment-postures.md`，结合本轮附带的片段图、短标签与关联材料（如有）按指定姿态回应；仅在用户明确要求建图或改图时才进入 S1–S5 流程。
+
 先不要创建节点或边，按下面顺序做：
 
 1. 读 `references/reader-primer.md`，确认自己理解 EMIR、R/D/T/X、Debt、guard 和 evidence；

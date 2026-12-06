@@ -39,6 +39,9 @@ const MAX_CLIPS: usize = 12;
 const MAX_STROKES_PER_CLIP: usize = 5_000;
 const MAX_NOTE_CHARS: usize = 2_000;
 const MAX_ID_CHARS: usize = 200;
+const MAX_CLIP_LABEL_CHARS: usize = 60;
+const MAX_LINKED_TARGETS: usize = 6;
+const MAX_TITLE_CHARS: usize = 120;
 const CLIP_MARGIN: f64 = 24.0;
 const FADED_OPACITY: f32 = 0.25;
 const CLIP_MAX_EDGE_PX: u32 = 1024;
@@ -49,6 +52,8 @@ const CLIP_MAX_BYTES: usize = 524_288;
 pub struct PiClipRef {
     pub page_id: String,
     pub stroke_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -175,6 +180,10 @@ fn validate(request: &PiTurnRequest) -> Result<(), PiTurnError> {
                 .stroke_ids
                 .iter()
                 .any(|id| id.is_empty() || id.len() > MAX_ID_CHARS)
+            || clip.label.as_deref().is_some_and(|label| {
+                label.chars().count() > MAX_CLIP_LABEL_CHARS
+                    || label.chars().any(|ch| ch.is_control())
+            })
         {
             return bad("手稿片段无效");
         }
@@ -239,20 +248,81 @@ fn posture_label(posture: &str) -> &'static str {
     }
 }
 
+fn posture_rule(posture: &str) -> &'static str {
+    match posture {
+        "audit_gaps" => {
+            "像审稿人一样严格区分局部笔误与隐含边界债务，逐点指明步骤与缺漏条件，不代写全文证明。"
+        }
+        "stuck_diagnose" => {
+            "先判断可达性，只给推进下一步的最小提示并以一个可下笔检验的小问题收尾，绝不剧透完整解答。"
+        }
+        "compare_routes" => {
+            "先按用户本意修正局部笔误，再对比各条路线（或对照标准路线）的前置条件、结构障碍与复杂度来源。"
+        }
+        _ => {
+            "先用用户记号复述他讲对的骨架，再对照关联材料逐点指到图上偏差与缺漏前提，优先提问引导。"
+        }
+    }
+}
+
+fn truncate_text(raw: &str, max_chars: usize) -> String {
+    raw.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(max_chars)
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct LinkedTargetContext {
+    role: String,
+    target_kind: String,
+    target_id: String,
+    target_label: String,
+    is_primary: bool,
+}
+
+fn collect_linked_targets(
+    store: &SqliteArtifactStore,
+    document_id: &str,
+) -> Vec<LinkedTargetContext> {
+    let mut links = store.ink_note_links(document_id).unwrap_or_default();
+    links.retain(|link| link.removed_at.is_none());
+    links.sort_by_key(|link| !link.is_primary);
+    links
+        .into_iter()
+        .take(MAX_LINKED_TARGETS)
+        .map(|link| LinkedTargetContext {
+            role: serde_json::to_value(link.role)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "reference".to_owned()),
+            target_kind: link.target_kind,
+            target_id: link.target_id,
+            target_label: truncate_text(&link.target_label, MAX_TITLE_CHARS),
+            is_primary: link.is_primary,
+        })
+        .collect()
+}
+
 /// Validates the request against the saved history of `workspace`, renders
 /// each clip at `captured_head_seq` and freezes PNGs plus a manifest under
 /// the session directory. Nothing is written when validation fails.
 pub(crate) fn freeze(
     workspace: &Path,
     session_dir: &Path,
+    skill_dir: Option<&Path>,
     request: &PiTurnRequest,
 ) -> Result<FrozenPiTurn, String> {
-    freeze_inner(workspace, session_dir, request).map_err(|error| error.text())
+    freeze_inner(workspace, session_dir, skill_dir, request).map_err(|error| error.text())
 }
 
 fn freeze_inner(
     workspace: &Path,
     session_dir: &Path,
+    skill_dir: Option<&Path>,
     request: &PiTurnRequest,
 ) -> Result<FrozenPiTurn, PiTurnError> {
     validate(request)?;
@@ -345,6 +415,9 @@ fn freeze_inner(
     )
     .map_err(io)?;
 
+    let linked_targets = collect_linked_targets(&store, &request.document_id);
+    let document_title = truncate_text(&stored.document.title, MAX_TITLE_CHARS);
+
     let label = posture_label(&request.posture);
     let note_text = request.note.trim();
     let user_text = if note_text.is_empty() {
@@ -357,7 +430,7 @@ fn freeze_inner(
     };
     Ok(FrozenPiTurn {
         images,
-        note: context_note(request),
+        note: context_note(request, skill_dir, &document_title, &linked_targets),
         user_text,
         new_thread: request.thread_mode == "new",
     })
@@ -367,34 +440,76 @@ fn rect_json(rect: &Rect) -> Value {
     json!({"x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height})
 }
 
-/// Compact JSON for `<mathscape_turn_context>`. Every value is an enum, an
-/// id or a number; `<` is escaped so no id can close the context tag.
-pub(crate) fn context_note(request: &PiTurnRequest) -> ContextNote {
+/// Compact JSON for `<mathscape_turn_context>`. User-editable metadata
+/// (`label`, `document_title`) is length-bounded and `<`/`>` are escaped so no
+/// value can break out of `<mathscape_turn_context>`.
+pub(crate) fn context_note(
+    request: &PiTurnRequest,
+    skill_dir: Option<&Path>,
+    document_title: &str,
+    linked_targets: &[LinkedTargetContext],
+) -> ContextNote {
     let clips: Vec<Value> = request
         .clips
         .iter()
         .enumerate()
         .map(|(index, clip)| {
-            json!({
-                "image": index + 1,
-                "page_id": clip.page_id,
-                "stroke_count": clip.stroke_ids.len(),
-            })
+            let mut item = serde_json::Map::new();
+            item.insert("image".into(), json!(index + 1));
+            item.insert("page_id".into(), json!(clip.page_id));
+            item.insert("stroke_count".into(), json!(clip.stroke_ids.len()));
+            if let Some(label) = clip
+                .label
+                .as_deref()
+                .map(|raw| truncate_text(raw, MAX_CLIP_LABEL_CHARS))
+                .filter(|clean| !clean.is_empty())
+            {
+                item.insert("label".into(), json!(label));
+            }
+            Value::Object(item)
         })
         .collect();
-    let payload = json!({
-        "posture": request.posture,
-        "thread_mode": request.thread_mode,
-        "source_device": request.source_device,
-        "document_id": request.document_id,
-        "captured_head_seq": request.captured_head_seq,
-        "clips": clips,
-        "images": "attached to this user turn in clip order; selected strokes are opaque, neighbouring strokes are faded",
-        "posture_guide": "skills/mathscape-worknet/references/ink-alignment-postures.md",
-    });
+    let posture_guide = match skill_dir {
+        Some(dir) => dir
+            .join("references/ink-alignment-postures.md")
+            .display()
+            .to_string(),
+        None => "references/ink-alignment-postures.md".to_owned(),
+    };
+    let mut payload = serde_json::Map::new();
+    payload.insert("posture".into(), json!(request.posture));
+    payload.insert("posture_rule".into(), json!(posture_rule(&request.posture)));
+    payload.insert("thread_mode".into(), json!(request.thread_mode));
+    payload.insert("source_device".into(), json!(request.source_device));
+    payload.insert("document_id".into(), json!(request.document_id));
+    if !document_title.is_empty() {
+        payload.insert("document_title".into(), json!(document_title));
+    }
+    payload.insert("captured_head_seq".into(), json!(request.captured_head_seq));
+    if !linked_targets.is_empty() {
+        let targets: Vec<Value> = linked_targets
+            .iter()
+            .map(|target| {
+                json!({
+                    "role": target.role,
+                    "target_kind": target.target_kind,
+                    "target_id": target.target_id,
+                    "target_label": target.target_label,
+                    "is_primary": target.is_primary,
+                })
+            })
+            .collect();
+        payload.insert("linked_targets".into(), Value::Array(targets));
+    }
+    payload.insert("clips".into(), Value::Array(clips));
+    payload.insert(
+        "images".into(),
+        json!("attached to this user turn in clip order; selected strokes are opaque, neighbouring strokes are faded"),
+    );
+    payload.insert("posture_guide".into(), json!(posture_guide));
     ContextNote {
         key: PI_CONTEXT_KEY.into(),
-        text: payload
+        text: Value::Object(payload)
             .to_string()
             .replace('<', "\\u003c")
             .replace('>', "\\u003e"),

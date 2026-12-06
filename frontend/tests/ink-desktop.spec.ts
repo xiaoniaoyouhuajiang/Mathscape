@@ -309,7 +309,8 @@ test("Slice 1a desktop lasso micro-menu, drag-to-Pi without moving strokes, and 
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({ posture: "audit_gaps", thread_mode: "continue", source_device: "desktop", captured_head_seq: 2, note: "" });
   expect(Object.keys(sent[0]).sort()).toEqual(["captured_head_seq", "clips", "document_id", "note", "posture", "request_id", "source_device", "thread_mode"]);
-  expect(Object.keys((sent[0].clips as object[])[0]).sort()).toEqual(["page_id", "stroke_ids"]);
+  expect(Object.keys((sent[0].clips as object[])[0]).sort()).toEqual(["label", "page_id", "stroke_ids"]);
+  expect((sent[0].clips as Array<{ label?: string }>)[0].label).toBe("片段 #1");
 
   // Accepted clips STAY in the tray as unchecked "已发" bookmarks so they can be reused.
   await expect(tray.locator(".ink-clip-card")).toHaveCount(1);
