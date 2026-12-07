@@ -11,6 +11,7 @@ use std::{
 
 use mathscape_agent::{CommandRunner, SystemCommandRunner, ToolError, ToolErrorCode};
 use mathscape_artifact::{ArtifactPool, ArtifactPoolError, WorkspaceRoot};
+use mathscape_scene::MathSceneStore;
 use mathscape_store_sqlite::{SqliteArtifactStore, SqliteStoreError};
 use mathscape_tool_lean::{LeanProfileRootSource, LeanProfileStore, discover_profile_root};
 use mathscape_tool_sage::{SageProfile, SageReceiptStore, SageResident};
@@ -115,6 +116,10 @@ impl McpWorkspace {
 
     pub(crate) fn sage_receipt_store(&self) -> SageReceiptStore {
         SageReceiptStore::for_workspace(self.root.path())
+    }
+
+    pub(crate) fn scene_store(&self) -> MathSceneStore {
+        MathSceneStore::for_workspace(self.root.path())
     }
 
     pub(crate) fn ensure_policy(&self) -> EnsurePolicy {

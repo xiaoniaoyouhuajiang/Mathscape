@@ -25,6 +25,11 @@ import {
   isSageProbeTool,
   sagePurposeLabel,
 } from "./sage-card";
+import {
+  extractSceneTitleFromInput,
+  isSceneGetTool,
+  isSceneProposeTool,
+} from "./scene-card";
 
 export type StepKind =
   | "search"
@@ -227,6 +232,15 @@ function titleFor(tool: string, args: string, rawType: string, payload?: Record<
   }
   if (isSageDocsTool(tool)) {
     return t("sandbox.sage.docsStepTitle");
+  }
+  if (isSceneProposeTool(tool)) {
+    const title = extractSceneTitleFromInput(payload ?? {}, args);
+    return title
+      ? t("sandbox.scene.proposeStepWithTitle", { title: clip(title, 30) })
+      : t("sandbox.scene.proposeStepTitle");
+  }
+  if (isSceneGetTool(tool)) {
+    return t("sandbox.scene.getStepTitle");
   }
   return tool || "工具";
 }

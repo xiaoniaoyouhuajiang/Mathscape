@@ -533,7 +533,9 @@ fn tools_list_order_and_text_are_fixed() {
             "list_change_sets",
             "user.ask",
             "sage.docs",
-            "sage.probe"
+            "sage.probe",
+            "scene.propose",
+            "scene.get"
         ]
     );
     for tool in tools {

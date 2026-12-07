@@ -19,6 +19,8 @@ skill 不能假设文档里写出的工具已经存在。每次启动一个工�
 - `lean.check`
 - `sage.docs`（对本机常驻 SageMath / SymPy 运行时命名空间做只读签名与文档自省，版本与本地环境 100% 同步）
 - `sage.probe`（纯 Python 符号/数值计算探针，生成不可变 `SageProbeReceipt v0` 与精确 LaTeX/表格输出；显式标注 `backend_kind` 与 `exactness`，绝非 `kernel_verified`）
+- `scene.propose`（校验并持久化声明式交互数学场景 `MathSceneIr v0`，当前支持 `matrix_stepper` 矩阵分步高亮与「先预测再展开」；须附认识论 `caveats`，不修改正式地图）
+- `scene.get`（按 `scene_id` 读回已持久化的交互数学场景）
 
 这些工具用于找现状、读原文、看手稿、查数学库、做秒级符号/数值验算和取得 Lean 回执。它们不能直接改变正式地图。
 
@@ -87,7 +89,7 @@ artifact.stage          implemented_round_bound
 
 在 Mathscape 桌面端的沙箱对话中，本轮的实际情况是：
 
-- **挂载的 mathscape 工具**：`workspace.search`、`material.read`、`material.grep`、`pdf.outline`、`graph.get`、`graph.neighborhood`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`propose_changes`、`get_change_set`、`material.locate`、`list_change_sets`、`user.ask`、`sage.docs`、`sage.probe`。提案工具只写当前沙箱副本的 staged/blocked 记录；接受和丢弃仍由 Desktop 审核命令完成。
+- **挂载的 mathscape 工具**：`workspace.search`、`material.read`、`material.grep`、`pdf.outline`、`graph.get`、`graph.neighborhood`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`propose_changes`、`get_change_set`、`material.locate`、`list_change_sets`、`user.ask`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`。提案工具只写当前沙箱副本的 staged/blocked 记录；接受和丢弃仍由 Desktop 审核命令完成。
 - **向用户追问确认**：遇到章节指代歧义、升格粒度选择、超范围清理或手稿字迹不清时，调用非阻塞追问工具并在收到 end_turn 后立即结束本轮；用户的选项、补充说明与手稿快照引用会在下一轮上下文的回答块中返回（详见 SKILL.md §4.3）。
 - **对话连续性**：同一沙箱会话的各轮延续同一条 Codex 线程，之前轮次的工具调用与结果都保留在上下文中。每个非首轮开头会有一段「自上轮以来工作区变化」摘要（用户可能在两轮之间接受、丢弃提案或改动地图）；与旧结果冲突时以摘要和本轮新调用的工具结果为准。若出现「上下文已降级」，说明线程无法恢复，此前只剩文字转录；出现「工具/skill 已更新」时，按提示重读变化的部分。
 - **汇报提案数量**：以 `propose_changes` / `get_change_set` 返回的 `staged_ids` 为准（按 id 前缀分单元、关系、证据、共享对象、表示核、对齐线、表示绑定、账、约定卡计数），不要凭记忆估算（见 SKILL.md §4.1「汇报数量」）。
@@ -96,5 +98,6 @@ artifact.stage          implemented_round_bound
 - **harness 自带的文件与 shell 工具**：只能写会话 scratch 目录（路径见本轮 developer instructions）；工作区副本、本 skill 目录和 Lean profile 都是只读；网络关闭。scratch 中的文件是草稿，不是地图变更，也不会提升任何可信状态。
 - **Lean 草稿**：写在 scratch 中，用 `lean.check` 检查，不要直接运行 `lake build` 或修改 Lean profile 的依赖。编译通过只说明 Lean 接受了这段代码，不说明它忠实于原文或证明完整。
 - **SageMath / SymPy 探针**：优先用 `sage.docs` 核对纯 Python API 签名，再用 `sage.probe` 做符号验算、反例构造或跨域公式快检（详见 `references/sage-probe-guide.md`）。`sage.probe` 是只读计算探针，回执永远是 `computational_probe`，绝不替代 `lean.check` 的内核验证。
+- **交互数学场景**：当「逐列叠加 / 矩阵分解 / 逐步变换过程本身」是学习目标时，先用 `sage.probe` 算准精确符号元素并拿到 `receipt_id`，再调用 `scene.propose` 生成声明式 `matrix_stepper` 场景（详见 `references/math-scene-guide.md`）。场景永远是 `illustration` / `numeric_check` / `sourced_figure`，绝不是形式证明。
 - **本 skill**：只读，不要尝试修改；需要改动时在回复中提出。
 

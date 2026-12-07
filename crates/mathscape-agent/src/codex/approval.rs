@@ -27,11 +27,11 @@ pub(crate) const APPROVAL_TIMEOUT_MESSAGE: &str = "等待审批已超时";
 /// `granular`, `never`. `onRequest` is rejected as an unknown variant.
 pub(crate) const SANDBOX_APPROVAL_POLICY: &str = "on-request";
 
-/// The thirteen read-only Mathscape tools. Duplicated so the adapter can
+/// The fifteen read-only Mathscape tools. Duplicated so the adapter can
 /// whitelist them without depending on `mathscape-mcp`. All are read-only
 /// except that `material.read` may run a bounded Marker ensure that adds an
 /// immutable parse-cache snapshot (never rewrites or deletes data).
-pub(crate) const MATHSCAPE_READ_ONLY_TOOLS: [&str; 13] = [
+pub(crate) const MATHSCAPE_READ_ONLY_TOOLS: [&str; 15] = [
     "workspace.search",
     "material.read",
     "material.grep",
@@ -45,6 +45,8 @@ pub(crate) const MATHSCAPE_READ_ONLY_TOOLS: [&str; 13] = [
     "material.locate",
     "sage.docs",
     "sage.probe",
+    "scene.propose",
+    "scene.get",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -571,12 +573,14 @@ mod tests {
     #[test]
     fn empty_allow_list_still_whitelists_the_read_only_catalog() {
         let tools = enabled_tools(&[]);
-        assert_eq!(tools.len(), 13);
+        assert_eq!(tools.len(), 15);
         assert!(tools.iter().any(|tool| tool == "material.locate"));
         assert!(tools.iter().any(|tool| tool == "workspace.search"));
         assert!(tools.iter().any(|tool| tool == "pdf.page_image"));
         assert!(tools.iter().any(|tool| tool == "sage.docs"));
         assert!(tools.iter().any(|tool| tool == "sage.probe"));
+        assert!(tools.iter().any(|tool| tool == "scene.propose"));
+        assert!(tools.iter().any(|tool| tool == "scene.get"));
         assert!(!tools.iter().any(|tool| tool == "shell"));
         let plan = approval_plan(
             "mcpServer/elicitation/request",

@@ -35,6 +35,7 @@ mathscape-pdf = { path = "crates/mathscape-pdf" }
 mathscape-query = { path = "crates/mathscape-query" }
 mathscape-resident = { path = "crates/mathscape-resident" }
 mathscape-sandbox = { path = "crates/mathscape-sandbox" }
+mathscape-scene = { path = "crates/mathscape-scene" }
 mathscape-store-sqlite = { path = "crates/mathscape-store-sqlite" }
 mathscape-tool-lean = { path = "crates/mathscape-tool-lean" }
 mathscape-tool-marker = { path = "crates/mathscape-tool-marker" }
