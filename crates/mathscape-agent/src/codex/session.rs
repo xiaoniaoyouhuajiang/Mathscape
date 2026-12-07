@@ -1131,7 +1131,7 @@ mod tests {
         assert!(instructions.contains("fixed read-only tool list"));
         assert!(!instructions.contains("Call only these"));
         let tools = &message["params"]["config"]["mcp_servers.mathscape.enabled_tools"];
-        assert_eq!(tools.as_array().map(Vec::len), Some(13));
+        assert_eq!(tools.as_array().map(Vec::len), Some(15));
         assert!(
             tools
                 .as_array()

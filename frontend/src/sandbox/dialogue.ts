@@ -94,6 +94,13 @@ import {
   parseSageProbeReceipt,
   renderSageReceiptCard,
 } from "./sage-card";
+import { openPiLab } from "./pi-lab";
+import {
+  isSceneGetTool,
+  isSceneProposeTool,
+  parseStoredMathScene,
+  renderMathScenePlayer,
+} from "./scene-card";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
 import "../review/change-sets.css";
 
@@ -1827,9 +1834,35 @@ export class SandboxDialogueDock {
     item.append(this.renderProcess(process, resolve));
     const sageDeck = this.renderSageDeck(process);
     if (sageDeck) item.append(sageDeck);
+    const sceneDeck = this.renderSceneDeck(process);
+    if (sceneDeck) item.append(sceneDeck);
     if (text !== null) item.append(messageBody(role, text, resolve));
     else if (pending) item.append(el("div", "sandbox-line-pending", pending));
     return item;
+  }
+
+  /** Interactive declarative Math Scene cards (`scene.propose` / `scene.get`, Slice 2a). */
+  private renderSceneDeck(process: TurnView): HTMLElement | null {
+    const cards: HTMLElement[] = [];
+    const seen = new Set<string>();
+    for (const step of process.steps) {
+      if (step.toolName && !isSceneProposeTool(step.toolName) && !isSceneGetTool(step.toolName)) {
+        continue;
+      }
+      const scene = parseStoredMathScene(step.rawOutput);
+      if (!scene || seen.has(scene.scene_id)) continue;
+      seen.add(scene.scene_id);
+      cards.push(
+        renderMathScenePlayer(scene, {
+          mode: "inline",
+          onOpenLab: (target, stepIndex) => openPiLab(target, stepIndex),
+        }),
+      );
+    }
+    if (cards.length === 0) return null;
+    const deck = el("div", "sandbox-scene-deck");
+    deck.append(...cards);
+    return deck;
   }
 
   /** Default-collapsed KaTeX probe receipt badges directly in the turn bubble (Proposal 1 SP-D3). */
@@ -1951,6 +1984,19 @@ export class SandboxDialogueDock {
         renderSageReceiptCard(sageReceipt, {
           code: extractSageProbeCode(step.rawInput),
           collapsible: false,
+        }),
+      );
+      return detail;
+    }
+    const mathScene =
+      !step.toolName || isSceneProposeTool(step.toolName) || isSceneGetTool(step.toolName)
+        ? parseStoredMathScene(step.rawOutput)
+        : null;
+    if (mathScene) {
+      detail.append(
+        renderMathScenePlayer(mathScene, {
+          mode: "inline",
+          onOpenLab: (target, stepIndex) => openPiLab(target, stepIndex),
         }),
       );
       return detail;

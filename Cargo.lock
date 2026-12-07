@@ -3521,6 +3521,7 @@ dependencies = [
  "mathscape-orchestrator",
  "mathscape-pdf",
  "mathscape-query",
+ "mathscape-scene",
  "mathscape-store-sqlite",
  "mathscape-tool-lean",
  "mathscape-tool-marker",
@@ -3599,6 +3600,19 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mathscape-scene"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mathscape-tool-sage",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.20",
 ]
 
