@@ -347,7 +347,7 @@ mod schema_version_tests {
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
         "mathscape-mcp/23",
-        "3c2a53d70cde4114a19c5e1c350bc6ccdd3919e25311326c5ce70e59b6d5fac2",
+        "5a9b99e7c710a72b8f551410c88dc762fa929b35e000679aad0646047a8b8366",
     );
 
     #[test]

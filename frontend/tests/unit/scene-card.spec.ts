@@ -9,6 +9,7 @@ import {
   parseStoredMathScene,
   renderMathScenePlayer,
   resetSceneViewStates,
+  resolveOrderedMatrices,
   type StoredMathScene,
 } from "../../src/sandbox/scene-card";
 import { buildTurnProcess } from "../../src/sandbox/steps";
@@ -28,6 +29,7 @@ interface FakeEl {
   onkeydown?: ((ev: { key: string; preventDefault: () => void }) => void) | null;
   append: (...nodes: FakeEl[]) => void;
   replaceChildren: (...nodes: FakeEl[]) => void;
+  setAttribute: (name: string, value: string) => void;
 }
 
 function createFakeDocument(): { createElement: (tag: string) => FakeEl } {
@@ -45,6 +47,7 @@ function createFakeDocument(): { createElement: (tag: string) => FakeEl } {
     replaceChildren(...nodes: FakeEl[]) {
       this.children = [...nodes];
     },
+    setAttribute() {},
   });
   return { createElement: make };
 }
@@ -108,6 +111,7 @@ const SAMPLE_SCENE: StoredMathScene = {
           reveal_note: "因为内积严格为 0。",
         },
         visible_matrices: ["vT", "W"],
+        operators: ["\\cdot"],
         highlights: [
           { matrix_id: "vT", target: { scope: "row", index: 0 }, tone: "primary" },
           { matrix_id: "W", target: { scope: "col", index: 1 }, tone: "secondary" },
@@ -259,6 +263,37 @@ describe("scene-card interactive player, predict gate, and XSS safety", () => {
     expect(findByClass(card, "sandbox-scene-matrix").length).toBe(1);
     findByClass(card, "sandbox-scene-lab-btn")[0].onclick?.();
     expect(labOpenedAt).toBe(1);
+  });
+
+  it("preserves visible_matrices left-to-right order and renders inter-matrix operators", () => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+    // Reverse declaration order (W before vT) to simulate left-multiplication order differing from matrices[].
+    const ordered = resolveOrderedMatrices(SAMPLE_SCENE.spec.matrices, ["W", "vT"]);
+    expect(ordered.map((m) => m.id)).toEqual(["W", "vT"]);
+
+    const custom: StoredMathScene = {
+      ...SAMPLE_SCENE,
+      scene_id: `mathscape:scene/${"d".repeat(64)}`,
+      spec: {
+        ...SAMPLE_SCENE.spec,
+        steps: [
+          {
+            id: "left_mul",
+            title: "左乘顺序",
+            caption: "验证 $W \\times v^\\top$",
+            visible_matrices: ["W", "vT"],
+            operators: ["×"],
+            highlights: [],
+          },
+        ],
+      },
+    };
+    const card = renderMathScenePlayer(custom) as unknown as FakeEl;
+    const matrixEls = findByClass(card, "sandbox-scene-matrix");
+    expect(matrixEls.map((m) => m.dataset.matrixId)).toEqual(["W", "vT"]);
+    const ops = findByClass(card, "sandbox-scene-operator");
+    expect(ops.length).toBe(1);
+    expect(ops[0].innerHTML).toContain("katex");
   });
 
   it("keeps untrusted strings out of innerHTML while rendering KaTeX safely", () => {

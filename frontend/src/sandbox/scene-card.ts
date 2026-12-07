@@ -66,6 +66,7 @@ export interface MatrixStep {
   caption: string;
   predict?: ScenePrediction | null;
   visible_matrices?: string[];
+  operators?: string[];
   highlights?: MatrixHighlight[];
   formula_latex?: string | null;
   callouts?: StepCallout[];
@@ -297,6 +298,38 @@ function shortId(id: string, prefix: string): string {
   return raw.slice(0, 8);
 }
 
+function normalizeOperatorLatex(op: string): string {
+  const trimmed = op.trim();
+  if (trimmed === "*" || trimmed === "×") return "\\times";
+  if (trimmed === "·") return "\\cdot";
+  if (trimmed === "->" || trimmed === "→") return "\\to";
+  if (trimmed === "=>" || trimmed === "⇒") return "\\Rightarrow";
+  if (trimmed === "<=" || trimmed === "⇐") return "\\Leftarrow";
+  return trimmed;
+}
+
+/**
+ * Resolves visible matrices strictly in the left-to-right order declared by
+ * `step.visible_matrices` (falling back to `spec.matrices` when omitted).
+ */
+export function resolveOrderedMatrices(
+  matrices: readonly NamedMatrix[],
+  visibleIds: readonly string[] | undefined,
+): NamedMatrix[] {
+  if (!visibleIds || visibleIds.length === 0) return [...matrices];
+  const byId = new Map(matrices.map((m) => [m.id, m] as const));
+  const seen = new Set<string>();
+  const ordered: NamedMatrix[] = [];
+  for (const id of visibleIds) {
+    if (seen.has(id)) continue;
+    const found = byId.get(id);
+    if (found) {
+      seen.add(id);
+      ordered.push(found);
+    }
+  }
+  return ordered;
+}
 function renderKatexHtml(expr: string, displayMode: boolean): string {
   return katex.renderToString(expr, {
     displayMode,
@@ -620,21 +653,20 @@ export function renderMathScenePlayer(
       children.push(formulaBar);
     }
 
-    // 6. Manim-style Matrix Stage
-    const visibleIds =
-      step.visible_matrices && step.visible_matrices.length > 0
-        ? new Set(step.visible_matrices)
-        : null;
-    const matricesToShow = visibleIds
-      ? spec.matrices.filter((m) => visibleIds.has(m.id))
-      : spec.matrices;
+    // 6. Manim-style Matrix Stage (preserves exact left-to-right order of `visible_matrices`)
+    const matricesToShow = resolveOrderedMatrices(spec.matrices, step.visible_matrices);
     const activeHighlights = revealed ? (step.highlights ?? []) : [];
     const hasAnyCellNote = matricesToShow.some((m) =>
       m.rows.some((r) => r.some((c) => Boolean(c.note && c.note.trim()))),
     );
+    const stepOperators = step.operators ?? [];
 
-    const stage = el("div", "sandbox-scene-matrix-stage");
-    for (const matrix of matricesToShow) {
+    const stage = el(
+      "div",
+      `sandbox-scene-matrix-stage${revealed && activeHighlights.length > 0 ? " is-animated-step" : ""}`,
+    );
+    for (let mIndex = 0; mIndex < matricesToShow.length; mIndex += 1) {
+      const matrix = matricesToShow[mIndex];
       const isFocus = revealed && step.focus_matrix_id === matrix.id;
       const mCard = el(
         "div",
@@ -728,6 +760,17 @@ export function renderMathScenePlayer(
       tableWrap.append(bracketWrap);
       mCard.append(tableWrap);
       stage.append(mCard);
+
+      // Optional inter-matrix operator glyph (`×`, `·`, `=`, `+`, `-`, `→`).
+      if (mIndex < matricesToShow.length - 1) {
+        const opRaw = stepOperators[mIndex];
+        if (opRaw && opRaw.trim()) {
+          const opEl = el("div", "sandbox-scene-operator");
+          opEl.setAttribute("aria-hidden", "true");
+          opEl.innerHTML = renderKatexHtml(normalizeOperatorLatex(opRaw), false);
+          stage.append(opEl);
+        }
+      }
     }
     children.push(stage);
 

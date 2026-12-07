@@ -118,6 +118,10 @@ pub struct MatrixStep {
     /// Ordered subset of `matrices[].id` visible on this step; empty means show all matrices.
     #[serde(default)]
     pub visible_matrices: Vec<String>,
+    /// Optional KaTeX operator glyphs rendered between adjacent visible matrices
+    /// (e.g. `["\\cdot", "="]` for left-multiplication `E_32 · A^(2) = U`).
+    #[serde(default)]
+    pub operators: Vec<String>,
     #[serde(default)]
     pub highlights: Vec<MatrixHighlight>,
     /// Optional focal KaTeX formula displayed for this step.

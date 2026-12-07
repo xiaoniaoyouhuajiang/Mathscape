@@ -557,6 +557,49 @@ fn validate_matrix_stepper(body: &MatrixStepperBody, diagnostics: &mut Vec<Scene
             Some(set)
         };
 
+        if step.operators.len() > MAX_MATRICES {
+            diagnostics.push(err(
+                "too_many_operators",
+                format!("step `{sid}` has too many operators (max {MAX_MATRICES})"),
+                Some(&format!("{base}.operators")),
+            ));
+        } else {
+            let visible_count = if step.visible_matrices.is_empty() {
+                body.matrices.len()
+            } else {
+                step.visible_matrices.len()
+            };
+            if step.operators.len() > visible_count.saturating_sub(1) {
+                diagnostics.push(warn(
+                    "operator_count_mismatch",
+                    format!(
+                        "step `{sid}` provides {} operator(s) for {visible_count} visible matrices (expected at most {}); trailing operators will be ignored",
+                        step.operators.len(),
+                        visible_count.saturating_sub(1)
+                    ),
+                    Some(&format!("{base}.operators")),
+                ));
+            }
+        }
+        for (o_idx, op) in step.operators.iter().enumerate() {
+            let op_trimmed = op.trim();
+            let op_path = format!("{base}.operators[{o_idx}]");
+            if op_trimmed.is_empty() {
+                diagnostics.push(err(
+                    "empty_operator",
+                    "operator glyph must not be blank",
+                    Some(&op_path),
+                ));
+            } else if op_trimmed.chars().count() > 32 {
+                diagnostics.push(err(
+                    "operator_too_long",
+                    "operator glyph exceeds 32 characters",
+                    Some(&op_path),
+                ));
+            }
+            check_safe_text(op_trimmed, &op_path, diagnostics);
+        }
+
         if let Some(focus) = &step.focus_matrix_id {
             if !dims.contains_key(focus.as_str()) {
                 diagnostics.push(err(

@@ -44,7 +44,7 @@ pub(super) fn propose_definition() -> Value {
                 "scene": {
                     "type": "object",
                     "description": format!(
-                        "Declarative MathSceneIr v0 object (`ir_version: \"{MATH_SCENE_IR_VERSION}\"`, `kind: \"matrix_stepper\"`). Supports 1..={MAX_MATRICES} matrices (up to {MAX_MATRIX_DIM}x{MAX_MATRIX_DIM} cells with exact KaTeX `latex`, optional finite `value` and click-to-inspect `note`) and 1..={MAX_STEPS} steps (each with `id`, `title`, `caption`, optional `predict` {{prompt, choices?, reveal_note?}}, `visible_matrices`, `highlights` [{{matrix_id, target: {{scope: row|col|cell|all, ...}}, tone, label?}}], `formula_latex`, `callouts`, `focus_matrix_id`). Must include `epistemic_status` (`illustration`|`numeric_check`|`sourced_figure`) and non-empty `caveats`."
+                        "Declarative MathSceneIr v0 object (`ir_version: \"{MATH_SCENE_IR_VERSION}\"`, `kind: \"matrix_stepper\"`). Supports 1..={MAX_MATRICES} matrices (up to {MAX_MATRIX_DIM}x{MAX_MATRIX_DIM} cells with exact KaTeX `latex`, optional finite `value` and click-to-inspect `note`) and 1..={MAX_STEPS} steps (each with `id`, `title`, `caption`, optional `predict` {{prompt, choices?, reveal_note?}}, ordered `visible_matrices`, optional inter-matrix `operators` e.g. [\"\\\\cdot\", \"=\"], `highlights` [{{matrix_id, target: {{scope: row|col|cell|all, ...}}, tone, label?}}], `formula_latex`, `callouts`, `focus_matrix_id`). Must include `epistemic_status` (`illustration`|`numeric_check`|`sourced_figure`) and non-empty `caveats`."
                     ),
                     "properties": {
                         "ir_version": { "type": "string", "const": MATH_SCENE_IR_VERSION },

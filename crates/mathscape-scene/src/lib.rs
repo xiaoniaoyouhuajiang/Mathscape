@@ -84,6 +84,7 @@ mod tests {
                     "title": "计算第 1 列在危险方向 v 上的投影系数 c₁",
                     "caption": "取 v^T 与 W 的第 1 列作内积，得到沿 v 方向的分量强度。",
                     "visible_matrices": ["vT", "W", "c"],
+                    "operators": ["\\cdot", "="],
                     "highlights": [
                         { "matrix_id": "vT", "target": { "scope": "row", "index": 0 }, "tone": "primary", "label": "v^T" },
                         { "matrix_id": "W", "target": { "scope": "col", "index": 0 }, "tone": "secondary", "label": "w_1" },
@@ -105,6 +106,7 @@ mod tests {
                         "reveal_note": "内积 c₂ = v^T u = 0 彻底锁死了外积项 α c₂ v = 0。"
                     },
                     "visible_matrices": ["vT", "W", "c"],
+                    "operators": ["\\cdot", "="],
                     "highlights": [
                         { "matrix_id": "vT", "target": { "scope": "row", "index": 0 }, "tone": "primary" },
                         { "matrix_id": "W", "target": { "scope": "col", "index": 1 }, "tone": "secondary" },
@@ -253,5 +255,24 @@ mod tests {
                 .iter()
                 .any(|d| d.code == "sage_receipt_not_found")
         );
+    }
+
+    #[test]
+    fn validates_step_operators_and_warns_on_excess() {
+        let mut bad = wsp_matrix_stepper_json(None);
+        bad["steps"][0]["operators"] = json!(["\\cdot", "=", "+"]);
+        let res = parse_and_validate_scene(bad, None);
+        assert!(!res.has_errors(), "excess operators should only warn");
+        assert!(
+            res.diagnostics
+                .iter()
+                .any(|d| d.code == "operator_count_mismatch")
+        );
+
+        let mut blank = wsp_matrix_stepper_json(None);
+        blank["steps"][0]["operators"] = json!(["   "]);
+        let res2 = parse_and_validate_scene(blank, None);
+        assert!(res2.has_errors());
+        assert!(res2.diagnostics.iter().any(|d| d.code == "empty_operator"));
     }
 }
