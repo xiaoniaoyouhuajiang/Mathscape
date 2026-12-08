@@ -1293,7 +1293,9 @@ pub fn run() {
             sandbox_dialogue::submit_pi_ink_turn,
             sandbox_dialogue::sandbox_answer_question,
             sandbox_dialogue::sandbox_dismiss_question,
-            sandbox_dialogue::sandbox_cancel_round
+            sandbox_dialogue::sandbox_cancel_round,
+            sandbox_dialogue::sandbox_side_ask,
+            sandbox_dialogue::sandbox_cancel_side_ask
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Mathscape desktop application")

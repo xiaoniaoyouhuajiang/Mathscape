@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   MATH_SCENE_ARTIFACT_SCHEMA,
   MATH_SCENE_IR_VERSION,
+  buildSceneStepSnapshot,
   cellHighlightTone,
   isSceneGetTool,
   isSceneProposeTool,
@@ -10,7 +11,10 @@ import {
   renderMathScenePlayer,
   resetSceneViewStates,
   resolveOrderedMatrices,
+  type MathSceneSideAskController,
   type MatrixStepperBody,
+  type SideAskHandlers,
+  type SideAskRequestPayload,
   type StoredMathScene,
 } from "../../src/sandbox/scene-card";
 import { buildTurnProcess } from "../../src/sandbox/steps";
@@ -21,6 +25,12 @@ interface FakeEl {
   textContent: string;
   innerHTML: string;
   title: string;
+  hidden?: boolean;
+  isConnected?: boolean;
+  rows?: number;
+  placeholder?: string;
+  scrollTop?: number;
+  scrollHeight?: number;
   type?: string;
   min?: string;
   max?: string;
@@ -30,32 +40,67 @@ interface FakeEl {
   tabIndex?: number;
   dataset: Record<string, string>;
   children: FakeEl[];
+  classList: { toggle: (cls: string, force?: boolean) => boolean };
   onclick?: ((ev?: { stopPropagation?: () => void }) => void) | null;
   oninput?: (() => void) | null;
-  onkeydown?: ((ev: { key: string; preventDefault: () => void }) => void) | null;
+  onsubmit?: ((ev: { preventDefault: () => void }) => void) | null;
+  onkeydown?: ((ev: {
+    key: string;
+    shiftKey?: boolean;
+    isComposing?: boolean;
+    target?: unknown;
+    preventDefault: () => void;
+  }) => void) | null;
+  focus: () => void;
   append: (...nodes: FakeEl[]) => void;
   replaceChildren: (...nodes: FakeEl[]) => void;
   setAttribute: (name: string, value: string) => void;
 }
 
-function createFakeDocument(): { createElement: (tag: string) => FakeEl } {
-  const make = (tag: string): FakeEl => ({
-    tagName: tag.toUpperCase(),
-    className: "",
-    textContent: "",
-    innerHTML: "",
-    title: "",
-    dataset: {},
-    children: [],
-    append(...nodes: FakeEl[]) {
-      this.children.push(...nodes);
+function createFakeDocument(): {
+  activeElement: FakeEl | null;
+  createElement: (tag: string) => FakeEl;
+} {
+  const doc: { activeElement: FakeEl | null; createElement: (tag: string) => FakeEl } = {
+    activeElement: null,
+    createElement: (tag: string): FakeEl => {
+      const node: FakeEl = {
+        tagName: tag.toUpperCase(),
+        className: "",
+        textContent: "",
+        innerHTML: "",
+        title: "",
+        hidden: false,
+        isConnected: false,
+        scrollTop: 0,
+        scrollHeight: 120,
+        dataset: {},
+        children: [],
+        classList: {
+          toggle(cls: string, force?: boolean) {
+            const set = new Set(node.className.split(/\s+/).filter(Boolean));
+            const next = force ?? !set.has(cls);
+            if (next) set.add(cls);
+            else set.delete(cls);
+            node.className = [...set].join(" ");
+            return next;
+          },
+        },
+        focus() {
+          doc.activeElement = node;
+        },
+        append(...nodes: FakeEl[]) {
+          this.children.push(...nodes);
+        },
+        replaceChildren(...nodes: FakeEl[]) {
+          this.children = [...nodes];
+        },
+        setAttribute() {},
+      };
+      return node;
     },
-    replaceChildren(...nodes: FakeEl[]) {
-      this.children = [...nodes];
-    },
-    setAttribute() {},
-  });
-  return { createElement: make };
+  };
+  return doc;
 }
 
 function walk(node: FakeEl, visit: (el: FakeEl) => void): void {
@@ -461,5 +506,163 @@ describe("scene-card interactive player, predict gate, and XSS safety", () => {
     expect(joinedHtml).not.toContain("<img ");
     expect(joinedHtml).not.toContain("<b>step</b>");
     expect(textParts.join("\n")).toContain("计算检验 · 非形式证明");
+  });
+
+  it("supports ephemeral Side-Ask drawer: live anchor sync, cell deep-link, tool progress, KaTeX answer, multi-turn history, cancel, and Lab sync", async () => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+
+    const startedRequests: SideAskRequestPayload[] = [];
+    const activeHandlers = new Map<string, SideAskHandlers>();
+    const cancelledIds: string[] = [];
+    let seq = 0;
+
+    const controller: MathSceneSideAskController = {
+      async start(request, handlers) {
+        seq += 1;
+        const askId = `side-mock-${seq}`;
+        startedRequests.push(request);
+        activeHandlers.set(askId, handlers);
+        return { askId, backend: "codex" };
+      },
+      async cancel(askId) {
+        cancelledIds.push(askId);
+        activeHandlers.get(askId)?.onFinished({ outcome: "cancelled" });
+        activeHandlers.delete(askId);
+        return true;
+      },
+    };
+
+    const inlineCard = renderMathScenePlayer(SAMPLE_SCENE, {
+      mode: "inline",
+      sideAsk: controller,
+    }) as unknown as FakeEl;
+
+    // Drawer starts hidden; clicking toggle opens it with live step 1 anchor.
+    const drawer = findByClass(inlineCard, "sandbox-sideask-drawer")[0];
+    expect(drawer.hidden).toBe(true);
+    findByClass(inlineCard, "sandbox-scene-sideask-btn")[0].onclick?.();
+    expect(drawer.hidden).toBe(false);
+    expect(findByClass(inlineCard, "sandbox-sideask-ephemeral-badge")[0].textContent).toBe("不入主线");
+    expect(findByClass(inlineCard, "sandbox-sideask-anchor-val")[0].textContent).toContain("第 1 / 2 步");
+
+    // Reveal step 1 and click dotted cell => clicking "追问这个元素 →" pre-fills the composer.
+    findByClass(inlineCard, "sandbox-scene-choice-btn")[0].onclick?.();
+    findByClass(inlineCard, "has-note")[0].onclick?.();
+    const askCellBtn = findByClass(inlineCard, "sandbox-scene-note-ask-btn")[0];
+    expect(askCellBtn).toBeTruthy();
+    askCellBtn.onclick?.();
+    const input = findByClass(inlineCard, "sandbox-sideask-input")[0];
+    expect(input.value).toContain("(2, 2)");
+
+    // ArrowRight inside the textarea must NOT hijack keyboard stepping!
+    inlineCard.onkeydown?.({
+      key: "ArrowRight",
+      target: input,
+      preventDefault: () => {},
+    });
+    expect(findByClass(inlineCard, "sandbox-sideask-anchor-val")[0].textContent).toContain("第 1 / 2 步");
+
+    // Submit the pre-filled cell question.
+    findByClass(inlineCard, "sandbox-sideask-composer")[0].onsubmit?.({ preventDefault: () => {} });
+    await Promise.resolve();
+    expect(startedRequests.length).toBe(1);
+    expect(startedRequests[0].sceneId).toBe(SAMPLE_SCENE.scene_id);
+    expect(startedRequests[0].stepContext).toContain("Selected cell note");
+    expect(startedRequests[0].history).toEqual([]);
+
+    // Emit read-only tool progress then completed KaTeX answer.
+    activeHandlers.get("side-mock-1")?.onToolStep?.("sage.probe", "running");
+    expect(findByClass(inlineCard, "sandbox-sideask-thinking")[0].textContent).toContain("sage.probe");
+    activeHandlers.get("side-mock-1")?.onFinished({
+      outcome: "completed",
+      answer: "因为 $v^\\top u = 0$，所以投影对该列零干扰。",
+    });
+    const answers = findByClass(inlineCard, "sandbox-sideask-answer");
+    expect(answers.length).toBe(1);
+    expect(answers[0].innerHTML).toContain("katex");
+
+    // Advance to step 2 => anchor pill updates live to Step 2.
+    const nextBtn = findByClass(inlineCard, "sandbox-scene-ctrl").find((b) =>
+      b.className.includes("is-primary"),
+    );
+    nextBtn?.onclick?.();
+    expect(findByClass(inlineCard, "sandbox-sideask-anchor-val")[0].textContent).toContain("第 2 / 2 步");
+
+    // Second follow-up via quick chip passes the completed first Q&A as ephemeral history, then cancel works.
+    findByClass(inlineCard, "sandbox-sideask-chip")[0].onclick?.();
+    await Promise.resolve();
+    expect(startedRequests.length).toBe(2);
+    expect(startedRequests[1].focusLabel).toContain("第 2 / 2 步");
+    expect(startedRequests[1].history).toEqual([
+      {
+        question: startedRequests[0].question,
+        answer: "因为 $v^\\top u = 0$，所以投影对该列零干扰。",
+      },
+    ]);
+
+    findByClass(inlineCard, "sandbox-sideask-cancel")[0].onclick?.();
+    await Promise.resolve();
+    expect(cancelledIds).toEqual(["side-mock-2"]);
+    expect(findByClass(inlineCard, "sandbox-sideask-status")[0].textContent).toContain("已取消");
+
+    // Opening the same scene in Lab mode preserves open drawer and exchanges!
+    const labCard = renderMathScenePlayer(SAMPLE_SCENE, {
+      mode: "lab",
+      sideAsk: controller,
+    }) as unknown as FakeEl;
+    expect(findByClass(labCard, "sandbox-sideask-drawer")[0].hidden).toBe(false);
+    expect(findByClass(labCard, "sandbox-sideask-exchange").length).toBe(2);
+  });
+
+  it("serializes composite scene snapshots with both matrix step and live 3D parameter coordinates", () => {
+    const compositeScene: StoredMathScene = {
+      schema_version: MATH_SCENE_ARTIFACT_SCHEMA,
+      scene_id: `mathscape:scene/${"9".repeat(64)}`,
+      spec: {
+        ir_version: MATH_SCENE_IR_VERSION,
+        kind: "composite",
+        title: "双栏投影对照",
+        epistemic_status: "numeric_check",
+        caveats: ["有限维实例。"],
+        panels: [
+          {
+            id: "alg",
+            title: "矩阵步进",
+            kind: "matrix_stepper",
+            matrices: SAMPLE_MATRIX_SPEC.matrices,
+            steps: SAMPLE_MATRIX_SPEC.steps,
+          },
+          {
+            id: "geo",
+            title: "3D 子空间",
+            kind: "vector_space_3d",
+            params: [{ id: "alpha", label: "\\alpha", min: 0, max: 6, step: 0.5, default: 0 }],
+            vectors: [
+              {
+                id: "w_alpha",
+                label: "w'(\\alpha)",
+                base: [1, 0, 0],
+                terms: [{ param_id: "alpha", delta: [0, 1, 0] }],
+              },
+            ],
+            readouts: [{ label: "v^\\top w'", base: 2, terms: [{ param_id: "alpha", coeff: -1 }] }],
+          },
+        ],
+      },
+      created_at: "2026-12-08T00:00:00Z",
+    };
+
+    const snap = buildSceneStepSnapshot(compositeScene, {
+      stepIndex: 1,
+      pickedChoices: new Map(),
+      selectedNote: null,
+      paramValuesByKey: new Map([["panel:geo", { alpha: 3 }]]),
+      selected3dNoteByKey: new Map(),
+    });
+    expect(snap.focusLabel).toContain("第 2 / 2 步");
+    expect(snap.focusLabel).toContain("\\alpha = 3");
+    expect(snap.stepContext).toContain("tip=(1, 3, 0)");
+    expect(snap.stepContext).toContain("v^\\top w' = -1");
+    expect(snap.quickPrompts.length).toBeGreaterThanOrEqual(2);
   });
 });

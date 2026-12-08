@@ -13,6 +13,7 @@
  */
 import katex from "katex";
 import { t, type MessageKey } from "../i18n";
+import { renderBubbleHtml } from "./bubble";
 import type { SageBackendKind, SageExactness } from "./sage-card";
 import {
   defaultParamValues,
@@ -20,7 +21,22 @@ import {
   formatReadoutNumber,
   type VectorSpace3dBody,
 } from "./scene-3d-math";
+import {
+  buildSceneStepSnapshot,
+  type MathSceneSideAskController,
+  type SideAskHandlers,
+  type SideAskRequestPayload,
+  type SideAskTurnPayload,
+} from "./scene-context";
 import type { Vector3dViewportHandle } from "./scene-vector3d";
+
+export {
+  buildSceneStepSnapshot,
+  type MathSceneSideAskController,
+  type SideAskHandlers,
+  type SideAskRequestPayload,
+  type SideAskTurnPayload,
+};
 
 export const MATH_SCENE_ARTIFACT_SCHEMA = "math_scene_artifact v0";
 export const MATH_SCENE_IR_VERSION = "math_scene_ir v0";
@@ -155,6 +171,24 @@ export interface StoredMathScene {
   created_at: string;
 }
 
+interface SideAskExchange {
+  id: string;
+  focusLabel: string;
+  question: string;
+  status: "pending" | "completed" | "cancelled" | "failed";
+  toolStatus?: string;
+  answer?: string;
+  error?: string;
+  askId?: string;
+}
+
+interface SideAskListener {
+  host: HTMLElement;
+  wasConnected: boolean;
+  refresh: (focusComposer?: boolean) => void;
+  refreshAnchor: () => void;
+}
+
 interface SceneViewState {
   stepIndex: number;
   revealedSteps: Set<string>;
@@ -162,9 +196,14 @@ interface SceneViewState {
   selectedNote: { matrixLabel: string; row: number; col: number; note: string } | null;
   paramValuesByKey: Map<string, Record<string, number>>;
   selected3dNoteByKey: Map<string, { label: string; note: string } | null>;
+  sideAskOpen: boolean;
+  sideAskDraft: string;
+  sideAskExchanges: SideAskExchange[];
+  sideAskListeners: Set<SideAskListener>;
 }
 
 const persistedViewStates = new Map<string, SceneViewState>();
+let nextExchangeSeq = 1;
 
 function getViewState(sceneId: string, initialStep?: number): SceneViewState {
   let state = persistedViewStates.get(sceneId);
@@ -176,12 +215,33 @@ function getViewState(sceneId: string, initialStep?: number): SceneViewState {
       selectedNote: null,
       paramValuesByKey: new Map(),
       selected3dNoteByKey: new Map(),
+      sideAskOpen: false,
+      sideAskDraft: "",
+      sideAskExchanges: [],
+      sideAskListeners: new Set(),
     };
     persistedViewStates.set(sceneId, state);
   } else if (typeof initialStep === "number") {
     state.stepIndex = initialStep;
   }
   return state;
+}
+
+function notifySideAskListeners(
+  state: SceneViewState,
+  mode: "full" | "anchor" = "full",
+  focusComposer = false,
+): void {
+  for (const listener of [...state.sideAskListeners]) {
+    if (listener.host.isConnected) {
+      listener.wasConnected = true;
+    } else if (listener.wasConnected) {
+      state.sideAskListeners.delete(listener);
+      continue;
+    }
+    if (mode === "anchor") listener.refreshAnchor();
+    else listener.refresh(focusComposer);
+  }
 }
 
 export function resetSceneViewStates(): void {
@@ -512,6 +572,8 @@ export interface RenderMathSceneOptions {
   mode?: "inline" | "lab";
   initialStepIndex?: number;
   onOpenLab?: (scene: StoredMathScene, currentStepIndex: number) => void;
+  /** Optional ephemeral side-ask controller ("问小π这一步 · 不入主线"). */
+  sideAsk?: MathSceneSideAskController;
   /** Test seam for lazy 3D viewport module loading; defaults to dynamic `import("./scene-vector3d")`. */
   load3dViewport?: Vector3dModuleLoader;
 }
@@ -525,6 +587,7 @@ function buildMatrixStepperSection(
   state: SceneViewState,
   keyPrefix: string,
   rootForKeyboard?: HTMLElement,
+  onOpenSideAskWithPrompt?: (prompt: string) => void,
 ): { element: HTMLElement; stopAutoPlay: () => void } {
   const totalSteps = Math.max(1, body.steps.length);
   state.stepIndex = Math.max(0, Math.min(totalSteps - 1, state.stepIndex));
@@ -806,16 +869,35 @@ function buildMatrixStepperSection(
     nodes.push(stage);
 
     if (state.selectedNote) {
+      const selected = state.selectedNote;
       const noteBox = el("div", "sandbox-scene-cell-note-box");
-      noteBox.append(
+      const noteHead = el("div", "sandbox-scene-cell-note-head");
+      noteHead.append(
         el(
           "strong",
           "sandbox-scene-cell-note-title",
-          `${t("sandbox.scene.cellNoteHeading")} (${state.selectedNote.row}, ${state.selectedNote.col})`,
+          `${t("sandbox.scene.cellNoteHeading")} (${selected.row}, ${selected.col})`,
         ),
       );
+      if (onOpenSideAskWithPrompt) {
+        const askCellBtn = el(
+          "button",
+          "sandbox-scene-note-ask-btn",
+          t("sandbox.scene.sideAsk.askCell"),
+        );
+        askCellBtn.type = "button";
+        askCellBtn.onclick = () =>
+          onOpenSideAskWithPrompt(
+            t("sandbox.scene.sideAsk.quickCell", {
+              row: String(selected.row),
+              col: String(selected.col),
+            }),
+          );
+        noteHead.append(askCellBtn);
+      }
+      noteBox.append(noteHead);
       const noteBody = el("span", "sandbox-scene-cell-note-body");
-      appendInlineMathText(noteBody, state.selectedNote.note);
+      appendInlineMathText(noteBody, selected.note);
       noteBox.append(noteBody);
       nodes.push(noteBox);
     } else if (hasAnyCellNote) {
@@ -823,10 +905,20 @@ function buildMatrixStepperSection(
     }
 
     container.replaceChildren(...nodes);
+    notifySideAskListeners(state, "full");
   };
 
   if (rootForKeyboard) {
     rootForKeyboard.onkeydown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if (event.key === "ArrowLeft" && state.stepIndex > 0) {
         event.preventDefault();
         stopAutoPlay();
@@ -852,6 +944,7 @@ function buildVectorSpace3dSection(
   state: SceneViewState,
   panelKey: string,
   load3dViewport: Vector3dModuleLoader,
+  onOpenSideAskWithPrompt?: (prompt: string) => void,
 ): HTMLElement {
   const container = el("div", "sandbox-3d-body");
 
@@ -914,6 +1007,7 @@ function buildVectorSpace3dSection(
       const val = evaluateScalar(ro.base, ro.terms, paramValues!);
       entry.span.textContent = formatReadoutNumber(val);
     }
+    notifySideAskListeners(state, "anchor");
   };
 
   let easeRaf = 0;
@@ -1089,12 +1183,28 @@ function buildVectorSpace3dSection(
     const selected = state.selected3dNoteByKey.get(panelKey);
     if (!selected) return;
     const box = el("div", "sandbox-scene-cell-note-box");
+    const noteHead = el("div", "sandbox-scene-cell-note-head");
     const head = el("span", "sandbox-scene-cell-note-title");
     head.innerHTML = renderKatexHtml(selected.label, false);
+    noteHead.append(head);
+    if (onOpenSideAskWithPrompt) {
+      const askVecBtn = el(
+        "button",
+        "sandbox-scene-note-ask-btn",
+        t("sandbox.scene.sideAsk.askVector"),
+      );
+      askVecBtn.type = "button";
+      askVecBtn.onclick = () =>
+        onOpenSideAskWithPrompt(
+          t("sandbox.scene.sideAsk.quick3dVector", { label: selected.label }),
+        );
+      noteHead.append(askVecBtn);
+    }
     const bodySpan = el("span", "sandbox-scene-cell-note-body");
     appendInlineMathText(bodySpan, selected.note);
-    box.append(head, bodySpan);
+    box.append(noteHead, bodySpan);
     noteHost.append(box);
+    notifySideAskListeners(state, "full");
   };
 
   renderControlsAndReadouts();
@@ -1131,8 +1241,17 @@ export function renderMathScenePlayer(
   root.tabIndex = 0;
 
   let stopAutoPlayHook: (() => void) | null = null;
+  const sideAskController = options.sideAsk;
 
-  // 1. Header: title + epistemic badge + Open in Lab button
+  const openSideAskWithPrompt = sideAskController
+    ? (prompt: string) => {
+        state.sideAskOpen = true;
+        state.sideAskDraft = prompt;
+        notifySideAskListeners(state, "full", true);
+      }
+    : undefined;
+
+  // 1. Header: title + epistemic badge + Side-Ask toggle + Open in Lab button
   const header = el("header", "sandbox-scene-head");
   const titleWrap = el("div", "sandbox-scene-title-wrap");
   titleWrap.append(el("h4", "sandbox-scene-title", spec.title));
@@ -1147,6 +1266,17 @@ export function renderMathScenePlayer(
       epistemicLabel(spec.epistemic_status),
     ),
   );
+  let sideAskToggleBtn: HTMLButtonElement | null = null;
+  if (sideAskController) {
+    sideAskToggleBtn = el("button", "sandbox-scene-sideask-btn", "");
+    sideAskToggleBtn.type = "button";
+    sideAskToggleBtn.title = t("sandbox.scene.sideAsk.buttonTitle");
+    sideAskToggleBtn.onclick = () => {
+      state.sideAskOpen = !state.sideAskOpen;
+      notifySideAskListeners(state, "full", state.sideAskOpen);
+    };
+    headActions.append(sideAskToggleBtn);
+  }
   if (mode === "inline" && options.onOpenLab) {
     const openLabBtn = el("button", "sandbox-scene-lab-btn", `⤢ ${t("sandbox.scene.openLab")}`);
     openLabBtn.type = "button";
@@ -1185,11 +1315,13 @@ export function renderMathScenePlayer(
 
   // 3. Body dispatch (`matrix_stepper` | `vector_space_3d` | `composite`)
   if (spec.kind === "matrix_stepper") {
-    const built = buildMatrixStepperSection(spec, state, "root", root);
+    const built = buildMatrixStepperSection(spec, state, "root", root, openSideAskWithPrompt);
     stopAutoPlayHook = built.stopAutoPlay;
     root.append(built.element);
   } else if (spec.kind === "vector_space_3d") {
-    root.append(buildVectorSpace3dSection(spec, state, "root", load3dViewport));
+    root.append(
+      buildVectorSpace3dSection(spec, state, "root", load3dViewport, openSideAskWithPrompt),
+    );
   } else if (spec.kind === "composite") {
     const layout = spec.layout ?? "split_horizontal";
     const grid = el("div", `sandbox-scene-composite layout-${layout}`);
@@ -1205,6 +1337,8 @@ export function renderMathScenePlayer(
           { kind: "matrix_stepper", matrices: panel.matrices, steps: panel.steps },
           state,
           `panel:${panel.id}`,
+          undefined,
+          openSideAskWithPrompt,
         );
         stopHooks.push(built.stopAutoPlay);
         pane.append(built.element);
@@ -1225,6 +1359,7 @@ export function renderMathScenePlayer(
             state,
             `panel:${panel.id}`,
             load3dViewport,
+            openSideAskWithPrompt,
           ),
         );
       }
@@ -1234,6 +1369,262 @@ export function renderMathScenePlayer(
       for (const fn of stopHooks) fn();
     };
     root.append(grid);
+  }
+
+  // 3b. Ephemeral anchored Side-Ask drawer ("问小π这一步 · 不入主线")
+  if (sideAskController) {
+    const drawer = el("section", "sandbox-sideask-drawer");
+    drawer.setAttribute("aria-label", t("sandbox.scene.sideAsk.button"));
+
+    const drawerHead = el("div", "sandbox-sideask-head");
+    const drawerTitleGroup = el("div", "sandbox-sideask-title-group");
+    drawerTitleGroup.append(
+      el("strong", "sandbox-sideask-title", `✦ ${t("sandbox.scene.sideAsk.button")}`),
+    );
+    const ephemeralBadge = el(
+      "span",
+      "sandbox-sideask-ephemeral-badge",
+      t("sandbox.scene.sideAsk.badge"),
+    );
+    ephemeralBadge.title = t("sandbox.scene.sideAsk.badgeTitle");
+    drawerTitleGroup.append(ephemeralBadge);
+
+    const drawerActions = el("div", "sandbox-sideask-head-actions");
+    const clearBtn = el("button", "sandbox-scene-ctrl", t("sandbox.scene.sideAsk.clear"));
+    clearBtn.type = "button";
+    const hideBtn = el("button", "sandbox-scene-ctrl", t("sandbox.scene.sideAsk.close"));
+    hideBtn.type = "button";
+    hideBtn.onclick = () => {
+      state.sideAskOpen = false;
+      notifySideAskListeners(state, "full");
+    };
+    drawerActions.append(clearBtn, hideBtn);
+    drawerHead.append(drawerTitleGroup, drawerActions);
+
+    const anchorBar = el("div", "sandbox-sideask-anchor");
+    const anchorPrefix = el(
+      "span",
+      "sandbox-sideask-anchor-key",
+      `${t("sandbox.scene.sideAsk.anchorPrefix")}：`,
+    );
+    const anchorVal = el("span", "sandbox-sideask-anchor-val");
+    anchorBar.append(anchorPrefix, anchorVal);
+
+    const messagesList = el("div", "sandbox-sideask-messages");
+    const quickRow = el("div", "sandbox-sideask-quick");
+
+    // Persistent composer so 60fps slider drags or tool updates never steal textarea focus.
+    const composer = el("form", "sandbox-sideask-composer");
+    const textarea = el("textarea", "sandbox-sideask-input");
+    textarea.rows = 2;
+    textarea.placeholder = t("sandbox.scene.sideAsk.placeholder");
+    textarea.value = state.sideAskDraft;
+    textarea.oninput = () => {
+      state.sideAskDraft = textarea.value;
+    };
+    const submitBtn = el("button", "sandbox-sideask-submit", t("sandbox.scene.sideAsk.send"));
+    submitBtn.type = "submit";
+    const cancelBtn = el("button", "sandbox-sideask-cancel", t("sandbox.scene.sideAsk.cancel"));
+    cancelBtn.type = "button";
+    composer.append(textarea, submitBtn, cancelBtn);
+
+    drawer.append(drawerHead, anchorBar, messagesList, quickRow, composer);
+    root.append(drawer);
+
+    const pendingExchange = () =>
+      state.sideAskExchanges.find((ex) => ex.status === "pending") ?? null;
+
+    const submitQuestion = (rawQuestion: string) => {
+      const question = rawQuestion.trim();
+      if (!question || pendingExchange()) return;
+      const snapshot = buildSceneStepSnapshot(scene, state);
+      const history: SideAskTurnPayload[] = state.sideAskExchanges
+        .filter((ex) => ex.status === "completed" && ex.answer)
+        .map((ex) => ({ question: ex.question, answer: ex.answer! }));
+
+      const exchange: SideAskExchange = {
+        id: `ex-${nextExchangeSeq++}`,
+        focusLabel: snapshot.focusLabel,
+        question,
+        status: "pending",
+      };
+      state.sideAskExchanges.push(exchange);
+      state.sideAskDraft = "";
+      textarea.value = "";
+      notifySideAskListeners(state, "full");
+
+      const payload: SideAskRequestPayload = {
+        sceneId: scene.scene_id,
+        sceneTitle: spec.title,
+        sceneKind: spec.kind,
+        focusLabel: snapshot.focusLabel,
+        stepContext: snapshot.stepContext,
+        question,
+        history,
+      };
+
+      void sideAskController
+        .start(payload, {
+          onToolStep: (tool, status) => {
+            if (exchange.status !== "pending") return;
+            exchange.toolStatus = status === "running" ? tool : undefined;
+            notifySideAskListeners(state, "full");
+          },
+          onFinished: (res) => {
+            exchange.status = res.outcome;
+            exchange.answer = res.answer;
+            exchange.error = res.error;
+            exchange.toolStatus = undefined;
+            exchange.askId = undefined;
+            notifySideAskListeners(state, "full");
+          },
+        })
+        .then((started) => {
+          if (exchange.status === "pending") {
+            exchange.askId = started.askId;
+            notifySideAskListeners(state, "full");
+          }
+        })
+        .catch((err) => {
+          if (exchange.status === "pending") {
+            exchange.status = "failed";
+            exchange.error = err instanceof Error ? err.message : String(err);
+            exchange.toolStatus = undefined;
+            exchange.askId = undefined;
+            notifySideAskListeners(state, "full");
+          }
+        });
+    };
+
+    composer.onsubmit = (event) => {
+      event.preventDefault();
+      submitQuestion(textarea.value);
+    };
+    textarea.onkeydown = (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        submitQuestion(textarea.value);
+      }
+    };
+    cancelBtn.onclick = () => {
+      const pending = pendingExchange();
+      if (pending?.askId) {
+        void sideAskController.cancel(pending.askId);
+      }
+    };
+    clearBtn.onclick = () => {
+      if (pendingExchange()) return;
+      state.sideAskExchanges = [];
+      notifySideAskListeners(state, "full");
+    };
+
+    const refreshAnchor = () => {
+      const snapshot = buildSceneStepSnapshot(scene, state);
+      anchorVal.textContent = snapshot.focusLabel;
+    };
+
+    const refreshSideAsk = (focusComposer = false) => {
+      const pending = pendingExchange();
+      const count = state.sideAskExchanges.length;
+      if (sideAskToggleBtn) {
+        const base = `✦ ${t("sandbox.scene.sideAsk.button")}`;
+        sideAskToggleBtn.textContent = count > 0 ? `${base} (${count})` : base;
+        sideAskToggleBtn.classList.toggle("is-active", state.sideAskOpen);
+        sideAskToggleBtn.classList.toggle("is-busy", Boolean(pending));
+        sideAskToggleBtn.setAttribute("aria-expanded", state.sideAskOpen ? "true" : "false");
+      }
+
+      drawer.hidden = !state.sideAskOpen;
+      if (!state.sideAskOpen) return;
+
+      const snapshot = buildSceneStepSnapshot(scene, state);
+      anchorVal.textContent = snapshot.focusLabel;
+
+      clearBtn.hidden = count === 0;
+      clearBtn.disabled = Boolean(pending);
+
+      if (textarea.value !== state.sideAskDraft && document.activeElement !== textarea) {
+        textarea.value = state.sideAskDraft;
+      }
+      textarea.disabled = Boolean(pending);
+      submitBtn.hidden = Boolean(pending);
+      submitBtn.disabled = Boolean(pending);
+      cancelBtn.hidden = !pending;
+      cancelBtn.disabled = !pending?.askId;
+
+      if (count === 0) {
+        messagesList.replaceChildren(
+          el("p", "sandbox-sideask-empty", t("sandbox.scene.sideAsk.emptyHint")),
+        );
+      } else {
+        const items: HTMLElement[] = [];
+        for (const ex of state.sideAskExchanges) {
+          const item = el("div", `sandbox-sideask-exchange is-${ex.status}`);
+          const qRow = el("div", "sandbox-sideask-q");
+          qRow.append(
+            el("span", "sandbox-sideask-q-anchor", ex.focusLabel),
+            el("div", "sandbox-sideask-q-text", ex.question),
+          );
+          item.append(qRow);
+
+          const aRow = el("div", "sandbox-sideask-a");
+          if (ex.status === "pending") {
+            const thinking = el(
+              "div",
+              "sandbox-sideask-thinking",
+              ex.toolStatus
+                ? t("sandbox.scene.sideAsk.toolRunning", { tool: ex.toolStatus })
+                : t("sandbox.scene.sideAsk.thinking"),
+            );
+            aRow.append(thinking);
+          } else if (ex.status === "completed" && ex.answer) {
+            const md = el("div", "sandbox-sideask-answer markdown-body");
+            md.innerHTML = renderBubbleHtml(ex.answer);
+            aRow.append(md);
+          } else if (ex.status === "cancelled") {
+            aRow.append(
+              el("div", "sandbox-sideask-status is-cancelled", t("sandbox.scene.sideAsk.cancelled")),
+            );
+          } else {
+            aRow.append(
+              el(
+                "div",
+                "sandbox-sideask-status is-failed",
+                t("sandbox.scene.sideAsk.failed", { error: ex.error ?? "unknown error" }),
+              ),
+            );
+          }
+          item.append(aRow);
+          items.push(item);
+        }
+        messagesList.replaceChildren(...items);
+        messagesList.scrollTop = messagesList.scrollHeight;
+      }
+
+      const chips: HTMLElement[] = [];
+      for (const promptText of snapshot.quickPrompts) {
+        const chip = el("button", "sandbox-sideask-chip", promptText);
+        chip.type = "button";
+        chip.disabled = Boolean(pending);
+        chip.onclick = () => submitQuestion(promptText);
+        chips.push(chip);
+      }
+      quickRow.replaceChildren(...chips);
+
+      if (focusComposer) {
+        textarea.value = state.sideAskDraft;
+        textarea.focus();
+      }
+    };
+
+    const listener: SideAskListener = {
+      host: drawer,
+      wasConnected: drawer.isConnected,
+      refresh: refreshSideAsk,
+      refreshAnchor,
+    };
+    state.sideAskListeners.add(listener);
+    refreshSideAsk(false);
   }
 
   // 4. Permanent assumptions & epistemic caveats footer

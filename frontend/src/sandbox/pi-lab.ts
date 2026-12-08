@@ -7,7 +7,11 @@
  */
 import { t } from "../i18n";
 import { createPiMascotSvg } from "./pi-mascot";
-import { renderMathScenePlayer, type StoredMathScene } from "./scene-card";
+import {
+  renderMathScenePlayer,
+  type MathSceneSideAskController,
+  type StoredMathScene,
+} from "./scene-card";
 
 let activeOverlay: HTMLElement | null = null;
 let keyListener: ((event: KeyboardEvent) => void) | null = null;
@@ -23,7 +27,15 @@ export function closePiLab(): void {
   }
 }
 
-export function openPiLab(scene: StoredMathScene, initialStepIndex = 0): void {
+export interface OpenPiLabOptions {
+  sideAsk?: MathSceneSideAskController;
+}
+
+export function openPiLab(
+  scene: StoredMathScene,
+  initialStepIndex = 0,
+  options: OpenPiLabOptions = {},
+): void {
   closePiLab();
 
   const overlay = document.createElement("div");
@@ -62,6 +74,7 @@ export function openPiLab(scene: StoredMathScene, initialStepIndex = 0): void {
   const player = renderMathScenePlayer(scene, {
     mode: "lab",
     initialStepIndex,
+    sideAsk: options.sideAsk,
   });
   body.append(player);
 

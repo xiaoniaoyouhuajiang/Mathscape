@@ -94,13 +94,14 @@ import {
   parseSageProbeReceipt,
   renderSageReceiptCard,
 } from "./sage-card";
-import { openPiLab } from "./pi-lab";
+import { closePiLab, openPiLab } from "./pi-lab";
 import {
   isSceneGetTool,
   isSceneProposeTool,
   parseStoredMathScene,
   renderMathScenePlayer,
 } from "./scene-card";
+import { createSandboxSideAskController } from "./side-ask-client";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
 import "../review/change-sets.css";
 
@@ -365,6 +366,7 @@ export class SandboxDialogueDock {
   private readonly layoutHost: HTMLElement;
 
   private sessionId: string | null = null;
+  private readonly sideAsk = createSandboxSideAskController(() => this.sessionId);
   private pinnedSessionId: string | null = null;
   private fallbackOpen: (() => void) | null = null;
   private transcript: TranscriptEntry[] = [];
@@ -679,6 +681,7 @@ export class SandboxDialogueDock {
     this.root.hidden = false;
     this.root.classList.remove("is-collapsed");
     if (this.sessionId !== sessionId) {
+      closePiLab();
       for (const timer of this.parseWatch.values()) clearTimeout(timer);
       this.parseWatch.clear();
       this.parsingCalls.clear();
@@ -722,6 +725,7 @@ export class SandboxDialogueDock {
   /** Close if showing `sessionId` (e.g. after it was discarded). */
   forget(sessionId: string): void {
     if (this.sessionId === sessionId) {
+      closePiLab();
       this.sessionId = this.pinnedSessionId === sessionId ? null : this.pinnedSessionId;
       this.root.hidden = true;
       this.floatHandle.hidden = false;
@@ -1855,7 +1859,9 @@ export class SandboxDialogueDock {
       cards.push(
         renderMathScenePlayer(scene, {
           mode: "inline",
-          onOpenLab: (target, stepIndex) => openPiLab(target, stepIndex),
+          sideAsk: this.sideAsk,
+          onOpenLab: (target, stepIndex) =>
+            openPiLab(target, stepIndex, { sideAsk: this.sideAsk }),
         }),
       );
     }
@@ -1996,7 +2002,9 @@ export class SandboxDialogueDock {
       detail.append(
         renderMathScenePlayer(mathScene, {
           mode: "inline",
-          onOpenLab: (target, stepIndex) => openPiLab(target, stepIndex),
+          sideAsk: this.sideAsk,
+          onOpenLab: (target, stepIndex) =>
+            openPiLab(target, stepIndex, { sideAsk: this.sideAsk }),
         }),
       );
       return detail;
