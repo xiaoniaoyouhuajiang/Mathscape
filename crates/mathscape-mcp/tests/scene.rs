@@ -214,4 +214,75 @@ fn live_sage_probe_binds_to_scene_propose_provenance() {
         sc["scene"]["sage_receipt_provenance"]["exactness"],
         json!("exact_symbolic")
     );
+
+    // Golden Case 3: composite scene combining matrix_stepper + vector_space_3d backed by the same receipt.
+    let matrix_scene = sample_matrix_scene(None);
+    let composite = json!({
+        "ir_version": MATH_SCENE_IR_VERSION,
+        "kind": "composite",
+        "title": "实验 1 · 秩一投影算子代数与 3D 几何双视角",
+        "epistemic_status": "numeric_check",
+        "assumptions_shown": ["v = (1/3, 2/3, 2/3)^T", "u ⊥ v"],
+        "caveats": ["3D 与 3×2 实例演示，非一般维数形式化证明。"],
+        "sage_receipt_ref": receipt_id,
+        "layout": "split_horizontal",
+        "panels": [
+            {
+                "id": "algebra",
+                "title": "矩阵列拆解",
+                "kind": "matrix_stepper",
+                "matrices": matrix_scene["matrices"],
+                "steps": matrix_scene["steps"]
+            },
+            {
+                "id": "geometry",
+                "title": "3D 安全超平面投影",
+                "kind": "vector_space_3d",
+                "params": [{
+                    "id": "alpha",
+                    "label": "\\alpha",
+                    "min": 0.0,
+                    "max": 6.0,
+                    "step": 0.1,
+                    "default": 1.0,
+                    "stops": [
+                        { "value": 1.0, "label": "正交投影" },
+                        { "value": 2.0, "label": "镜面反射" },
+                        { "value": 6.0, "label": "强负反馈制动" }
+                    ]
+                }],
+                "planes": [{
+                    "id": "safe",
+                    "label": "v^\\perp",
+                    "normal": [0.3333333, 0.6666667, 0.6666667],
+                    "extent": 3.0
+                }],
+                "vectors": [
+                    { "id": "v", "label": "v", "base": [0.3333333, 0.6666667, 0.6666667], "tone": "warn" },
+                    { "id": "w_alpha", "label": "w'(\\alpha)", "base": [1.0, 1.0, 0.0], "terms": [{ "param_id": "alpha", "delta": [-0.3333333, -0.6666667, -0.6666667] }], "tone": "result", "show_trail": true }
+                ],
+                "readouts": [{
+                    "label": "v^\\top w'(\\alpha)",
+                    "base": 1.0,
+                    "terms": [{ "param_id": "alpha", "coeff": -1.0 }],
+                    "tone": "result"
+                }]
+            }
+        ]
+    });
+    let comp_resp = call_tool(&server, tools::SCENE_PROPOSE, json!({ "scene": composite }));
+    assert_eq!(comp_resp["result"]["isError"], json!(false));
+    assert_eq!(
+        comp_resp["result"]["structuredContent"]["status"],
+        json!("ok"),
+        "comp_resp={comp_resp}"
+    );
+    let comp_id = comp_resp["result"]["structuredContent"]["scene_id"]
+        .as_str()
+        .expect("composite scene_id");
+    let reloaded = call_tool(&server, tools::SCENE_GET, json!({ "scene_id": comp_id }));
+    assert_eq!(
+        reloaded["result"]["structuredContent"]["scene"]["spec"]["kind"],
+        json!("composite")
+    );
 }

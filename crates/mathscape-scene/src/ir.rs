@@ -1,8 +1,8 @@
 //! Declarative `MathSceneIr v0` schema (Proposal 1 §6.2).
 //!
 //! Pure data model with zero executable code fields: the frontend renders
-//! scenes exclusively through curated visual primitives (`matrix_stepper` in
-//! Slice 2a; `vector_space_3d` and `composite` planned for Slice 2b).
+//! scenes exclusively through curated visual primitives (`matrix_stepper`,
+//! `vector_space_3d`, and `composite` two-pane linked scenes).
 
 use mathscape_tool_sage::{SageBackendKind, SageExactness};
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,189 @@ pub struct MathSceneSpec {
 pub enum SceneBody {
     /// T2b: Manim-style step-by-step matrix decomposition & multiplication highlighter.
     MatrixStepper(MatrixStepperBody),
+    /// T2a: Lightweight controlled 3D subspace, hyperplane, and parameter-driven vector viewer.
+    #[serde(rename = "vector_space_3d")]
+    VectorSpace3d(Box<VectorSpace3dBody>),
+    /// Two-pane composite scene combining complementary primitives (e.g. matrix_stepper + vector_space_3d).
+    Composite(CompositeSceneBody),
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompositeLayout {
+    #[default]
+    SplitHorizontal,
+    Stacked,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompositeSceneBody {
+    #[serde(default)]
+    pub layout: CompositeLayout,
+    pub panels: Vec<CompositePanel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CompositePanel {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(flatten)]
+    pub body: SceneBody,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VectorSpace3dBody {
+    /// Interactive scalar parameters (e.g. `alpha in [0, 6]`).
+    #[serde(default)]
+    pub params: Vec<SceneParameter>,
+    /// Translucent hyperplanes defined by a normal vector and point.
+    #[serde(default)]
+    pub planes: Vec<SpacePlane3d>,
+    /// Static or affine parameter-driven 3D vectors (`base + sum(param * delta)`).
+    pub vectors: Vec<SpaceVector3d>,
+    /// Optional landmark points (static or affine parameter-driven).
+    #[serde(default)]
+    pub points: Vec<SpacePoint3d>,
+    /// Optional live scalar readouts (`base + sum(param * coeff)`), zero eval.
+    #[serde(default)]
+    pub readouts: Vec<VectorReadout3d>,
+    /// Active cognition prompt displayed before dragging or revealing key stops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predict: Option<ScenePrediction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraPreset3d>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis_labels: Option<[String; 3]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneParameter {
+    pub id: String,
+    /// KaTeX display label (e.g. `\alpha`).
+    pub label: String,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    pub default: f64,
+    /// Named landmark values rendered as clickable snap stops (e.g. `1: 正交投影`).
+    #[serde(default)]
+    pub stops: Vec<ParameterStop>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParameterStop {
+    pub value: f64,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpacePlane3d {
+    pub id: String,
+    /// KaTeX label (e.g. `v^\perp`).
+    pub label: String,
+    pub normal: [f64; 3],
+    #[serde(default = "default_origin_3d")]
+    pub point: [f64; 3],
+    #[serde(default = "default_plane_extent")]
+    pub extent: f64,
+    #[serde(default = "default_plane_tone")]
+    pub tone: HighlightTone,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpaceVector3d {
+    pub id: String,
+    /// KaTeX label (e.g. `w'(\alpha)`).
+    pub label: String,
+    #[serde(default = "default_origin_3d")]
+    pub origin: [f64; 3],
+    #[serde(default)]
+    pub origin_terms: Vec<VectorParamTerm>,
+    /// Exact base displacement vector (e.g. `w_0`).
+    pub base: [f64; 3],
+    /// Affine parameter terms added to `base`: `base + sum(param_value * delta)`.
+    #[serde(default)]
+    pub terms: Vec<VectorParamTerm>,
+    #[serde(default)]
+    pub tone: HighlightTone,
+    #[serde(default)]
+    pub dashed: bool,
+    /// When true and `terms` is non-empty, renders the 1D path swept across the primary param range.
+    #[serde(default)]
+    pub show_trail: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VectorParamTerm {
+    pub param_id: String,
+    pub delta: [f64; 3],
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpacePoint3d {
+    pub id: String,
+    pub label: String,
+    pub position: [f64; 3],
+    #[serde(default)]
+    pub terms: Vec<VectorParamTerm>,
+    #[serde(default = "default_point_tone")]
+    pub tone: HighlightTone,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VectorReadout3d {
+    /// KaTeX expression label (e.g. `v^\top w'(\alpha)`).
+    pub label: String,
+    pub base: f64,
+    #[serde(default)]
+    pub terms: Vec<ScalarParamTerm>,
+    #[serde(default)]
+    pub tone: HighlightTone,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScalarParamTerm {
+    pub param_id: String,
+    pub coeff: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraPreset3d {
+    pub position: [f64; 3],
+    #[serde(default = "default_origin_3d")]
+    pub target: [f64; 3],
+}
+
+fn default_origin_3d() -> [f64; 3] {
+    [0.0, 0.0, 0.0]
+}
+
+fn default_plane_extent() -> f64 {
+    3.0
+}
+
+fn default_plane_tone() -> HighlightTone {
+    HighlightTone::Secondary
+}
+
+fn default_point_tone() -> HighlightTone {
+    HighlightTone::Result
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

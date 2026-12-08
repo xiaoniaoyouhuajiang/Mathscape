@@ -10,6 +10,7 @@ import {
   renderMathScenePlayer,
   resetSceneViewStates,
   resolveOrderedMatrices,
+  type MatrixStepperBody,
   type StoredMathScene,
 } from "../../src/sandbox/scene-card";
 import { buildTurnProcess } from "../../src/sandbox/steps";
@@ -21,11 +22,16 @@ interface FakeEl {
   innerHTML: string;
   title: string;
   type?: string;
+  min?: string;
+  max?: string;
+  step?: string;
+  value?: string;
   disabled?: boolean;
   tabIndex?: number;
   dataset: Record<string, string>;
   children: FakeEl[];
   onclick?: ((ev?: { stopPropagation?: () => void }) => void) | null;
+  oninput?: (() => void) | null;
   onkeydown?: ((ev: { key: string; preventDefault: () => void }) => void) | null;
   append: (...nodes: FakeEl[]) => void;
   replaceChildren: (...nodes: FakeEl[]) => void;
@@ -65,71 +71,73 @@ function findByClass(root: FakeEl, cls: string): FakeEl[] {
   return hits;
 }
 
+const SAMPLE_MATRIX_SPEC = {
+  ir_version: MATH_SCENE_IR_VERSION,
+  kind: "matrix_stepper" as const,
+  title: "秩一投影 W'(α) = W - α v (v^T W) 逐列拆解",
+  subtitle: "Weight-Space Programming · 零干扰演示",
+  epistemic_status: "numeric_check" as const,
+  assumptions_shown: ["v^T v = 1", "u ⊥ v"],
+  caveats: ["有限维实例示意，非一般形式化证明。"],
+  sage_receipt_ref: `mathscape:sage-receipt/${"b".repeat(64)}`,
+  matrices: [
+    {
+      id: "vT",
+      label: "v^\\top",
+      role: "input" as const,
+      rows: [
+        [
+          { latex: "\\frac{1}{3}", value: 0.333333 },
+          { latex: "\\frac{2}{3}", value: 0.666667 },
+        ],
+      ],
+    },
+    {
+      id: "W",
+      label: "W",
+      role: "input" as const,
+      col_labels: ["w_1", "u"],
+      rows: [
+        [{ latex: "1" }, { latex: "2" }],
+        [{ latex: "1" }, { latex: "-1", note: "u 与 v 正交分量" }],
+      ],
+    },
+  ],
+  steps: [
+    {
+      id: "step1",
+      title: "先预测正交列变化",
+      caption: "检验 $v^\\top u = 0$ 的效果。",
+      predict: {
+        prompt: "拖动 α 时第 2 列会改变吗？",
+        choices: ["恒为 0 扰动", "随 α 放大"],
+        reveal_note: "因为内积严格为 0。",
+      },
+      visible_matrices: ["vT", "W"],
+      operators: ["\\cdot"],
+      highlights: [
+        { matrix_id: "vT", target: { scope: "row" as const, index: 0 }, tone: "primary" as const },
+        { matrix_id: "W", target: { scope: "col" as const, index: 1 }, tone: "secondary" as const },
+        { matrix_id: "W", target: { scope: "cell" as const, row: 1, col: 1 }, tone: "result" as const },
+      ],
+      formula_latex: "v^\\top u = 0",
+      callouts: [{ label: "c_2", latex: "0", tone: "result" as const }],
+      focus_matrix_id: "W",
+    },
+    {
+      id: "step2",
+      title: "结论步骤",
+      caption: "完成两列对比。",
+      visible_matrices: ["W"],
+      highlights: [{ matrix_id: "W", target: { scope: "all" as const }, tone: "mute" as const }],
+    },
+  ],
+};
+
 const SAMPLE_SCENE: StoredMathScene = {
   schema_version: MATH_SCENE_ARTIFACT_SCHEMA,
   scene_id: `mathscape:scene/${"a".repeat(64)}`,
-  spec: {
-    ir_version: MATH_SCENE_IR_VERSION,
-    kind: "matrix_stepper",
-    title: "秩一投影 W'(α) = W - α v (v^T W) 逐列拆解",
-    subtitle: "Weight-Space Programming · 零干扰演示",
-    epistemic_status: "numeric_check",
-    assumptions_shown: ["v^T v = 1", "u ⊥ v"],
-    caveats: ["有限维实例示意，非一般形式化证明。"],
-    sage_receipt_ref: `mathscape:sage-receipt/${"b".repeat(64)}`,
-    matrices: [
-      {
-        id: "vT",
-        label: "v^\\top",
-        role: "input",
-        rows: [
-          [
-            { latex: "\\frac{1}{3}", value: 0.333333 },
-            { latex: "\\frac{2}{3}", value: 0.666667 },
-          ],
-        ],
-      },
-      {
-        id: "W",
-        label: "W",
-        role: "input",
-        col_labels: ["w_1", "u"],
-        rows: [
-          [{ latex: "1" }, { latex: "2" }],
-          [{ latex: "1" }, { latex: "-1", note: "u 与 v 正交分量" }],
-        ],
-      },
-    ],
-    steps: [
-      {
-        id: "step1",
-        title: "先预测正交列变化",
-        caption: "检验 $v^\\top u = 0$ 的效果。",
-        predict: {
-          prompt: "拖动 α 时第 2 列会改变吗？",
-          choices: ["恒为 0 扰动", "随 α 放大"],
-          reveal_note: "因为内积严格为 0。",
-        },
-        visible_matrices: ["vT", "W"],
-        operators: ["\\cdot"],
-        highlights: [
-          { matrix_id: "vT", target: { scope: "row", index: 0 }, tone: "primary" },
-          { matrix_id: "W", target: { scope: "col", index: 1 }, tone: "secondary" },
-          { matrix_id: "W", target: { scope: "cell", row: 1, col: 1 }, tone: "result" },
-        ],
-        formula_latex: "v^\\top u = 0",
-        callouts: [{ label: "c_2", latex: "0", tone: "result" }],
-        focus_matrix_id: "W",
-      },
-      {
-        id: "step2",
-        title: "结论步骤",
-        caption: "完成两列对比。",
-        visible_matrices: ["W"],
-        highlights: [{ matrix_id: "W", target: { scope: "all" }, tone: "mute" }],
-      },
-    ],
-  },
+  spec: SAMPLE_MATRIX_SPEC,
   sage_receipt_provenance: {
     receipt_id: `mathscape:sage-receipt/${"b".repeat(64)}`,
     backend_kind: "sagemath",
@@ -173,20 +181,19 @@ describe("scene-card tool recognition, parsing, and highlight precedence", () =>
         JSON.stringify({ structuredContent: { status: "ok", scene: SAMPLE_SCENE } }),
       )?.sage_receipt_provenance?.elapsed_ms,
     ).toBe(42);
-    expect(
-      parseStoredMathScene(
-        JSON.stringify({
-          content: [{ type: "text", text: JSON.stringify({ status: "ok", scene: SAMPLE_SCENE }) }],
-        }),
-      )?.spec.steps.length,
-    ).toBe(2);
+    const unwrapped = parseStoredMathScene(
+      JSON.stringify({
+        content: [{ type: "text", text: JSON.stringify({ status: "ok", scene: SAMPLE_SCENE }) }],
+      }),
+    );
+    expect((unwrapped?.spec as MatrixStepperBody | undefined)?.steps.length).toBe(2);
     expect(
       parseStoredMathScene(JSON.stringify({ status: "rejected", diagnostics: [] })),
     ).toBeNull();
   });
 
   it("applies cell > row/col > all highlight precedence", () => {
-    const hls = SAMPLE_SCENE.spec.steps[0].highlights!;
+    const hls = SAMPLE_MATRIX_SPEC.steps[0].highlights!;
     expect(cellHighlightTone("W", 1, 1, hls)?.tone).toBe("result");
     expect(cellHighlightTone("W", 0, 1, hls)?.tone).toBe("secondary");
     expect(cellHighlightTone("W", 0, 0, hls)).toBeNull();
@@ -268,14 +275,14 @@ describe("scene-card interactive player, predict gate, and XSS safety", () => {
   it("preserves visible_matrices left-to-right order and renders inter-matrix operators", () => {
     (globalThis as { document?: unknown }).document = createFakeDocument();
     // Reverse declaration order (W before vT) to simulate left-multiplication order differing from matrices[].
-    const ordered = resolveOrderedMatrices(SAMPLE_SCENE.spec.matrices, ["W", "vT"]);
+    const ordered = resolveOrderedMatrices(SAMPLE_MATRIX_SPEC.matrices, ["W", "vT"]);
     expect(ordered.map((m) => m.id)).toEqual(["W", "vT"]);
 
     const custom: StoredMathScene = {
       ...SAMPLE_SCENE,
       scene_id: `mathscape:scene/${"d".repeat(64)}`,
       spec: {
-        ...SAMPLE_SCENE.spec,
+        ...SAMPLE_MATRIX_SPEC,
         steps: [
           {
             id: "left_mul",
@@ -296,13 +303,138 @@ describe("scene-card interactive player, predict gate, and XSS safety", () => {
     expect(ops[0].innerHTML).toContain("katex");
   });
 
+  it("parses and renders vector_space_3d with predict gate, slider/stop updates, and composite two-pane layout", async () => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+    const v3dScene: StoredMathScene = {
+      schema_version: MATH_SCENE_ARTIFACT_SCHEMA,
+      scene_id: `mathscape:scene/${"e".repeat(64)}`,
+      spec: {
+        ir_version: MATH_SCENE_IR_VERSION,
+        kind: "vector_space_3d",
+        title: "广义投影 3D 轨线",
+        epistemic_status: "numeric_check",
+        caveats: ["仅展示 ℝ³ 实例，非一般证明。"],
+        predict: {
+          prompt: "把 $\\alpha$ 调到 1 时，$v^\\top w'(\\alpha)$ 等于多少？",
+          choices: ["0（落入安全平面）", "1（不变）"],
+          reveal_note: "正交投影正好消去沿 $v$ 的分量。",
+        },
+        params: [
+          {
+            id: "alpha",
+            label: "\\alpha",
+            min: 0,
+            max: 6,
+            step: 0.1,
+            default: 0,
+            stops: [
+              { value: 1, label: "正交投影" },
+              { value: 6, label: "强制动" },
+            ],
+          },
+        ],
+        planes: [{ id: "p", label: "v^\\perp", normal: [1 / 3, 2 / 3, 2 / 3] }],
+        vectors: [
+          {
+            id: "w_alpha",
+            label: "w'(\\alpha)",
+            base: [1, 1, 0],
+            terms: [{ param_id: "alpha", delta: [-1 / 3, -2 / 3, -2 / 3] }],
+            show_trail: true,
+            note: "沿 $v$ 方向线性滑动",
+          },
+        ],
+        readouts: [{ label: "v^\\top w'(\\alpha)", base: 1, terms: [{ param_id: "alpha", coeff: -1 }] }],
+      },
+      created_at: "2026-12-07T00:00:00Z",
+    };
+
+    expect(parseStoredMathScene(JSON.stringify({ status: "ok", scene: v3dScene }))?.spec.kind).toBe(
+      "vector_space_3d",
+    );
+
+    const observedParams: Array<Record<string, number>> = [];
+    const card = renderMathScenePlayer(v3dScene, {
+      load3dViewport: async () => ({
+        mountVectorSpace3dViewport: (_host, _body, initial) => {
+          observedParams.push({ ...initial });
+          return {
+            updateParams: (vals) => observedParams.push({ ...vals }),
+            resetCamera: () => {},
+            dispose: () => {},
+          };
+        },
+      }),
+    }) as unknown as FakeEl;
+
+    // Wait one microtask for lazy viewport loader.
+    await Promise.resolve();
+
+    // Slider starts locked behind predict gate.
+    expect(findByClass(card, "sandbox-3d-slider")[0].disabled).toBe(true);
+    expect(findByClass(card, "sandbox-3d-readout-val")[0].textContent).toBe("1");
+
+    // Pick a prediction => unlocks slider and stops.
+    findByClass(card, "sandbox-scene-choice-btn")[0].onclick?.();
+    const slider = findByClass(card, "sandbox-3d-slider")[0];
+    expect(slider.disabled).toBe(false);
+
+    // Click landmark stop 6 => updates live readout to -5 and forwards params to 3D handle.
+    const stopBtns = findByClass(card, "sandbox-3d-stop-btn");
+    stopBtns[1].onclick?.();
+    expect(findByClass(card, "sandbox-3d-readout-val")[0].textContent).toBe("-5");
+    expect(observedParams[observedParams.length - 1].alpha).toBe(6);
+
+    // Composite two-pane scene parses and mounts both panes.
+    const compositeScene: StoredMathScene = {
+      schema_version: MATH_SCENE_ARTIFACT_SCHEMA,
+      scene_id: `mathscape:scene/${"f".repeat(64)}`,
+      spec: {
+        ir_version: MATH_SCENE_IR_VERSION,
+        kind: "composite",
+        title: "实验 1 双视角",
+        epistemic_status: "numeric_check",
+        caveats: ["实例演示。"],
+        layout: "split_horizontal",
+        panels: [
+          {
+            id: "alg",
+            title: "矩阵步进",
+            kind: "matrix_stepper",
+            matrices: SAMPLE_SCENE.spec.kind === "matrix_stepper" ? SAMPLE_SCENE.spec.matrices : [],
+            steps: SAMPLE_SCENE.spec.kind === "matrix_stepper" ? SAMPLE_SCENE.spec.steps : [],
+          },
+          {
+            id: "geo",
+            title: "3D 子空间",
+            kind: "vector_space_3d",
+            vectors: [{ id: "v", label: "v", base: [1, 0, 0] }],
+          },
+        ],
+      },
+      created_at: "2026-12-07T00:00:00Z",
+    };
+    expect(parseStoredMathScene(JSON.stringify(compositeScene))?.spec.kind).toBe("composite");
+    const compCard = renderMathScenePlayer(compositeScene, {
+      mode: "lab",
+      load3dViewport: async () => ({
+        mountVectorSpace3dViewport: () => ({
+          updateParams: () => {},
+          resetCamera: () => {},
+          dispose: () => {},
+        }),
+      }),
+    }) as unknown as FakeEl;
+    expect(findByClass(compCard, "sandbox-scene-composite-pane").length).toBe(2);
+  });
+
   it("keeps untrusted strings out of innerHTML while rendering KaTeX safely", () => {
     (globalThis as { document?: unknown }).document = createFakeDocument();
     const hostile: StoredMathScene = {
       ...SAMPLE_SCENE,
       scene_id: `mathscape:scene/${"c".repeat(64)}`,
       spec: {
-        ...SAMPLE_SCENE.spec,
+        ...SAMPLE_MATRIX_SPEC,
         title: "<script>alert(1)</script>",
         caveats: ["<img src=x onerror=alert(2)>"],
         steps: [

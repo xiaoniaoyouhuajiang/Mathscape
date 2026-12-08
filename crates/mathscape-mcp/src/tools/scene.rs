@@ -9,7 +9,8 @@
 
 use mathscape_agent::{ToolError, ToolErrorCode, ToolStatus};
 use mathscape_scene::{
-    MATH_SCENE_ID_PREFIX, MATH_SCENE_IR_VERSION, MAX_MATRICES, MAX_MATRIX_DIM, MAX_STEPS,
+    MATH_SCENE_ID_PREFIX, MATH_SCENE_IR_VERSION, MAX_3D_PARAMS, MAX_3D_PLANES, MAX_3D_POINTS,
+    MAX_3D_READOUTS, MAX_3D_VECTORS, MAX_COMPOSITE_PANELS, MAX_MATRICES, MAX_MATRIX_DIM, MAX_STEPS,
     SceneError, parse_and_validate_scene,
 };
 use serde::Deserialize;
@@ -18,7 +19,7 @@ use serde_json::{Value, json};
 use super::{SCENE_GET, SCENE_PROPOSE, diagnostic, parse_args};
 use crate::McpWorkspace;
 
-const PROPOSE_DESCRIPTION: &str = "Validate and persist one declarative Math Scene IR v0 artifact for interactive visualization in Xiao-Pi's dialogue and Lab panel (currently `kind: \"matrix_stepper\"` for Manim-style step-by-step matrix decomposition & multiplication highlighting). Prefer computing exact LaTeX entries with `sage.probe` first and passing its `receipt_id` as `sage_receipt_ref`. Epistemic hard rules: `epistemic_status` must be `illustration`, `numeric_check`, or `sourced_figure` (never `proof` or `verified`); `caveats` must be non-empty; zero executable code fields. On validation error returns `status: \"rejected\"` with structured diagnostics so you can fix and resubmit in one shot.";
+const PROPOSE_DESCRIPTION: &str = "Validate and persist one declarative Math Scene IR v0 artifact for interactive visualization in Xiao-Pi's dialogue and Lab panel. Supports three kinds: (1) `matrix_stepper` (T2b Manim-style step-by-step matrix highlighting with ordered `visible_matrices` and `operators`), (2) `vector_space_3d` (T2a lightweight Three.js 3D subspace, translucent hyperplanes, affine parameter-driven vectors `base + sum(param * delta)`, live scalar `readouts`, and clickable slider `stops`), and (3) `composite` (two-pane linked view combining e.g. `matrix_stepper` + `vector_space_3d`). Prefer computing exact LaTeX entries and coordinates with `sage.probe` first and passing its `receipt_id` as `sage_receipt_ref`. Epistemic hard rules: `epistemic_status` must be `illustration`, `numeric_check`, or `sourced_figure` (never `proof` or `verified`); `caveats` must be non-empty; zero executable code fields. On validation error returns `status: \"rejected\"` with structured diagnostics so you can fix and resubmit in one shot.";
 
 const GET_DESCRIPTION: &str = "Read back a previously persisted Math Scene Artifact v0 by its content-addressed `scene_id` (`mathscape:scene/<sha256>`).";
 
@@ -44,11 +45,14 @@ pub(super) fn propose_definition() -> Value {
                 "scene": {
                     "type": "object",
                     "description": format!(
-                        "Declarative MathSceneIr v0 object (`ir_version: \"{MATH_SCENE_IR_VERSION}\"`, `kind: \"matrix_stepper\"`). Supports 1..={MAX_MATRICES} matrices (up to {MAX_MATRIX_DIM}x{MAX_MATRIX_DIM} cells with exact KaTeX `latex`, optional finite `value` and click-to-inspect `note`) and 1..={MAX_STEPS} steps (each with `id`, `title`, `caption`, optional `predict` {{prompt, choices?, reveal_note?}}, ordered `visible_matrices`, optional inter-matrix `operators` e.g. [\"\\\\cdot\", \"=\"], `highlights` [{{matrix_id, target: {{scope: row|col|cell|all, ...}}, tone, label?}}], `formula_latex`, `callouts`, `focus_matrix_id`). Must include `epistemic_status` (`illustration`|`numeric_check`|`sourced_figure`) and non-empty `caveats`."
+                        "Declarative MathSceneIr v0 object (`ir_version: \"{MATH_SCENE_IR_VERSION}\"`, `kind`: `matrix_stepper` | `vector_space_3d` | `composite`). For `matrix_stepper`: 1..={MAX_MATRICES} matrices (up to {MAX_MATRIX_DIM}x{MAX_MATRIX_DIM}) and 1..={MAX_STEPS} steps (`visible_matrices`, `operators`, `highlights`, `formula_latex`, `predict`). For `vector_space_3d`: 0..={MAX_3D_PARAMS} slider `params` (with landmark `stops`), 0..={MAX_3D_PLANES} `planes` (normal/point/extent), 1..={MAX_3D_VECTORS} `vectors` (`base` + affine `terms` [{{param_id, delta}}], `dashed`, `show_trail`), 0..={MAX_3D_POINTS} `points`, 0..={MAX_3D_READOUTS} live `readouts`, optional `predict` & `camera`. For `composite`: `layout` (`split_horizontal`|`stacked`) and exactly {MAX_COMPOSITE_PANELS} `panels` each carrying `id`, optional `title`, and a `matrix_stepper` or `vector_space_3d` body. Must include `epistemic_status` (`illustration`|`numeric_check`|`sourced_figure`) and non-empty `caveats`."
                     ),
                     "properties": {
                         "ir_version": { "type": "string", "const": MATH_SCENE_IR_VERSION },
-                        "kind": { "type": "string", "enum": ["matrix_stepper"] },
+                        "kind": {
+                            "type": "string",
+                            "enum": ["matrix_stepper", "vector_space_3d", "composite"]
+                        },
                         "title": { "type": "string" },
                         "subtitle": { "type": "string" },
                         "illustrates": { "type": "array", "items": { "type": "string" } },
@@ -60,16 +64,24 @@ pub(super) fn propose_definition() -> Value {
                         "caveats": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
                         "sage_receipt_ref": { "type": "string" },
                         "matrices": { "type": "array", "minItems": 1, "maxItems": MAX_MATRICES },
-                        "steps": { "type": "array", "minItems": 1, "maxItems": MAX_STEPS }
+                        "steps": { "type": "array", "minItems": 1, "maxItems": MAX_STEPS },
+                        "params": { "type": "array", "maxItems": MAX_3D_PARAMS },
+                        "planes": { "type": "array", "maxItems": MAX_3D_PLANES },
+                        "vectors": { "type": "array", "minItems": 1, "maxItems": MAX_3D_VECTORS },
+                        "points": { "type": "array", "maxItems": MAX_3D_POINTS },
+                        "readouts": { "type": "array", "maxItems": MAX_3D_READOUTS },
+                        "predict": { "type": "object" },
+                        "camera": { "type": "object" },
+                        "axis_labels": { "type": "array", "minItems": 3, "maxItems": 3 },
+                        "layout": { "type": "string", "enum": ["split_horizontal", "stacked"] },
+                        "panels": { "type": "array", "minItems": MAX_COMPOSITE_PANELS, "maxItems": MAX_COMPOSITE_PANELS }
                     },
                     "required": [
                         "ir_version",
                         "kind",
                         "title",
                         "epistemic_status",
-                        "caveats",
-                        "matrices",
-                        "steps"
+                        "caveats"
                     ]
                 }
             },

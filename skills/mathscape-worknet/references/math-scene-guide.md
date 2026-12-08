@@ -1,6 +1,6 @@
 # 声明式交互数学场景指南（`scene.propose` + `scene.get`）
 
-本指南规范 Agent 在 Mathscape 中用 `MathSceneIr v0` 驱动小π交互场景（当前支持 `matrix_stepper` 矩阵步进器），严守「算绘分离」「先预测再演示」与认识论红线。
+本指南规范 Agent 在 Mathscape 中用 `MathSceneIr v0` 驱动小π交互场景（支持 `matrix_stepper` 矩阵步进器、`vector_space_3d` 轻 3D 子空间投影器，以及左右联动的 `composite` 双栏场景），严守「算绘分离」「先预测再演示」与认识论红线。
 
 ## 1. 什么时候生成交互场景
 
@@ -59,7 +59,14 @@
 }
 ```
 
-## 3. 设计与认识论铁律
+## 3. `vector_space_3d`（轻 3D 子空间、超平面与滑块）与 `composite`（双栏联动）
+
+- **何时选用 `vector_space_3d`**：当正交投影、镜面反射、安全超平面 $v^\perp$、SVD 主轴或参数轨线在 2D 无法清晰呈现时使用；
+- **零 `eval` 仿射参数化**：动态向量通过精确基点 + 线性增量声明：`w'(α) = base + Σ param_value * delta`（例如 $w'(\alpha) = w_0 - \alpha (v^\top w_0) v$ 只需把 `base` 设为 `w_0`、`terms` 设为 `[{"param_id": "alpha", "delta": -(v^T w_0) v}]`），浏览器端 60fps 零延迟插值；
+- **关键停靠点与轨线**：在 `params[].stops` 标注关键语义刻度（如 `1: 正交投影`、`2: 镜面反射`、`6: 强负反馈制动`），对主运动向量开启 `"show_trail": true` 显示穿过超平面的 1D 轨线，并用 `readouts` 实时显示 $v^\top w'(\alpha)$ 等标量读数；
+- **`composite` 双栏实验台**：需要「左边拆解矩阵代数 + 右边拖动 3D 几何滑块」（例如 *Weight-Space Programming* 实验 1）时，设 `"kind": "composite"`, `"layout": "split_horizontal"`, `"panels": [{ "id": "algebra", "title": "...", "kind": "matrix_stepper", ... }, { "id": "geometry", "title": "...", "kind": "vector_space_3d", ... }]`（严格 2 个面板，禁止嵌套 `composite`）。
+
+## 4. 设计与认识论铁律
 
 1. **认识论红线**：`epistemic_status` 只能是 `illustration`、`numeric_check` 或 `sourced_figure`；`caveats` **必填且非空**。任何声称 `proof`/`verified` 的提案会被 Rust 校验器直接拒绝（`epistemic_proof_claim_rejected`）。
 2. **先预测，再演示**：在最关键的转折步骤（如零干扰、奇异退化、秩坍缩）尽量提供 `predict`（1 句直觉问题 + 2–3 个简洁选项 + `reveal_note`），引导用户先猜再看揭示。`predict.prompt`、`predict.reveal_note`、`caption` 和单元格 `note` 中的数学记号请用 `$...$` 包裹（例如 `$E_{32}$`、`$-\\frac{3}{4}$`），前端会自动用 KaTeX 渲染。

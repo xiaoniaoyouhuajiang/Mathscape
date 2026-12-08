@@ -1,17 +1,26 @@
 /**
- * Declarative Math Scene player (`matrix_stepper`, Proposal 1 Slice 2a) for
- * Xiao-Pi's dialogue stream and the PC-side Xiao-Pi Math Lab overlay.
+ * Declarative Math Scene player (`matrix_stepper`, `vector_space_3d`, and
+ * two-pane `composite`, Proposal 1 Slices 2a + 2b) for Xiao-Pi's dialogue
+ * stream and the PC-side Xiao-Pi Math Lab overlay.
  *
  * Security & epistemic guarantees:
  * - Zero `eval` or arbitrary JS/HTML injection: every text field goes through
- *   `textContent` / `createTextNode`; KaTeX uses `{ throwOnError: false, trust: false }`.
+ *   `textContent`; KaTeX uses `{ throwOnError: false, trust: false }`.
  * - Permanently displays the scene's `epistemic_status` ("not a formal proof")
  *   and mandatory `caveats`, plus verified `SageProbeReceipt` provenance when bound.
- * - First-class "Predict before Reveal" gate whenever a step provides `predict`.
+ * - Strictly lazy-loads `./scene-vector3d` (Three.js) via dynamic `import()` so
+ *   Three.js never inflates Desktop startup or leaks into `dist-inkpad`.
  */
 import katex from "katex";
 import { t, type MessageKey } from "../i18n";
 import type { SageBackendKind, SageExactness } from "./sage-card";
+import {
+  defaultParamValues,
+  evaluateScalar,
+  formatReadoutNumber,
+  type VectorSpace3dBody,
+} from "./scene-3d-math";
+import type { Vector3dViewportHandle } from "./scene-vector3d";
 
 export const MATH_SCENE_ARTIFACT_SCHEMA = "math_scene_artifact v0";
 export const MATH_SCENE_IR_VERSION = "math_scene_ir v0";
@@ -19,6 +28,7 @@ export const MATH_SCENE_IR_VERSION = "math_scene_ir v0";
 export type SceneEpistemicStatus = "illustration" | "numeric_check" | "sourced_figure";
 export type MatrixRole = "input" | "intermediate" | "output";
 export type HighlightTone = "primary" | "secondary" | "result" | "warn" | "mute";
+export type CompositeLayout = "split_horizontal" | "stacked";
 
 export type HighlightTarget =
   | { scope: "row"; index: number }
@@ -73,9 +83,40 @@ export interface MatrixStep {
   focus_matrix_id?: string | null;
 }
 
-export interface MathSceneSpec {
-  ir_version: string;
+export interface MatrixStepperBody {
   kind: "matrix_stepper";
+  matrices: NamedMatrix[];
+  steps: MatrixStep[];
+}
+
+export type LeafSceneBody = MatrixStepperBody | VectorSpace3dBody;
+
+export interface CompositePanel {
+  id: string;
+  title?: string | null;
+  kind: "matrix_stepper" | "vector_space_3d";
+  // MatrixStepperBody fields
+  matrices?: NamedMatrix[];
+  steps?: MatrixStep[];
+  // VectorSpace3dBody fields
+  params?: VectorSpace3dBody["params"];
+  planes?: VectorSpace3dBody["planes"];
+  vectors?: VectorSpace3dBody["vectors"];
+  points?: VectorSpace3dBody["points"];
+  readouts?: VectorSpace3dBody["readouts"];
+  predict?: VectorSpace3dBody["predict"];
+  camera?: VectorSpace3dBody["camera"];
+  axis_labels?: VectorSpace3dBody["axis_labels"];
+}
+
+export interface CompositeSceneBody {
+  kind: "composite";
+  layout?: CompositeLayout;
+  panels: CompositePanel[];
+}
+
+interface MathSceneHeader {
+  ir_version: string;
   title: string;
   subtitle?: string | null;
   illustrates?: string[];
@@ -83,9 +124,12 @@ export interface MathSceneSpec {
   assumptions_shown?: string[];
   caveats: string[];
   sage_receipt_ref?: string | null;
-  matrices: NamedMatrix[];
-  steps: MatrixStep[];
 }
+
+export type MathSceneSpec =
+  | (MathSceneHeader & MatrixStepperBody)
+  | (MathSceneHeader & VectorSpace3dBody)
+  | (MathSceneHeader & CompositeSceneBody);
 
 export interface SageReceiptProvenance {
   receipt_id: string;
@@ -116,6 +160,8 @@ interface SceneViewState {
   revealedSteps: Set<string>;
   pickedChoices: Map<string, string>;
   selectedNote: { matrixLabel: string; row: number; col: number; note: string } | null;
+  paramValuesByKey: Map<string, Record<string, number>>;
+  selected3dNoteByKey: Map<string, { label: string; note: string } | null>;
 }
 
 const persistedViewStates = new Map<string, SceneViewState>();
@@ -128,6 +174,8 @@ function getViewState(sceneId: string, initialStep?: number): SceneViewState {
       revealedSteps: new Set(),
       pickedChoices: new Map(),
       selectedNote: null,
+      paramValuesByKey: new Map(),
+      selected3dNoteByKey: new Map(),
     };
     persistedViewStates.set(sceneId, state);
   } else if (typeof initialStep === "number") {
@@ -194,15 +242,31 @@ export function extractSceneTitleFromInput(
   return match ? match[1].trim() : "";
 }
 
+function isValidLeafBody(body: Record<string, unknown>): boolean {
+  if (body.kind === "matrix_stepper") {
+    return Array.isArray(body.matrices) && Array.isArray(body.steps);
+  }
+  if (body.kind === "vector_space_3d") {
+    return Array.isArray(body.vectors);
+  }
+  return false;
+}
+
 function isStoredSceneObject(value: unknown): value is StoredMathScene {
   const rec = asRecord(value);
   if (!rec) return false;
   if (rec.schema_version !== MATH_SCENE_ARTIFACT_SCHEMA) return false;
   if (typeof rec.scene_id !== "string" || !rec.scene_id) return false;
   const spec = asRecord(rec.spec);
-  if (!spec || spec.kind !== "matrix_stepper") return false;
-  if (!Array.isArray(spec.matrices) || !Array.isArray(spec.steps)) return false;
-  return true;
+  if (!spec) return false;
+  if (isValidLeafBody(spec)) return true;
+  if (spec.kind === "composite" && Array.isArray(spec.panels) && spec.panels.length === 2) {
+    return spec.panels.every((p) => {
+      const panel = asRecord(p);
+      return panel !== null && isValidLeafBody(panel);
+    });
+  }
+  return false;
 }
 
 function unwrapScene(value: unknown, depth = 0): StoredMathScene | null {
@@ -330,6 +394,7 @@ export function resolveOrderedMatrices(
   }
   return ordered;
 }
+
 function renderKatexHtml(expr: string, displayMode: boolean): string {
   return katex.renderToString(expr, {
     displayMode,
@@ -369,29 +434,102 @@ function appendInlineMathText(container: HTMLElement, text: string): void {
   }
 }
 
+function renderPredictGate(
+  predict: ScenePrediction,
+  stepKey: string,
+  state: SceneViewState,
+  onReveal: () => void,
+  extraLockedHint?: string,
+): HTMLElement {
+  const revealed = state.revealedSteps.has(stepKey);
+  const pickedChoice = state.pickedChoices.get(stepKey) ?? null;
+
+  const predBox = el(
+    "div",
+    `sandbox-scene-predict${revealed ? " is-revealed" : " is-gated"}`,
+  );
+  const predHead = el("div", "sandbox-scene-predict-head");
+  predHead.append(el("span", "sandbox-scene-predict-badge", t("sandbox.scene.predictBadge")));
+  if (pickedChoice) {
+    predHead.append(
+      el(
+        "span",
+        "sandbox-scene-predict-picked",
+        t("sandbox.scene.predictPicked", { choice: pickedChoice }),
+      ),
+    );
+  }
+  predBox.append(predHead);
+
+  const promptP = el("p", "sandbox-scene-predict-prompt");
+  appendInlineMathText(promptP, predict.prompt);
+  predBox.append(promptP);
+
+  if (!revealed) {
+    if (extraLockedHint) {
+      predBox.append(el("div", "sandbox-scene-cell-note-hint", extraLockedHint));
+    }
+    const choiceRow = el("div", "sandbox-scene-predict-choices");
+    for (const choice of predict.choices ?? []) {
+      const btn = el("button", "sandbox-scene-choice-btn", choice);
+      btn.type = "button";
+      btn.onclick = () => {
+        state.pickedChoices.set(stepKey, choice);
+        state.revealedSteps.add(stepKey);
+        onReveal();
+      };
+      choiceRow.append(btn);
+    }
+    const revealBtn = el(
+      "button",
+      "sandbox-scene-reveal-btn",
+      t("sandbox.scene.predictReveal"),
+    );
+    revealBtn.type = "button";
+    revealBtn.onclick = () => {
+      state.revealedSteps.add(stepKey);
+      onReveal();
+    };
+    choiceRow.append(revealBtn);
+    predBox.append(choiceRow);
+  } else if (predict.reveal_note) {
+    const noteP = el("p", "sandbox-scene-predict-reveal-note");
+    appendInlineMathText(noteP, predict.reveal_note);
+    predBox.append(noteP);
+  }
+  return predBox;
+}
+
+export type Vector3dModuleLoader = () => Promise<{
+  mountVectorSpace3dViewport: (
+    host: HTMLElement,
+    body: VectorSpace3dBody,
+    initialParams: Readonly<Record<string, number>>,
+  ) => Vector3dViewportHandle;
+}>;
+
 export interface RenderMathSceneOptions {
   mode?: "inline" | "lab";
   initialStepIndex?: number;
   onOpenLab?: (scene: StoredMathScene, currentStepIndex: number) => void;
+  /** Test seam for lazy 3D viewport module loading; defaults to dynamic `import("./scene-vector3d")`. */
+  load3dViewport?: Vector3dModuleLoader;
 }
 
-/**
- * Renders an interactive `matrix_stepper` Math Scene player.
- */
-export function renderMathScenePlayer(
-  scene: StoredMathScene,
-  options: RenderMathSceneOptions = {},
-): HTMLElement {
-  const mode = options.mode ?? "inline";
-  const spec = scene.spec;
-  const totalSteps = Math.max(1, spec.steps.length);
-  const state = getViewState(scene.scene_id, options.initialStepIndex);
+function defaultLoad3dViewport(): ReturnType<Vector3dModuleLoader> {
+  return import("./scene-vector3d");
+}
+
+function buildMatrixStepperSection(
+  body: MatrixStepperBody,
+  state: SceneViewState,
+  keyPrefix: string,
+  rootForKeyboard?: HTMLElement,
+): { element: HTMLElement; stopAutoPlay: () => void } {
+  const totalSteps = Math.max(1, body.steps.length);
   state.stepIndex = Math.max(0, Math.min(totalSteps - 1, state.stepIndex));
 
-  const root = el("section", `sandbox-scene-card is-${mode}`);
-  root.dataset.sceneId = scene.scene_id;
-  root.tabIndex = 0;
-
+  const container = el("div", "sandbox-scene-matrix-body");
   let playTimer: ReturnType<typeof setInterval> | null = null;
   const stopAutoPlay = () => {
     if (playTimer !== null) {
@@ -401,65 +539,13 @@ export function renderMathScenePlayer(
   };
 
   const render = () => {
-    const step = spec.steps[state.stepIndex] ?? spec.steps[0];
+    const step = body.steps[state.stepIndex] ?? body.steps[0];
+    const stepKey = `${keyPrefix}:${step.id}`;
     const hasPredict = Boolean(step.predict && step.predict.prompt.trim());
-    const revealed = !hasPredict || state.revealedSteps.has(step.id);
-    const pickedChoice = state.pickedChoices.get(step.id) ?? null;
+    const revealed = !hasPredict || state.revealedSteps.has(stepKey);
+    const nodes: HTMLElement[] = [];
 
-    const children: HTMLElement[] = [];
-
-    // 1. Header: title + epistemic badge + Sage provenance + Open in Lab button
-    const header = el("header", "sandbox-scene-head");
-    const titleWrap = el("div", "sandbox-scene-title-wrap");
-    titleWrap.append(el("h4", "sandbox-scene-title", spec.title));
-    if (spec.subtitle) {
-      titleWrap.append(el("p", "sandbox-scene-subtitle", spec.subtitle));
-    }
-    const headActions = el("div", "sandbox-scene-head-actions");
-    headActions.append(
-      el(
-        "span",
-        `sandbox-scene-epistemic status-${spec.epistemic_status}`,
-        epistemicLabel(spec.epistemic_status),
-      ),
-    );
-    if (mode === "inline" && options.onOpenLab) {
-      const openLabBtn = el("button", "sandbox-scene-lab-btn", `⤢ ${t("sandbox.scene.openLab")}`);
-      openLabBtn.type = "button";
-      openLabBtn.onclick = () => {
-        stopAutoPlay();
-        options.onOpenLab?.(scene, state.stepIndex);
-      };
-      headActions.append(openLabBtn);
-    }
-    header.append(titleWrap, headActions);
-    children.push(header);
-
-    // Optional SageMath receipt provenance strip
-    if (scene.sage_receipt_provenance) {
-      const prov = scene.sage_receipt_provenance;
-      const backend =
-        prov.backend_kind === "sympy_fallback"
-          ? t("sandbox.sage.backend.sympy_fallback")
-          : t("sandbox.sage.backend.sagemath");
-      const exactness =
-        prov.exactness === "numeric_float"
-          ? t("sandbox.sage.exactness.numeric_float")
-          : t("sandbox.sage.exactness.exact_symbolic");
-      const provLine = el(
-        "div",
-        `sandbox-scene-provenance${prov.backend_kind === "sympy_fallback" || prov.exactness === "numeric_float" ? " is-warn" : ""}`,
-        `Σ ${t("sandbox.scene.sageProvenance", {
-          backend,
-          exactness,
-          id: shortId(prov.receipt_id, "mathscape:sage-receipt/"),
-        })}`,
-      );
-      provLine.title = `${prov.receipt_id} · ${prov.version} (${prov.elapsed_ms}ms)`;
-      children.push(provLine);
-    }
-
-    // 2. Step navigation bar
+    // Navigation bar
     const nav = el("div", "sandbox-scene-nav");
     const stepInfo = el("div", "sandbox-scene-step-info");
     stepInfo.append(
@@ -511,9 +597,8 @@ export function renderMathScenePlayer(
       }
       if (state.stepIndex >= totalSteps - 1) state.stepIndex = 0;
       playTimer = setInterval(() => {
-        const curStep = spec.steps[state.stepIndex];
-        if (curStep?.predict && !state.revealedSteps.has(curStep.id)) {
-          // Pause automatically on prediction gates so the learner thinks first.
+        const curStep = body.steps[state.stepIndex];
+        if (curStep?.predict && !state.revealedSteps.has(`${keyPrefix}:${curStep.id}`)) {
           stopAutoPlay();
           render();
           return;
@@ -548,11 +633,11 @@ export function renderMathScenePlayer(
       for (let i = 0; i < totalSteps; i += 1) {
         const dot = el(
           "button",
-          `sandbox-scene-dot${i === state.stepIndex ? " is-current" : ""}${spec.steps[i].predict ? " has-predict" : ""}`,
+          `sandbox-scene-dot${i === state.stepIndex ? " is-current" : ""}${body.steps[i].predict ? " has-predict" : ""}`,
           "",
         );
         dot.type = "button";
-        dot.title = spec.steps[i].title;
+        dot.title = body.steps[i].title;
         dot.onclick = () => {
           stopAutoPlay();
           state.stepIndex = i;
@@ -563,71 +648,21 @@ export function renderMathScenePlayer(
       }
       nav.append(dots);
     }
-    children.push(nav);
+    nodes.push(nav);
 
-    // 3. Caption
+    // Caption
     if (step.caption.trim()) {
       const cap = el("p", "sandbox-scene-caption");
       appendInlineMathText(cap, step.caption);
-      children.push(cap);
+      nodes.push(cap);
     }
 
-    // 4. Active cognition "Predict before Reveal" gate
+    // Predict-before-reveal gate
     if (hasPredict && step.predict) {
-      const predBox = el(
-        "div",
-        `sandbox-scene-predict${revealed ? " is-revealed" : " is-gated"}`,
-      );
-      const predHead = el("div", "sandbox-scene-predict-head");
-      predHead.append(el("span", "sandbox-scene-predict-badge", t("sandbox.scene.predictBadge")));
-      if (pickedChoice) {
-        predHead.append(
-          el(
-            "span",
-            "sandbox-scene-predict-picked",
-            t("sandbox.scene.predictPicked", { choice: pickedChoice }),
-          ),
-        );
-      }
-      predBox.append(predHead);
-
-      const promptP = el("p", "sandbox-scene-predict-prompt");
-      appendInlineMathText(promptP, step.predict.prompt);
-      predBox.append(promptP);
-
-      if (!revealed) {
-        const choiceRow = el("div", "sandbox-scene-predict-choices");
-        for (const choice of step.predict.choices ?? []) {
-          const btn = el("button", "sandbox-scene-choice-btn", choice);
-          btn.type = "button";
-          btn.onclick = () => {
-            state.pickedChoices.set(step.id, choice);
-            state.revealedSteps.add(step.id);
-            render();
-          };
-          choiceRow.append(btn);
-        }
-        const revealBtn = el(
-          "button",
-          "sandbox-scene-reveal-btn",
-          t("sandbox.scene.predictReveal"),
-        );
-        revealBtn.type = "button";
-        revealBtn.onclick = () => {
-          state.revealedSteps.add(step.id);
-          render();
-        };
-        choiceRow.append(revealBtn);
-        predBox.append(choiceRow);
-      } else if (step.predict.reveal_note) {
-        const noteP = el("p", "sandbox-scene-predict-reveal-note");
-        appendInlineMathText(noteP, step.predict.reveal_note);
-        predBox.append(noteP);
-      }
-      children.push(predBox);
+      nodes.push(renderPredictGate(step.predict, stepKey, state, render));
     }
 
-    // 5. Focal KaTeX equation & callouts (revealed after prediction gate)
+    // Focal KaTeX equation & callouts
     if (revealed && (step.formula_latex || (step.callouts && step.callouts.length > 0))) {
       const formulaBar = el("div", "sandbox-scene-formula-bar");
       if (step.formula_latex) {
@@ -638,10 +673,7 @@ export function renderMathScenePlayer(
       if (step.callouts && step.callouts.length > 0) {
         const calloutRow = el("div", "sandbox-scene-callouts");
         for (const callout of step.callouts) {
-          const badge = el(
-            "span",
-            `sandbox-scene-callout tone-${callout.tone ?? "primary"}`,
-          );
+          const badge = el("span", `sandbox-scene-callout tone-${callout.tone ?? "primary"}`);
           badge.append(el("span", "sandbox-scene-callout-label", `${callout.label} = `));
           const valSpan = el("span", "sandbox-scene-callout-math");
           valSpan.innerHTML = renderKatexHtml(callout.latex, false);
@@ -650,11 +682,11 @@ export function renderMathScenePlayer(
         }
         formulaBar.append(calloutRow);
       }
-      children.push(formulaBar);
+      nodes.push(formulaBar);
     }
 
-    // 6. Manim-style Matrix Stage (preserves exact left-to-right order of `visible_matrices`)
-    const matricesToShow = resolveOrderedMatrices(spec.matrices, step.visible_matrices);
+    // Matrix Stage
+    const matricesToShow = resolveOrderedMatrices(body.matrices, step.visible_matrices);
     const activeHighlights = revealed ? (step.highlights ?? []) : [];
     const hasAnyCellNote = matricesToShow.some((m) =>
       m.rows.some((r) => r.some((c) => Boolean(c.note && c.note.trim()))),
@@ -761,7 +793,6 @@ export function renderMathScenePlayer(
       mCard.append(tableWrap);
       stage.append(mCard);
 
-      // Optional inter-matrix operator glyph (`×`, `·`, `=`, `+`, `-`, `→`).
       if (mIndex < matricesToShow.length - 1) {
         const opRaw = stepOperators[mIndex];
         if (opRaw && opRaw.trim()) {
@@ -772,9 +803,8 @@ export function renderMathScenePlayer(
         }
       }
     }
-    children.push(stage);
+    nodes.push(stage);
 
-    // 7. Click-to-inspect cell derivation note banner
     if (state.selectedNote) {
       const noteBox = el("div", "sandbox-scene-cell-note-box");
       noteBox.append(
@@ -787,54 +817,448 @@ export function renderMathScenePlayer(
       const noteBody = el("span", "sandbox-scene-cell-note-body");
       appendInlineMathText(noteBody, state.selectedNote.note);
       noteBox.append(noteBody);
-      children.push(noteBox);
+      nodes.push(noteBox);
     } else if (hasAnyCellNote) {
-      children.push(el("div", "sandbox-scene-cell-note-hint", t("sandbox.scene.cellNoteHint")));
+      nodes.push(el("div", "sandbox-scene-cell-note-hint", t("sandbox.scene.cellNoteHint")));
     }
 
-    // 8. Permanent assumptions & epistemic caveats footer
-    const footer = el("footer", "sandbox-scene-footer");
-    if (spec.assumptions_shown && spec.assumptions_shown.length > 0) {
-      const aRow = el("div", "sandbox-scene-meta-line");
-      aRow.append(
-        el("span", "sandbox-scene-meta-key", `${t("sandbox.scene.assumptionsHeading")}：`),
-        el("span", "sandbox-scene-meta-val", spec.assumptions_shown.join("；")),
-      );
-      footer.append(aRow);
-    }
-    const cRow = el("div", "sandbox-scene-meta-line is-caveat");
-    cRow.append(
-      el("span", "sandbox-scene-meta-key", `${t("sandbox.scene.caveatsHeading")}：`),
-      el("span", "sandbox-scene-meta-val", spec.caveats.join("；")),
-    );
-    const idTag = el(
-      "span",
-      "sandbox-scene-id-tag",
-      t("sandbox.scene.sceneLabel", { id: shortId(scene.scene_id, "mathscape:scene/") }),
-    );
-    idTag.title = scene.scene_id;
-    footer.append(cRow, idTag);
-    children.push(footer);
-
-    root.replaceChildren(...children);
+    container.replaceChildren(...nodes);
   };
 
-  root.onkeydown = (event: KeyboardEvent) => {
-    if (event.key === "ArrowLeft" && state.stepIndex > 0) {
-      event.preventDefault();
-      stopAutoPlay();
-      state.stepIndex -= 1;
-      state.selectedNote = null;
-      render();
-    } else if (event.key === "ArrowRight" && state.stepIndex < totalSteps - 1) {
-      event.preventDefault();
-      stopAutoPlay();
-      state.stepIndex += 1;
-      state.selectedNote = null;
-      render();
-    }
-  };
+  if (rootForKeyboard) {
+    rootForKeyboard.onkeydown = (event: KeyboardEvent) => {
+      if (event.key === "ArrowLeft" && state.stepIndex > 0) {
+        event.preventDefault();
+        stopAutoPlay();
+        state.stepIndex -= 1;
+        state.selectedNote = null;
+        render();
+      } else if (event.key === "ArrowRight" && state.stepIndex < totalSteps - 1) {
+        event.preventDefault();
+        stopAutoPlay();
+        state.stepIndex += 1;
+        state.selectedNote = null;
+        render();
+      }
+    };
+  }
 
   render();
+  return { element: container, stopAutoPlay };
+}
+
+function buildVectorSpace3dSection(
+  body: VectorSpace3dBody,
+  state: SceneViewState,
+  panelKey: string,
+  load3dViewport: Vector3dModuleLoader,
+): HTMLElement {
+  const container = el("div", "sandbox-3d-body");
+
+  let paramValues = state.paramValuesByKey.get(panelKey);
+  if (!paramValues) {
+    paramValues = defaultParamValues(body.params);
+    state.paramValuesByKey.set(panelKey, paramValues);
+  }
+
+  const predictKey = `${panelKey}:predict`;
+  const hasPredict = Boolean(body.predict && body.predict.prompt.trim());
+
+  // Separate persistent viewport host so dragging sliders updates Three.js in-place at 60fps.
+  const predictHost = el("div", "sandbox-3d-predict-host");
+  const viewportFrame = el("div", "sandbox-3d-viewport-frame");
+  const viewportCanvasHost = el("div", "sandbox-3d-viewport");
+  viewportCanvasHost.append(el("div", "sandbox-3d-loading", t("sandbox.scene.3d.loading")));
+
+  const viewportBar = el("div", "sandbox-3d-viewport-bar");
+  viewportBar.append(el("span", "sandbox-3d-orbit-hint", t("sandbox.scene.3d.orbitHint")));
+  const resetCamBtn = el("button", "sandbox-scene-ctrl", t("sandbox.scene.3d.resetCamera"));
+  resetCamBtn.type = "button";
+  viewportBar.append(resetCamBtn);
+  viewportFrame.append(viewportCanvasHost, viewportBar);
+
+  const controlsHost = el("div", "sandbox-3d-controls-host");
+  const readoutsHost = el("div", "sandbox-3d-readouts-host");
+  const legendHost = el("div", "sandbox-3d-legend-host");
+  const noteHost = el("div", "sandbox-3d-note-host");
+
+  container.append(predictHost, viewportFrame, controlsHost, readoutsHost, legendHost, noteHost);
+
+  let viewportHandle: Vector3dViewportHandle | null = null;
+  resetCamBtn.onclick = () => viewportHandle?.resetCamera();
+
+  // Live DOM references for zero-rebuild 60fps slider updates.
+  const paramValueDisplays = new Map<string, HTMLElement>();
+  const paramInputs = new Map<string, HTMLInputElement>();
+  const stopButtonsByParam = new Map<string, Array<{ value: number; btn: HTMLButtonElement }>>();
+  const readoutValueSpans: Array<{ index: number; span: HTMLElement }> = [];
+
+  const syncLiveValues = () => {
+    viewportHandle?.updateParams(paramValues!);
+    for (const [pid, span] of paramValueDisplays) {
+      span.textContent = formatReadoutNumber(paramValues![pid] ?? 0);
+    }
+    for (const [pid, input] of paramInputs) {
+      input.value = String(paramValues![pid] ?? 0);
+    }
+    for (const [pid, list] of stopButtonsByParam) {
+      const cur = paramValues![pid] ?? 0;
+      for (const item of list) {
+        const active = Math.abs(cur - item.value) < 1e-4;
+        item.btn.className = `sandbox-3d-stop-btn${active ? " is-active" : ""}`;
+      }
+    }
+    for (const entry of readoutValueSpans) {
+      const ro = body.readouts?.[entry.index];
+      if (!ro) continue;
+      const val = evaluateScalar(ro.base, ro.terms, paramValues!);
+      entry.span.textContent = formatReadoutNumber(val);
+    }
+  };
+
+  let easeRaf = 0;
+  const animateParamTo = (paramId: string, targetValue: number) => {
+    if (typeof cancelAnimationFrame === "function" && easeRaf) {
+      cancelAnimationFrame(easeRaf);
+      easeRaf = 0;
+    }
+    const startVal = paramValues![paramId] ?? targetValue;
+    if (typeof requestAnimationFrame !== "function" || Math.abs(targetValue - startVal) < 1e-4) {
+      paramValues![paramId] = targetValue;
+      syncLiveValues();
+      return;
+    }
+    const startMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const durationMs = 260;
+    const tick = (now: number) => {
+      const elapsed = now - startMs;
+      const u = Math.min(1, elapsed / durationMs);
+      const eased = 1 - (1 - u) * (1 - u);
+      paramValues![paramId] = startVal + (targetValue - startVal) * eased;
+      syncLiveValues();
+      if (u < 1) {
+        easeRaf = requestAnimationFrame(tick);
+      } else {
+        paramValues![paramId] = targetValue;
+        syncLiveValues();
+        easeRaf = 0;
+      }
+    };
+    easeRaf = requestAnimationFrame(tick);
+  };
+
+  const renderControlsAndReadouts = () => {
+    const locked = hasPredict && !state.revealedSteps.has(predictKey);
+
+    // Predict gate
+    predictHost.replaceChildren();
+    if (hasPredict && body.predict) {
+      predictHost.append(
+        renderPredictGate(
+          body.predict,
+          predictKey,
+          state,
+          () => renderControlsAndReadouts(),
+          t("sandbox.scene.3d.predictUnlockHint"),
+        ),
+      );
+    }
+
+    // Parameter sliders + landmark stop pills
+    paramValueDisplays.clear();
+    paramInputs.clear();
+    stopButtonsByParam.clear();
+    controlsHost.replaceChildren();
+
+    if (body.params && body.params.length > 0) {
+      const panel = el("div", `sandbox-3d-params${locked ? " is-locked" : ""}`);
+      panel.append(el("div", "sandbox-sage-section-title", t("sandbox.scene.3d.paramsHeading")));
+      for (const param of body.params) {
+        const row = el("div", "sandbox-3d-param-row");
+        const head = el("div", "sandbox-3d-param-head");
+        const lbl = el("span", "sandbox-3d-param-label");
+        lbl.innerHTML = renderKatexHtml(param.label, false);
+        const valDisplay = el(
+          "span",
+          "sandbox-3d-param-val",
+          formatReadoutNumber(paramValues![param.id] ?? param.default),
+        );
+        paramValueDisplays.set(param.id, valDisplay);
+        head.append(lbl, el("span", "sandbox-3d-param-eq", " = "), valDisplay);
+
+        const slider = el("input", "sandbox-3d-slider");
+        slider.type = "range";
+        slider.min = String(param.min);
+        slider.max = String(param.max);
+        slider.step = String(param.step);
+        slider.value = String(paramValues![param.id] ?? param.default);
+        slider.disabled = locked;
+        slider.oninput = () => {
+          const parsed = Number(slider.value);
+          if (Number.isFinite(parsed)) {
+            paramValues![param.id] = parsed;
+            syncLiveValues();
+          }
+        };
+        paramInputs.set(param.id, slider);
+        row.append(head, slider);
+
+        if (param.stops && param.stops.length > 0) {
+          const stopsRow = el("div", "sandbox-3d-stops");
+          const btnList: Array<{ value: number; btn: HTMLButtonElement }> = [];
+          for (const stop of param.stops) {
+            const cur = paramValues![param.id] ?? param.default;
+            const active = Math.abs(cur - stop.value) < 1e-4;
+            const btn = el(
+              "button",
+              `sandbox-3d-stop-btn${active ? " is-active" : ""}`,
+              `${formatReadoutNumber(stop.value)}: ${stop.label}`,
+            );
+            btn.type = "button";
+            btn.disabled = locked;
+            btn.onclick = () => animateParamTo(param.id, stop.value);
+            btnList.push({ value: stop.value, btn });
+            stopsRow.append(btn);
+          }
+          stopButtonsByParam.set(param.id, btnList);
+          row.append(stopsRow);
+        }
+        panel.append(row);
+      }
+      controlsHost.append(panel);
+    }
+
+    // Live KaTeX scalar readouts
+    readoutValueSpans.length = 0;
+    readoutsHost.replaceChildren();
+    if (body.readouts && body.readouts.length > 0) {
+      const roWrap = el("div", "sandbox-3d-readouts");
+      for (let i = 0; i < body.readouts.length; i += 1) {
+        const ro = body.readouts[i];
+        const chip = el("div", `sandbox-scene-callout tone-${ro.tone ?? "primary"}`);
+        const lbl = el("span", "sandbox-scene-callout-math");
+        lbl.innerHTML = renderKatexHtml(ro.label, false);
+        const val = el(
+          "span",
+          "sandbox-3d-readout-val",
+          formatReadoutNumber(evaluateScalar(ro.base, ro.terms, paramValues!)),
+        );
+        readoutValueSpans.push({ index: i, span: val });
+        chip.append(lbl, el("span", "", " = "), val);
+        roWrap.append(chip);
+      }
+      readoutsHost.append(roWrap);
+    }
+
+    // Legend & vector notes
+    legendHost.replaceChildren();
+    const legend = el("div", "sandbox-3d-legend");
+    for (const plane of body.planes ?? []) {
+      const chip = el("span", `sandbox-3d-legend-chip tone-${plane.tone ?? "secondary"}`);
+      const dot = el("span", "sandbox-3d-swatch is-plane");
+      const lbl = el("span", "sandbox-3d-legend-math");
+      lbl.innerHTML = renderKatexHtml(plane.label, false);
+      chip.append(dot, lbl);
+      legend.append(chip);
+    }
+    for (const vec of body.vectors) {
+      const hasNote = Boolean(vec.note && vec.note.trim());
+      const chip = hasNote
+        ? el("button", `sandbox-3d-legend-chip tone-${vec.tone ?? "primary"} has-note`)
+        : el("span", `sandbox-3d-legend-chip tone-${vec.tone ?? "primary"}`);
+      if (hasNote && chip.tagName === "BUTTON") {
+        (chip as HTMLButtonElement).type = "button";
+        const noteText = vec.note!;
+        chip.onclick = () => {
+          state.selected3dNoteByKey.set(panelKey, { label: vec.label, note: noteText });
+          renderNote();
+        };
+      }
+      const dot = el("span", `sandbox-3d-swatch${vec.dashed ? " is-dashed" : ""}`);
+      const lbl = el("span", "sandbox-3d-legend-math");
+      lbl.innerHTML = renderKatexHtml(vec.label, false);
+      chip.append(dot, lbl);
+      legend.append(chip);
+    }
+    legendHost.append(legend);
+    renderNote();
+  };
+
+  const renderNote = () => {
+    noteHost.replaceChildren();
+    const selected = state.selected3dNoteByKey.get(panelKey);
+    if (!selected) return;
+    const box = el("div", "sandbox-scene-cell-note-box");
+    const head = el("span", "sandbox-scene-cell-note-title");
+    head.innerHTML = renderKatexHtml(selected.label, false);
+    const bodySpan = el("span", "sandbox-scene-cell-note-body");
+    appendInlineMathText(bodySpan, selected.note);
+    box.append(head, bodySpan);
+    noteHost.append(box);
+  };
+
+  renderControlsAndReadouts();
+
+  // Lazy-load Three.js controlled viewer asynchronously.
+  void load3dViewport()
+    .then((mod) => {
+      viewportHandle = mod.mountVectorSpace3dViewport(viewportCanvasHost, body, paramValues!);
+    })
+    .catch(() => {
+      viewportCanvasHost.replaceChildren(
+        el("div", "sandbox-3d-loading", t("sandbox.scene.3d.webglFallback")),
+      );
+    });
+
+  return container;
+}
+
+/**
+ * Renders an interactive Math Scene player (`matrix_stepper`, `vector_space_3d`,
+ * or two-pane `composite`).
+ */
+export function renderMathScenePlayer(
+  scene: StoredMathScene,
+  options: RenderMathSceneOptions = {},
+): HTMLElement {
+  const mode = options.mode ?? "inline";
+  const spec = scene.spec;
+  const state = getViewState(scene.scene_id, options.initialStepIndex);
+  const load3dViewport = options.load3dViewport ?? defaultLoad3dViewport;
+
+  const root = el("section", `sandbox-scene-card is-${mode} kind-${spec.kind}`);
+  root.dataset.sceneId = scene.scene_id;
+  root.tabIndex = 0;
+
+  let stopAutoPlayHook: (() => void) | null = null;
+
+  // 1. Header: title + epistemic badge + Open in Lab button
+  const header = el("header", "sandbox-scene-head");
+  const titleWrap = el("div", "sandbox-scene-title-wrap");
+  titleWrap.append(el("h4", "sandbox-scene-title", spec.title));
+  if (spec.subtitle) {
+    titleWrap.append(el("p", "sandbox-scene-subtitle", spec.subtitle));
+  }
+  const headActions = el("div", "sandbox-scene-head-actions");
+  headActions.append(
+    el(
+      "span",
+      `sandbox-scene-epistemic status-${spec.epistemic_status}`,
+      epistemicLabel(spec.epistemic_status),
+    ),
+  );
+  if (mode === "inline" && options.onOpenLab) {
+    const openLabBtn = el("button", "sandbox-scene-lab-btn", `⤢ ${t("sandbox.scene.openLab")}`);
+    openLabBtn.type = "button";
+    openLabBtn.onclick = () => {
+      stopAutoPlayHook?.();
+      options.onOpenLab?.(scene, state.stepIndex);
+    };
+    headActions.append(openLabBtn);
+  }
+  header.append(titleWrap, headActions);
+  root.append(header);
+
+  // 2. Optional SageMath receipt provenance strip
+  if (scene.sage_receipt_provenance) {
+    const prov = scene.sage_receipt_provenance;
+    const backend =
+      prov.backend_kind === "sympy_fallback"
+        ? t("sandbox.sage.backend.sympy_fallback")
+        : t("sandbox.sage.backend.sagemath");
+    const exactness =
+      prov.exactness === "numeric_float"
+        ? t("sandbox.sage.exactness.numeric_float")
+        : t("sandbox.sage.exactness.exact_symbolic");
+    const provLine = el(
+      "div",
+      `sandbox-scene-provenance${prov.backend_kind === "sympy_fallback" || prov.exactness === "numeric_float" ? " is-warn" : ""}`,
+      `Σ ${t("sandbox.scene.sageProvenance", {
+        backend,
+        exactness,
+        id: shortId(prov.receipt_id, "mathscape:sage-receipt/"),
+      })}`,
+    );
+    provLine.title = `${prov.receipt_id} · ${prov.version} (${prov.elapsed_ms}ms)`;
+    root.append(provLine);
+  }
+
+  // 3. Body dispatch (`matrix_stepper` | `vector_space_3d` | `composite`)
+  if (spec.kind === "matrix_stepper") {
+    const built = buildMatrixStepperSection(spec, state, "root", root);
+    stopAutoPlayHook = built.stopAutoPlay;
+    root.append(built.element);
+  } else if (spec.kind === "vector_space_3d") {
+    root.append(buildVectorSpace3dSection(spec, state, "root", load3dViewport));
+  } else if (spec.kind === "composite") {
+    const layout = spec.layout ?? "split_horizontal";
+    const grid = el("div", `sandbox-scene-composite layout-${layout}`);
+    const stopHooks: Array<() => void> = [];
+    for (const panel of spec.panels) {
+      const pane = el("div", `sandbox-scene-composite-pane kind-${panel.kind}`);
+      pane.dataset.panelId = panel.id;
+      if (panel.title) {
+        pane.append(el("h5", "sandbox-scene-pane-title", panel.title));
+      }
+      if (panel.kind === "matrix_stepper" && panel.matrices && panel.steps) {
+        const built = buildMatrixStepperSection(
+          { kind: "matrix_stepper", matrices: panel.matrices, steps: panel.steps },
+          state,
+          `panel:${panel.id}`,
+        );
+        stopHooks.push(built.stopAutoPlay);
+        pane.append(built.element);
+      } else if (panel.kind === "vector_space_3d" && panel.vectors) {
+        pane.append(
+          buildVectorSpace3dSection(
+            {
+              kind: "vector_space_3d",
+              params: panel.params,
+              planes: panel.planes,
+              vectors: panel.vectors,
+              points: panel.points,
+              readouts: panel.readouts,
+              predict: panel.predict,
+              camera: panel.camera,
+              axis_labels: panel.axis_labels,
+            },
+            state,
+            `panel:${panel.id}`,
+            load3dViewport,
+          ),
+        );
+      }
+      grid.append(pane);
+    }
+    stopAutoPlayHook = () => {
+      for (const fn of stopHooks) fn();
+    };
+    root.append(grid);
+  }
+
+  // 4. Permanent assumptions & epistemic caveats footer
+  const footer = el("footer", "sandbox-scene-footer");
+  if (spec.assumptions_shown && spec.assumptions_shown.length > 0) {
+    const aRow = el("div", "sandbox-scene-meta-line");
+    aRow.append(
+      el("span", "sandbox-scene-meta-key", `${t("sandbox.scene.assumptionsHeading")}：`),
+      el("span", "sandbox-scene-meta-val", spec.assumptions_shown.join("；")),
+    );
+    footer.append(aRow);
+  }
+  const cRow = el("div", "sandbox-scene-meta-line is-caveat");
+  cRow.append(
+    el("span", "sandbox-scene-meta-key", `${t("sandbox.scene.caveatsHeading")}：`),
+    el("span", "sandbox-scene-meta-val", spec.caveats.join("；")),
+  );
+  const idTag = el(
+    "span",
+    "sandbox-scene-id-tag",
+    t("sandbox.scene.sceneLabel", { id: shortId(scene.scene_id, "mathscape:scene/") }),
+  );
+  idTag.title = scene.scene_id;
+  footer.append(cRow, idTag);
+  root.append(footer);
+
   return root;
 }

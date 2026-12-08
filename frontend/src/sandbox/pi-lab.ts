@@ -33,7 +33,7 @@ export function openPiLab(scene: StoredMathScene, initialStepIndex = 0): void {
   overlay.setAttribute("aria-label", t("sandbox.scene.labTitle"));
 
   const dialog = document.createElement("div");
-  dialog.className = "pi-lab-dialog";
+  dialog.className = `pi-lab-dialog${scene.spec.kind === "composite" ? " is-composite" : ""}`;
 
   const topbar = document.createElement("div");
   topbar.className = "pi-lab-topbar";
