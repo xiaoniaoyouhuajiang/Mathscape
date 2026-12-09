@@ -342,6 +342,7 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
     let (span_drafts, span_diagnostics) =
         materialize_span_drafts(workspace, &store, &snapshot, &args, &ids);
     diagnostics.extend(span_diagnostics);
+    diagnostics.extend(section_anchor_diagnostics(&args));
 
     let operations = if !has_errors(&diagnostics) {
         match compile_operations(&args, &ids, &span_drafts) {
@@ -1422,6 +1423,48 @@ pub(super) fn map_page(
         (marker, Some(marker))
     };
     PageCoordinate::new(pdf, page.0, page.1, None).map_err(|error| error.to_string())
+}
+
+/// A new `section` unit whose new evidence spans are none of them a
+/// Markdown heading: the section is probably anchored on a sentence of its
+/// body (review item, never blocks). Spans referenced by stable id are not
+/// read here, so only proposals that create the anchor span are checked.
+fn section_anchor_diagnostics(args: &ProposeArgs) -> Vec<Diagnostic> {
+    let quotes: BTreeMap<&str, &str> = args
+        .proposed_objects
+        .iter()
+        .filter(|object| object.kind == "source_span" && object.op == "create")
+        .filter_map(|object| {
+            let quote = object.payload.as_ref()?.get("quote")?.as_str()?;
+            Some((object.local_ref.as_str(), quote))
+        })
+        .collect();
+    args.proposed_objects
+        .iter()
+        .filter(|object| object.kind == "source_unit" && object.op == "create")
+        .filter_map(|object| {
+            let payload = object.payload.as_ref()?;
+            if payload.get("kind")?.as_str()? != "section" {
+                return None;
+            }
+            let own: Vec<&str> = payload
+                .get("source_spans")?
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(|span| quotes.get(span.strip_prefix("$new:").unwrap_or(span)).copied())
+                .collect();
+            if own.is_empty() || own.iter().any(|quote| quote.trim_start().starts_with('#')) {
+                return None;
+            }
+            Some(Diagnostic::with_level(
+                Level::Info,
+                "section_anchor_not_heading",
+                "章节单元的原文片段不是 Markdown 标题，可能截取了正文句子充当章节锚点；标题在另一快照时，应让本快照的单元不挂父节点并在 unresolved 中说明",
+                Some(&object.local_ref),
+            ))
+        })
+        .collect()
 }
 
 /// Validate and materialize the server-owned SourceSpan fields. This reads

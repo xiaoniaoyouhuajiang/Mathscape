@@ -14,6 +14,7 @@
 | [discovery-run-recovery-v1.md](discovery-run-recovery-v1.md) | 发现运行台账与结果恢复 | 未标注 | 2026-10-08 |
 | [frontend-code-refactor.md](frontend-code-refactor.md) | 前端架构稳定化整改 | Approved（整改阶段） | 2026-09-29 |
 | [handwriting-input-infrastructure-v1.md](handwriting-input-infrastructure-v1.md) | 手写输入基础设施 | P0/P0.1 至 P3.1（含 P3.1.1）已实现并经用户回归确认；P3.2 暂缓 | 2026-10-17 |
+| [inquiry-anchored-learning-map-v0.1.md](inquiry-anchored-learning-map-v0.1.md) | 以问题为锚的学习地图：问题对象、学习模式、演绎回执与细粒度审核 | 提案草案（切片 1 已实现） | 2026-12-09 |
 | [ink-feynman-alignment-and-external-ingest-v0.1.md](ink-feynman-alignment-and-external-ingest-v0.1.md) | 手稿驱动费曼演绎对齐工作流与外部材料摄取 | 开发提案草案（模块四初版已落地；小π跨端连续闭环与对话解耦已修订） | 2026-12-05 |
 | [ink-notebook-integration-v1.md](ink-notebook-integration-v1.md) | 手稿融入数学笔记本 | 开发提案草案 | 2026-10-27 |
 | [markdown-patch-v1.md](markdown-patch-v1.md) | 内容发现中的 Markdown 校对 | 未标注 | 2026-10-07 |

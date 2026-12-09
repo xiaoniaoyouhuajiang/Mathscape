@@ -1,0 +1,209 @@
+# 以问题为锚的学习地图：问题对象、学习模式、演绎回执与细粒度审核 v0.1
+
+状态：讨论定稿的提案草案（2026-12-09）。切片 1（审核页逐条对照 + 自包含审核项）已实现，其余切片未实现。本文承接 [Phase2 写契约](../phase2-write-contract.md)、[语义写契约](../semantic-write-contract.md) 与 [手稿费曼演绎提案](ink-feynman-alignment-and-external-ingest-v0.1.md)；EMIR / RDTX 上位规范见 `docs/rdtx/`。
+
+---
+
+## 1. 背景：扩图与理解被生硬地绑在一起
+
+Mathscape 的定位是**学习笔记系统**：Agent 不替人思考，而是帮人构建心智模型，以及可复习、可研究的结构。地图记载客观载体（来源层）与语义对象（共享层），并关联到对用户最重要的东西——**问题本身**。
+
+过去的默认假设是"EMIR 能清楚表达数学构造的巧思，所以把材料扩进 EMIR 就能帮人理解"。沙箱 `sbx-20261101T235040-bc83e994` 的记录（用 `scripts/inspect-sandbox.py` 只读复盘）说明这条假设缺了一环：系统没有为"理解 / 问题"本身建模。
+
+### 1.1 案例一：按对象类型扩图（`change-set/a8cdc8ba…` v2，定理 8，仍待审）
+
+对话 d7 中的请求依次是：问能否创建表示核、约定卡、guards；请 Agent 找"适合提出这些对象"的定理；再围绕定理 8 发起提案。挑选数学内容的标准变成了"能把对象槽位填满"，结果是：
+
+- 伪分支：原文定理 8 只讲齐次递推，共享对象却被扩成齐次 / 非齐次两个分支。非齐次分支的"结论"是"定理 8 的分式不能直接使用；需先移出自由项"，这是操作提示，不是数学命题，而且同一情形还写进了 `exclusions`。
+- 定理的核心被书内编号挡住：$b_j$ "由关系 (83) 确定"，前提是"满足关系 (80)"。理解所需的三点都没有写出：
+  1. 令 $Q=1-c_1x-\dots-c_kx^k$，$Qf$ 在 $n\ge k$ 处的系数被递推消为 0，于是 $b_j=a_j-\sum_{i=1}^{j}c_ia_{j-i}$；
+  2. $Q(0)=1$，所以 $Q$ 在形式幂级数中可逆，不需要任何收敛条件；
+  3. 反方向（$P/Q$ 的系数满足递推）也成立，这才是可重建的表示对应。
+- 表示层放错位置：rationale 要建"两种表示之间的表示核"，但"之间"的关系是运输 T；表示核被窄绑到新建的概念上，没有连到已有的"母函数"概念和第二章的形式幂级数约定卡。`symbol_map` 的目标表达式写成了名词"特征多项式"。
+- 这份提案的 Debt 为 0。
+
+确定性校验只给了 info 级提示，上面这些都没被拦下。第二天这些错误被写进了 skill v0.8.0（commit `e73c608`）的禁令。修正落到了开发者的全局规则里，笔记拥有者在自己的地图上没有可执行的决定：只能整批接受（错误一并入图）或整批丢弃（可用的来源单元、引文、概念卡一并丢失）。
+
+### 1.2 案例二：学习者审核不了自己还不懂的结构（习题 8）
+
+- 11-11，用户明说"尚未学习解这道题所需的基本知识"。Agent 把第一章习题 8（$\sum\frac{1}{k+1}C_n^k=\frac{2^{n+1}-1}{n+1}$）误认作第五章第 8 题（数字和计数），建出 57 项提案，被整批接受。
+- 11-14 又基于同一误认建出 18 项提案（`8f0c3344` v2）：题型的 `task` 是数字和问题，引用的证据却是那道恒等式的原文。同样被整批接受。
+- 11-23，用户亲手解题时才发现题目不对，相隔 12 天。纠错用了 3 个提案，还额外放开了书内关系的退役（语义写契约 S4.4，2026-11-23 改定）。
+
+审核者正是"还不懂的人"。要求学习者判断"这批结构对不对"，这次审核注定流于形式。但学习者**能**核对"断言 ↔ 原文"是否对得上：题型的任务和它引用的原文摆在一起，一眼就能看出不是同一道题。
+
+### 1.3 案例三：理解留在对话里
+
+d5 中最有价值的是对话：用户问形式幂级数的等号与除法"不太像数学"，Agent 解释了逐系数相等，以及"分析 → 形式"是遗忘、"形式 → 分析"是带条件的运输。进入地图的只剩约定卡上的一行"相等 = 逐系数"。而这个困惑恰好是定理 8 成立的关键（$Q(0)=1$ 可逆），定理 8 提案却与它毫无连接。地图里最接近"理解"的对象是 d5 挂在手稿上的三笔"阅读账"，这里 Debt 被借来充当学习任务。
+
+### 1.4 问题陈述
+
+1. **单位不一致**：扩图以对象类型（R / DS / guards / alignment）为单位，理解以"一个问题被回答、一个困惑被消解"为单位。提案不声明自己服务于哪个问题，审核无从判断它是否推进了理解。
+2. **审核问错了问题**：现在问的是"结构是否正确"，学习者答不了；他能答的是"它和原文对得上吗""它回答了我的问题吗"。
+3. **决策权被架空**：只能整批接受或丢弃，意见要经 Agent 转述。改正还要为 R5 付代价（被替换提案的依赖者一律转 blocked），修正最终回流到开发者的全局规则。
+
+---
+
+## 2. 问题对象 Inquiry（学习者层 S4 的一等对象）
+
+### 2.1 决定
+
+用户的问题建成**学习者层（RDTX S4）的一等对象 Inquiry**，归用户所有；EMIR 共享层（S0–S3）保持客观。提案和地图对象通过 `serves` 指向 Inquiry。两者都需要：`serves` 必须有一个持久、可演化的目标，否则只能指向对话消息，而 transcript 与沙箱耦合，线程可能被重建或降级。
+
+为什么不放进 EMIR 共享层：
+
+- 共享对象面向跨材料、跨用户复用（EMIR 不变量 9–13）。"我为什么卡在这里"是个人状态，放进去会污染共享层。
+- 生命周期不同：问题会快速细化、拆分、搁置、解决，不需要 TrustRecord、对齐状态和 change_set 审核。用户每改一次问题都要走提案审核，这与"笔记"相悖。
+- 已有先例：NoteLink（`crates/mathscape-store-sqlite/src/ink_link.rs`，角色含 attempt / question / study，注明"不触碰 map_objects"）、`study_marks` sidecar、PendingQuestion，都是"用户层侧车 + 指向地图"的模式。RDTX 规范 §19.6 / §20 也把学习者差异放在视图层，只是缺少"问题模型"。
+
+### 2.2 最小形状（候选）
+
+```jsonc
+Inquiry {
+  "inquiry_id": "…",
+  "created_by": "user | agent_draft",          // Agent 草稿须用户确认后才生效
+  "text": "用户原话，不改写",
+  "refined": { "text": "协商后的精确问法", "agreed_at": "…" } | null,
+  "mode": "mastery | unblock | perspective",    // 主模式，见 §3
+  "mode_history": [ { "mode": "…", "at": "…" } ],
+  "anchors": [ /* InkLinkTarget：来源对象 / Markdown 范围 / 手稿 */ ],
+  "parent": "inquiry_id | null",                // 子问题 = 惰性路线图节点（§5）
+  "status": "open | narrowed | answered | dormant | dropped",
+  "assumed_known": [ { "ref": "object_id | text", "how": "probe_passed | user_declared | skipped", "at": "…" } ],
+  "receipts": [ /* 演绎回执，见 §4 */ ],
+  "resolution": { "summary_by_user": "…", "key_objects": ["map id"] } | null
+}
+```
+
+- 写入方：用户在 Desktop 直接写。Agent 只能起草 `refined` 和子问题（经 `user.ask` 确认），不能改用户原话，也不能把问题标为 answered。
+- 存储：独立侧车表（与 `ink_note_links`、`study_marks` 同类），不进 `map_objects`，不产生地图 revision。
+
+### 2.3 `serves`
+
+- `propose_changes` 新增字段 `serves: ["<inquiry_id>"] | "exploration"`。纯探索（例如测试工具能力）显式写 `exploration`，这样的提案合法，但审核页会标出"未服务任何问题"。
+- 审核页顶部显示"这份提案要回答：…"（Inquiry 原话 + 精确问法）。
+- 地图对象通过"所属的已接受 change set → serves"反查，不在对象 payload 中复制一份。
+- 学习视图可以按 Inquiry 过滤地图："为了这个问题，我建了 / 读了哪些东西"。
+
+---
+
+## 3. 学习模式：同一张地图，不同的扩图策略与完成标准
+
+| | mastery（系统掌握） | unblock（卡壳解锁） | perspective（视角拓展） |
+|---|---|---|---|
+| 典型场景 | 学一门课，并用习题巩固 | 工程师卡在论文的某一步 | 用另一套理论解释工程问题 |
+| 主要用到的 EMIR 部分 | 来源层结构、习题 → 题型、Debt 作为核对项 | 精确说法 + guards / exclusions + 假设 Debt（误用多出在前提上） | 表示核 + 运输 T + lost_information |
+| 扩图策略 | 沿教材铺开，只在跨题复用时升格 | 只建通往卡点的最短闭包，其余搁置（dormant） | 只建两端表示、桥，以及桥上的损失 |
+| 默认回执 | 独立做出 N 道题 | 能继续原推导，并说出所用定理的前提 | 讲清对应与损失，并在新例子上换一次表示 |
+| 默认展开（RDTX L0/L1/L2） | L1 | L0，按需展开到 L1 | L0 + T 细节 |
+
+- **混合**：每个 Inquiry 只有一个主模式，它决定扩图深度和 Agent 升格到哪一层。混合需求通过一组可自由组合的演绎回执来表达（例如 unblock 主模式 + 一道 mastery 式习题回执）。模式可以随时切换，切换记入 `mode_history`。
+- EMIR 的帮助确实强依赖目标：mastery 场景下，完整的 R/D/T/X 大多是负担；unblock 和 perspective 场景下，guards、Debt 和 T 恰好是理解的关键。主模式取代"有什么对象类型就造什么"的扩图方式。
+- 最高权重给数学理解：不变量见 §4。
+
+---
+
+## 4. 演绎回执：理解的结晶由用户产出、由用户认定
+
+**原则**：只有当用户能完整地、甚至扩展地向一个倾听者阐述一块理论，他才真正掌握了它。Inquiry 要转为 answered，必须至少有一条用户自己产出的回执；只有 Agent 的解释不算。
+
+```jsonc
+Receipt {
+  "receipt_id": "…",
+  "kind": "explain_back | worked_example | exercise | essay | note | sage | lean | ink",
+  "ref": "文本 / InkClip / ink span / artifact / scene id",
+  "covers": ["map id"],              // 这份演绎覆盖了哪些对象（Agent 可建议，用户确认）
+  "listener_feedback": "…" | null,  // Agent 作为倾听者的反馈：讲对的骨架 / 偏差 / 缺失前提（复用 feynman_align 姿态）
+  "machine_checks": [ /* 可选：lean.check / sage.probe 回执，只作证据 */ ],
+  "self_assessment": "understood | partly | not_yet",   // 只由用户填写
+  "at": "…"
+}
+```
+
+- 默认要求按主模式给出（见 §3 表），用户可以采纳默认值，也可以自行调整。
+- Agent 是倾听者，不是认证者：它给反馈、指出缺口、建议覆盖了哪些对象，但"是否理解"只由用户决定。`lean.check` / `sage.probe` 通过只是证据，不等于理解。
+- 演绎形式不限：自己构造一个例子、做一道习题、写短文向 Agent 阐述、写总结笔记、Sage / Lean 代码、手稿。
+- 回执可以偿还"学习类"账目（目前借用 Debt 表达的阅读任务），也为日后的复习提供材料。
+
+---
+
+## 5. "沉睡知识"型学习者：惰性前沿、唤醒探针、桥接已知表示
+
+有基础的工程师和数学爱好者，许多漏洞只是"在沉睡"，轻轻一碰就会被唤醒。他们常常跳过铺垫，直接要一条路线图。对应的手段：
+
+1. **从目标反向求前沿，不正向铺路线**：从目标定理或习题出发，沿 `cites / applies_method / proves / uses_entities` 求依赖闭包，只物化最近的 2–3 个前沿节点作为子 Inquiry，其余记为 dormant（与架构文档的"惰性更新"一致）。
+2. **唤醒探针**：每个前沿节点先给一个 1–2 分钟的小探针。通过就记入 `assumed_known: probe_passed` 并跳过；不通过才展开成阅读任务。首版复用 `user.ask`（选项或 `ink_requested` 手稿），给 `user.ask` 增加可选的 `purpose: "probe"` 与 `about: <object_id | inquiry_id>`，让结果可以归档进 Inquiry。需要时再考虑独立工具，并可配合 `sage.probe` 验算。
+3. **桥接已知表示**：经验型学习者靠已有的表示学新理论，这正是 R/T 的强项。沙箱证据：用户自己想到用 $\int_0^1$ 和帕斯卡递推解习题 8（微积分知识被唤醒）；d5 的"分析 ↔ 形式幂级数"讨论也是同一模式。这些桥应作为运输候选记录下来，并关联到该 Inquiry。
+4. **跳过要记账**：用户声明"跳过 / 我会"的前置条件记为 `assumed_known: skipped | user_declared`。之后出错时可以回溯到"这里和你跳过的 X 有关"，防止急于求成留下假理解。
+5. **对照沙箱**：本来更好的做法是先用"原文 ↔ 结构"和用户确认目标题，再探针"$\int_0^1x^k\,dx=?$"与 $C_n^k$ 的基本恒等式，只展开没通过的部分；而不是先建 57 项知识网。
+
+---
+
+## 6. 细粒度审核与拥有者决策权
+
+### 6.1 逐条对照（切片 1，已实现）
+
+- 审核工作区右侧的语义对象面板新增"逐条对照：断言 ↔ 原文"。每条断言（前提、陈述、定义、任务、守卫、分支前提 / 结论、排除项、账的义务、约定、局部符号）左侧显示断言全文（KaTeX），右侧显示**它自己** `evidence_spans` 引用的原文摘录（后端已核对的锚点）；分支前提没有单独证据时，回退到分支的证据。
+- 实现：`frontend/src/semantic/claims.ts`（纯模型）、`frontend/src/semantic/semantic-diff.ts` 的 `renderClaimEvidence`，覆盖共享对象、一笔账、约定卡。对齐线和表示绑定沿用已有的左右并排面板。
+- 回归：`frontend/tests/unit/semantic-claims.spec.ts` 复现 a8cdc8（伪分支与它引用的说明段并排）和 8f0c3344（题型任务与它引用的另一道题原文并排）。
+
+### 6.2 把 skill 禁令变成可定位的审核项（切片 1，已实现）
+
+开发者沉淀进 skill 的规则，同时变成每位笔记拥有者都能看到的、定位到具体条目的确定性提示（只是审核项，不阻塞）。详细规则见[语义写契约](../semantic-write-contract.md) §S5.2：
+
+| 码 | 规则 | 位置 |
+|---|---|---|
+| `warn: book_local_numbering` | 共享对象 declaration / problem_schema 的结构化文本，或表示核的 carrier / operations / invariants_and_domain 中，出现裸括号编号 `(83)` / `（80）`（排除函数参数与上标），或"定理 8 / 式 3 / Theorem 2" | `mathscape-orchestrator::semantic_plan::review_items` |
+| `warn: branch_conclusion_without_formula` | declaration 的分支结论里没有数学式 | 同上 |
+| `warn: target_expr_not_math` | 表示绑定的 `target_expr` 里没有数学式 | 同上 |
+| `info: section_anchor_not_heading` | 本提案新建的 section 单元，其本提案新建的原文片段都不是 Markdown 标题 | `mathscape-mcp::tools::propose::section_anchor_diagnostics` |
+
+对 a8cdc8 v2 重新校验，会得到全部四类提示（单测 `theorem8_proposal_surfaces_self_containment_review_items`、`section_unit_anchored_on_body_text_gets_review_item`）。
+
+### 6.3 后续切片（未实现）
+
+1. **审核原子与条目级接受 / 拒绝**（用户已同意解锁 P2 决策 4 的"change_set 内不拆分"）：
+   - 服务端从编译后的操作派生审核原子：span 并入引用它的原子，原子内依赖即 `$new:` 引用图；
+   - 勾选双向闭包，复用 `proposal-model.ts` 中 `select / deselect` 的算法；
+   - 部分接受后，剩余条目原样拆成同一 change_set 的新 version（作者 `system:split`，id 不变），R5 为"内容不变的系统拆分"开例外，依赖自动改指；
+   - 拒绝时预览本 version 内依赖者，可附理由码。
+2. **用户直接修改暂存条目**：Desktop 命令生成用户署名的新 version，走同一个 propose 校验器。只改 S4.3 白名单字段时，依赖者保持 staged；改身份字段（仅限尚未接受的 create）时，依赖者转 blocked。
+3. **决定回传**：下一轮注入 `mathscape.review_delta`，结构化列出逐项决定、理由和用户修改的前后差异。skill 规定用户修改具有权威性，Agent 推翻前必须 `user.ask`。
+4. **所有权留痕**：决定行区分"照提案接受 / 修改后接受 / 批量接受（未逐项打开） / 拒绝"，地图对象显示"由你确认 / 由你修改 / 批量接受"。
+
+---
+
+## 7. 切片与顺序
+
+| 切片 | 内容 | 状态 |
+|---|---|---|
+| 1 | 逐条对照面板 + 四类自包含审核项（§6.1–§6.2） | 已实现（2026-12-09） |
+| 2 | Inquiry 侧车表 + Desktop 编辑 + `propose_changes.serves` + 审核页标题 + skill 规则（主模式决定扩图深度） | 待做 |
+| 3 | 演绎回执（§4）：Desktop 录入、Agent 倾听反馈（复用 `feynman_align`）、用户自评 | 待做 |
+| 4 | 审核原子 + 条目级接受 / 拒绝 + 系统拆分（§6.3 第 1 项） | 待做 |
+| 5 | 用户修改暂存条目 + `review_delta`（§6.3 第 2、3 项） | 待做 |
+| 6 | 惰性前沿 + 唤醒探针（`user.ask` 的 `purpose: probe`）+ assumed_known（§5） | 待做 |
+
+---
+
+## 8. 决定记录（用户 2026-12-09）
+
+| # | 事项 | 决定 |
+|---|---|---|
+| D1 | 扩图单位与理解单位不一致是根本问题 | 认同 |
+| D2 | 问题对象的形态 | 学习者层一等对象 Inquiry + `serves` 连接；EMIR 共享层保持客观 |
+| D3 | 学习目标 | 三种模式（mastery / unblock / perspective），数学理解权重最高 |
+| D4 | 混合模式 | 单一主模式 + 可组合的演绎回执；模式可切换并留下记录 |
+| D5 | 回执要求 | 按模式给默认值，用户可以采纳或调整；是否理解由用户认定 |
+| D6 | 唤醒探针 | 首版复用 `user.ask` + 手稿，必要时再做独立工具 |
+| D7 | 审核粒度 | 解锁"change_set 内不拆分"，允许条目级接受；允许用户直接修改暂存条目 |
+| D8 | 第一轮落地 | 本提案 + 切片 1 |
+| D9 | EMIR-PB 预置网络 | 本提案暂不涉及 |
+
+## 9. 待决
+
+1. 部分接受后剩余条目的模型：系统拆分版本（推荐），还是条目状态表。
+2. 拒绝条目时本 version 内依赖者的默认处理：一并拒绝，还是保留下来交给 Agent 修。
+3. "尊重用户修改"是加服务端提示（例如 `warn: overrides_user_amendment`），还是只写进 skill。
+4. 批量审核对话框是否只默认勾选"机械"层条目。
+5. `serves: "exploration"` 是否需要在 Inquiry 侧留一个"探索记录"，以便日后挂回问题。

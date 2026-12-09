@@ -50,4 +50,6 @@
 - 对齐 `mathscape-mcp/21`（Stage 2：S2 完整 + S3 前半），在 `SKILL.md` §4.1–§4.3 与 `references/creation-rules.md` 中补齐内聚多分支/守卫/排除边界（`guards`、`guard_partition`、`branches`、`exclusions`、`target_branches`）、约定卡局部符号表（`local_symbols`）、表示核（`representation_core`）与表示绑定（`representation_binding`）的完整建模规范。
 - 吸收沙箱实测典型反例：明确 `proposed_objects` 与 `proposed_relations` 槽位边界、禁止把过程性不适用提示写成 `branches`、禁止在共享对象内残留单书公式编号、规范 `symbol_map` 的数学目标表达式与跨解析快照章节父链处理。
 
+## 仓库版变更（v0.8.5）
 
+- 审核项码表补充四个不阻塞的自包含提示（见 `docs/semantic-write-contract.md` §S5.2、`docs/proposals/inquiry-anchored-learning-map-v0.1.md` §6.2）：`book_local_numbering`、`branch_conclusion_without_formula`、`target_expr_not_math`（warn）与 `section_anchor_not_heading`（info）。它们把 v0.8.0 的几条禁令变成定位到具体条目的审核信号；收到时按禁令修订后用 `supersedes` 重提。

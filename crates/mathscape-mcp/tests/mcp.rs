@@ -1124,6 +1124,68 @@ fn source_relation_retire_stages_from_either_array_and_stays_relation_only() {
     assert_eq!(map_object_count(&f.root), initial_objects);
 }
 
+/// Regression: sandbox change set a8cdc8 anchored its section unit on a body
+/// sentence because the heading lived in another snapshot.
+#[test]
+fn section_unit_anchored_on_body_text_gets_review_item() {
+    let f = fixture();
+    let body = "# 引理 Lemma\n\nEvery bounded monotone sequence converges.\n";
+    let heading_end = "# 引理 Lemma".len() as u64;
+    let sentence = "Every bounded monotone sequence converges.";
+    let sentence_start = body.find(sentence).unwrap() as u64;
+    let propose = |request_id: &str, start: u64, end: u64, quote: &str| {
+        call(
+            &f.server,
+            "propose_changes",
+            json!({
+                "request_id": request_id,
+                "rationale": "【来源锚定】章节锚点",
+                "proposed_objects": [
+                    {"local_ref": "s1", "kind": "source_span", "op": "create", "payload": {
+                        "artifact_id": f.markdown.clone(),
+                        "md_byte_range": {"start": start, "end": end},
+                        "granularity": "inline",
+                        "quote": quote
+                    }},
+                    {"local_ref": "u1", "kind": "source_unit", "op": "create", "payload": {
+                        "kind": "section", "display_title": "引理", "parent": null,
+                        "source_spans": ["$new:s1"], "completeness": "complete"
+                    }}
+                ]
+            }),
+        )
+    };
+    let codes = |result: &Value| -> Vec<String> {
+        result["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "section_anchor_not_heading")
+            .map(|d| {
+                format!(
+                    "{}:{}",
+                    d["level"].as_str().unwrap(),
+                    d["local_ref"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let (heading, is_error) = propose("section-heading", 0, heading_end, "# 引理 Lemma");
+    assert!(!is_error, "{heading}");
+    assert_eq!(heading["status"], "staged", "{heading}");
+    assert!(codes(&heading).is_empty(), "{heading}");
+
+    let (sentence_anchor, is_error) = propose(
+        "section-sentence",
+        sentence_start,
+        sentence_start + sentence.len() as u64,
+        sentence,
+    );
+    assert!(!is_error, "{sentence_anchor}");
+    assert_eq!(sentence_anchor["status"], "staged", "{sentence_anchor}");
+    assert_eq!(codes(&sentence_anchor), vec!["info:u1".to_owned()]);
+}
+
 #[test]
 fn phase2_source_span_proposals_validate_ranges_and_use_content_identity() {
     let f = fixture();
