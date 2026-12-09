@@ -112,7 +112,10 @@ pub const SCENE_GET: &str = "scene.get";
 /// adds `scene.propose` (validates and persists immutable `matrix_stepper`
 /// scenes with epistemic caveats and optional `SageProbeReceipt` binding) and
 /// `scene.get` (reads stored scenes by content-addressed `scene_id`).
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/23";
+/// `/24`: Extends `scene.propose` (Proposal 1 Slice 2b) with `vector_space_3d`
+/// (controlled Three.js 3D subspace/hyperplane/slider viewer) and `composite`
+/// (two-pane linked scenes, e.g. `matrix_stepper` + `vector_space_3d`).
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/24";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -346,8 +349,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/23",
-        "5a9b99e7c710a72b8f551410c88dc762fa929b35e000679aad0646047a8b8366",
+        "mathscape-mcp/24",
+        "8a825bd37aa5eaff66774c8a62f2b4bb54a1cf532b07d63cc6ee052c214af634",
     );
 
     #[test]

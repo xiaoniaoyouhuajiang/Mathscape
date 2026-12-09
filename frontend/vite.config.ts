@@ -14,6 +14,20 @@ for (const folder of ["cmaps", "standard_fonts", "wasm"]) {
 
 export default defineConfig({
   clearScreen: false,
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor-three", test: /node_modules[\\/]three[\\/]/ },
+            { name: "vendor-pdfjs", test: /node_modules[\\/]pdfjs-dist[\\/]/ },
+            { name: "vendor-cytoscape", test: /node_modules[\\/]cytoscape[\\/]/ },
+            { name: "vendor-katex", test: /node_modules[\\/]katex[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
   plugins: [{
     name: "local-pdf-assets",
     generateBundle() {

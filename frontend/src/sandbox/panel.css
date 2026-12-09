@@ -2483,3 +2483,578 @@ button.sandbox-cite:focus-visible {
   flex: 1 1 auto;
   overflow-y: auto;
 }
+
+.pi-lab-dialog.is-composite {
+  width: min(1240px, 95vw);
+}
+
+/* Proposal 1 Slice 2b: Lightweight 3D subspace viewer & two-pane composite scenes. */
+.sandbox-scene-matrix-body,
+.sandbox-3d-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sandbox-3d-viewport-frame {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ms-border);
+  border-radius: 9px;
+  background: var(--ms-panel-deep);
+  overflow: hidden;
+}
+
+.sandbox-3d-viewport {
+  position: relative;
+  width: 100%;
+  height: 280px;
+  overflow: hidden;
+}
+
+.sandbox-scene-card.is-lab .sandbox-3d-viewport {
+  height: 390px;
+}
+
+.sandbox-3d-canvas-wrap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.sandbox-3d-canvas-wrap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.sandbox-3d-canvas-wrap canvas:active {
+  cursor: grabbing;
+}
+
+.sandbox-3d-label-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.sandbox-3d-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ms-panel-raised) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ms-border) 75%, transparent);
+  color: var(--ms-text);
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.sandbox-3d-label.tone-axis {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ms-text-muted);
+  font-size: 10px;
+}
+
+.sandbox-3d-label.tone-primary { border-color: color-mix(in srgb, var(--ms-accent) 65%, transparent); }
+.sandbox-3d-label.tone-secondary { border-color: color-mix(in srgb, #38bdf8 65%, transparent); }
+.sandbox-3d-label.tone-result { border-color: color-mix(in srgb, #22c55e 65%, transparent); }
+.sandbox-3d-label.tone-warn { border-color: var(--ms-warning-border); }
+
+.sandbox-3d-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--ms-text-muted);
+  font-size: 12px;
+}
+
+.sandbox-3d-svg-fallback {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  color: var(--ms-text);
+}
+
+.sandbox-3d-fallback-badge {
+  position: absolute;
+  bottom: 6px;
+  left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--ms-panel-raised);
+  border: 1px solid var(--ms-border);
+  color: var(--ms-text-muted);
+  font-size: 10px;
+}
+
+.sandbox-3d-viewport-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-top: 1px solid var(--ms-border);
+  background: var(--ms-panel-raised);
+}
+
+.sandbox-3d-orbit-hint {
+  color: var(--ms-text-muted);
+  font-size: 10px;
+}
+
+.sandbox-3d-params {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ms-border);
+  background: var(--ms-panel-deep);
+}
+
+.sandbox-3d-params.is-locked {
+  opacity: 0.6;
+}
+
+.sandbox-3d-param-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sandbox-3d-param-head {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.sandbox-3d-param-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  color: var(--ms-accent);
+}
+
+.sandbox-3d-slider {
+  width: 100%;
+  accent-color: var(--ms-accent);
+  cursor: pointer;
+}
+
+.sandbox-3d-stops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sandbox-3d-stop-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ms-control-border);
+  background: var(--ms-control);
+  color: var(--ms-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sandbox-3d-stop-btn:hover:not(:disabled) {
+  border-color: var(--ms-accent);
+  color: var(--ms-text);
+}
+
+.sandbox-3d-stop-btn.is-active {
+  border-color: var(--ms-accent);
+  background: var(--ms-selected);
+  color: var(--ms-text);
+  font-weight: 600;
+}
+
+.sandbox-3d-readouts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sandbox-3d-readout-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+}
+
+.sandbox-3d-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sandbox-3d-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ms-border);
+  background: var(--ms-panel-deep);
+  color: var(--ms-text);
+  font: inherit;
+  font-size: 11px;
+}
+
+.sandbox-3d-legend-chip.has-note {
+  cursor: pointer;
+}
+
+.sandbox-3d-legend-chip.has-note:hover {
+  border-color: var(--ms-accent);
+}
+
+.sandbox-3d-swatch {
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ms-accent);
+}
+
+.sandbox-3d-swatch.is-plane {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  opacity: 0.65;
+}
+
+.sandbox-3d-swatch.is-dashed {
+  background: repeating-linear-gradient(90deg, currentColor 0 3px, transparent 3px 5px);
+}
+
+.sandbox-3d-legend-chip.tone-secondary .sandbox-3d-swatch { background: #38bdf8; }
+.sandbox-3d-legend-chip.tone-result .sandbox-3d-swatch { background: #22c55e; }
+.sandbox-3d-legend-chip.tone-warn .sandbox-3d-swatch { background: var(--ms-warning); }
+.sandbox-3d-legend-chip.tone-mute .sandbox-3d-swatch { background: var(--ms-text-muted); }
+
+/* Two-pane composite layout */
+.sandbox-scene-composite {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.sandbox-scene-card.is-lab .sandbox-scene-composite.layout-split_horizontal {
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .sandbox-scene-card.is-lab .sandbox-scene-composite.layout-split_horizontal {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sandbox-scene-composite-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 9px;
+  border: 1px solid var(--ms-border);
+  background: color-mix(in srgb, var(--ms-panel-raised) 55%, var(--ms-panel-deep));
+}
+
+.sandbox-scene-pane-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ms-text);
+}
+
+/* Ephemeral Side-Ask ("问小π这一步 · 不入主线") */
+.sandbox-scene-sideask-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ms-accent) 55%, var(--ms-control-border));
+  background: color-mix(in srgb, var(--ms-accent) 12%, var(--ms-control));
+  color: var(--ms-text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.sandbox-scene-sideask-btn:hover,
+.sandbox-scene-sideask-btn.is-active {
+  border-color: var(--ms-accent);
+  background: color-mix(in srgb, var(--ms-accent) 24%, var(--ms-control));
+}
+
+.sandbox-scene-sideask-btn.is-busy {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ms-accent) 30%, transparent);
+}
+
+.sandbox-scene-cell-note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sandbox-scene-note-ask-btn {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ms-accent) 45%, var(--ms-border));
+  background: transparent;
+  color: var(--ms-accent);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sandbox-scene-note-ask-btn:hover {
+  background: color-mix(in srgb, var(--ms-accent) 16%, transparent);
+}
+
+.sandbox-sideask-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--ms-accent) 55%, var(--ms-border));
+  background: color-mix(in srgb, var(--ms-accent) 6%, var(--ms-panel-deep));
+}
+
+.sandbox-sideask-drawer[hidden] {
+  display: none;
+}
+
+.sandbox-sideask-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sandbox-sideask-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sandbox-sideask-title {
+  font-size: 12px;
+  color: var(--ms-text);
+}
+
+.sandbox-sideask-ephemeral-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ms-accent) 45%, var(--ms-border));
+  background: color-mix(in srgb, var(--ms-accent) 14%, var(--ms-panel-raised));
+  color: var(--ms-accent);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: help;
+}
+
+.sandbox-sideask-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sandbox-sideask-anchor {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ms-border);
+  background: var(--ms-panel-raised);
+  font-size: 11px;
+}
+
+.sandbox-sideask-anchor-key {
+  color: var(--ms-text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sandbox-sideask-anchor-val {
+  color: var(--ms-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sandbox-sideask-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sandbox-scene-card.is-lab .sandbox-sideask-messages {
+  max-height: 320px;
+}
+
+.sandbox-sideask-empty {
+  margin: 0;
+  color: var(--ms-text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.sandbox-sideask-exchange {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--ms-border);
+  background: var(--ms-panel-raised);
+}
+
+.sandbox-sideask-q {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ms-border) 70%, transparent);
+}
+
+.sandbox-sideask-q-anchor {
+  font-size: 10px;
+  color: var(--ms-text-muted);
+}
+
+.sandbox-sideask-q-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-text);
+  white-space: pre-wrap;
+}
+
+.sandbox-sideask-a {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ms-text);
+}
+
+.sandbox-sideask-answer.markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.sandbox-sideask-answer.markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+.sandbox-sideask-thinking {
+  color: var(--ms-accent);
+  font-size: 11px;
+  font-style: italic;
+}
+
+.sandbox-sideask-status {
+  font-size: 11px;
+}
+
+.sandbox-sideask-status.is-cancelled {
+  color: var(--ms-text-muted);
+  font-style: italic;
+}
+
+.sandbox-sideask-status.is-failed {
+  color: var(--ms-warning);
+}
+
+.sandbox-sideask-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sandbox-sideask-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ms-control-border);
+  background: var(--ms-control);
+  color: var(--ms-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sandbox-sideask-chip:hover:not(:disabled) {
+  border-color: var(--ms-accent);
+  color: var(--ms-text);
+}
+
+.sandbox-sideask-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sandbox-sideask-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.sandbox-sideask-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ms-control-border);
+  background: var(--ms-panel-raised);
+  color: var(--ms-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.sandbox-sideask-input:focus {
+  outline: none;
+  border-color: var(--ms-accent);
+}
+
+.sandbox-sideask-submit,
+.sandbox-sideask-cancel {
+  flex: 0 0 auto;
+  padding: 6px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--ms-accent);
+  background: var(--ms-accent);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sandbox-sideask-cancel {
+  border-color: var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-text);
+}
+
+.sandbox-sideask-submit:disabled,
+.sandbox-sideask-cancel:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

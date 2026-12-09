@@ -10,18 +10,22 @@ mod validate;
 
 pub use error::SceneError;
 pub use ir::{
-    DEFAULT_SCENES_REL_DIR, HighlightTarget, HighlightTone, MATH_SCENE_ARTIFACT_SCHEMA,
-    MATH_SCENE_ID_PREFIX, MATH_SCENE_IR_VERSION, MathSceneSpec, MatrixCell, MatrixHighlight,
-    MatrixRole, MatrixStep, MatrixStepperBody, NamedMatrix, SageReceiptProvenance, SceneBody,
-    SceneDiagnostic, SceneDiagnosticSeverity, SceneEpistemicStatus, ScenePrediction, StepCallout,
-    StoredMathScene,
+    CameraPreset3d, CompositeLayout, CompositePanel, CompositeSceneBody, DEFAULT_SCENES_REL_DIR,
+    HighlightTarget, HighlightTone, MATH_SCENE_ARTIFACT_SCHEMA, MATH_SCENE_ID_PREFIX,
+    MATH_SCENE_IR_VERSION, MathSceneSpec, MatrixCell, MatrixHighlight, MatrixRole, MatrixStep,
+    MatrixStepperBody, NamedMatrix, ParameterStop, SageReceiptProvenance, ScalarParamTerm,
+    SceneBody, SceneDiagnostic, SceneDiagnosticSeverity, SceneEpistemicStatus, SceneParameter,
+    ScenePrediction, SpacePlane3d, SpacePoint3d, SpaceVector3d, StepCallout, StoredMathScene,
+    VectorParamTerm, VectorReadout3d, VectorSpace3dBody,
 };
 pub use store::{MathSceneStore, compute_scene_id};
 pub use validate::{
-    DENSE_HIGHLIGHTS_WARN, MAX_ASSUMPTIONS, MAX_CALLOUTS_PER_STEP, MAX_CAVEATS,
-    MAX_CELL_LATEX_CHARS, MAX_HIGHLIGHTS_PER_STEP, MAX_ILLUSTRATES, MAX_MATRICES, MAX_MATRIX_DIM,
-    MAX_PREDICT_CHOICES, MAX_SCENE_JSON_BYTES, MAX_STEPS, MAX_SUBTITLE_CHARS, MAX_TITLE_CHARS,
-    SceneValidationOutcome, WIDE_CELL_WARN_CHARS, parse_and_validate_scene, validate_scene,
+    DENSE_HIGHLIGHTS_WARN, MAX_3D_PARAMS, MAX_3D_PLANES, MAX_3D_POINTS, MAX_3D_READOUTS,
+    MAX_3D_STOPS_PER_PARAM, MAX_3D_VECTORS, MAX_ASSUMPTIONS, MAX_CALLOUTS_PER_STEP, MAX_CAVEATS,
+    MAX_CELL_LATEX_CHARS, MAX_COMPOSITE_PANELS, MAX_HIGHLIGHTS_PER_STEP, MAX_ILLUSTRATES,
+    MAX_MATRICES, MAX_MATRIX_DIM, MAX_PREDICT_CHOICES, MAX_SCENE_JSON_BYTES, MAX_STEPS,
+    MAX_SUBTITLE_CHARS, MAX_TITLE_CHARS, SceneValidationOutcome, WIDE_CELL_WARN_CHARS,
+    parse_and_validate_scene, validate_scene,
 };
 
 #[cfg(test)]
@@ -274,5 +278,161 @@ mod tests {
         let res2 = parse_and_validate_scene(blank, None);
         assert!(res2.has_errors());
         assert!(res2.diagnostics.iter().any(|d| d.code == "empty_operator"));
+    }
+
+    #[test]
+    fn validates_vector_space_3d_and_composite_exp1_golden_case() {
+        let v3d = json!({
+            "ir_version": MATH_SCENE_IR_VERSION,
+            "kind": "vector_space_3d",
+            "title": "广义投影 P_α = I - α v v^T 的三维几何轨线",
+            "epistemic_status": "numeric_check",
+            "assumptions_shown": ["v = (1/3, 2/3, 2/3)^T 为单位向量", "w_0 = (1, 1, 0)^T，v^T w_0 = 1"],
+            "caveats": ["本场景仅展示 ℝ³ 中的具体向量算例，非高维一般性证明。"],
+            "params": [{
+                "id": "alpha",
+                "label": "\\alpha",
+                "min": 0.0,
+                "max": 6.0,
+                "step": 0.1,
+                "default": 1.0,
+                "stops": [
+                    { "value": 0.0, "label": "原向量 w_0" },
+                    { "value": 1.0, "label": "正交投影" },
+                    { "value": 2.0, "label": "镜面反射" },
+                    { "value": 6.0, "label": "强负反馈制动" }
+                ]
+            }],
+            "planes": [{
+                "id": "safe_plane",
+                "label": "v^\\perp",
+                "normal": [0.3333333, 0.6666667, 0.6666667],
+                "extent": 3.0,
+                "tone": "secondary"
+            }],
+            "vectors": [
+                {
+                    "id": "v",
+                    "label": "v",
+                    "base": [0.3333333, 0.6666667, 0.6666667],
+                    "tone": "warn"
+                },
+                {
+                    "id": "u",
+                    "label": "u \\in v^\\perp",
+                    "base": [2.0, -1.0, 0.0],
+                    "tone": "secondary",
+                    "note": "正交安全向量：任意 α 下零干扰"
+                },
+                {
+                    "id": "w0",
+                    "label": "w_0",
+                    "base": [1.0, 1.0, 0.0],
+                    "tone": "mute",
+                    "dashed": true
+                },
+                {
+                    "id": "w_alpha",
+                    "label": "w'(\\alpha)",
+                    "base": [1.0, 1.0, 0.0],
+                    "terms": [{ "param_id": "alpha", "delta": [-0.3333333, -0.6666667, -0.6666667] }],
+                    "tone": "result",
+                    "show_trail": true
+                }
+            ],
+            "readouts": [{
+                "label": "v^\\top w'(\\alpha)",
+                "base": 1.0,
+                "terms": [{ "param_id": "alpha", "coeff": -1.0 }],
+                "tone": "result"
+            }]
+        });
+        let ok = parse_and_validate_scene(v3d.clone(), None);
+        assert!(!ok.has_errors(), "diagnostics={:?}", ok.diagnostics);
+
+        // Composite combining matrix_stepper + vector_space_3d (Golden Case 3)
+        let matrix_src = wsp_matrix_stepper_json(None);
+        let composite = json!({
+            "ir_version": MATH_SCENE_IR_VERSION,
+            "kind": "composite",
+            "title": "Weight-Space Programming · 秩一投影双视角实验台",
+            "epistemic_status": "numeric_check",
+            "assumptions_shown": ["v^T v = 1", "u ⊥ v"],
+            "caveats": ["3D 与 3×2 有理实例联动示意，非一般形式证明。"],
+            "layout": "split_horizontal",
+            "panels": [
+                {
+                    "id": "left_matrix",
+                    "title": "代数拆解：W'(α) = W - α v (v^T W)",
+                    "kind": "matrix_stepper",
+                    "matrices": matrix_src["matrices"],
+                    "steps": matrix_src["steps"]
+                },
+                {
+                    "id": "right_3d",
+                    "title": "几何轨线：拖动 α 观察穿过安全超平面 v^⊥",
+                    "kind": "vector_space_3d",
+                    "params": v3d["params"],
+                    "planes": v3d["planes"],
+                    "vectors": v3d["vectors"],
+                    "readouts": v3d["readouts"]
+                }
+            ]
+        });
+        let comp_res = parse_and_validate_scene(composite, None);
+        assert!(
+            !comp_res.has_errors(),
+            "diagnostics={:?}",
+            comp_res.diagnostics
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_3d_plane_normal_unknown_param_and_nested_composite() {
+        let bad_3d = json!({
+            "ir_version": MATH_SCENE_IR_VERSION,
+            "kind": "vector_space_3d",
+            "title": "bad 3d",
+            "epistemic_status": "illustration",
+            "caveats": ["demo"],
+            "planes": [{ "id": "p", "label": "P", "normal": [0.0, 0.0, 0.0] }],
+            "vectors": [{
+                "id": "v",
+                "label": "v",
+                "base": [1.0, 0.0, 0.0],
+                "terms": [{ "param_id": "missing_param", "delta": [1.0, 0.0, 0.0] }]
+            }]
+        });
+        let res = parse_and_validate_scene(bad_3d, None);
+        assert!(res.has_errors());
+        assert!(
+            res.diagnostics
+                .iter()
+                .any(|d| d.code == "degenerate_plane_normal")
+        );
+        assert!(
+            res.diagnostics
+                .iter()
+                .any(|d| d.code == "unknown_param_ref")
+        );
+
+        let nested = json!({
+            "ir_version": MATH_SCENE_IR_VERSION,
+            "kind": "composite",
+            "title": "nested",
+            "epistemic_status": "illustration",
+            "caveats": ["demo"],
+            "panels": [
+                { "id": "p1", "kind": "composite", "panels": [] },
+                { "id": "p2", "kind": "vector_space_3d", "vectors": [{ "id": "v", "label": "v", "base": [1,0,0] }] }
+            ]
+        });
+        let res2 = parse_and_validate_scene(nested, None);
+        assert!(res2.has_errors());
+        assert!(
+            res2.diagnostics
+                .iter()
+                .any(|d| d.code == "nested_composite_disallowed")
+        );
     }
 }

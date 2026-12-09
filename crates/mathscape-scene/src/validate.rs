@@ -7,8 +7,9 @@ use mathscape_tool_sage::{SAGE_RECEIPT_ID_PREFIX, SageProbeStatus, SageReceiptSt
 use serde_json::Value;
 
 use crate::{
-    HighlightTarget, MATH_SCENE_IR_VERSION, MathSceneSpec, MatrixStepperBody,
-    SageReceiptProvenance, SceneBody, SceneDiagnostic, SceneDiagnosticSeverity,
+    CompositeSceneBody, HighlightTarget, MATH_SCENE_IR_VERSION, MathSceneSpec, MatrixStepperBody,
+    SageReceiptProvenance, SceneBody, SceneDiagnostic, SceneDiagnosticSeverity, ScenePrediction,
+    VectorParamTerm, VectorSpace3dBody,
 };
 
 pub const MAX_SCENE_JSON_BYTES: usize = 128 * 1024;
@@ -26,6 +27,14 @@ pub const MAX_PREDICT_CHOICES: usize = 6;
 pub const MAX_CELL_LATEX_CHARS: usize = 256;
 pub const WIDE_CELL_WARN_CHARS: usize = 96;
 pub const DENSE_HIGHLIGHTS_WARN: usize = 6;
+
+pub const MAX_3D_PARAMS: usize = 4;
+pub const MAX_3D_STOPS_PER_PARAM: usize = 8;
+pub const MAX_3D_PLANES: usize = 4;
+pub const MAX_3D_VECTORS: usize = 16;
+pub const MAX_3D_POINTS: usize = 12;
+pub const MAX_3D_READOUTS: usize = 6;
+pub const MAX_COMPOSITE_PANELS: usize = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneValidationOutcome {
@@ -98,8 +107,21 @@ pub fn parse_and_validate_scene(
             "caveats",
             "sage_receipt_ref",
             "kind",
+            // matrix_stepper
             "matrices",
             "steps",
+            // vector_space_3d
+            "params",
+            "planes",
+            "vectors",
+            "points",
+            "readouts",
+            "predict",
+            "camera",
+            "axis_labels",
+            // composite
+            "layout",
+            "panels",
         ];
         for key in map.keys() {
             if !ALLOWED_TOP_KEYS.contains(&key.as_str()) {
@@ -276,9 +298,7 @@ pub fn validate_scene(
         }
     }
 
-    match &spec.body {
-        SceneBody::MatrixStepper(body) => validate_matrix_stepper(body, &mut diagnostics),
-    }
+    validate_body(&spec.body, "", false, &mut diagnostics);
 
     let has_errors = diagnostics
         .iter()
@@ -291,7 +311,472 @@ pub fn validate_scene(
     }
 }
 
-fn validate_matrix_stepper(body: &MatrixStepperBody, diagnostics: &mut Vec<SceneDiagnostic>) {
+fn validate_body(
+    body: &SceneBody,
+    prefix: &str,
+    inside_composite: bool,
+    diagnostics: &mut Vec<SceneDiagnostic>,
+) {
+    match body {
+        SceneBody::MatrixStepper(m) => validate_matrix_stepper(m, prefix, diagnostics),
+        SceneBody::VectorSpace3d(v) => validate_vector_space_3d(v, prefix, diagnostics),
+        SceneBody::Composite(c) => {
+            if inside_composite {
+                diagnostics.push(err(
+                    "nested_composite_disallowed",
+                    "composite panels cannot contain nested composite scenes",
+                    Some(prefix),
+                ));
+            } else {
+                validate_composite(c, diagnostics);
+            }
+        }
+    }
+}
+
+fn prefixed(prefix: &str, path: &str) -> String {
+    if prefix.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{prefix}.{path}")
+    }
+}
+
+fn validate_composite(body: &CompositeSceneBody, diagnostics: &mut Vec<SceneDiagnostic>) {
+    if body.panels.len() != MAX_COMPOSITE_PANELS {
+        diagnostics.push(err(
+            "invalid_composite_panel_count",
+            format!(
+                "composite scene must contain exactly {MAX_COMPOSITE_PANELS} panels (got {})",
+                body.panels.len()
+            ),
+            Some("panels"),
+        ));
+    }
+    let mut seen_ids = HashSet::new();
+    for (idx, panel) in body.panels.iter().enumerate() {
+        let pbase = format!("panels[{idx}]");
+        let id = panel.id.trim();
+        if !is_valid_ascii_id(id) {
+            diagnostics.push(err(
+                "invalid_panel_id",
+                format!(
+                    "panel id `{}` must be non-empty ASCII alphanumeric/`_`/`-`/`.`",
+                    panel.id
+                ),
+                Some(&format!("{pbase}.id")),
+            ));
+        } else if !seen_ids.insert(id) {
+            diagnostics.push(err(
+                "duplicate_panel_id",
+                format!("duplicate composite panel id `{id}`"),
+                Some(&format!("{pbase}.id")),
+            ));
+        }
+        if let Some(title) = &panel.title {
+            check_safe_text(title, &format!("{pbase}.title"), diagnostics);
+        }
+        validate_body(&panel.body, &pbase, true, diagnostics);
+    }
+}
+
+fn validate_vector_space_3d(
+    body: &VectorSpace3dBody,
+    prefix: &str,
+    diagnostics: &mut Vec<SceneDiagnostic>,
+) {
+    if body.params.len() > MAX_3D_PARAMS {
+        diagnostics.push(err(
+            "too_many_params",
+            format!("vector_space_3d supports at most {MAX_3D_PARAMS} parameters"),
+            Some(&prefixed(prefix, "params")),
+        ));
+    }
+    let mut param_bounds: HashMap<&str, (f64, f64)> = HashMap::new();
+    for (idx, param) in body.params.iter().enumerate() {
+        let base = prefixed(prefix, &format!("params[{idx}]"));
+        let id = param.id.trim();
+        if !is_valid_ascii_id(id) {
+            diagnostics.push(err(
+                "invalid_param_id",
+                format!(
+                    "parameter id `{}` must be non-empty ASCII identifier",
+                    param.id
+                ),
+                Some(&format!("{base}.id")),
+            ));
+        } else if param_bounds.contains_key(id) {
+            diagnostics.push(err(
+                "duplicate_param_id",
+                format!("duplicate parameter id `{id}`"),
+                Some(&format!("{base}.id")),
+            ));
+        }
+        if param.label.trim().is_empty() {
+            diagnostics.push(err(
+                "empty_param_label",
+                "parameter label must not be blank",
+                Some(&format!("{base}.label")),
+            ));
+        }
+        check_safe_text(&param.label, &format!("{base}.label"), diagnostics);
+
+        if !param.min.is_finite()
+            || !param.max.is_finite()
+            || !param.step.is_finite()
+            || !param.default.is_finite()
+        {
+            diagnostics.push(err(
+                "non_finite_param",
+                format!("parameter `{id}` min/max/step/default must all be finite"),
+                Some(&base),
+            ));
+            continue;
+        }
+        if param.min >= param.max {
+            diagnostics.push(err(
+                "invalid_param_range",
+                format!(
+                    "parameter `{id}` requires min < max (got {}..={})",
+                    param.min, param.max
+                ),
+                Some(&base),
+            ));
+        }
+        if param.step <= 0.0 || param.step > (param.max - param.min) {
+            diagnostics.push(err(
+                "invalid_param_step",
+                format!("parameter `{id}` step must satisfy 0 < step <= max - min"),
+                Some(&format!("{base}.step")),
+            ));
+        }
+        if param.default < param.min || param.default > param.max {
+            diagnostics.push(err(
+                "param_default_out_of_range",
+                format!("parameter `{id}` default must lie within [min, max]"),
+                Some(&format!("{base}.default")),
+            ));
+        }
+        if param.stops.len() > MAX_3D_STOPS_PER_PARAM {
+            diagnostics.push(err(
+                "too_many_param_stops",
+                format!("parameter `{id}` exceeds maximum of {MAX_3D_STOPS_PER_PARAM} stops"),
+                Some(&format!("{base}.stops")),
+            ));
+        }
+        for (s_idx, stop) in param.stops.iter().enumerate() {
+            let spath = format!("{base}.stops[{s_idx}]");
+            if !stop.value.is_finite() || stop.value < param.min || stop.value > param.max {
+                diagnostics.push(err(
+                    "param_stop_out_of_range",
+                    format!("stop value {} must lie within [min, max]", stop.value),
+                    Some(&spath),
+                ));
+            }
+            if stop.label.trim().is_empty() {
+                diagnostics.push(err(
+                    "empty_stop_label",
+                    "parameter stop label must not be blank",
+                    Some(&format!("{spath}.label")),
+                ));
+            }
+            check_safe_text(&stop.label, &format!("{spath}.label"), diagnostics);
+        }
+        if is_valid_ascii_id(id) {
+            param_bounds.insert(id, (param.min, param.max));
+        }
+    }
+
+    if body.planes.len() > MAX_3D_PLANES {
+        diagnostics.push(err(
+            "too_many_planes",
+            format!("vector_space_3d supports at most {MAX_3D_PLANES} planes"),
+            Some(&prefixed(prefix, "planes")),
+        ));
+    }
+    let mut plane_ids = HashSet::new();
+    for (idx, plane) in body.planes.iter().enumerate() {
+        let base = prefixed(prefix, &format!("planes[{idx}]"));
+        let id = plane.id.trim();
+        if !is_valid_ascii_id(id) {
+            diagnostics.push(err(
+                "invalid_plane_id",
+                format!("plane id `{}` must be non-empty ASCII identifier", plane.id),
+                Some(&format!("{base}.id")),
+            ));
+        } else if !plane_ids.insert(id) {
+            diagnostics.push(err(
+                "duplicate_plane_id",
+                format!("duplicate plane id `{id}`"),
+                Some(&format!("{base}.id")),
+            ));
+        }
+        if plane.label.trim().is_empty() {
+            diagnostics.push(err(
+                "empty_plane_label",
+                "plane label must not be blank",
+                Some(&format!("{base}.label")),
+            ));
+        }
+        check_safe_text(&plane.label, &format!("{base}.label"), diagnostics);
+        check_vec3_finite(&plane.normal, &format!("{base}.normal"), diagnostics);
+        check_vec3_finite(&plane.point, &format!("{base}.point"), diagnostics);
+        let norm_sq = plane.normal[0] * plane.normal[0]
+            + plane.normal[1] * plane.normal[1]
+            + plane.normal[2] * plane.normal[2];
+        if norm_sq.is_finite() && norm_sq <= 1e-12 {
+            diagnostics.push(err(
+                "degenerate_plane_normal",
+                format!("plane `{id}` normal vector must be non-zero"),
+                Some(&format!("{base}.normal")),
+            ));
+        }
+        if !plane.extent.is_finite() || plane.extent <= 0.1 || plane.extent > 50.0 {
+            diagnostics.push(err(
+                "invalid_plane_extent",
+                format!("plane `{id}` extent must be finite in (0.1, 50.0]"),
+                Some(&format!("{base}.extent")),
+            ));
+        }
+    }
+
+    if body.vectors.is_empty() {
+        diagnostics.push(err(
+            "empty_vectors",
+            "vector_space_3d requires at least one vector",
+            Some(&prefixed(prefix, "vectors")),
+        ));
+    } else if body.vectors.len() > MAX_3D_VECTORS {
+        diagnostics.push(err(
+            "too_many_vectors",
+            format!("vector_space_3d supports at most {MAX_3D_VECTORS} vectors"),
+            Some(&prefixed(prefix, "vectors")),
+        ));
+    }
+    let mut vec_ids = HashSet::new();
+    for (idx, vec) in body.vectors.iter().enumerate() {
+        let base = prefixed(prefix, &format!("vectors[{idx}]"));
+        let id = vec.id.trim();
+        if !is_valid_ascii_id(id) {
+            diagnostics.push(err(
+                "invalid_vector_id",
+                format!("vector id `{}` must be non-empty ASCII identifier", vec.id),
+                Some(&format!("{base}.id")),
+            ));
+        } else if !vec_ids.insert(id) {
+            diagnostics.push(err(
+                "duplicate_vector_id",
+                format!("duplicate vector id `{id}`"),
+                Some(&format!("{base}.id")),
+            ));
+        }
+        if vec.label.trim().is_empty() {
+            diagnostics.push(err(
+                "empty_vector_label",
+                "vector label must not be blank",
+                Some(&format!("{base}.label")),
+            ));
+        }
+        check_safe_text(&vec.label, &format!("{base}.label"), diagnostics);
+        check_vec3_finite(&vec.origin, &format!("{base}.origin"), diagnostics);
+        check_vec3_finite(&vec.base, &format!("{base}.base"), diagnostics);
+        validate_vec_terms(
+            &vec.origin_terms,
+            &param_bounds,
+            &format!("{base}.origin_terms"),
+            diagnostics,
+        );
+        validate_vec_terms(
+            &vec.terms,
+            &param_bounds,
+            &format!("{base}.terms"),
+            diagnostics,
+        );
+        if let Some(note) = &vec.note {
+            check_safe_text(note, &format!("{base}.note"), diagnostics);
+        }
+    }
+
+    if body.points.len() > MAX_3D_POINTS {
+        diagnostics.push(err(
+            "too_many_points",
+            format!("vector_space_3d supports at most {MAX_3D_POINTS} points"),
+            Some(&prefixed(prefix, "points")),
+        ));
+    }
+    let mut point_ids = HashSet::new();
+    for (idx, pt) in body.points.iter().enumerate() {
+        let base = prefixed(prefix, &format!("points[{idx}]"));
+        let id = pt.id.trim();
+        if !is_valid_ascii_id(id) {
+            diagnostics.push(err(
+                "invalid_point_id",
+                format!("point id `{}` must be non-empty ASCII identifier", pt.id),
+                Some(&format!("{base}.id")),
+            ));
+        } else if !point_ids.insert(id) {
+            diagnostics.push(err(
+                "duplicate_point_id",
+                format!("duplicate point id `{id}`"),
+                Some(&format!("{base}.id")),
+            ));
+        }
+        check_safe_text(&pt.label, &format!("{base}.label"), diagnostics);
+        check_vec3_finite(&pt.position, &format!("{base}.position"), diagnostics);
+        validate_vec_terms(
+            &pt.terms,
+            &param_bounds,
+            &format!("{base}.terms"),
+            diagnostics,
+        );
+        if let Some(note) = &pt.note {
+            check_safe_text(note, &format!("{base}.note"), diagnostics);
+        }
+    }
+
+    if body.readouts.len() > MAX_3D_READOUTS {
+        diagnostics.push(err(
+            "too_many_readouts",
+            format!("vector_space_3d supports at most {MAX_3D_READOUTS} readouts"),
+            Some(&prefixed(prefix, "readouts")),
+        ));
+    }
+    for (idx, ro) in body.readouts.iter().enumerate() {
+        let base = prefixed(prefix, &format!("readouts[{idx}]"));
+        if ro.label.trim().is_empty() {
+            diagnostics.push(err(
+                "empty_readout_label",
+                "readout label must not be blank",
+                Some(&format!("{base}.label")),
+            ));
+        }
+        check_safe_text(&ro.label, &format!("{base}.label"), diagnostics);
+        if !ro.base.is_finite() {
+            diagnostics.push(err(
+                "non_finite_readout",
+                "readout base value must be finite",
+                Some(&format!("{base}.base")),
+            ));
+        }
+        for (t_idx, term) in ro.terms.iter().enumerate() {
+            let tpath = format!("{base}.terms[{t_idx}]");
+            if !param_bounds.contains_key(term.param_id.as_str()) {
+                diagnostics.push(err(
+                    "unknown_param_ref",
+                    format!(
+                        "readout term references unknown parameter `{}`",
+                        term.param_id
+                    ),
+                    Some(&format!("{tpath}.param_id")),
+                ));
+            }
+            if !term.coeff.is_finite() {
+                diagnostics.push(err(
+                    "non_finite_readout",
+                    "readout term coefficient must be finite",
+                    Some(&format!("{tpath}.coeff")),
+                ));
+            }
+        }
+    }
+
+    if let Some(predict) = &body.predict {
+        validate_prediction(predict, &prefixed(prefix, "predict"), diagnostics);
+    }
+    if let Some(camera) = &body.camera {
+        let cbase = prefixed(prefix, "camera");
+        check_vec3_finite(&camera.position, &format!("{cbase}.position"), diagnostics);
+        check_vec3_finite(&camera.target, &format!("{cbase}.target"), diagnostics);
+    }
+    if let Some(axes) = &body.axis_labels {
+        for (i, label) in axes.iter().enumerate() {
+            check_safe_text(
+                label,
+                &prefixed(prefix, &format!("axis_labels[{i}]")),
+                diagnostics,
+            );
+        }
+    }
+}
+
+fn validate_vec_terms(
+    terms: &[VectorParamTerm],
+    param_bounds: &HashMap<&str, (f64, f64)>,
+    path: &str,
+    diagnostics: &mut Vec<SceneDiagnostic>,
+) {
+    for (idx, term) in terms.iter().enumerate() {
+        let tpath = format!("{path}[{idx}]");
+        if !param_bounds.contains_key(term.param_id.as_str()) {
+            diagnostics.push(err(
+                "unknown_param_ref",
+                format!(
+                    "vector term references unknown parameter `{}`",
+                    term.param_id
+                ),
+                Some(&format!("{tpath}.param_id")),
+            ));
+        }
+        check_vec3_finite(&term.delta, &format!("{tpath}.delta"), diagnostics);
+    }
+}
+
+fn check_vec3_finite(v: &[f64; 3], path: &str, diagnostics: &mut Vec<SceneDiagnostic>) {
+    if !v.iter().all(|x| x.is_finite()) {
+        diagnostics.push(err(
+            "non_finite_coordinate",
+            "3D coordinates must all be finite numbers",
+            Some(path),
+        ));
+    }
+}
+
+fn is_valid_ascii_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+fn validate_prediction(
+    predict: &ScenePrediction,
+    base: &str,
+    diagnostics: &mut Vec<SceneDiagnostic>,
+) {
+    if predict.prompt.trim().is_empty() {
+        diagnostics.push(err(
+            "empty_predict_prompt",
+            "predict.prompt must not be blank when predict is provided",
+            Some(&format!("{base}.prompt")),
+        ));
+    }
+    check_safe_text(&predict.prompt, &format!("{base}.prompt"), diagnostics);
+    if predict.choices.len() > MAX_PREDICT_CHOICES {
+        diagnostics.push(err(
+            "too_many_predict_choices",
+            format!("predict.choices exceeds maximum of {MAX_PREDICT_CHOICES}"),
+            Some(&format!("{base}.choices")),
+        ));
+    } else if predict.choices.len() == 1 {
+        diagnostics.push(warn(
+            "predict_single_choice",
+            "predict.choices has only 1 choice; provide 2–4 choices or omit choices for open reflection",
+            Some(&format!("{base}.choices")),
+        ));
+    }
+    for (c_idx, choice) in predict.choices.iter().enumerate() {
+        check_safe_text(choice, &format!("{base}.choices[{c_idx}]"), diagnostics);
+    }
+    if let Some(reveal) = &predict.reveal_note {
+        check_safe_text(reveal, &format!("{base}.reveal_note"), diagnostics);
+    }
+}
+
+fn validate_matrix_stepper(
+    body: &MatrixStepperBody,
+    prefix: &str,
+    diagnostics: &mut Vec<SceneDiagnostic>,
+) {
     if body.matrices.is_empty() {
         diagnostics.push(err(
             "empty_matrices",
@@ -502,41 +987,11 @@ fn validate_matrix_stepper(body: &MatrixStepperBody, diagnostics: &mut Vec<Scene
         }
 
         if let Some(predict) = &step.predict {
-            if predict.prompt.trim().is_empty() {
-                diagnostics.push(err(
-                    "empty_predict_prompt",
-                    "predict.prompt must not be blank when predict is provided",
-                    Some(&format!("{base}.predict.prompt")),
-                ));
-            }
-            check_safe_text(
-                &predict.prompt,
-                &format!("{base}.predict.prompt"),
+            validate_prediction(
+                predict,
+                &prefixed(prefix, &format!("{base}.predict")),
                 diagnostics,
             );
-            if predict.choices.len() > MAX_PREDICT_CHOICES {
-                diagnostics.push(err(
-                    "too_many_predict_choices",
-                    format!("predict.choices exceeds maximum of {MAX_PREDICT_CHOICES}"),
-                    Some(&format!("{base}.predict.choices")),
-                ));
-            } else if predict.choices.len() == 1 {
-                diagnostics.push(warn(
-                    "predict_single_choice",
-                    "predict.choices has only 1 choice; provide 2–4 choices or omit choices for open reflection",
-                    Some(&format!("{base}.predict.choices")),
-                ));
-            }
-            for (c_idx, choice) in predict.choices.iter().enumerate() {
-                check_safe_text(
-                    choice,
-                    &format!("{base}.predict.choices[{c_idx}]"),
-                    diagnostics,
-                );
-            }
-            if let Some(reveal) = &predict.reveal_note {
-                check_safe_text(reveal, &format!("{base}.predict.reveal_note"), diagnostics);
-            }
         }
 
         let visible_set: Option<HashSet<&str>> = if step.visible_matrices.is_empty() {

@@ -37,7 +37,10 @@ use std::{
     collections::{HashMap, HashSet},
     env,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use futures::StreamExt;
@@ -52,7 +55,7 @@ use mathscape_sandbox::{
 };
 use mathscape_store_sqlite::{PendingQuestionAnswer, PendingQuestionRecord};
 use mathscape_tool_lean::{LEAN_PROFILE_ROOT_ENV, discover_profile_root};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, State};
 
@@ -73,6 +76,24 @@ pub(crate) const CODEX_PROGRAM_ENVIRONMENT_VARIABLE: &str = "MATHSCAPE_CODEX_PRO
 pub(crate) const MCP_PROGRAM_ENVIRONMENT_VARIABLE: &str = "MATHSCAPE_MCP_PROGRAM";
 /// Tauri event carrying [`DialogueUpdate`]s.
 pub(crate) const DIALOGUE_EVENT: &str = "sandbox://dialogue";
+/// Tauri event carrying ephemeral [`SideAskUpdate`]s ("问小π这一步 · 不入主线").
+pub(crate) const SIDE_ASK_EVENT: &str = "sandbox://side-ask";
+const MAX_SIDE_ASK_QUESTION_CHARS: usize = 4_000;
+const MAX_SIDE_ASK_CONTEXT_CHARS: usize = 8_000;
+const MAX_SIDE_ASK_HISTORY_TURNS: usize = 6;
+const MAX_SIDE_ASK_HISTORY_CHARS: usize = 6_000;
+const MAX_SIDE_ASK_MAIN_EXCERPT_CHARS: usize = 3_000;
+static NEXT_SIDE_ASK_ID: AtomicU64 = AtomicU64::new(1);
+
+const SIDE_ASK_DEVELOPER_INSTRUCTIONS: &str = concat!(
+    "这是 Mathscape「问小π这一步 · 不入主线」的临时侧边答疑回合（ephemeral）。",
+    "本回合不会写入主对话记录，不会修改工作区或地图，也不会影响主线后续推理。\n",
+    "回答要求：\n",
+    "1. 紧扣 `<mathscape_turn_context>` 中给出的当前数学场景步骤 / 3D 参数快照与用户的具体疑问，直接讲清为什么与直觉；行内公式用 `$...$`，独立公式用 `$$...$$`。\n",
+    "2. 简明聚焦，不要从头复述整场推导；若用户只问一个符号、系数或几何现象，直击该点即可。\n",
+    "3. 优先依据已提供的步骤快照与主线背景直接作答；仅当用户追问改数值验算或核对原文且当前信息不足时，才按需调用只读工具（如 `sage.probe`、`scene.get`、`workspace.search`）。\n",
+    "4. 严禁提议修改地图、严禁发起 `user.ask`、严禁构造新场景。"
+);
 const OPENCODE_PROGRAM_ENVIRONMENT_VARIABLE: &str = "MATHSCAPE_OPENCODE_PROGRAM";
 const BACKEND_ENVIRONMENT_VARIABLE: &str = "MATHSCAPE_AGENT_BACKEND";
 
@@ -166,6 +187,66 @@ pub enum DialogueUpdate {
 
 pub(crate) type Sink = Arc<dyn Fn(DialogueUpdate) + Send + Sync>;
 
+/// One prior ephemeral Q&A turn in the same scene side-ask drawer.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SideAskTurn {
+    pub question: String,
+    pub answer: String,
+}
+
+/// Request payload for an ephemeral "问小π这一步" side-ask anchored to a scene step/state.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SideAskRequest {
+    pub scene_id: String,
+    pub scene_title: String,
+    pub scene_kind: String,
+    pub focus_label: String,
+    pub step_context: String,
+    pub question: String,
+    #[serde(default)]
+    pub history: Vec<SideAskTurn>,
+}
+
+/// Returned immediately by `sandbox_side_ask`; progress and completion arrive on [`SIDE_ASK_EVENT`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SideAskStarted {
+    pub ask_id: String,
+    pub backend: &'static str,
+}
+
+/// Live update emitted on [`SIDE_ASK_EVENT`] for one ephemeral side-ask round.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SideAskUpdate {
+    ToolStep {
+        sandbox_session_id: String,
+        ask_id: String,
+        tool: String,
+        status: String,
+    },
+    Finished {
+        sandbox_session_id: String,
+        ask_id: String,
+        outcome: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+}
+
+pub(crate) type SideAskSink = Arc<dyn Fn(SideAskUpdate) + Send + Sync>;
+
+struct ActiveSideAsk {
+    sandbox_session_id: String,
+    session_key: String,
+    backend: AgentBackend,
+    round_id: Option<RoundId>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStatus {
@@ -248,6 +329,8 @@ struct Inner {
     mcp_program: PathBuf,
     /// One round at a time per session. `None` = reserved, round starting.
     active: Mutex<HashMap<String, Option<RoundId>>>,
+    /// Ephemeral side-ask rounds (`ask_id` -> slot), isolated from main `active`.
+    side_asks: Mutex<HashMap<String, ActiveSideAsk>>,
     /// Sandbox sessions with an open harness session (app-server).
     opened: Mutex<HashSet<String>>,
 }
@@ -303,6 +386,134 @@ pub(crate) fn sandbox_tool_allowlist() -> Vec<String> {
         .filter(|name| **name != mathscape_mcp::tools::ARTIFACT_STAGE)
         .map(|name| (*name).to_owned())
         .collect()
+}
+
+/// Strictly read-only MCP tool subset mounted for ephemeral side-asks
+/// ("问小π这一步 · 不入主线"). Never mounts proposal, `user.ask`, staging, or
+/// scene-creation tools so side-asks cannot mutate session state or main thread.
+pub(crate) fn side_ask_tool_allowlist() -> Vec<String> {
+    [
+        mathscape_mcp::tools::SCENE_GET,
+        mathscape_mcp::tools::SAGE_PROBE,
+        mathscape_mcp::tools::SAGE_DOCS,
+        mathscape_mcp::tools::WORKSPACE_SEARCH,
+        mathscape_mcp::tools::GRAPH_GET,
+        mathscape_mcp::tools::GRAPH_NEIGHBORHOOD,
+        mathscape_mcp::tools::MATERIAL_READ,
+        mathscape_mcp::tools::MATERIAL_GREP,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+
+fn truncate_chars_with_ellipsis(text: &str, max_chars: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_owned();
+    }
+    let prefix: String = trimmed.chars().take(max_chars).collect();
+    format!("{prefix}…")
+}
+
+fn build_side_ask_harness() -> HarnessContext {
+    let mut harness = HarnessContext {
+        instructions: Some(SIDE_ASK_DEVELOPER_INSTRUCTIONS.to_owned()),
+        ..HarnessContext::default()
+    };
+    for sage_var in ["MATHSCAPE_SAGE_BINARY", "MATHSCAPE_SAGE_PYTHON"] {
+        if let Ok(value) = env::var(sage_var)
+            && !value.trim().is_empty()
+        {
+            harness.env.push((sage_var.to_owned(), value));
+        }
+    }
+    harness
+}
+
+fn build_side_ask_notes(
+    request: &SideAskRequest,
+    main_history: &[TranscriptEntry],
+) -> Vec<ContextNote> {
+    let mut notes = Vec::new();
+    let scene_block = format!(
+        "场景标题：{}\n场景类型：{}\n场景 ID：{}\n当前锚点：{}\n\n当前步骤/状态快照：\n{}",
+        truncate_chars_with_ellipsis(&request.scene_title, 240),
+        truncate_chars_with_ellipsis(&request.scene_kind, 64),
+        truncate_chars_with_ellipsis(&request.scene_id, 160),
+        truncate_chars_with_ellipsis(&request.focus_label, 240),
+        truncate_chars_with_ellipsis(&request.step_context, MAX_SIDE_ASK_CONTEXT_CHARS),
+    );
+    notes.push(ContextNote {
+        key: "mathscape.side_ask_scene".to_owned(),
+        text: scene_block,
+    });
+
+    // Read-only recent excerpt of the active main dialogue thread for background context.
+    let mut main_lines: Vec<String> = Vec::new();
+    let mut main_budget = MAX_SIDE_ASK_MAIN_EXCERPT_CHARS;
+    for entry in main_history.iter().rev() {
+        let who = match entry.role {
+            TranscriptRole::User => "用户",
+            TranscriptRole::Agent => "小π",
+            TranscriptRole::System => continue,
+        };
+        let line = format!("[{who}] {}", entry.text.trim());
+        let cost = line.chars().count();
+        if cost > main_budget {
+            if main_lines.is_empty() && main_budget > 60 {
+                main_lines.push(truncate_chars_with_ellipsis(&line, main_budget));
+            }
+            break;
+        }
+        main_budget -= cost;
+        main_lines.push(line);
+    }
+    if !main_lines.is_empty() {
+        main_lines.reverse();
+        notes.push(ContextNote {
+            key: "mathscape.main_thread_excerpt".to_owned(),
+            text: format!(
+                "主线对话近期背景（只读参考，本轮问答不会写回主线）：\n{}",
+                main_lines.join("\n")
+            ),
+        });
+    }
+
+    // Prior ephemeral turns within this same scene side-ask drawer.
+    let mut side_lines: Vec<String> = Vec::new();
+    let mut side_budget = MAX_SIDE_ASK_HISTORY_CHARS;
+    for turn in request
+        .history
+        .iter()
+        .rev()
+        .take(MAX_SIDE_ASK_HISTORY_TURNS)
+    {
+        let q = turn.question.trim();
+        let a = turn.answer.trim();
+        if q.is_empty() || a.is_empty() {
+            continue;
+        }
+        let block = format!("[临时追问] {q}\n[小π回答] {a}");
+        let cost = block.chars().count();
+        if cost > side_budget {
+            break;
+        }
+        side_budget -= cost;
+        side_lines.push(block);
+    }
+    if !side_lines.is_empty() {
+        side_lines.reverse();
+        notes.push(ContextNote {
+            key: "mathscape.side_ask_history".to_owned(),
+            text: format!(
+                "本场景临时侧边答疑前几轮（不入主线）：\n{}",
+                side_lines.join("\n\n")
+            ),
+        });
+    }
+
+    notes
 }
 
 /// Harness grants for one sandbox round and the line recorded in
@@ -633,6 +844,7 @@ impl SandboxDialogueState {
                 backend_file,
                 round_backends: Mutex::new(HashMap::new()),
                 active: Mutex::new(HashMap::new()),
+                side_asks: Mutex::new(HashMap::new()),
                 opened: Mutex::new(HashSet::new()),
             }),
         }
@@ -751,9 +963,37 @@ impl SandboxDialogueState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn side_asks(&self) -> std::sync::MutexGuard<'_, HashMap<String, ActiveSideAsk>> {
+        self.inner
+            .side_asks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Stop the session's app-server (discard). Threads stay resumable.
     pub(crate) async fn close_harness_session(&self, session_id: &str) {
         self.opened().remove(session_id);
+        let doomed_side_asks: Vec<(AgentBackend, Option<RoundId>, String)> = {
+            let mut map = self.side_asks();
+            let keys: Vec<String> = map
+                .iter()
+                .filter(|(_, slot)| slot.sandbox_session_id == session_id)
+                .map(|(k, _)| k.clone())
+                .collect();
+            keys.into_iter()
+                .filter_map(|k| {
+                    map.remove(&k)
+                        .map(|slot| (slot.backend, slot.round_id, slot.session_key))
+                })
+                .collect()
+        };
+        for (backend, round_id, session_key) in doomed_side_asks {
+            let executor = self.executor(backend);
+            if let Some(round) = round_id {
+                let _ = executor.cancel(&round).await;
+            }
+            let _ = executor.close_session(&session_key).await;
+        }
         let _ = self.inner.executor.close_session(session_id).await;
         let _ = self.inner.opencode.close_session(session_id).await;
     }
@@ -776,6 +1016,7 @@ impl SandboxDialogueState {
     /// App exit: stop every app-server (blocking, bounded).
     pub(crate) fn close_all(&self) {
         self.opened().clear();
+        self.side_asks().clear();
         self.inner.executor.close_all();
         self.inner.opencode.close_all();
     }
@@ -1824,6 +2065,221 @@ impl SandboxDialogueState {
             },
         }
     }
+
+    /// Ephemeral side-ask ("问小π这一步 · 不入主线"):
+    /// runs an isolated `ephemeral: true` read-only turn on the selected local
+    /// harness without touching the main dialogue's transcript, events, active
+    /// thread binding, rollout, or workspace digest.
+    async fn side_ask(
+        &self,
+        home: Arc<Mutex<SandboxHome>>,
+        session_id: String,
+        request: SideAskRequest,
+        sink: SideAskSink,
+    ) -> Result<SideAskStarted, String> {
+        let question = request.question.trim().to_owned();
+        if question.is_empty() {
+            return Err("请输入你想问小π的问题".into());
+        }
+        if question.chars().count() > MAX_SIDE_ASK_QUESTION_CHARS {
+            return Err(format!(
+                "追问内容过长（上限 {MAX_SIDE_ASK_QUESTION_CHARS} 字符）"
+            ));
+        }
+
+        let backend = self.backend();
+        let ask_id = format!(
+            "side-{}-{}",
+            std::process::id(),
+            NEXT_SIDE_ASK_ID.fetch_add(1, Ordering::Relaxed)
+        );
+        let session_key = format!("side-ask-{session_id}-{ask_id}");
+
+        let sid_for_read = session_id.clone();
+        let (workspace, main_history) = with_home_str(&home, move |home| {
+            let view = home
+                .live_session(&sid_for_read)
+                .map_err(|e| e.to_string())?;
+            let workspace = view
+                .workspace_root
+                .unwrap_or_else(|| home.session_workspace(&sid_for_read));
+            let threads = home
+                .dialogue_threads(&sid_for_read)
+                .map_err(|e| e.to_string())?;
+            let main_history = home
+                .read_thread_transcript(&sid_for_read, &threads.active_thread_id)
+                .unwrap_or_default();
+            Ok((workspace, main_history))
+        })
+        .await?;
+
+        let notes = build_side_ask_notes(&request, &main_history);
+        let harness = build_side_ask_harness();
+        let tools = side_ask_tool_allowlist();
+        let executor = self.executor(backend);
+
+        self.side_asks().insert(
+            ask_id.clone(),
+            ActiveSideAsk {
+                sandbox_session_id: session_id.clone(),
+                session_key: session_key.clone(),
+                backend,
+                round_id: None,
+            },
+        );
+
+        let started = async {
+            executor
+                .open_session(SessionSpec {
+                    backend,
+                    session_key: session_key.clone(),
+                    workspace,
+                    tools_allow: tools,
+                    harness,
+                    round_file: None,
+                    ephemeral: true,
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+            let bound = executor
+                .new_thread(&session_key)
+                .await
+                .map_err(|error| error.to_string())?;
+            let round = executor
+                .prompt(
+                    &session_key,
+                    Prompt {
+                        thread_id: bound.thread_id,
+                        text: question,
+                        context: notes,
+                        images: Vec::new(),
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            let stream = executor.events(&round).map_err(|error| error.to_string())?;
+            Ok::<_, String>((round, stream))
+        }
+        .await;
+
+        let (round, mut stream) = match started {
+            Ok(pair) => pair,
+            Err(error) => {
+                self.side_asks().remove(&ask_id);
+                let _ = executor.close_session(&session_key).await;
+                return Err(format!(
+                    "未能启动本机 {} 临时答疑：{error}",
+                    backend_name(backend)
+                ));
+            }
+        };
+
+        if let Some(slot) = self.side_asks().get_mut(&ask_id) {
+            slot.round_id = Some(round.clone());
+        }
+
+        let this = self.clone();
+        let pump_ask_id = ask_id.clone();
+        let pump_session_id = session_id;
+        let pump_session_key = session_key;
+        let pump_round = round;
+        tauri::async_runtime::spawn(async move {
+            let mut last_error: Option<String> = None;
+            let mut active_tools: HashMap<String, String> = HashMap::new();
+            let mut finished: Option<(&'static str, Option<String>, Option<String>)> = None;
+            while let Some(event) = stream.next().await {
+                match &event.payload {
+                    EventPayload::ToolCall(call) => {
+                        active_tools.insert(call.call_id.as_str().to_owned(), call.tool.clone());
+                        sink(SideAskUpdate::ToolStep {
+                            sandbox_session_id: pump_session_id.clone(),
+                            ask_id: pump_ask_id.clone(),
+                            tool: call.tool.clone(),
+                            status: "running".to_owned(),
+                        });
+                    }
+                    EventPayload::ToolResult(result) => {
+                        let tool = active_tools
+                            .remove(result.call_id.as_str())
+                            .unwrap_or_else(|| "tool".to_owned());
+                        let status = serde_json::to_value(result.status)
+                            .ok()
+                            .and_then(|v| v.as_str().map(str::to_owned))
+                            .unwrap_or_else(|| "ok".to_owned());
+                        sink(SideAskUpdate::ToolStep {
+                            sandbox_session_id: pump_session_id.clone(),
+                            ask_id: pump_ask_id.clone(),
+                            tool,
+                            status,
+                        });
+                    }
+                    EventPayload::Error(error) => last_error = Some(error.message.clone()),
+                    EventPayload::TurnEnd(end) => {
+                        finished = Some(match end.outcome {
+                            TurnOutcome::Completed => (
+                                "completed",
+                                Some(
+                                    executor
+                                        .final_text(&pump_round)
+                                        .filter(|text| !text.trim().is_empty())
+                                        .unwrap_or_else(|| "（本轮没有可见回复文本）".into()),
+                                ),
+                                None,
+                            ),
+                            TurnOutcome::Cancelled => ("cancelled", None, None),
+                            TurnOutcome::Failed => (
+                                "failed",
+                                None,
+                                Some(last_error.clone().unwrap_or_else(|| "未知错误".into())),
+                            ),
+                        });
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let (outcome, answer, error) = finished.unwrap_or_else(|| {
+                (
+                    "failed",
+                    None,
+                    Some(
+                        last_error.unwrap_or_else(|| "临时答疑事件流在 turn_end 之前中断。".into()),
+                    ),
+                )
+            });
+            this.side_asks().remove(&pump_ask_id);
+            let _ = executor.close_session(&pump_session_key).await;
+            sink(SideAskUpdate::Finished {
+                sandbox_session_id: pump_session_id,
+                ask_id: pump_ask_id,
+                outcome: outcome.to_owned(),
+                answer,
+                error,
+            });
+        });
+
+        Ok(SideAskStarted {
+            ask_id,
+            backend: backend.as_str(),
+        })
+    }
+
+    async fn cancel_side_ask(&self, ask_id: &str) -> Result<bool, String> {
+        let entry = {
+            let map = self.side_asks();
+            map.get(ask_id)
+                .and_then(|slot| slot.round_id.clone().map(|round| (slot.backend, round)))
+        };
+        match entry {
+            None => Ok(false),
+            Some((backend, round)) => self
+                .executor(backend)
+                .cancel(&round)
+                .await
+                .map(|()| true)
+                .map_err(|error| error.to_string()),
+        }
+    }
 }
 
 #[tauri::command]
@@ -1981,6 +2437,35 @@ pub async fn sandbox_cancel_round(
     sandbox_session_id: String,
 ) -> Result<bool, String> {
     dialogue.cancel(&sandbox_session_id).await
+}
+
+/// Starts an ephemeral, strictly read-only side-ask anchored to a Math Scene
+/// step or 3D parameter state ("问小π这一步 · 不入主线"). Progress and completion
+/// arrive on [`SIDE_ASK_EVENT`]; main dialogue history and harness threads are
+/// untouched.
+#[tauri::command]
+pub async fn sandbox_side_ask(
+    app: AppHandle,
+    sandbox: State<'_, SandboxState>,
+    dialogue: State<'_, SandboxDialogueState>,
+    sandbox_session_id: String,
+    request: SideAskRequest,
+) -> Result<SideAskStarted, String> {
+    let sink: SideAskSink = Arc::new(move |update| {
+        let _ = app.emit(SIDE_ASK_EVENT, update);
+    });
+    dialogue
+        .side_ask(sandbox.home(), sandbox_session_id, request, sink)
+        .await
+}
+
+/// Cancels an active ephemeral side-ask round. Returns `false` if already ended.
+#[tauri::command]
+pub async fn sandbox_cancel_side_ask(
+    dialogue: State<'_, SandboxDialogueState>,
+    ask_id: String,
+) -> Result<bool, String> {
+    dialogue.cancel_side_ask(&ask_id).await
 }
 
 #[cfg(test)]
@@ -3451,5 +3936,232 @@ mod tests {
         state.active().remove(&fx.session_id);
         assert!(crate::pi_turn::status(&target, "new-2").is_none());
         state.close_all();
+    }
+
+    fn side_ask_channel_sink() -> (SideAskSink, mpsc::Receiver<SideAskUpdate>) {
+        let (tx, rx) = mpsc::channel();
+        let sink: SideAskSink = Arc::new(move |update| {
+            let _ = tx.send(update);
+        });
+        (sink, rx)
+    }
+
+    fn wait_for_side_ask_finished(rx: &mpsc::Receiver<SideAskUpdate>) -> Vec<SideAskUpdate> {
+        let mut seen = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while std::time::Instant::now() < deadline {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left.min(Duration::from_millis(200))) {
+                Ok(update) => {
+                    let done = matches!(update, SideAskUpdate::Finished { .. });
+                    seen.push(update);
+                    if done {
+                        return seen;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        panic!("timed out waiting for SideAskUpdate::Finished; saw: {seen:?}");
+    }
+
+    #[test]
+    fn side_ask_is_ephemeral_read_only_and_never_pollutes_main_thread() {
+        let fx = fixture("side-ask");
+        let state = dialogue(&fx, &["app-server"]);
+
+        // Establish a real main dialogue turn first.
+        send_and_wait(&state, &fx, "主线讨论：请演示高斯消元的初等矩阵分解");
+
+        let (transcript_before, events_before, harness_before, threads_before, fp_before) = {
+            let home = fx.home.lock().unwrap();
+            let ws = home.session_workspace(&fx.session_id);
+            (
+                home.read_transcript(&fx.session_id).unwrap(),
+                home.read_events(&fx.session_id).unwrap(),
+                home.read_harness_contexts(&fx.session_id).unwrap(),
+                home.dialogue_threads(&fx.session_id).unwrap(),
+                fingerprint_workspace(&ws).unwrap(),
+            )
+        };
+
+        let (sink, rx) = side_ask_channel_sink();
+        let started = tauri::async_runtime::block_on(state.side_ask(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            SideAskRequest {
+                scene_id: "mathscape:scene/abc12345".into(),
+                scene_title: "高斯消元初等矩阵".into(),
+                scene_kind: "matrix_stepper".into(),
+                focus_label: "第 3 / 4 步 · 消去第 3 行第 2 列".into(),
+                step_context: "矩阵 E_32 左乘 A^(2)，其中 (3,2) 元素为 +3/4".into(),
+                question: "为什么这里乘子是 +3/4 而不是 -3/4？".into(),
+                history: vec![SideAskTurn {
+                    question: "主元为什么是 -8？".into(),
+                    answer: "因为上一步行变换把 (2,2) 变成了 -8。".into(),
+                }],
+            },
+            sink,
+        ))
+        .unwrap();
+        assert!(started.ask_id.starts_with("side-"));
+        assert_eq!(started.backend, "codex");
+
+        let updates = wait_for_side_ask_finished(&rx);
+        let finished_update = updates
+            .iter()
+            .find_map(|u| match u {
+                SideAskUpdate::Finished {
+                    ask_id,
+                    outcome,
+                    answer,
+                    error,
+                    ..
+                } => Some((ask_id, outcome, answer, error)),
+                _ => None,
+            })
+            .expect("SideAskUpdate::Finished");
+        assert_eq!(finished_update.0, &started.ask_id);
+        assert_eq!(finished_update.1, "completed");
+        assert!(finished_update.3.is_none());
+        let answer = finished_update.2.as_deref().unwrap_or("");
+        assert!(
+            answer.contains("+3/4"),
+            "fixture echoes user prompt: {answer}"
+        );
+
+        // Verify Codex thread/start used ephemeral=true, read-only sandbox, and no write tools.
+        let starts = logged(&fx, "codex-home", "thread/start");
+        let side_start = starts
+            .iter()
+            .find(|call| call["params"]["ephemeral"] == true)
+            .expect("side-ask must send ephemeral=true on thread/start");
+        assert_eq!(side_start["params"]["sandbox"], "read-only");
+        let tools_json =
+            side_start["params"]["config"]["mcp_servers.mathscape.enabled_tools"].to_string();
+        assert!(tools_json.contains("scene.get"));
+        assert!(tools_json.contains("sage.probe"));
+        assert!(!tools_json.contains("propose_changes"));
+        assert!(!tools_json.contains("user.ask"));
+        assert!(!tools_json.contains("scene.propose"));
+
+        // Verify turn/start carried scene snapshot, read-only main excerpt, and side history.
+        let turn_starts = logged(&fx, "codex-home", "turn/start");
+        let side_turn = turn_starts.last().unwrap().to_string();
+        assert!(side_turn.contains("高斯消元初等矩阵"));
+        assert!(side_turn.contains("主线讨论：请演示高斯消元的初等矩阵分解"));
+        assert!(side_turn.contains("主元为什么是 -8？"));
+
+        // Strict zero-pollution guarantee: main transcript, events, harness, threads, workspace untouched.
+        {
+            let home = fx.home.lock().unwrap();
+            let ws = home.session_workspace(&fx.session_id);
+            assert_eq!(
+                home.read_transcript(&fx.session_id).unwrap(),
+                transcript_before
+            );
+            assert_eq!(home.read_events(&fx.session_id).unwrap(), events_before);
+            assert_eq!(
+                home.read_harness_contexts(&fx.session_id).unwrap(),
+                harness_before
+            );
+            assert_eq!(
+                home.dialogue_threads(&fx.session_id).unwrap(),
+                threads_before
+            );
+            assert!(fingerprint_workspace(&ws).unwrap().same_content(&fp_before));
+        }
+        assert!(state.side_asks().is_empty());
+
+        // Main thread still continues cleanly on its original persistent Codex thread.
+        send_and_wait(&state, &fx, "主线继续下一步");
+        let threads_after = fx
+            .home
+            .lock()
+            .unwrap()
+            .dialogue_threads(&fx.session_id)
+            .unwrap();
+        assert_eq!(
+            threads_after.threads[0].harness.as_ref().unwrap().thread_id,
+            threads_before.threads[0]
+                .harness
+                .as_ref()
+                .unwrap()
+                .thread_id
+        );
+        state.close_all();
+    }
+
+    #[test]
+    fn side_ask_works_on_opencode_and_supports_cancellation() {
+        let fx = fixture("side-ask-acp");
+        let state = dual_dialogue(&fx, "normal", None);
+        tauri::async_runtime::block_on(state.set_backend("opencode".into())).unwrap();
+
+        let (sink, rx) = side_ask_channel_sink();
+        let started = tauri::async_runtime::block_on(state.side_ask(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            SideAskRequest {
+                scene_id: "mathscape:scene/3d000001".into(),
+                scene_title: "秩-1 投影空间".into(),
+                scene_kind: "vector_space_3d".into(),
+                focus_label: "3D 空间 · α = 3.0".into(),
+                step_context: "P v(α) 保持在 u^⊥ 平面上不动".into(),
+                question: "为什么 α 增加时投影点不动？".into(),
+                history: Vec::new(),
+            },
+            sink,
+        ))
+        .unwrap();
+        assert_eq!(started.backend, "opencode");
+        let updates = wait_for_side_ask_finished(&rx);
+        assert!(updates.iter().any(|u| matches!(
+            u,
+            SideAskUpdate::Finished { outcome, answer: Some(text), .. }
+            if outcome == "completed" && text == "fixture reply"
+        )));
+        assert!(
+            fx.home
+                .lock()
+                .unwrap()
+                .read_transcript(&fx.session_id)
+                .unwrap()
+                .is_empty()
+        );
+        state.close_all();
+
+        // Now verify cancellation on a held OpenCode side-ask.
+        let fx_hold = fixture("side-ask-cancel");
+        let state_hold = dual_dialogue(&fx_hold, "hold", None);
+        tauri::async_runtime::block_on(state_hold.set_backend("opencode".into())).unwrap();
+        let (sink_hold, rx_hold) = side_ask_channel_sink();
+        let started_hold = tauri::async_runtime::block_on(state_hold.side_ask(
+            Arc::clone(&fx_hold.home),
+            fx_hold.session_id.clone(),
+            SideAskRequest {
+                scene_id: "mathscape:scene/hold".into(),
+                scene_title: "Hold".into(),
+                scene_kind: "matrix_stepper".into(),
+                focus_label: "第 1 / 1 步".into(),
+                step_context: "ctx".into(),
+                question: "hold please".into(),
+                history: Vec::new(),
+            },
+            sink_hold,
+        ))
+        .unwrap();
+        assert!(
+            tauri::async_runtime::block_on(state_hold.cancel_side_ask(&started_hold.ask_id))
+                .unwrap()
+        );
+        let cancel_updates = wait_for_side_ask_finished(&rx_hold);
+        assert!(cancel_updates.iter().any(|u| matches!(
+            u,
+            SideAskUpdate::Finished { outcome, .. } if outcome == "cancelled"
+        )));
+        assert!(state_hold.side_asks().is_empty());
+        state_hold.close_all();
     }
 }
