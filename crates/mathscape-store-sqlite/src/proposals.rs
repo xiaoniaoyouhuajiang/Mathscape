@@ -324,6 +324,14 @@ impl SqliteArtifactStore {
                 record.proposed_by,
             ],
         )?;
+        crate::inquiries::record_proposal_serves(
+            &tx,
+            &record.change_set_id,
+            &record.investigation_id,
+            &record.proposal,
+            &record.proposed_by,
+            &record.created_at,
+        )?;
         for dependency in dependencies {
             if dependency.dependent_change_set_id != record.change_set_id
                 || dependency.dependent_version != record.version

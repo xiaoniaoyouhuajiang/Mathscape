@@ -14,6 +14,7 @@ mod ink_link;
 mod ink_note;
 mod ink_recovery;
 mod ink_snapshot_label;
+mod inquiries;
 mod map_edit;
 mod markdown_errata;
 mod markdown_patch;
@@ -78,6 +79,10 @@ pub use ink_snapshot_label::{
     INK_SNAPSHOT_LABEL_MAX_CHARS, InkSnapshotLabelReceipt, InkSnapshotLabelRequest,
     normalize_snapshot_label,
 };
+pub use inquiries::{
+    Inquiry, InquiryAnchor, InquiryLink, InquiryLinkOrigin, InquiryMode, InquiryModeChange,
+    InquiryStatus, InquiryUpdate, NewInquiry, ProposalServes,
+};
 pub use markdown_errata::{
     ErrataUnitReviewDecision, ErrataUnitReviewRecord, MarkdownBlockErrata,
     MarkdownErrataSourceKind, MarkdownErrataStatus, UpsertMarkdownErrata,
@@ -134,7 +139,8 @@ const PENDING_QUESTIONS_MIGRATION: &str =
     include_str!("../../../migrations/0027_pending_questions.sql");
 const MATERIAL_PROVENANCE_MIGRATION: &str =
     include_str!("../../../migrations/0028_material_provenance.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 28;
+const INQUIRIES_MIGRATION: &str = include_str!("../../../migrations/0029_inquiries.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 29;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -174,6 +180,8 @@ pub enum SqliteStoreError {
     ChangeSetConflict(String),
     #[error("{0}")]
     PendingQuestionConflict(String),
+    #[error("inquiry invariant failed: {0}")]
+    InquiryInvariant(String),
     #[error("ink document was not found: {0}")]
     InkDocumentNotFound(String),
     #[error("ink session was not found: {0}")]
@@ -462,6 +470,7 @@ impl SqliteArtifactStore {
         markdown_errata::validate_schema(&connection)?;
         questions::validate_schema(&connection)?;
         material_provenance::validate_schema(&connection)?;
+        inquiries::validate_schema(&connection)?;
         Ok(Self { connection })
     }
 
@@ -473,6 +482,60 @@ impl SqliteArtifactStore {
 
     pub fn open_in_memory() -> Result<Self, SqliteStoreError> {
         Self::initialize(Connection::open_in_memory()?)
+    }
+
+    pub fn list_inquiries(&self) -> Result<Vec<Inquiry>, SqliteStoreError> {
+        inquiries::list_inquiries(&self.connection)
+    }
+
+    pub fn get_inquiry(&self, inquiry_id: &str) -> Result<Option<Inquiry>, SqliteStoreError> {
+        inquiries::get_inquiry(&self.connection, inquiry_id)
+    }
+
+    pub fn create_inquiry(
+        &mut self,
+        inquiry_id: &str,
+        input: &NewInquiry,
+        created_by: &str,
+        at: &str,
+    ) -> Result<Inquiry, SqliteStoreError> {
+        inquiries::create_inquiry(&mut self.connection, inquiry_id, input, created_by, at)
+    }
+
+    pub fn update_inquiry(
+        &mut self,
+        update: &InquiryUpdate,
+        at: &str,
+    ) -> Result<Inquiry, SqliteStoreError> {
+        inquiries::update_inquiry(&mut self.connection, update, at)
+    }
+
+    pub fn list_inquiry_links(&self) -> Result<Vec<InquiryLink>, SqliteStoreError> {
+        inquiries::list_inquiry_links(&self.connection)
+    }
+
+    pub fn attach_change_set_to_inquiry(
+        &mut self,
+        change_set_id: &str,
+        inquiry_id: &str,
+        recorded_by: &str,
+        at: &str,
+    ) -> Result<InquiryLink, SqliteStoreError> {
+        inquiries::attach_change_set(
+            &mut self.connection,
+            change_set_id,
+            inquiry_id,
+            recorded_by,
+            at,
+        )
+    }
+
+    pub fn detach_change_set_from_inquiry(
+        &mut self,
+        change_set_id: &str,
+        inquiry_id: &str,
+    ) -> Result<bool, SqliteStoreError> {
+        inquiries::detach_change_set(&self.connection, change_set_id, inquiry_id)
     }
 
     pub fn list_study_marks(
@@ -1127,6 +1190,20 @@ impl SqliteArtifactStore {
                 connection.pragma_update(None, "user_version", 28)?;
             }
         }
+        if version < 29 {
+            let applied: Option<String> = connection
+                .query_row(
+                    "SELECT name FROM schema_migrations WHERE version = 29",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if applied.is_none() {
+                connection.execute_batch(INQUIRIES_MIGRATION)?;
+            } else {
+                connection.pragma_update(None, "user_version", 29)?;
+            }
+        }
         validate_registration_schema(&connection)?;
         connection.prepare("SELECT request_id, request_json, plan_fingerprint, commit_id, receipt_json FROM map_change_requests LIMIT 0")?;
         connection.prepare("SELECT commit_id, object_id, previous_revision, current_revision, action, reason FROM map_edit_operations LIMIT 0")?;
@@ -1147,6 +1224,7 @@ impl SqliteArtifactStore {
         markdown_errata::validate_schema(&connection)?;
         questions::validate_schema(&connection)?;
         material_provenance::validate_schema(&connection)?;
+        inquiries::validate_schema(&connection)?;
         Ok(Self { connection })
     }
 

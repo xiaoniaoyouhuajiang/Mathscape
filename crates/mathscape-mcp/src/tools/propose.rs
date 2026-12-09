@@ -46,6 +46,7 @@ use crate::investigation::staged_change_sets;
 const MAX_REQUEST_ID_CHARS: usize = 128;
 const MAX_RATIONALE_CHARS: usize = 4000;
 const MAX_ITEMS: usize = 1000;
+const MAX_SERVES: usize = 16;
 const MAX_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
 /// Upper bound of one SourceSpan's `md_byte_range`, in bytes. A chapter is
 /// not one span: split it by problem or paragraph (`span_too_long`).
@@ -62,6 +63,11 @@ struct ProposeArgs {
     /// (`local_ref`, `$new:local_ref` or an existing id). Review-page title.
     #[serde(default)]
     target_object: Option<String>,
+    /// Inquiry ids this change set serves, or `"exploration"`
+    /// (docs/proposals/inquiry-anchored-learning-map-v0.1.md §2.3). Omitted
+    /// from the fingerprints when absent so older proposals keep theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    serves: Option<Value>,
     #[serde(default)]
     existing_refs: Vec<ExistingRef>,
     #[serde(default)]
@@ -210,6 +216,13 @@ pub(super) fn definition() -> Value {
                 },
                 "rationale": { "type": "string", "minLength": 1, "maxLength": MAX_RATIONALE_CHARS },
                 "target_object": { "type": "string", "minLength": 1 },
+                "serves": {
+                    "description": "The user's inquiries this change set serves (ids from inquiry.list), or \"exploration\" when it serves none yet; an exploration is recorded so the user can attach it to a question later.",
+                    "oneOf": [
+                        { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "maxItems": MAX_SERVES },
+                        { "type": "string", "enum": ["exploration"] }
+                    ]
+                },
                 "existing_refs": {
                     "type": "array",
                     "items": {
@@ -343,6 +356,7 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
         materialize_span_drafts(workspace, &store, &snapshot, &args, &ids);
     diagnostics.extend(span_diagnostics);
     diagnostics.extend(section_anchor_diagnostics(&args));
+    diagnostics.extend(serves_diagnostics(&args, &store)?);
 
     let operations = if !has_errors(&diagnostics) {
         match compile_operations(&args, &ids, &span_drafts) {
@@ -459,6 +473,7 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
         "change_set_id": change_set_id,
         "version": version,
         "proposal_fingerprint": proposal_fingerprint,
+        "serves": args.serves.clone().unwrap_or_else(|| json!("exploration")),
         "base_commit": base_commit,
         "staged_ids": if blocked { Value::Null } else { json!(ids) },
         "debts": debts,
@@ -826,6 +841,22 @@ fn validate_basic_args(args: &ProposeArgs) -> Result<(), ToolError> {
             ToolErrorCode::InvalidArg,
             "a proposal may contain at most 1000 items",
         ));
+    }
+    match &args.serves {
+        None => {}
+        Some(Value::String(word)) if word == "exploration" => {}
+        Some(Value::Array(ids))
+            if !ids.is_empty()
+                && ids.len() <= MAX_SERVES
+                && ids
+                    .iter()
+                    .all(|id| id.as_str().is_some_and(|id| !id.trim().is_empty())) => {}
+        Some(_) => {
+            return Err(ToolError::new(
+                ToolErrorCode::InvalidArg,
+                "serves must be \"exploration\" or 1–16 inquiry ids from inquiry.list",
+            ));
+        }
     }
     if let Some(supersedes) = &args.supersedes
         && (supersedes.version < 1
@@ -1423,6 +1454,46 @@ pub(super) fn map_page(
         (marker, Some(marker))
     };
     PageCoordinate::new(pdf, page.0, page.1, None).map_err(|error| error.to_string())
+}
+
+/// `serves` must name existing inquiries (blocking); a missing `serves` is
+/// recorded as an exploration, and serving a dropped inquiry is worth a look.
+fn serves_diagnostics(
+    args: &ProposeArgs,
+    store: &SqliteArtifactStore,
+) -> Result<Vec<Diagnostic>, ToolError> {
+    let Some(Value::Array(ids)) = &args.serves else {
+        return Ok(if args.serves.is_none() {
+            vec![Diagnostic::with_level(
+                Level::Info,
+                "serves_unspecified",
+                "提案没有写 serves，记为探索记录；服务于用户的某个问题时，请从 inquiry.list 取 inquiry_id 写进 serves",
+                None,
+            )]
+        } else {
+            vec![]
+        });
+    };
+    let mut out = vec![];
+    for id in ids.iter().filter_map(Value::as_str) {
+        match store.get_inquiry(id).map_err(internal)? {
+            None => out.push(Diagnostic::error(
+                "unknown_inquiry",
+                format!("serves 中的 {id} 不是本工作区的问题；先用 inquiry.list 查 inquiry_id，没有合适的问题就写 \"exploration\""),
+                None,
+            )),
+            Some(inquiry) if inquiry.status == mathscape_store_sqlite::InquiryStatus::Dropped => {
+                out.push(Diagnostic::with_level(
+                    Level::Warn,
+                    "inquiry_dropped",
+                    format!("serves 中的问题 {id} 已被用户放弃"),
+                    None,
+                ))
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(out)
 }
 
 /// A new `section` unit whose new evidence spans are none of them a

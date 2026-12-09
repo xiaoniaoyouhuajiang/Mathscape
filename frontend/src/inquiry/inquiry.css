@@ -1,0 +1,11 @@
+.inquiry-dialog { width: min(760px, 94vw); max-height: 88vh; display: grid; grid-template-rows: auto 1fr; }
+.inquiry-body { overflow: auto; display: grid; gap: 12px; padding: 4px 2px 12px; align-content: start; }
+.inquiry-new, .inquiry-card, .inquiry-exploration { border: 1px solid var(--ms-control-border); border-radius: 8px; padding: 9px 11px; display: grid; gap: 6px; background: var(--ms-panel-raised); }
+.inquiry-text { width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
+.inquiry-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.inquiry-label { font-size: 12px; opacity: 0.75; }
+.inquiry-question { margin: 0; font-weight: 600; white-space: pre-wrap; }
+.inquiry-refined { margin: 0; font-size: 13px; }
+.inquiry-serving { margin: 0; padding-left: 18px; font-size: 12px; display: grid; gap: 3px; }
+.inquiry-card.status-dropped, .inquiry-card.status-dormant { opacity: 0.65; }
+.inquiry-explorations { display: grid; gap: 8px; }

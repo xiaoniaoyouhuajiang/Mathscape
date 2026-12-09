@@ -255,6 +255,8 @@ Phase0 §3 规定新增事件类型须改文档并 +1 版本。Phase2 新增 **�
 
 引用写法 [锁定·2026-11-09 用户改定]：凡引用位置（`parent`、`source_spans`、关系 `source` / `target` / `evidence_spans`、`changes` 中的同类字段）可写三种值——正式或暂存的稳定 id（`mathscape:<kind>/<hash>`）、`$new:<local_ref>`（本 version 内新建项），或兼容期的裸 `local_ref`（§4.2.6）。原口径只有 `<id|local_ref>` 两种。
 
+**`serves`** [2026-12-09，`mathscape-mcp/25` + SQLite schema 29]：可选字段，写本提案服务的用户问题 id 列表（来自只读工具 `inquiry.list`）或 `"exploration"`。省略时记为探索并给 `info: serves_unspecified`；不存在的问题 id ⇒ `validation` 诊断 `unknown_inquiry`（blocked）；已被用户放弃的问题 ⇒ `warn: inquiry_dropped`。服务关系存于 `inquiry_links`（随提案版本替换；用户在 Desktop 的挂接单独保留），`serves` 字段缺省时不进入指纹，旧提案指纹不变。问题对象只由用户在 Desktop 写入，见 [以问题为锚的学习地图提案](proposals/inquiry-anchored-learning-map-v0.1.md) §2。
+
 #### 4.2.2 输出
 
 ```jsonc

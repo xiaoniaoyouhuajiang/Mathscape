@@ -11,6 +11,7 @@ mod ink;
 mod ink_lan;
 mod ink_link;
 mod ink_problem_card;
+mod inquiries;
 pub use ink_link::{
     CreateInkNoteFromContextRequest, InkLinkTargetRequest, InkMarkdownLinks,
     InkMarkdownTargetRequest, LinkInkNoteRequest,
@@ -1167,6 +1168,11 @@ pub fn run() {
             change_sets::plan_change_set_batch,
             change_sets::accept_change_set_batch,
             change_sets::discard_change_set_batch,
+            inquiries::list_inquiries,
+            inquiries::create_inquiry,
+            inquiries::update_inquiry,
+            inquiries::attach_change_set_to_inquiry,
+            inquiries::detach_change_set_from_inquiry,
             backlink::get_source_backlink,
             llm_settings::get_llm_settings,
             llm_settings::set_default_llm_profile,

@@ -21,6 +21,7 @@ skill 不能假设文档里写出的工具已经存在。每次启动一个工�
 - `sage.probe`（纯 Python 符号/数值计算探针，生成不可变 `SageProbeReceipt v0` 与精确 LaTeX/表格输出；显式标注 `backend_kind` 与 `exactness`，绝非 `kernel_verified`）
 - `scene.propose`（校验并持久化声明式交互数学场景 `MathSceneIr v0`，支持 `matrix_stepper` 矩阵步进、`vector_space_3d` 轻 3D 子空间/超平面/滑块与 `composite` 双栏复合视图；须附认识论 `caveats`，不修改正式地图）
 - `scene.get`（按 `scene_id` 读回已持久化的交互数学场景）
+- `inquiry.list`（列出用户自己的学习问题：原话、精确问法、主模式、状态与服务它的提案；只读，Agent 不能创建或改写问题，见 SKILL.md §4.4）
 
 这些工具用于找现状、读原文、看手稿、查数学库、做秒级符号/数值验算和取得 Lean 回执。它们不能直接改变正式地图。
 
@@ -89,7 +90,7 @@ artifact.stage          implemented_round_bound
 
 在 Mathscape 桌面端的沙箱对话中，本轮的实际情况是：
 
-- **挂载的 mathscape 工具**：`workspace.search`、`material.read`、`material.grep`、`pdf.outline`、`graph.get`、`graph.neighborhood`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`propose_changes`、`get_change_set`、`material.locate`、`list_change_sets`、`user.ask`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`。提案工具只写当前沙箱副本的 staged/blocked 记录；接受和丢弃仍由 Desktop 审核命令完成。
+- **挂载的 mathscape 工具**：`workspace.search`、`material.read`、`material.grep`、`pdf.outline`、`graph.get`、`graph.neighborhood`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`propose_changes`、`get_change_set`、`material.locate`、`list_change_sets`、`user.ask`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`、`inquiry.list`。提案工具只写当前沙箱副本的 staged/blocked 记录；接受和丢弃仍由 Desktop 审核命令完成。
 - **向用户追问确认**：遇到章节指代歧义、升格粒度选择、超范围清理或手稿字迹不清时，调用非阻塞追问工具并在收到 end_turn 后立即结束本轮；用户的选项、补充说明与手稿快照引用会在下一轮上下文的回答块中返回（详见 SKILL.md §4.3）。
 - **对话连续性**：同一沙箱会话的各轮延续同一条 Codex 线程，之前轮次的工具调用与结果都保留在上下文中。每个非首轮开头会有一段「自上轮以来工作区变化」摘要（用户可能在两轮之间接受、丢弃提案或改动地图）；与旧结果冲突时以摘要和本轮新调用的工具结果为准。若出现「上下文已降级」，说明线程无法恢复，此前只剩文字转录；出现「工具/skill 已更新」时，按提示重读变化的部分。
 - **汇报提案数量**：以 `propose_changes` / `get_change_set` 返回的 `staged_ids` 为准（按 id 前缀分单元、关系、证据、共享对象、表示核、对齐线、表示绑定、账、约定卡计数），不要凭记忆估算（见 SKILL.md §4.1「汇报数量」）。

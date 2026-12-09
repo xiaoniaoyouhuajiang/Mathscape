@@ -535,7 +535,8 @@ fn tools_list_order_and_text_are_fixed() {
             "sage.docs",
             "sage.probe",
             "scene.propose",
-            "scene.get"
+            "scene.get",
+            "inquiry.list"
         ]
     );
     for tool in tools {
@@ -3835,4 +3836,95 @@ fn stage2_generating_functions_fixture_stages_searches_and_bridges_representatio
         codes(&warn_branch).contains(&"branch_coverage_unspecified".to_owned()),
         "{warn_branch}"
     );
+}
+
+#[test]
+fn proposals_serve_user_inquiries_or_leave_exploration_records() {
+    use mathscape_store_sqlite::{InquiryMode, NewInquiry};
+
+    let f = fixture();
+    let server = McpServer::new(
+        McpWorkspace::open(&f.root)
+            .unwrap()
+            .with_round(Some("round-inq".into()))
+            .with_investigation(Some("sandbox:inquiry".into())),
+    );
+    let (empty, is_error) = call(&server, "inquiry.list", json!({}));
+    assert!(!is_error, "{empty}");
+    assert_eq!(empty["total"], 0);
+
+    let inquiry_id = "mathscape:inquiry/lemma";
+    SqliteArtifactStore::open(&f.root.join("mathscape.sqlite3"))
+        .unwrap()
+        .create_inquiry(
+            inquiry_id,
+            &NewInquiry {
+                text: "单调有界为什么一定收敛？".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "2026-12-09T10:00:00Z",
+        )
+        .unwrap();
+
+    let span = seed_source_span(&f.root, &f.markdown);
+    let propose = |request_id: &str, serves: Option<Value>| {
+        let mut args = json!({
+            "request_id": request_id,
+            "rationale": "【来源锚定】登记引理",
+            "proposed_objects": [{"local_ref": "u1", "kind": "source_unit", "op": "create", "payload": {
+                "kind": "statement", "display_title": "引理", "parent": null,
+                "source_spans": [span.clone()], "completeness": "complete"
+            }}]
+        });
+        if let Some(serves) = serves {
+            args["serves"] = serves;
+        }
+        call(&server, "propose_changes", args)
+    };
+    let codes = |result: &Value| -> Vec<String> {
+        result["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["code"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let (served, is_error) = propose("serves-inquiry", Some(json!([inquiry_id])));
+    assert!(!is_error, "{served}");
+    assert_eq!(served["status"], "staged", "{served}");
+    assert_eq!(served["serves"], json!([inquiry_id]));
+    assert!(!codes(&served).contains(&"serves_unspecified".to_owned()));
+
+    let (unknown, is_error) = propose("serves-unknown", Some(json!(["mathscape:inquiry/nope"])));
+    assert!(!is_error, "{unknown}");
+    assert_eq!(unknown["status"], "blocked", "{unknown}");
+    assert!(codes(&unknown).contains(&"unknown_inquiry".to_owned()));
+
+    let (unspecified, is_error) = propose("serves-missing", None);
+    assert!(!is_error, "{unspecified}");
+    assert_eq!(unspecified["status"], "staged", "{unspecified}");
+    assert_eq!(unspecified["serves"], "exploration");
+    assert!(codes(&unspecified).contains(&"serves_unspecified".to_owned()));
+
+    let (_, is_error) = call(
+        &server,
+        "propose_changes",
+        json!({"request_id": "serves-bad", "rationale": "x", "serves": "everything"}),
+    );
+    assert!(is_error, "serves must be ids or \"exploration\"");
+
+    let (listed, is_error) = call(&server, "inquiry.list", json!({}));
+    assert!(!is_error, "{listed}");
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["inquiries"][0]["mode"], "unblock");
+    assert_eq!(
+        listed["inquiries"][0]["serving_change_sets"],
+        json!([served["change_set_id"]])
+    );
+    assert_eq!(listed["unattached_explorations"], 1);
 }

@@ -146,7 +146,7 @@ fn creates_and_reopens_the_versioned_artifact_schema() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 29);
     assert_eq!(
         connection
             .query_row(
@@ -402,7 +402,7 @@ fn refuses_to_downgrade_an_unknown_future_schema() {
         SqliteArtifactStore::prepare(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 99,
-            supported: 28
+            supported: 29
         })
     ));
     cleanup(&directory);
@@ -423,7 +423,7 @@ fn upgrades_an_existing_artifact_pool_database_through_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 29);
     assert_eq!(
         connection
             .query_row(
@@ -472,7 +472,7 @@ fn upgrades_an_llm_profile_database_to_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 29);
     assert_eq!(
         connection
             .query_row(
@@ -519,7 +519,7 @@ fn upgrades_workspace_settings_database_to_discovery_runs() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        28
+        29
     );
     assert_eq!(
         connection
@@ -573,7 +573,7 @@ fn repairs_a_v5_discovery_schema_missing_result_fingerprint() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        28
+        29
     );
     let has_result_fingerprint = connection
         .prepare("PRAGMA table_info(discovery_runs)")
@@ -1159,7 +1159,7 @@ fn upgrading_to_v10_preserves_discovery_runs_and_their_children() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        28
+        29
     );
     let violations = connection
         .prepare("PRAGMA foreign_key_check")
@@ -1421,7 +1421,7 @@ fn pending_questions_migrates_from_v26_and_enforces_round_and_answer_invariants(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 26,
-            supported: 28
+            supported: 29
         })
     ));
 
@@ -1544,7 +1544,7 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 27,
-            supported: 28
+            supported: 29
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1623,5 +1623,186 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
             .is_err()
     );
     drop(connection);
+    cleanup(&directory);
+}
+
+#[test]
+fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_records() {
+    use mathscape_store_sqlite::{
+        InquiryAnchor, InquiryLinkOrigin, InquiryMode, InquiryStatus, InquiryUpdate, NewInquiry,
+        ProposedChangeRecord,
+    };
+
+    let directory = test_directory("inquiries-v29");
+    let database = directory.join("catalog.sqlite3");
+    drop(SqliteArtifactStore::prepare(&database).unwrap());
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE inquiry_links;
+             DROP TABLE inquiries;
+             DELETE FROM schema_migrations WHERE version = 29;
+             PRAGMA user_version = 28;",
+        )
+        .unwrap();
+    drop(connection);
+    assert!(matches!(
+        SqliteArtifactStore::open(&database),
+        Err(SqliteStoreError::UnsupportedSchemaVersion {
+            actual: 28,
+            supported: 29
+        })
+    ));
+    let mut store = SqliteArtifactStore::prepare(&database).unwrap();
+    assert!(store.list_inquiries().unwrap().is_empty());
+
+    let question = store
+        .create_inquiry(
+            "mathscape:inquiry/q1",
+            &NewInquiry {
+                text: "  定理 8 的分母为什么是特征多项式？ ".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![InquiryAnchor::MapObject {
+                    object_id: "mathscape:source-unit/t8".into(),
+                }],
+            },
+            "mathscape-desktop-user",
+            "2026-12-09T10:00:00Z",
+        )
+        .unwrap();
+    assert_eq!(question.text, "定理 8 的分母为什么是特征多项式？");
+    assert_eq!(question.status, InquiryStatus::Open);
+    assert_eq!(question.mode_history.len(), 1);
+
+    // Mode switches are kept; "answered" waits for receipts; no cycles.
+    let switched = store
+        .update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: question.inquiry_id.clone(),
+                mode: Some(InquiryMode::Mastery),
+                refined_text: Some(Some("为什么 Q·f 是次数小于 k 的多项式".into())),
+                ..Default::default()
+            },
+            "2026-12-09T10:05:00Z",
+        )
+        .unwrap();
+    assert_eq!(switched.mode, InquiryMode::Mastery);
+    assert_eq!(switched.mode_history.len(), 2);
+    assert!(matches!(
+        store.update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: question.inquiry_id.clone(),
+                status: Some(InquiryStatus::Answered),
+                ..Default::default()
+            },
+            "2026-12-09T10:06:00Z",
+        ),
+        Err(SqliteStoreError::InquiryInvariant(_))
+    ));
+    assert!(matches!(
+        store.update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: question.inquiry_id.clone(),
+                parent_id: Some(Some(question.inquiry_id.clone())),
+                ..Default::default()
+            },
+            "2026-12-09T10:06:00Z",
+        ),
+        Err(SqliteStoreError::InquiryInvariant(_))
+    ));
+
+    let record =
+        |change_set_id: &str, version: i64, serves: serde_json::Value| ProposedChangeRecord {
+            change_set_id: change_set_id.into(),
+            version,
+            investigation_id: "sandbox:s".into(),
+            round_id: "r".into(),
+            generation: "r".into(),
+            request_id: format!("{change_set_id}-{version}"),
+            request_fingerprint: "sha256:x".into(),
+            proposal: json!({ "rationale": "【表示建模】试试表示核", "serves": serves }),
+            result: json!({ "proposal_fingerprint": format!("sha256:{version}") }),
+            state: "staged".into(),
+            base_commit: None,
+            created_at: format!("2026-12-09T11:0{version}:00Z"),
+            proposed_by: "agent:codex".into(),
+        };
+    store
+        .insert_proposed_change(
+            &record(
+                "cs-served",
+                1,
+                json!(["mathscape:inquiry/q1", "mathscape:inquiry/missing"]),
+            ),
+            None,
+            &[],
+        )
+        .unwrap();
+    store
+        .insert_proposed_change(&record("cs-explore", 1, json!("exploration")), None, &[])
+        .unwrap();
+    let links = store.list_inquiry_links().unwrap();
+    let served: Vec<_> = links
+        .iter()
+        .filter(|l| l.change_set_id == "cs-served")
+        .collect();
+    // The unknown inquiry id is skipped; the validator blocks such proposals.
+    assert_eq!(served.len(), 1);
+    assert_eq!(
+        served[0].inquiry_id.as_deref(),
+        Some("mathscape:inquiry/q1")
+    );
+    let exploration: Vec<_> = links
+        .iter()
+        .filter(|l| l.change_set_id == "cs-explore")
+        .collect();
+    assert_eq!(exploration.len(), 1);
+    assert_eq!(exploration[0].inquiry_id, None);
+    assert_eq!(
+        exploration[0].note.as_deref(),
+        Some("【表示建模】试试表示核")
+    );
+
+    // A new version replaces the proposal links; user attachments stay.
+    store
+        .attach_change_set_to_inquiry(
+            "cs-explore",
+            "mathscape:inquiry/q1",
+            "mathscape-desktop-user",
+            "2026-12-09T12:00:00Z",
+        )
+        .unwrap();
+    store
+        .insert_proposed_change(&record("cs-explore", 2, json!(null)), Some(1), &[])
+        .unwrap();
+    let explore: Vec<_> = store
+        .list_inquiry_links()
+        .unwrap()
+        .into_iter()
+        .filter(|l| l.change_set_id == "cs-explore")
+        .map(|l| (l.inquiry_id, l.origin))
+        .collect();
+    assert_eq!(
+        explore,
+        vec![
+            (None, InquiryLinkOrigin::Proposal),
+            (
+                Some("mathscape:inquiry/q1".to_owned()),
+                InquiryLinkOrigin::User
+            ),
+        ]
+    );
+    assert!(
+        store
+            .detach_change_set_from_inquiry("cs-explore", "mathscape:inquiry/q1")
+            .unwrap()
+    );
+    assert!(matches!(
+        store.attach_change_set_to_inquiry("cs-none", "mathscape:inquiry/q1", "u", "t"),
+        Err(SqliteStoreError::InquiryInvariant(_))
+    ));
+    drop(store);
     cleanup(&directory);
 }

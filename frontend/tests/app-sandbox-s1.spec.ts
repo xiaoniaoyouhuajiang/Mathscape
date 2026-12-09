@@ -1164,6 +1164,26 @@ test.describe("S1 sandbox shell", () => {
     await expect(win.locator("img")).toHaveCount(0);
   });
 
+  test("My questions: record a question in your own words and attach an exploration record to it", async ({ page }) => {
+    await page.locator("#sandbox-button").click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
+    await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    await dock.getByRole("button", { name: "我的问题" }).click();
+    const panel = page.getByRole("dialog", { name: "我的问题" });
+    await expect(panel.locator(".inquiry-exploration")).toContainText("【表示建模】试试表示核");
+    await panel.locator(".inquiry-text").fill("定理 8 的分母为什么是特征多项式？");
+    await panel.getByRole("button", { name: "记下" }).click();
+    const card = panel.locator(".inquiry-card");
+    await expect(card).toContainText("定理 8 的分母为什么是特征多项式？");
+    await expect(card).toContainText("还没有提案服务这个问题");
+    await panel.getByRole("button", { name: "挂到这个问题" }).click();
+    await expect(panel.locator(".inquiry-exploration")).toHaveCount(0);
+    await expect(card).toContainText("服务这个问题的提案（1）");
+    await expect(card.locator(".inquiry-serving")).toContainText("【表示建模】试试表示核");
+  });
+
   test("user.ask Question Card: renders options + ink snapshot + note, submits structured answer, and supports dismiss", async ({ page }) => {
     const dock = await sandboxDock(page, {
       delayMs: 20,

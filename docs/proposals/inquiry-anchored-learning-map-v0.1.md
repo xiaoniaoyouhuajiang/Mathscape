@@ -1,6 +1,6 @@
 # 以问题为锚的学习地图：问题对象、学习模式、演绎回执与细粒度审核 v0.1
 
-状态：讨论定稿的提案草案（2026-12-09）。切片 1（审核页逐条对照 + 自包含审核项）已实现，其余切片未实现。本文承接 [Phase2 写契约](../phase2-write-contract.md)、[语义写契约](../semantic-write-contract.md) 与 [手稿费曼演绎提案](ink-feynman-alignment-and-external-ingest-v0.1.md)；EMIR / RDTX 上位规范见 `docs/rdtx/`。
+状态：讨论定稿的提案草案（2026-12-09）。切片 1（审核页逐条对照 + 自包含审核项）与切片 2（问题对象、`serves`、探索记录）已实现，其余切片未实现。本文承接 [Phase2 写契约](../phase2-write-contract.md)、[语义写契约](../semantic-write-contract.md) 与 [手稿费曼演绎提案](ink-feynman-alignment-and-external-ingest-v0.1.md)；EMIR / RDTX 上位规范见 `docs/rdtx/`。
 
 ---
 
@@ -178,13 +178,21 @@ Receipt {
 | 切片 | 内容 | 状态 |
 |---|---|---|
 | 1 | 逐条对照面板 + 四类自包含审核项（§6.1–§6.2） | 已实现（2026-12-09） |
-| 2 | Inquiry 侧车表 + Desktop 编辑 + `propose_changes.serves` + 审核页标题 + skill 规则（主模式决定扩图深度） | 待做 |
+| 2 | Inquiry 侧车表 + Desktop 编辑 + `propose_changes.serves` + 审核页标题 + skill 规则（主模式决定扩图深度）+ 探索记录 | 已实现（2026-12-09，见 §7.1） |
 | 3 | 演绎回执（§4）：Desktop 录入、Agent 倾听反馈（复用 `feynman_align`）、用户自评 | 待做 |
 | 4 | 审核原子 + 条目级接受 / 拒绝 + 系统拆分（§6.3 第 1 项） | 待做 |
 | 5 | 用户修改暂存条目 + `review_delta`（§6.3 第 2、3 项） | 待做 |
 | 6 | 惰性前沿 + 唤醒探针（`user.ask` 的 `purpose: probe`）+ assumed_known（§5） | 待做 |
 
 ---
+
+### 7.1 切片 2 实现记录
+
+- 存储：`migrations/0029_inquiries.sql`（schema 29）新增 `inquiries`（用户原话、精确问法、主模式、状态、父问题、锚点、模式历史）与 `inquiry_links`（change set ↔ 问题；`inquiry_id IS NULL` 即探索记录；`origin` 区分 `proposal` 与用户挂接 `user`）。`crates/mathscape-store-sqlite/src/inquiries.rs`；保存提案版本时在同一事务内按 `serves` 替换 `proposal` 链接。`answered` 暂被拒绝，等切片 3 的演绎回执。
+- MCP（`mathscape-mcp/25`）：只读 `inquiry.list`；`propose_changes.serves`（`unknown_inquiry` 阻塞，`inquiry_dropped` / `serves_unspecified` 提示）。
+- Desktop：`list_inquiries` / `create_inquiry` / `update_inquiry` / `attach_change_set_to_inquiry` / `detach_change_set_from_inquiry`（`apps/mathscape-desktop/src/inquiries.rs`，可指定沙箱调查）；审核队列每项带 `serves`。
+- 前端：对话侧栏「我的问题」面板（记下问题、改主模式 / 状态 / 精确问法、把探索记录挂到问题）；审核页顶部显示「这份提案要回答：…」或探索提示。
+- skill v0.9.0 §4.4：先读问题、写 `serves`、按主模式决定扩图深度、问题只属于用户。
 
 ## 8. 决定记录（用户 2026-12-09）
 
@@ -199,6 +207,7 @@ Receipt {
 | D7 | 审核粒度 | 解锁"change_set 内不拆分"，允许条目级接受；允许用户直接修改暂存条目 |
 | D8 | 第一轮落地 | 本提案 + 切片 1 |
 | D9 | EMIR-PB 预置网络 | 本提案暂不涉及 |
+| D10 | `serves: "exploration"` 的去向 | 在问题侧留探索记录，用户可之后挂到问题上 |
 
 ## 9. 待决
 
@@ -206,4 +215,3 @@ Receipt {
 2. 拒绝条目时本 version 内依赖者的默认处理：一并拒绝，还是保留下来交给 Agent 修。
 3. "尊重用户修改"是加服务端提示（例如 `warn: overrides_user_amendment`），还是只写进 skill。
 4. 批量审核对话框是否只默认勾选"机械"层条目。
-5. `serves: "exploration"` 是否需要在 Inquiry 侧留一个"探索记录"，以便日后挂回问题。

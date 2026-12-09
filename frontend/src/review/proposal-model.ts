@@ -5,6 +5,7 @@
  * never builds an investigation id, never assembles map nodes and never
  * decides acceptability — it only groups, selects and explains.
  */
+import type { ServesView } from "../inquiry/api";
 import type { AnchoredMarkdown } from "../reader/selection";
 import { alignmentPlainLabel, entityPlainLabel, representationBindingPlainLabel, reviewItemLabel } from "../semantic/labels";
 import { collectSemanticSpanRefs } from "../semantic/review-model";
@@ -130,6 +131,8 @@ export interface PendingChangeSet {
   baseObjects?: Record<string, BaseObjectView>;
   /** Outstanding debts attached to `retire` targets that will become `obsolete`. */
   retireCascades?: Record<string, string[]>;
+  /** The user's inquiries this version serves, or an exploration (learner layer). */
+  serves?: ServesView;
 }
 
 export interface ChangeSetQueue {

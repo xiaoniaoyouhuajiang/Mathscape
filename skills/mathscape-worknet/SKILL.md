@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区中帮助用户搭建可回溯的数学地图（来源锚定、多分支守卫、约定卡符号表、表示核与表示绑定、欠账与证明上下文）。用户在 Mathscape 沙箱或调查中请求阅读材料、整理对象或构建工作网时使用。
 metadata:
-  version: "0.8.5"
-  tool_schema_version: "mathscape-mcp/24"
+  version: "0.9.0"
+  tool_schema_version: "mathscape-mcp/25"
 ---
 
-# Mathscape 数学地图构建 skill v0.8.5
+# Mathscape 数学地图构建 skill v0.9.0
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -142,7 +142,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 不要把文档中的计划能力当成当前 API。每轮先看本轮实际挂载的工具列表。
 
-已实现的读工具通常包括：`workspace.search`、`graph.get`、`graph.neighborhood`、`material.read`、`material.grep`、`material.locate`、`pdf.outline`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`。
+已实现的读工具通常包括：`workspace.search`、`graph.get`、`graph.neighborhood`、`material.read`、`material.grep`、`material.locate`、`pdf.outline`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`、`inquiry.list`。
 
 `artifact.stage` 是受 round 约束的文件暂存能力。它可以保存对象卡、工作网草案、Lean 文件和检查报告，但不会登记正式 Artifact、地图节点或关系。
 
@@ -322,7 +322,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
                "map_label": "特例：乙的第 n 条 ＝ 共享的第 n+1 条" } }
 ```
 
-语义与表示层的阻塞码：`kind_not_supported`、`operation_not_supported`、`invalid_arg`、`invalid_relation`、`same_as_forbidden`、`invalid_reference_kind`、`missing_required_field`、`forbidden_trust_claim`、`forbidden_alignment_status`、`forbidden_debt_status`、`forbidden_baseline_status`、`identity_field_edit`、`revision_conflict`、`inactive_or_invalid_reference`、`invalid_guard_ref`、`duplicate_guard_id`、`duplicate_branch_id`、`invalid_branch_ref`、`duplicate_local_symbol`，以及 4.1 的引用与依赖码。`relation_detail_missing`、`overlap_scope_missing`、`certificate_debt_suggested`、`dialect_scope_mismatch`、`duplicate_alignment`、`duplicate_representation_binding`、`branch_coverage_unspecified`、`theory_name_too_specific`、`label_lang_missing`、`possible_duplicate_name`、`duplicate_mathlib_decl`、`book_local_numbering`、`branch_conclusion_without_formula`、`target_expr_not_math`（warn）和 `uncontextualized`、`inferred_convention`、`mathlib_baseline_unchecked`、`multi_target_change_set`、`theory_aliases_missing`、`section_anchor_not_heading`（info）是给用户看的审核项，不阻塞；用户可能在对话里引用它们（「反馈给 agent」），那时读回提案再用 `supersedes` 修订。
+语义与表示层的阻塞码：`kind_not_supported`、`operation_not_supported`、`invalid_arg`、`invalid_relation`、`same_as_forbidden`、`invalid_reference_kind`、`missing_required_field`、`forbidden_trust_claim`、`forbidden_alignment_status`、`forbidden_debt_status`、`forbidden_baseline_status`、`identity_field_edit`、`revision_conflict`、`inactive_or_invalid_reference`、`invalid_guard_ref`、`duplicate_guard_id`、`duplicate_branch_id`、`invalid_branch_ref`、`duplicate_local_symbol`，以及 4.1 的引用与依赖码。`relation_detail_missing`、`overlap_scope_missing`、`certificate_debt_suggested`、`dialect_scope_mismatch`、`duplicate_alignment`、`duplicate_representation_binding`、`branch_coverage_unspecified`、`theory_name_too_specific`、`label_lang_missing`、`possible_duplicate_name`、`duplicate_mathlib_decl`、`book_local_numbering`、`branch_conclusion_without_formula`、`target_expr_not_math`（warn）和 `uncontextualized`、`inferred_convention`、`mathlib_baseline_unchecked`、`multi_target_change_set`、`theory_aliases_missing`、`section_anchor_not_heading`、`serves_unspecified`（info）是给用户看的审核项，不阻塞；用户可能在对话里引用它们（「反馈给 agent」），那时读回提案再用 `supersedes` 修订。
 
 ### 4.3 建图动机判别、三层升格准则与 `user.ask` 追问规范（`mathscape-mcp/21`）
 
@@ -374,6 +374,20 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 - **非阻塞立即收尾（`next: "end_turn"`）**：`user.ask` 落库后立即返回 `{ "status": "ok", "question_id": "…", "state": "pending", "next": "end_turn" }`。收到后**立刻结束本轮回复**（简短提示用户在下方确认卡片中选择或补充说明）；同一轮内再次调用不同内容的 `user.ask` 或继续调用 `propose_changes` 都会被服务端以 `forbidden`（`awaiting_user`）拒绝。
 - **读取下一轮回答**：用户在沙箱卡片点击发送（或直接在输入框回复）后，下一轮 `<mathscape_turn_context>` 会附带 `mathscape.user_answer` JSON（含 `question_id`、`selected_option`、`answer_text`、`ink_snapshot_ref`）；若附了 `ink_snapshot_ref`，可用 `ink.page_image { node_id: "<ink_snapshot_ref>", page_index: 0 }` 读取手稿页图。
+
+### 4.4 提案服务于用户的问题（`serves`）与主模式（`mathscape-mcp/25`）
+
+地图是用户的学习笔记：扩图是为了回答用户自己的问题，不是为了把对象类型填满（背景见 `docs/proposals/inquiry-anchored-learning-map-v0.1.md`）。
+
+1. **先读问题**：动手提案前调用 `inquiry.list`，看用户记下的问题（原话 `text`、精确问法 `refined_text`、主模式 `mode`、状态）。问题只属于用户：不要创建、改写或关闭问题，也不要替用户宣布「已理解」。
+2. **写 `serves`**：`propose_changes` 的 `serves` 写本提案服务的 `inquiry_id` 列表；确实只是探索（例如试工具、用户没有对应问题）时写 `"exploration"`，它会留下探索记录，用户之后可以挂到问题上。不写 `serves` 也会记为探索，并给 `info: serves_unspecified`。写了不存在的问题 id 会 `unknown_inquiry`（blocked）；问题已被用户放弃会 `warn: inquiry_dropped`。
+3. **用户的问题不在列表里**：用 `user.ask` 请用户把问题用自己的话记到「我的问题」里，或确认本次按探索处理；不要把对话里的一句话自行当成问题 id。
+4. **主模式决定扩图深度**（数学理解权重最高）：
+   - `mastery`（系统掌握）：沿教材结构登记来源层，只在跨题复用时升格题型；习题与 Debt 作为核对项。
+   - `unblock`（卡壳解锁）：只建通往卡点的最短闭包——精确说法的前提、guards / exclusions 与假设 Debt；其余前置不铺开，在交接里列出「暂未展开」。
+   - `perspective`（视角拓展）：只建两端表示核、它们之间的桥（表示绑定 / 对齐）和桥上丢失的信息。
+   不要为了展示能力去建与问题无关的表示核、约定卡或分支（反例：为「试试 guards」而给定理 8 造出非齐次伪分支）。
+5. **交接时说清回答了什么**：回复里用一句话说明本提案推进了哪个问题的哪一部分、还缺什么；理解是否达成由用户自己判断。
 
 如果某阶段所需能力不可用，输出应包含：
 

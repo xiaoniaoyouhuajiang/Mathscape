@@ -208,3 +208,6 @@
   .review-preview { flex: none; min-height: 240px; overflow: visible; }
   .review-header { grid-template-columns: minmax(0, 1fr); }
 }
+
+.review-proposal-serves { margin: 0 0 8px; padding: 7px 9px; border-left: 3px solid var(--ms-control-border); display: grid; gap: 3px; }
+.review-proposal-serves .is-exploration, .review-proposal-serves .is-missing { opacity: 0.8; }

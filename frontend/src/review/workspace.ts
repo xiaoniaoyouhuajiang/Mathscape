@@ -25,6 +25,7 @@ import { renderDiscardConfirm } from "./proposal-discard";
 import { feedbackButton, type FeedbackTarget } from "../semantic/feedback";
 import { proposalLevelReviewItems, refTitle, reviewItemCode, reviewItemText, semanticReviewCards, type SemanticReviewCard } from "../semantic/review-model";
 import { SEMANTIC_REVIEW_CODES } from "../semantic/labels";
+import { servesLines } from "../inquiry/model";
 import { computeSupersedesDiff, renderSemanticComparisonPanel } from "../semantic/semantic-diff";
 
 export const OPEN_REVIEW_EVENT = "mathscape:open-review";
@@ -1347,6 +1348,12 @@ export class DiscoveryReviewWorkspace {
   private renderProposalOverview(proposal: ProposalWorkspaceMeta): void {
     const model = this.model!;
     const { item, items } = proposal;
+    const serves = servesLines(item.serves);
+    if (serves.length > 0) {
+      const box = el("div", "review-proposal-serves");
+      for (const line of serves) box.append(el("p", `is-${line.kind}`, line.text));
+      this.list.append(box);
+    }
     const summary = el("div", "review-summary");
     const stat = (value: number, label: string) => {
       const box = el("div", "review-stat");

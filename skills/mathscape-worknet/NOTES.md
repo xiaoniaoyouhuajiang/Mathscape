@@ -53,3 +53,7 @@
 ## 仓库版变更（v0.8.5）
 
 - 审核项码表补充四个不阻塞的自包含提示（见 `docs/semantic-write-contract.md` §S5.2、`docs/proposals/inquiry-anchored-learning-map-v0.1.md` §6.2）：`book_local_numbering`、`branch_conclusion_without_formula`、`target_expr_not_math`（warn）与 `section_anchor_not_heading`（info）。它们把 v0.8.0 的几条禁令变成定位到具体条目的审核信号；收到时按禁令修订后用 `supersedes` 重提。
+
+## 仓库版变更（v0.9.0）
+
+- 对齐 `mathscape-mcp/25`：新增只读 `inquiry.list` 与 `propose_changes.serves`。`SKILL.md` §4.4 规定先读用户的问题、提案写明服务哪个问题（或 `"exploration"`），并按问题的主模式（mastery / unblock / perspective）决定扩图深度；问题只属于用户，Agent 不创建、改写或关闭。

@@ -1091,6 +1091,26 @@ extraCommands.set("get_change_set_investigation", (args) => {
   proposalReview.calls.push({ command: "investigation", args });
   return args.sandboxSessionId ? `sandbox:${String(args.sandboxSessionId)}` : (sessionStorage.getItem("harness.sandbox") === "1" ? "sandbox:sbx_demo" : null);
 });
+// Learner-layer inquiries (slice 2): an in-memory board with one exploration record.
+const inquiryBoard = {
+  inquiries: [] as Array<Record<string, unknown> & { inquiry_id: string; serving: Array<Record<string, unknown>> }>,
+  explorations: [{ changeSetId: "mathscape:change-set/explore", investigationId: "sandbox:sbx_demo", title: "【表示建模】试试表示核", state: "staged", origin: "proposal", recordedAt: "t0", note: null }] as Array<Record<string, unknown>>,
+};
+extraCommands.set("list_inquiries", () => structuredClone(inquiryBoard));
+extraCommands.set("create_inquiry", (args) => {
+  const input = args.input as { text: string; mode: string };
+  const inquiry = { inquiry_id: `mathscape:inquiry/${inquiryBoard.inquiries.length + 1}`, text: input.text, refined_text: null, mode: input.mode,
+    status: "open", parent_id: null, anchors: [], mode_history: [{ mode: input.mode, at: "t1" }], created_by: "mathscape-desktop-user",
+    created_at: "t1", updated_at: "t1", serving: [] as Array<Record<string, unknown>> };
+  inquiryBoard.inquiries.push(inquiry);
+  return inquiry;
+});
+extraCommands.set("attach_change_set_to_inquiry", (args) => {
+  const index = inquiryBoard.explorations.findIndex(item => item.changeSetId === args.changeSetId);
+  const [exploration] = inquiryBoard.explorations.splice(index, 1);
+  inquiryBoard.inquiries.find(item => item.inquiry_id === args.inquiryId)!.serving.push({ ...exploration, origin: "user" });
+  return {};
+});
 extraCommands.set("list_pending_change_sets", (args) => {
   const failure = sessionStorage.getItem("harness.failQueue");
   if (failure) throw new Error(failure);
