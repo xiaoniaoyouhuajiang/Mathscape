@@ -1214,6 +1214,87 @@ test.describe("S1 sandbox shell", () => {
     await expect(dock.locator(".inquiry-focus-capsule")).toHaveCount(0);
   });
 
+  test("Receipts: keep a message, tell 小π, self-assess and mark the question understood", async ({ page }) => {
+    await page.locator("#sandbox-button").click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
+    await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    const panel = dock.locator(".inquiry-inline");
+    const toggle = dock.getByRole("button", { name: "我的问题" });
+    await toggle.click();
+    await panel.locator(".inquiry-inline-text").fill("形式幂级数的除法为什么不需要收敛？");
+    await panel.locator(".inquiry-inline-text").press("Enter");
+    await expect(dock.locator(".inquiry-focus-capsule")).toBeVisible();
+
+    // The user's own message can be kept as a receipt of the focused question.
+    await dock.getByRole("textbox", { name: "向沙箱里的 Agent 提问" }).fill("因为 $Q(0)=1$，可以逐系数解出逆元，不涉及极限。");
+    await dock.getByRole("button", { name: "发送" }).click();
+    const userLine = dock.locator(".sandbox-line.role-user").last();
+    await expect(userLine).toContainText("逐系数");
+    await userLine.hover();
+    await userLine.getByRole("button", { name: "存为回执" }).click();
+    await expect(page.locator("#toast")).toContainText("的回执");
+
+    await toggle.click();
+    await expect(panel).toHaveClass(/is-open/);
+    const receipt = panel.locator(".inquiry-receipt").first();
+    await expect(receipt).toContainText("复述");
+    await expect(receipt).toContainText("来自对话消息");
+    await expect(receipt.locator(".katex").first()).toBeVisible();
+    // No understood receipt yet: marking understood is refused.
+    await expect(panel.getByRole("button", { name: "标为已理解" })).toBeDisabled();
+
+    // Tell 小π: a listening round in the dialogue; its reply comes back to the receipt.
+    await receipt.getByRole("button", { name: "讲给小π听" }).click();
+    await expect(panel).not.toHaveClass(/is-open/);
+    await expect.poll(() => page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "listen").map((c) => c.args.receiptId)))
+      .toEqual(["mathscape:inquiry-receipt/1"]);
+    await expect(dock.locator(".sandbox-line.role-user").last()).toContainText("〔讲给小π听 · 复述〕");
+    // Listening bubbles are not offered as receipts.
+    await expect(dock.locator(".sandbox-line.role-user").last().getByRole("button", { name: "存为回执" })).toHaveCount(0);
+    await expect(dock.locator(".sandbox-line.role-agent").last()).toContainText("你讲对的骨架");
+
+    await toggle.click();
+    const feedbackToggle = receipt.getByRole("button", { name: "小π的倾听反馈（1）" });
+    await expect(feedbackToggle).toBeVisible();
+    await feedbackToggle.click();
+    await expect(receipt.locator(".inquiry-receipt-feedback")).toContainText("还缺一点");
+
+    // The user, not 小π, decides: self-assess, then mark understood with a summary.
+    await receipt.getByRole("radio", { name: "已理解" }).click();
+    await expect(receipt).toHaveClass(/assess-understood/);
+    await panel.getByRole("button", { name: "标为已理解" }).click();
+    const summary = panel.locator(".inquiry-resolve-summary-input");
+    await expect(summary).toBeFocused();
+    await summary.fill("Q(0)=1 时形式逆存在");
+    await summary.press("Enter");
+    await expect(panel.locator(".inquiry-resolve")).toContainText("你已把这个问题标为已理解");
+    await expect(panel.locator(".inquiry-resolve")).toContainText("Q(0)=1 时形式逆存在");
+    await expect(panel.locator(".inquiry-row")).toContainText("已理解");
+
+    // A code receipt keeps its indentation; a handwritten one cites a snapshot.
+    await panel.getByRole("button", { name: "＋ 记一条回执" }).click();
+    await panel.getByRole("radio", { name: "代码" }).click();
+    await panel.getByRole("radio", { name: "Lean" }).click();
+    await panel.locator(".inquiry-receipt-body").fill("theorem t : (1 : ℕ) = 1 := by\n  rfl");
+    await panel.getByRole("button", { name: "保存回执" }).click();
+    await expect(panel.locator(".inquiry-receipt.group-code")).toContainText("rfl");
+    await panel.getByRole("button", { name: "＋ 记一条回执" }).click();
+    await panel.getByRole("radio", { name: "手稿" }).first().click();
+    await panel.getByRole("radio", { name: "第一章手稿 · 习题 8" }).click();
+    await panel.getByRole("button", { name: "保存回执" }).click();
+    await expect(panel.locator(".inquiry-receipt.group-ink")).toContainText("手稿快照：第一章手稿 · 习题 8");
+    await expect.poll(() => page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "create_receipt").map((c) => (c.args.input as { form: string }).form)))
+      .toEqual(["explain_back", "lean", "ink"]);
+    await page.screenshot({ path: "../.test-runs/inquiry-receipts.png" });
+
+    // Reopening keeps the receipts.
+    await panel.getByRole("button", { name: "重新打开" }).click();
+    await expect(panel.getByRole("button", { name: "标为已理解" })).toBeEnabled();
+    await expect(panel.locator(".inquiry-receipt")).toHaveCount(3);
+  });
+
   test("user.ask Question Card: renders options + ink snapshot + note, submits structured answer, and supports dismiss", async ({ page }) => {
     const dock = await sandboxDock(page, {
       delayMs: 20,

@@ -248,7 +248,7 @@ fn posture_label(posture: &str) -> &'static str {
     }
 }
 
-fn posture_rule(posture: &str) -> &'static str {
+pub(crate) fn posture_rule(posture: &str) -> &'static str {
     match posture {
         "audit_gaps" => {
             "像审稿人一样严格区分局部笔误与隐含边界债务，逐点指明步骤与缺漏条件，不代写全文证明。"

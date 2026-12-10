@@ -29,6 +29,7 @@ mod markdown_errata;
 mod markdown_patch;
 mod material_import;
 mod pi_turn;
+mod receipt_listen;
 mod registration;
 mod resident_log;
 mod sandbox;
@@ -1173,6 +1174,10 @@ pub fn run() {
             inquiries::update_inquiry,
             inquiries::attach_change_set_to_inquiry,
             inquiries::detach_change_set_from_inquiry,
+            inquiries::create_inquiry_receipt,
+            inquiries::update_inquiry_receipt,
+            inquiries::withdraw_inquiry_receipt,
+            inquiries::resolve_inquiry,
             backlink::get_source_backlink,
             llm_settings::get_llm_settings,
             llm_settings::set_default_llm_profile,
@@ -1296,6 +1301,7 @@ pub fn run() {
             sandbox_dialogue::sandbox_new_dialogue_thread,
             sandbox_dialogue::sandbox_activate_dialogue_thread,
             sandbox_dialogue::sandbox_send_message,
+            sandbox_dialogue::sandbox_listen_receipt,
             sandbox_dialogue::submit_pi_ink_turn,
             sandbox_dialogue::sandbox_answer_question,
             sandbox_dialogue::sandbox_dismiss_question,

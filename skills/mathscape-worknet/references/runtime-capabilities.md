@@ -21,7 +21,7 @@ skill 不能假设文档里写出的工具已经存在。每次启动一个工�
 - `sage.probe`（纯 Python 符号/数值计算探针，生成不可变 `SageProbeReceipt v0` 与精确 LaTeX/表格输出；显式标注 `backend_kind` 与 `exactness`，绝非 `kernel_verified`）
 - `scene.propose`（校验并持久化声明式交互数学场景 `MathSceneIr v0`，支持 `matrix_stepper` 矩阵步进、`vector_space_3d` 轻 3D 子空间/超平面/滑块与 `composite` 双栏复合视图；须附认识论 `caveats`，不修改正式地图）
 - `scene.get`（按 `scene_id` 读回已持久化的交互数学场景）
-- `inquiry.list`（列出用户自己的学习问题：原话、精确问法、主模式、状态与服务它的提案；只读，Agent 不能创建或改写问题，见 SKILL.md §4.4）
+- `inquiry.list`（列出用户自己的学习问题：原话、精确问法、主模式、状态、服务它的提案、用户的演绎回执与自评；只读，Agent 不能创建或改写问题和回执，见 SKILL.md §4.4–§4.5）
 
 这些工具用于找现状、读原文、看手稿、查数学库、做秒级符号/数值验算和取得 Lean 回执。它们不能直接改变正式地图。
 

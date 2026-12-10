@@ -123,7 +123,16 @@ Receipt {
 - 默认要求按主模式给出（见 §3 表），用户可以采纳默认值，也可以自行调整。
 - Agent 是倾听者，不是认证者：它给反馈、指出缺口、建议覆盖了哪些对象，但"是否理解"只由用户决定。`lean.check` / `sage.probe` 通过只是证据，不等于理解。
 - 演绎形式不限：自己构造一个例子、做一道习题、写短文向 Agent 阐述、写总结笔记、Sage / Lean 代码、手稿。
-- 回执可以偿还"学习类"账目（目前借用 Debt 表达的阅读任务），也为日后的复习提供材料。
+- 回执可以偿还"学习类"账目（目前借用 Debt 表达的阅读任务），也为日后的复习提供材料（未实现，见 §7.2）。
+
+实现时的取舍（切片 3，D11–D15）：
+
+- **冻结**：回执正文与来源在保存时冻结（文字、代码复制一份；手稿引用不可变快照）；想改就再记一条，自评与覆盖范围可改。
+- **形式**：上面的 `kind` 实现为 `form`，Desktop 分四组：文字阐述（复述 / 短文 / 笔记）、例子或习题（自构例子 / 习题）、手稿、代码（Sage / Lean）。用户自己发过的对话消息可以一键存为复述回执。
+- **倾听**：用户点「讲给小π听」才发起一轮（`feynman_align` 姿态），提交回执本身不触发 Agent。这一轮结束时由 Desktop 把小π的回复和它调用过的 `sage.probe` / `lean.check`（只记调用状态）复制进 `listener_feedback`，Agent 没有任何回执写权限。
+- **机器检查可选**：只有回执含可运行代码或具体断言值得核验时才检查；理解层面的阐述不必检查。
+- **门槛**：标为已理解（answered）需要至少一条自评 `understood` 的回执；按主模式给的默认要求只作提示。总结选填；已理解的问题可以重新打开，回执保留，状态变更记入 `status_history`。
+- **覆盖范围**：`covers` 暂以「服务该问题的提案」为粒度，对象级覆盖等切片 4 的审核原子。
 
 ---
 
@@ -179,7 +188,7 @@ Receipt {
 |---|---|---|
 | 1 | 逐条对照面板 + 四类自包含审核项（§6.1–§6.2） | 已实现（2026-12-09） |
 | 2 | Inquiry 侧车表 + Desktop 编辑 + `propose_changes.serves` + 审核页标题 + skill 规则（主模式决定扩图深度）+ 探索记录 | 已实现（2026-12-09，见 §7.1） |
-| 3 | 演绎回执（§4）：Desktop 录入、Agent 倾听反馈（复用 `feynman_align`）、用户自评 | 待做 |
+| 3 | 演绎回执（§4）：Desktop 录入、Agent 倾听反馈（复用 `feynman_align`）、用户自评 | 已实现（2026-12-10，见 §7.2） |
 | 4 | 审核原子 + 条目级接受 / 拒绝 + 系统拆分（§6.3 第 1 项） | 待做 |
 | 5 | 用户修改暂存条目 + `review_delta`（§6.3 第 2、3 项） | 待做 |
 | 6 | 惰性前沿 + 唤醒探针（`user.ask` 的 `purpose: probe`）+ assumed_known（§5） | 待做 |
@@ -193,6 +202,15 @@ Receipt {
 - Desktop：`list_inquiries` / `create_inquiry` / `update_inquiry` / `attach_change_set_to_inquiry` / `detach_change_set_from_inquiry`（`apps/mathscape-desktop/src/inquiries.rs`，可指定沙箱调查）；审核队列每项带 `serves`。
 - 前端：对话侧栏工具栏下方内嵌展开的「我的问题」面板（记下问题、改主模式 / 状态 / 精确问法、把探索记录挂到聚焦问题；Esc 收起、Enter 记下，遵循「减少动效」）；记下或选中的问题以「聚焦」胶囊出现在输入框上方，随每条消息以 `mathscape.inquiry_focus` 注入 turn context（`sandbox_send_message.inquiry_id`）；审核页顶部显示「这份提案要回答：…」或探索提示。
 - skill v0.9.0 §4.4：先读问题、写 `serves`、按主模式决定扩图深度、问题只属于用户。
+
+### 7.2 切片 3 实现记录
+
+- 存储：`migrations/0030_inquiry_receipts.sql`（schema 30）新增 `inquiry_receipts`（`form`、冻结的 `body` 与 `source`、`covers`、`self_assessment`、`listener_feedback`、`withdrawn_at`），`inquiries` 增加 `status_history_json` 与 `resolution_json`。`crates/mathscape-store-sqlite/src/inquiry_receipts.rs`；`resolve_inquiry` 要求有自评 `understood` 的在用回执，已理解问题的最后一条此类回执在重新打开前不能撤回或降级。
+- Desktop：`create_inquiry_receipt` / `update_inquiry_receipt` / `withdraw_inquiry_receipt` / `resolve_inquiry`（手稿回执的标题与快照名由 Desktop 从库里取）；`sandbox_listen_receipt` 在当前对话里发起倾听一轮，turn context 为 `mathscape.receipt_listen`（`posture: feynman_align`、`listener_rule`、按主模式的 `mode_focus`、`machine_check_rule`），回合完成时 `receipt_listen.rs` 把回复与检查调用写回回执。
+- MCP（`mathscape-mcp/26`）：`inquiry.list` 每个问题附带在用回执（正文摘录、自评、覆盖的提案、倾听轮数）与 `resolution`，仍只读。
+- 前端：问题详情里的「演绎回执」区（按主模式的默认要求提示、回执卡片、自评、覆盖的提案、讲给小π听、倾听反馈与机器检查、新增回执表单、标为已理解 / 重新打开）；对话里自己的消息悬停可「存为回执」（需聚焦问题）。
+- skill v0.9.5 §4.5：按回执决定扩图；倾听轮只倾听、不认证、不提案；机器检查可选。
+- 未做：用回执偿还"学习类"账目（涉及地图写入与写契约）；对象级 `covers`（等切片 4）；手稿圈选菜单里的「存为回执」入口（目前从快照选择）。
 
 ## 8. 决定记录（用户 2026-12-09）
 
@@ -208,6 +226,11 @@ Receipt {
 | D8 | 第一轮落地 | 本提案 + 切片 1 |
 | D9 | EMIR-PB 预置网络 | 本提案暂不涉及 |
 | D10 | `serves: "exploration"` 的去向 | 在问题侧留探索记录，用户可之后挂到问题上 |
+| D11 | 回执的版本（2026-12-10） | 保存时冻结正文与来源；改动记成新回执 |
+| D12 | 第一版回执形式 | 文字阐述 / 例子或习题 / 手稿 / 代码四组；对话消息可直接存为回执 |
+| D13 | 倾听方式 | 复用 `feynman_align`，用户主动点「讲给小π听」才发起；回复由 Desktop 复制进回执 |
+| D14 | 机器检查 | 可选；理解层面的阐述不必检查，结果只算证据 |
+| D15 | 已理解的门槛 | 至少一条自评「已理解」的回执；默认要求只作提示；总结选填；可重新打开并保留历史 |
 
 ## 9. 待决
 

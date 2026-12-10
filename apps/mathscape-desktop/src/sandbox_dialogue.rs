@@ -375,6 +375,9 @@ enum Submission {
     PiInkTurn {
         request: crate::pi_turn::PiTurnRequest,
     },
+    /// "讲给小π听": one of the user's demonstration receipts, heard with the
+    /// `feynman_align` posture. Never settles open `user.ask` questions.
+    ReceiptListen { receipt_id: String },
 }
 
 /// Mathscape MCP tools mounted in sandbox rounds. Proposal writes are safe
@@ -1216,6 +1219,38 @@ impl SandboxDialogueState {
         .await
     }
 
+    /// "讲给小π听": hears one receipt in the active thread; the reply is
+    /// copied into the receipt when the round completes.
+    async fn listen_receipt(
+        &self,
+        home: Arc<Mutex<SandboxHome>>,
+        session_id: String,
+        receipt_id: String,
+        sink: Sink,
+    ) -> Result<SendOutcome, String> {
+        let workspace = {
+            let sid = session_id.clone();
+            with_home_str(&home, move |home| {
+                let view = home.live_session(&sid).map_err(|e| e.to_string())?;
+                Ok(view
+                    .workspace_root
+                    .unwrap_or_else(|| home.session_workspace(&sid)))
+            })
+            .await?
+        };
+        let recorder = crate::receipt_listen::ListenRecorder::new(workspace, receipt_id.clone());
+        let outcome = self
+            .send_turn(
+                home,
+                session_id,
+                Submission::ReceiptListen { receipt_id },
+                recorder.sink(sink),
+            )
+            .await?;
+        recorder.started(&outcome.round_id, &outcome.active_thread_id);
+        Ok(outcome)
+    }
+
     async fn answer_question(
         &self,
         home: Arc<Mutex<SandboxHome>>,
@@ -1332,6 +1367,13 @@ impl SandboxDialogueState {
                 }
             }
             pi @ Submission::PiInkTurn { .. } => pi,
+            Submission::ReceiptListen { receipt_id } => {
+                let receipt_id = receipt_id.trim().to_owned();
+                if receipt_id.is_empty() {
+                    return Err("receipt_id 不能为空".into());
+                }
+                Submission::ReceiptListen { receipt_id }
+            }
         };
         {
             let mut active = self.active();
@@ -1384,6 +1426,18 @@ impl SandboxDialogueState {
                         extra_notes.push(frozen.note);
                         images = frozen.images;
                         (threads.active_thread_id.clone(), frozen.user_text)
+                    }
+                    Submission::ReceiptListen { receipt_id } => {
+                        let store = store
+                            .as_ref()
+                            .ok_or_else(|| "沙箱会话副本不可用，无法讲给小π听".to_owned())?;
+                        let turn = crate::receipt_listen::prepare(
+                            store,
+                            &receipt_id,
+                            skill.as_ref().map(|pack| pack.dir.as_path()),
+                        )?;
+                        extra_notes.push(turn.note);
+                        (threads.active_thread_id.clone(), turn.user_text)
                     }
                     Submission::FreeMessage { text, inquiry_id } => {
                         let thread = threads.active_thread_id.clone();
@@ -2431,6 +2485,24 @@ pub async fn sandbox_send_message(
     });
     dialogue
         .send_focused(sandbox.home(), sandbox_session_id, text, inquiry_id, sink)
+        .await
+}
+
+/// "讲给小π听": hears one of the user's receipts; the reply arrives on
+/// [`DIALOGUE_EVENT`] and is copied into the receipt when the round completes.
+#[tauri::command]
+pub async fn sandbox_listen_receipt(
+    app: AppHandle,
+    sandbox: State<'_, SandboxState>,
+    dialogue: State<'_, SandboxDialogueState>,
+    sandbox_session_id: String,
+    receipt_id: String,
+) -> Result<SendOutcome, String> {
+    let sink: Sink = Arc::new(move |update| {
+        let _ = app.emit(DIALOGUE_EVENT, update);
+    });
+    dialogue
+        .listen_receipt(sandbox.home(), sandbox_session_id, receipt_id, sink)
         .await
 }
 
@@ -3587,6 +3659,102 @@ mod tests {
                 .to_string()
                 .contains("mathscape.inquiry_focus")
         );
+    }
+
+    #[test]
+    fn listening_to_a_receipt_sends_feynman_align_and_records_the_reply() {
+        use mathscape_store_sqlite::{
+            InquiryMode, NewInquiry, NewReceipt, ReceiptForm, ReceiptSource, SqliteArtifactStore,
+        };
+
+        let fx = fixture("receipt-listen");
+        let state = dialogue(&fx, &["app-server"]);
+        let _ = send_and_wait(&state, &fx, "先热身一下");
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let mut store = SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
+        store
+            .create_inquiry(
+                "mathscape:inquiry/q",
+                &NewInquiry {
+                    text: "形式幂级数的除法为什么不需要收敛？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: None,
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "2026-12-10T00:00:00Z",
+            )
+            .unwrap();
+        store
+            .create_inquiry_receipt(
+                "mathscape:inquiry-receipt/r",
+                &NewReceipt {
+                    inquiry_id: "mathscape:inquiry/q".into(),
+                    form: ReceiptForm::ExplainBack,
+                    body: "因为 Q(0)=1，逐系数可以解出逆元，不涉及极限。".into(),
+                    source: ReceiptSource::Typed,
+                    covers: vec![],
+                    self_assessment: None,
+                },
+                "mathscape-desktop-user",
+                "2026-12-10T00:01:00Z",
+            )
+            .unwrap();
+        drop(store);
+
+        let (sink, updates) = channel_sink();
+        let sent = tauri::async_runtime::block_on(state.listen_receipt(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "mathscape:inquiry-receipt/r".into(),
+            sink,
+        ))
+        .unwrap();
+        assert!(sent.user_entry.text.starts_with("〔讲给小π听 · 复述〕"));
+        assert!(sent.user_entry.text.contains("Q(0)=1"));
+        let seen = wait_for(&updates, finished);
+        let reply = seen
+            .iter()
+            .find_map(|update| match update {
+                DialogueUpdate::Transcript { entry, .. } if entry.role == TranscriptRole::Agent => {
+                    Some(entry.text.clone())
+                }
+                _ => None,
+            })
+            .expect("agent reply");
+        let last = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .unwrap()
+            .to_string();
+        assert!(last.contains("mathscape.receipt_listen"), "{last}");
+        assert!(last.contains("feynman_align"), "{last}");
+        assert!(last.contains("mathscape:inquiry/q"), "{last}");
+
+        let receipt = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
+            .unwrap()
+            .get_inquiry_receipt("mathscape:inquiry-receipt/r")
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.listener_feedback.len(), 1);
+        let feedback = &receipt.listener_feedback[0];
+        assert_eq!(feedback.text, reply);
+        assert_eq!(feedback.round_id, sent.round_id);
+        assert_eq!(feedback.outcome, "completed");
+        // The listener never decides understanding.
+        assert_eq!(receipt.self_assessment, None);
+
+        // A withdrawn or unknown receipt starts no round.
+        assert!(
+            tauri::async_runtime::block_on(state.listen_receipt(
+                Arc::clone(&fx.home),
+                fx.session_id.clone(),
+                "mathscape:inquiry-receipt/none".into(),
+                channel_sink().0,
+            ))
+            .is_err()
+        );
+        state.close_all();
     }
 
     #[test]

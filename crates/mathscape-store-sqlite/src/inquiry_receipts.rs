@@ -1,0 +1,548 @@
+//! Demonstration receipts of an inquiry (`inquiry_receipts`, migration 0030;
+//! docs/proposals/inquiry-anchored-learning-map-v0.1.md §4).
+//!
+//! A receipt is what the user produced to show they understand their own
+//! question: an explanation, an example or exercise, a handwritten snapshot,
+//! or Sage / Lean code. Body and source are frozen when it is recorded; only
+//! the user's self-assessment and what it covers change later. Agents give
+//! listener feedback in a dialogue round; Desktop copies that reply here.
+//! Nothing here touches the map.
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+
+use crate::SqliteStoreError;
+use crate::inquiries::{InquiryStatus, get_inquiry, invariant};
+
+const MAX_BODY_CHARS: usize = 20_000;
+const MAX_FEEDBACK_CHARS: usize = 40_000;
+const MAX_COVERS: usize = 40;
+const MAX_FEEDBACK_ROUNDS: usize = 20;
+
+/// What the user produced. Grouped in Desktop as explanation (`explain_back`,
+/// `essay`, `note`), example (`worked_example`, `exercise`), `ink` and code
+/// (`sage`, `lean`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReceiptForm {
+    ExplainBack,
+    Essay,
+    Note,
+    WorkedExample,
+    Exercise,
+    Ink,
+    Sage,
+    Lean,
+}
+
+impl ReceiptForm {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ExplainBack => "explain_back",
+            Self::Essay => "essay",
+            Self::Note => "note",
+            Self::WorkedExample => "worked_example",
+            Self::Exercise => "exercise",
+            Self::Ink => "ink",
+            Self::Sage => "sage",
+            Self::Lean => "lean",
+        }
+    }
+
+    fn parse(raw: &str) -> Result<Self, SqliteStoreError> {
+        serde_json::from_value(serde_json::Value::String(raw.to_owned())).map_err(|_| {
+            SqliteStoreError::InvalidStoredValue {
+                field: "inquiry_receipts.form",
+                value: raw.to_owned(),
+            }
+        })
+    }
+}
+
+/// Where the receipt came from. A handwritten receipt cites an immutable ink
+/// snapshot; the title and label are copied for display.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReceiptSource {
+    /// Written in the receipt form.
+    Typed,
+    /// One of the user's own dialogue messages, copied when saved.
+    Message { thread_id: String, ts: String },
+    InkSnapshot {
+        snapshot_id: String,
+        document_id: String,
+        #[serde(default)]
+        document_title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelfAssessment {
+    Understood,
+    Partly,
+    NotYet,
+}
+
+impl SelfAssessment {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Understood => "understood",
+            Self::Partly => "partly",
+            Self::NotYet => "not_yet",
+        }
+    }
+
+    fn parse(raw: &str) -> Result<Self, SqliteStoreError> {
+        Ok(match raw {
+            "understood" => Self::Understood,
+            "partly" => Self::Partly,
+            "not_yet" => Self::NotYet,
+            other => {
+                return Err(SqliteStoreError::InvalidStoredValue {
+                    field: "inquiry_receipts.self_assessment",
+                    value: other.to_owned(),
+                });
+            }
+        })
+    }
+}
+
+/// A `sage.probe` / `lean.check` call the listener made in its round. The
+/// status is the tool call's, not a verdict on the user's understanding.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct MachineCheck {
+    pub tool: String,
+    #[serde(default)]
+    pub args_summary: String,
+    pub status: String,
+}
+
+/// The listener's reply to one "讲给小π听" round, copied by Desktop.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ListenerFeedback {
+    pub text: String,
+    pub round_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    /// `completed`, `cancelled` or `failed`.
+    pub outcome: String,
+    #[serde(default)]
+    pub machine_checks: Vec<MachineCheck>,
+    pub at: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct InquiryReceipt {
+    pub receipt_id: String,
+    pub inquiry_id: String,
+    pub form: ReceiptForm,
+    /// Frozen text or code; for `ink`, an optional caption.
+    pub body: String,
+    pub source: ReceiptSource,
+    /// Change sets (serving the inquiry) this demonstration covers.
+    pub covers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_assessment: Option<SelfAssessment>,
+    /// Oldest first; one entry per listening round.
+    pub listener_feedback: Vec<ListenerFeedback>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawn_at: Option<String>,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewReceipt {
+    pub inquiry_id: String,
+    pub form: ReceiptForm,
+    #[serde(default)]
+    pub body: String,
+    pub source: ReceiptSource,
+    #[serde(default)]
+    pub covers: Vec<String>,
+    #[serde(default)]
+    pub self_assessment: Option<SelfAssessment>,
+}
+
+/// What the user may change after recording: the self-assessment (`Some(None)`
+/// clears it) and the covered change sets.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptUpdate {
+    pub receipt_id: String,
+    #[serde(default, with = "double_option")]
+    pub self_assessment: Option<Option<SelfAssessment>>,
+    #[serde(default)]
+    pub covers: Option<Vec<String>>,
+}
+
+mod double_option {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer, T: Serialize>(
+        value: &Option<Option<T>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match value {
+            None => serializer.serialize_none(),
+            Some(inner) => inner.serialize(serializer),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Option<T>>, D::Error> {
+        Option::<T>::deserialize(deserializer).map(Some)
+    }
+}
+
+const SELECT_RECEIPT: &str = "SELECT receipt_id, inquiry_id, form, body, source_json, covers_json,
+    self_assessment, listener_feedback_json, withdrawn_at, created_by, created_at, updated_at
+    FROM inquiry_receipts";
+
+pub(crate) fn validate_schema(connection: &Connection) -> Result<(), SqliteStoreError> {
+    let exists: Option<i64> = connection
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inquiry_receipts'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if exists.is_none() {
+        return Err(SqliteStoreError::MissingSchemaObject {
+            object_kind: "table",
+            name: "inquiry_receipts",
+        });
+    }
+    connection.prepare(&format!("{SELECT_RECEIPT} LIMIT 0"))?;
+    Ok(())
+}
+
+fn read_receipts(
+    connection: &Connection,
+    filter: &str,
+    args: impl rusqlite::Params,
+) -> Result<Vec<InquiryReceipt>, SqliteStoreError> {
+    let mut stmt = connection.prepare(&format!("{SELECT_RECEIPT} {filter}"))?;
+    let rows = stmt.query_map(args, |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, Option<String>>(6)?,
+            row.get::<_, String>(7)?,
+            row.get::<_, Option<String>>(8)?,
+            row.get::<_, String>(9)?,
+            row.get::<_, String>(10)?,
+            row.get::<_, String>(11)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (id, inquiry, form, body, source, covers, assessment, feedback, withdrawn, by, at, up) =
+            row?;
+        Ok(InquiryReceipt {
+            receipt_id: id,
+            inquiry_id: inquiry,
+            form: ReceiptForm::parse(&form)?,
+            body,
+            source: serde_json::from_str(&source)?,
+            covers: serde_json::from_str(&covers)?,
+            self_assessment: assessment
+                .as_deref()
+                .map(SelfAssessment::parse)
+                .transpose()?,
+            listener_feedback: serde_json::from_str(&feedback)?,
+            withdrawn_at: withdrawn,
+            created_by: by,
+            created_at: at,
+            updated_at: up,
+        })
+    })
+    .collect()
+}
+
+/// Every receipt, withdrawn ones included, oldest first.
+pub(crate) fn list_receipts(
+    connection: &Connection,
+) -> Result<Vec<InquiryReceipt>, SqliteStoreError> {
+    read_receipts(connection, "ORDER BY created_at ASC, receipt_id ASC", [])
+}
+
+pub(crate) fn get_receipt(
+    connection: &Connection,
+    receipt_id: &str,
+) -> Result<Option<InquiryReceipt>, SqliteStoreError> {
+    Ok(
+        read_receipts(connection, "WHERE receipt_id = ?1", [receipt_id])?
+            .into_iter()
+            .next(),
+    )
+}
+
+/// Ids of the inquiry's live receipts the user self-assessed `understood`.
+pub(crate) fn understood_receipt_ids(
+    connection: &Connection,
+    inquiry_id: &str,
+) -> Result<Vec<String>, SqliteStoreError> {
+    let mut stmt = connection.prepare(
+        "SELECT receipt_id FROM inquiry_receipts
+         WHERE inquiry_id = ?1 AND self_assessment = 'understood' AND withdrawn_at IS NULL
+         ORDER BY created_at ASC, receipt_id ASC",
+    )?;
+    let ids = stmt.query_map([inquiry_id], |row| row.get(0))?;
+    Ok(ids.collect::<Result<_, _>>()?)
+}
+
+fn check_covers(
+    connection: &Connection,
+    covers: &[String],
+) -> Result<Vec<String>, SqliteStoreError> {
+    if covers.len() > MAX_COVERS {
+        return Err(invariant(format!(
+            "a receipt covers at most {MAX_COVERS} change sets"
+        )));
+    }
+    let mut out: Vec<String> = vec![];
+    for id in covers.iter().map(|id| id.trim()) {
+        let exists: Option<i64> = connection
+            .query_row(
+                "SELECT 1 FROM proposed_change_sets WHERE change_set_id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Err(invariant(format!("change set {id} does not exist")));
+        }
+        if !out.iter().any(|seen| seen == id) {
+            out.push(id.to_owned());
+        }
+    }
+    Ok(out)
+}
+
+fn check_source(
+    connection: &Connection,
+    form: ReceiptForm,
+    body: &str,
+    source: &ReceiptSource,
+) -> Result<(), SqliteStoreError> {
+    match (form, source) {
+        (
+            ReceiptForm::Ink,
+            ReceiptSource::InkSnapshot {
+                snapshot_id,
+                document_id,
+                ..
+            },
+        ) => {
+            let stored: Option<String> = connection
+                .query_row(
+                    "SELECT document_id FROM ink_snapshots WHERE snapshot_id = ?1",
+                    [snapshot_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match stored {
+                Some(stored) if &stored == document_id => Ok(()),
+                Some(_) => Err(invariant(format!(
+                    "ink snapshot {snapshot_id} does not belong to note {document_id}"
+                ))),
+                None => Err(invariant(format!(
+                    "ink snapshot {snapshot_id} does not exist"
+                ))),
+            }
+        }
+        (ReceiptForm::Ink, _) => Err(invariant("a handwritten receipt cites an ink snapshot")),
+        (_, ReceiptSource::InkSnapshot { .. }) => Err(invariant(
+            "only a handwritten receipt cites an ink snapshot",
+        )),
+        (_, ReceiptSource::Message { thread_id, ts })
+            if thread_id.trim().is_empty() || ts.trim().is_empty() =>
+        {
+            Err(invariant("a message receipt names its thread and time"))
+        }
+        _ if body.is_empty() => Err(invariant("a receipt needs a body")),
+        _ => Ok(()),
+    }
+}
+
+fn clean_body(body: &str) -> Result<String, SqliteStoreError> {
+    // Code keeps its indentation; only trailing whitespace and outer blank
+    // lines are dropped.
+    let body = body.trim_end().trim_start_matches(['\n', '\r']);
+    if body.chars().count() > MAX_BODY_CHARS {
+        return Err(invariant(format!(
+            "a receipt body is longer than {MAX_BODY_CHARS} characters"
+        )));
+    }
+    Ok(body.to_owned())
+}
+
+pub(crate) fn create_receipt(
+    connection: &mut Connection,
+    receipt_id: &str,
+    input: &NewReceipt,
+    created_by: &str,
+    at: &str,
+) -> Result<InquiryReceipt, SqliteStoreError> {
+    let body = clean_body(&input.body)?;
+    let tx = connection.transaction()?;
+    let inquiry = get_inquiry(&tx, &input.inquiry_id)?
+        .ok_or_else(|| invariant(format!("inquiry {} does not exist", input.inquiry_id)))?;
+    check_source(&tx, input.form, &body, &input.source)?;
+    let covers = check_covers(&tx, &input.covers)?;
+    tx.execute(
+        "INSERT INTO inquiry_receipts(receipt_id, inquiry_id, form, body, source_json,
+             covers_json, self_assessment, listener_feedback_json, withdrawn_at, created_by,
+             created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '[]', NULL, ?8, ?9, ?9)",
+        params![
+            receipt_id,
+            inquiry.inquiry_id,
+            input.form.as_str(),
+            body,
+            serde_json::to_string(&input.source)?,
+            serde_json::to_string(&covers)?,
+            input.self_assessment.map(SelfAssessment::as_str),
+            created_by,
+            at,
+        ],
+    )?;
+    let created = get_receipt(&tx, receipt_id)?.ok_or_else(|| invariant("receipt vanished"))?;
+    tx.commit()?;
+    Ok(created)
+}
+
+fn live_receipt(
+    tx: &Transaction<'_>,
+    receipt_id: &str,
+) -> Result<InquiryReceipt, SqliteStoreError> {
+    let receipt = get_receipt(tx, receipt_id)?
+        .ok_or_else(|| invariant(format!("receipt {receipt_id} does not exist")))?;
+    if receipt.withdrawn_at.is_some() {
+        return Err(invariant(format!("receipt {receipt_id} was withdrawn")));
+    }
+    Ok(receipt)
+}
+
+/// An answered inquiry keeps at least one understood receipt: taking the last
+/// one away needs the user to reopen the inquiry first.
+fn keep_answered_backed(
+    tx: &Transaction<'_>,
+    receipt: &InquiryReceipt,
+) -> Result<(), SqliteStoreError> {
+    if receipt.self_assessment != Some(SelfAssessment::Understood) {
+        return Ok(());
+    }
+    let answered = get_inquiry(tx, &receipt.inquiry_id)?
+        .is_some_and(|inquiry| inquiry.status == InquiryStatus::Answered);
+    let others = understood_receipt_ids(tx, &receipt.inquiry_id)?
+        .into_iter()
+        .any(|id| id != receipt.receipt_id);
+    if answered && !others {
+        return Err(invariant(
+            "this is the last understood receipt of an answered inquiry; reopen the inquiry first",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn update_receipt(
+    connection: &mut Connection,
+    update: &ReceiptUpdate,
+    at: &str,
+) -> Result<InquiryReceipt, SqliteStoreError> {
+    let tx = connection.transaction()?;
+    let mut receipt = live_receipt(&tx, &update.receipt_id)?;
+    if let Some(assessment) = update.self_assessment
+        && assessment != receipt.self_assessment
+    {
+        keep_answered_backed(&tx, &receipt)?;
+        receipt.self_assessment = assessment;
+    }
+    if let Some(covers) = &update.covers {
+        receipt.covers = check_covers(&tx, covers)?;
+    }
+    tx.execute(
+        "UPDATE inquiry_receipts SET self_assessment = ?2, covers_json = ?3, updated_at = ?4
+         WHERE receipt_id = ?1",
+        params![
+            receipt.receipt_id,
+            receipt.self_assessment.map(SelfAssessment::as_str),
+            serde_json::to_string(&receipt.covers)?,
+            at,
+        ],
+    )?;
+    receipt.updated_at = at.to_owned();
+    tx.commit()?;
+    Ok(receipt)
+}
+
+/// The user withdraws a receipt (kept, hidden from requirements).
+pub(crate) fn withdraw_receipt(
+    connection: &mut Connection,
+    receipt_id: &str,
+    at: &str,
+) -> Result<InquiryReceipt, SqliteStoreError> {
+    let tx = connection.transaction()?;
+    let mut receipt = live_receipt(&tx, receipt_id)?;
+    keep_answered_backed(&tx, &receipt)?;
+    tx.execute(
+        "UPDATE inquiry_receipts SET withdrawn_at = ?2, updated_at = ?2 WHERE receipt_id = ?1",
+        params![receipt_id, at],
+    )?;
+    receipt.withdrawn_at = Some(at.to_owned());
+    receipt.updated_at = at.to_owned();
+    tx.commit()?;
+    Ok(receipt)
+}
+
+/// Appends the listener's reply of one round (written by Desktop, never by
+/// an agent tool). A repeated round id replaces its earlier entry.
+pub(crate) fn append_feedback(
+    connection: &mut Connection,
+    receipt_id: &str,
+    feedback: &ListenerFeedback,
+) -> Result<InquiryReceipt, SqliteStoreError> {
+    let text: String = feedback
+        .text
+        .trim()
+        .chars()
+        .take(MAX_FEEDBACK_CHARS)
+        .collect();
+    if text.is_empty() {
+        return Err(invariant("listener feedback is empty"));
+    }
+    let tx = connection.transaction()?;
+    let mut receipt = live_receipt(&tx, receipt_id)?;
+    receipt
+        .listener_feedback
+        .retain(|entry| entry.round_id != feedback.round_id);
+    receipt.listener_feedback.push(ListenerFeedback {
+        text,
+        ..feedback.clone()
+    });
+    let excess = receipt
+        .listener_feedback
+        .len()
+        .saturating_sub(MAX_FEEDBACK_ROUNDS);
+    receipt.listener_feedback.drain(..excess);
+    tx.execute(
+        "UPDATE inquiry_receipts SET listener_feedback_json = ?2 WHERE receipt_id = ?1",
+        params![
+            receipt_id,
+            serde_json::to_string(&receipt.listener_feedback)?
+        ],
+    )?;
+    tx.commit()?;
+    Ok(receipt)
+}

@@ -15,6 +15,7 @@ mod ink_note;
 mod ink_recovery;
 mod ink_snapshot_label;
 mod inquiries;
+mod inquiry_receipts;
 mod map_edit;
 mod markdown_errata;
 mod markdown_patch;
@@ -81,7 +82,12 @@ pub use ink_snapshot_label::{
 };
 pub use inquiries::{
     Inquiry, InquiryAnchor, InquiryLink, InquiryLinkOrigin, InquiryMode, InquiryModeChange,
-    InquiryStatus, InquiryUpdate, NewInquiry, ProposalServes,
+    InquiryResolution, InquiryStatus, InquiryStatusChange, InquiryUpdate, NewInquiry,
+    ProposalServes,
+};
+pub use inquiry_receipts::{
+    InquiryReceipt, ListenerFeedback, MachineCheck, NewReceipt, ReceiptForm, ReceiptSource,
+    ReceiptUpdate, SelfAssessment,
 };
 pub use markdown_errata::{
     ErrataUnitReviewDecision, ErrataUnitReviewRecord, MarkdownBlockErrata,
@@ -140,7 +146,9 @@ const PENDING_QUESTIONS_MIGRATION: &str =
 const MATERIAL_PROVENANCE_MIGRATION: &str =
     include_str!("../../../migrations/0028_material_provenance.sql");
 const INQUIRIES_MIGRATION: &str = include_str!("../../../migrations/0029_inquiries.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 29;
+const INQUIRY_RECEIPTS_MIGRATION: &str =
+    include_str!("../../../migrations/0030_inquiry_receipts.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 30;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -471,6 +479,7 @@ impl SqliteArtifactStore {
         questions::validate_schema(&connection)?;
         material_provenance::validate_schema(&connection)?;
         inquiries::validate_schema(&connection)?;
+        inquiry_receipts::validate_schema(&connection)?;
         Ok(Self { connection })
     }
 
@@ -508,6 +517,62 @@ impl SqliteArtifactStore {
         at: &str,
     ) -> Result<Inquiry, SqliteStoreError> {
         inquiries::update_inquiry(&mut self.connection, update, at)
+    }
+
+    /// The user marks an inquiry understood (needs an understood receipt).
+    pub fn resolve_inquiry(
+        &mut self,
+        inquiry_id: &str,
+        summary: Option<&str>,
+        at: &str,
+    ) -> Result<Inquiry, SqliteStoreError> {
+        inquiries::resolve_inquiry(&mut self.connection, inquiry_id, summary, at)
+    }
+
+    pub fn list_inquiry_receipts(&self) -> Result<Vec<InquiryReceipt>, SqliteStoreError> {
+        inquiry_receipts::list_receipts(&self.connection)
+    }
+
+    pub fn get_inquiry_receipt(
+        &self,
+        receipt_id: &str,
+    ) -> Result<Option<InquiryReceipt>, SqliteStoreError> {
+        inquiry_receipts::get_receipt(&self.connection, receipt_id)
+    }
+
+    pub fn create_inquiry_receipt(
+        &mut self,
+        receipt_id: &str,
+        input: &NewReceipt,
+        created_by: &str,
+        at: &str,
+    ) -> Result<InquiryReceipt, SqliteStoreError> {
+        inquiry_receipts::create_receipt(&mut self.connection, receipt_id, input, created_by, at)
+    }
+
+    pub fn update_inquiry_receipt(
+        &mut self,
+        update: &ReceiptUpdate,
+        at: &str,
+    ) -> Result<InquiryReceipt, SqliteStoreError> {
+        inquiry_receipts::update_receipt(&mut self.connection, update, at)
+    }
+
+    pub fn withdraw_inquiry_receipt(
+        &mut self,
+        receipt_id: &str,
+        at: &str,
+    ) -> Result<InquiryReceipt, SqliteStoreError> {
+        inquiry_receipts::withdraw_receipt(&mut self.connection, receipt_id, at)
+    }
+
+    /// Desktop records the listener's reply of one round.
+    pub fn append_receipt_feedback(
+        &mut self,
+        receipt_id: &str,
+        feedback: &ListenerFeedback,
+    ) -> Result<InquiryReceipt, SqliteStoreError> {
+        inquiry_receipts::append_feedback(&mut self.connection, receipt_id, feedback)
     }
 
     pub fn list_inquiry_links(&self) -> Result<Vec<InquiryLink>, SqliteStoreError> {
@@ -1204,6 +1269,20 @@ impl SqliteArtifactStore {
                 connection.pragma_update(None, "user_version", 29)?;
             }
         }
+        if version < 30 {
+            let applied: Option<String> = connection
+                .query_row(
+                    "SELECT name FROM schema_migrations WHERE version = 30",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if applied.is_none() {
+                connection.execute_batch(INQUIRY_RECEIPTS_MIGRATION)?;
+            } else {
+                connection.pragma_update(None, "user_version", 30)?;
+            }
+        }
         validate_registration_schema(&connection)?;
         connection.prepare("SELECT request_id, request_json, plan_fingerprint, commit_id, receipt_json FROM map_change_requests LIMIT 0")?;
         connection.prepare("SELECT commit_id, object_id, previous_revision, current_revision, action, reason FROM map_edit_operations LIMIT 0")?;
@@ -1225,6 +1304,7 @@ impl SqliteArtifactStore {
         questions::validate_schema(&connection)?;
         material_provenance::validate_schema(&connection)?;
         inquiries::validate_schema(&connection)?;
+        inquiry_receipts::validate_schema(&connection)?;
         Ok(Self { connection })
     }
 

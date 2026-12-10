@@ -146,7 +146,7 @@ fn creates_and_reopens_the_versioned_artifact_schema() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 29);
+    assert_eq!(version, 30);
     assert_eq!(
         connection
             .query_row(
@@ -402,7 +402,7 @@ fn refuses_to_downgrade_an_unknown_future_schema() {
         SqliteArtifactStore::prepare(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 99,
-            supported: 29
+            supported: 30
         })
     ));
     cleanup(&directory);
@@ -423,7 +423,7 @@ fn upgrades_an_existing_artifact_pool_database_through_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 29);
+    assert_eq!(version, 30);
     assert_eq!(
         connection
             .query_row(
@@ -472,7 +472,7 @@ fn upgrades_an_llm_profile_database_to_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 29);
+    assert_eq!(version, 30);
     assert_eq!(
         connection
             .query_row(
@@ -519,7 +519,7 @@ fn upgrades_workspace_settings_database_to_discovery_runs() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        29
+        30
     );
     assert_eq!(
         connection
@@ -573,7 +573,7 @@ fn repairs_a_v5_discovery_schema_missing_result_fingerprint() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        29
+        30
     );
     let has_result_fingerprint = connection
         .prepare("PRAGMA table_info(discovery_runs)")
@@ -1159,7 +1159,7 @@ fn upgrading_to_v10_preserves_discovery_runs_and_their_children() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        29
+        30
     );
     let violations = connection
         .prepare("PRAGMA foreign_key_check")
@@ -1421,7 +1421,7 @@ fn pending_questions_migrates_from_v26_and_enforces_round_and_answer_invariants(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 26,
-            supported: 29
+            supported: 30
         })
     ));
 
@@ -1544,7 +1544,7 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 27,
-            supported: 29
+            supported: 30
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1639,9 +1639,10 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
     let connection = Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP TABLE inquiry_links;
+            "DROP TABLE inquiry_receipts;
+             DROP TABLE inquiry_links;
              DROP TABLE inquiries;
-             DELETE FROM schema_migrations WHERE version = 29;
+             DELETE FROM schema_migrations WHERE version IN (29, 30);
              PRAGMA user_version = 28;",
         )
         .unwrap();
@@ -1650,7 +1651,7 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 28,
-            supported: 29
+            supported: 30
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1676,7 +1677,7 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
     assert_eq!(question.status, InquiryStatus::Open);
     assert_eq!(question.mode_history.len(), 1);
 
-    // Mode switches are kept; "answered" waits for receipts; no cycles.
+    // Mode switches are kept; "answered" needs a resolve with receipts; no cycles.
     let switched = store
         .update_inquiry(
             &InquiryUpdate {
@@ -1803,6 +1804,261 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
         store.attach_change_set_to_inquiry("cs-none", "mathscape:inquiry/q1", "u", "t"),
         Err(SqliteStoreError::InquiryInvariant(_))
     ));
+    drop(store);
+    cleanup(&directory);
+}
+
+#[test]
+fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry() {
+    use mathscape_store_sqlite::{
+        InquiryMode, InquiryStatus, InquiryUpdate, ListenerFeedback, MachineCheck, NewInquiry,
+        NewReceipt, ProposedChangeRecord, ReceiptForm, ReceiptSource, ReceiptUpdate,
+        SelfAssessment,
+    };
+
+    let directory = test_directory("receipts-v30");
+    let database = directory.join("catalog.sqlite3");
+    drop(SqliteArtifactStore::prepare(&database).unwrap());
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE inquiry_receipts;
+             ALTER TABLE inquiries DROP COLUMN status_history_json;
+             ALTER TABLE inquiries DROP COLUMN resolution_json;
+             DELETE FROM schema_migrations WHERE version = 30;
+             PRAGMA user_version = 29;
+             INSERT INTO inquiries(inquiry_id, text, refined_text, mode, status, parent_id,
+                 anchors_json, mode_history_json, created_by, created_at, updated_at)
+             VALUES ('mathscape:inquiry/old', '旧问题', NULL, 'unblock', 'open', NULL, '[]',
+                 '[]', 'mathscape-desktop-user', 't0', 't0');",
+        )
+        .unwrap();
+    drop(connection);
+    assert!(matches!(
+        SqliteArtifactStore::open(&database),
+        Err(SqliteStoreError::UnsupportedSchemaVersion {
+            actual: 29,
+            supported: 30
+        })
+    ));
+    let mut store = SqliteArtifactStore::prepare(&database).unwrap();
+    let old = store.get_inquiry("mathscape:inquiry/old").unwrap().unwrap();
+    assert!(old.status_history.is_empty() && old.resolution.is_none());
+
+    let q = store
+        .create_inquiry(
+            "mathscape:inquiry/q",
+            &NewInquiry {
+                text: "形式幂级数的除法为什么不需要收敛？".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "t1",
+        )
+        .unwrap();
+    assert_eq!(q.status_history.len(), 1);
+    let invariant = |result: Result<_, SqliteStoreError>| {
+        assert!(
+            matches!(result, Err(SqliteStoreError::InquiryInvariant(_))),
+            "{result:?}"
+        )
+    };
+    // No receipt yet: cannot be marked answered.
+    invariant(store.resolve_inquiry(&q.inquiry_id, None, "t2").map(|_| ()));
+
+    let typed = |form, body: &str| NewReceipt {
+        inquiry_id: q.inquiry_id.clone(),
+        form,
+        body: body.into(),
+        source: ReceiptSource::Typed,
+        covers: vec![],
+        self_assessment: None,
+    };
+    invariant(
+        store
+            .create_inquiry_receipt("r-empty", &typed(ReceiptForm::Essay, "  \n "), "u", "t2")
+            .map(|_| ()),
+    );
+    invariant(
+        store
+            .create_inquiry_receipt("r-ink", &typed(ReceiptForm::Ink, "图"), "u", "t2")
+            .map(|_| ()),
+    );
+    invariant(
+        store
+            .create_inquiry_receipt(
+                "r-snap",
+                &NewReceipt {
+                    source: ReceiptSource::InkSnapshot {
+                        snapshot_id: "mathscape:ink-snapshot/none".into(),
+                        document_id: "doc".into(),
+                        document_title: String::new(),
+                        label: None,
+                    },
+                    ..typed(ReceiptForm::Ink, "")
+                },
+                "u",
+                "t2",
+            )
+            .map(|_| ()),
+    );
+    invariant(
+        store
+            .create_inquiry_receipt(
+                "r-cover",
+                &NewReceipt {
+                    covers: vec!["cs-none".into()],
+                    ..typed(ReceiptForm::ExplainBack, "Q(0)=1 所以可逆")
+                },
+                "u",
+                "t2",
+            )
+            .map(|_| ()),
+    );
+
+    store
+        .insert_proposed_change(
+            &ProposedChangeRecord {
+                change_set_id: "cs-1".into(),
+                version: 1,
+                investigation_id: "sandbox:s".into(),
+                round_id: "r".into(),
+                generation: "r".into(),
+                request_id: "cs-1-1".into(),
+                request_fingerprint: "sha256:x".into(),
+                proposal: json!({ "rationale": "形式幂级数", "serves": [q.inquiry_id] }),
+                result: json!({ "proposal_fingerprint": "sha256:1" }),
+                state: "staged".into(),
+                base_commit: None,
+                created_at: "t2".into(),
+                proposed_by: "agent:codex".into(),
+            },
+            None,
+            &[],
+        )
+        .unwrap();
+    let code = "def f(x):\n    return 1/(1-x)\n\n";
+    let receipt = store
+        .create_inquiry_receipt(
+            "r-1",
+            &NewReceipt {
+                covers: vec!["cs-1".into(), "cs-1".into()],
+                ..typed(ReceiptForm::Sage, code)
+            },
+            "mathscape-desktop-user",
+            "t3",
+        )
+        .unwrap();
+    // Indentation is kept, trailing blank lines dropped, covers deduplicated.
+    assert_eq!(receipt.body, "def f(x):\n    return 1/(1-x)");
+    assert_eq!(receipt.covers, vec!["cs-1".to_owned()]);
+    invariant(store.resolve_inquiry(&q.inquiry_id, None, "t4").map(|_| ()));
+
+    // Listener feedback: one entry per round, a repeated round replaces.
+    let feedback = |round: &str, text: &str| ListenerFeedback {
+        text: text.into(),
+        round_id: round.into(),
+        thread_id: Some("d1".into()),
+        outcome: "completed".into(),
+        machine_checks: vec![MachineCheck {
+            tool: "sage.probe".into(),
+            args_summary: "1/(1-x)".into(),
+            status: "ok".into(),
+        }],
+        at: "t5".into(),
+    };
+    store
+        .append_receipt_feedback("r-1", &feedback("round-1", "初稿"))
+        .unwrap();
+    store
+        .append_receipt_feedback("r-1", &feedback("round-1", "骨架是对的"))
+        .unwrap();
+    let after = store
+        .append_receipt_feedback("r-1", &feedback("round-2", "缺 Q(0)=1"))
+        .unwrap();
+    assert_eq!(
+        after
+            .listener_feedback
+            .iter()
+            .map(|f| f.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["骨架是对的", "缺 Q(0)=1"]
+    );
+
+    store
+        .update_inquiry_receipt(
+            &ReceiptUpdate {
+                receipt_id: "r-1".into(),
+                self_assessment: Some(Some(SelfAssessment::Understood)),
+                covers: None,
+            },
+            "t6",
+        )
+        .unwrap();
+    let answered = store
+        .resolve_inquiry(&q.inquiry_id, Some("  Q(0)=1 时形式逆存在 "), "t7")
+        .unwrap();
+    assert_eq!(answered.status, InquiryStatus::Answered);
+    let resolution = answered.resolution.clone().unwrap();
+    assert_eq!(resolution.receipt_ids, vec!["r-1".to_owned()]);
+    assert_eq!(resolution.summary.as_deref(), Some("Q(0)=1 时形式逆存在"));
+    assert_eq!(
+        answered.status_history.last().unwrap().status,
+        InquiryStatus::Answered
+    );
+
+    // The last understood receipt of an answered inquiry stays until reopened.
+    invariant(store.withdraw_inquiry_receipt("r-1", "t8").map(|_| ()));
+    invariant(
+        store
+            .update_inquiry_receipt(
+                &ReceiptUpdate {
+                    receipt_id: "r-1".into(),
+                    self_assessment: Some(Some(SelfAssessment::Partly)),
+                    covers: None,
+                },
+                "t8",
+            )
+            .map(|_| ()),
+    );
+    let reopened = store
+        .update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: q.inquiry_id.clone(),
+                status: Some(InquiryStatus::Open),
+                ..Default::default()
+            },
+            "t9",
+        )
+        .unwrap();
+    assert!(reopened.resolution.is_none());
+    assert_eq!(
+        reopened
+            .status_history
+            .iter()
+            .map(|c| c.status)
+            .collect::<Vec<_>>(),
+        vec![
+            InquiryStatus::Open,
+            InquiryStatus::Answered,
+            InquiryStatus::Open
+        ]
+    );
+    assert_eq!(
+        reopened.status_history[1].summary.as_deref(),
+        Some("Q(0)=1 时形式逆存在")
+    );
+    let withdrawn = store.withdraw_inquiry_receipt("r-1", "t10").unwrap();
+    assert_eq!(withdrawn.withdrawn_at.as_deref(), Some("t10"));
+    assert_eq!(store.list_inquiry_receipts().unwrap().len(), 1);
+    invariant(
+        store
+            .resolve_inquiry(&q.inquiry_id, None, "t11")
+            .map(|_| ()),
+    );
     drop(store);
     cleanup(&directory);
 }

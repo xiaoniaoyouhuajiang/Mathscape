@@ -829,6 +829,26 @@ extraCommands.set("sandbox_activate_dialogue_thread", (args) => {
   dialogueThreads.active = target;
   return sessionDialogue(args);
 });
+// "讲给小π听": one listening round; the reply is copied into the receipt
+// before `round_finished`, as Desktop does.
+extraCommands.set("sandbox_listen_receipt", (args) => {
+  sandboxCalls.push({ command: "listen", args });
+  const id = String(args.sandboxSessionId);
+  const rid = `r${++dialogueThreads.rounds}`;
+  const thread = dialogueThreads.active;
+  const { receipt } = findReceipt(args.receiptId);
+  const userEntry = { ts: new Date().toISOString(), role: "user", text: `〔讲给小π听 · 复述〕\n\n${receipt.body}`, round_id: rid, thread_id: thread };
+  transcript.push(userEntry);
+  setTimeout(() => {
+    const text = "你讲对的骨架：$Q(0)=1$ 保证形式逆存在。还缺一点：为什么逐系数比较就够了？";
+    const reply = { ts: new Date().toISOString(), role: "agent", text, round_id: rid, outcome: "completed", thread_id: thread };
+    transcript.push(reply);
+    receipt.listener_feedback.push({ text, round_id: rid, thread_id: thread, outcome: "completed", machine_checks: [], at: "t4" });
+    emitDialogue({ kind: "transcript", sandbox_session_id: id, entry: reply });
+    emitDialogue({ kind: "round_finished", sandbox_session_id: id, round_id: rid });
+  }, 120);
+  return { roundId: rid, userEntry, activeThreadId: thread, pendingQuestions: activePendingQuestions(), inkSnapshots: activeInkSnapshots() };
+});
 extraCommands.set("sandbox_send_message", (args) => {
   sandboxCalls.push({ command: "send", args });
   const id = String(args.sandboxSessionId);
@@ -1091,17 +1111,28 @@ extraCommands.set("get_change_set_investigation", (args) => {
   proposalReview.calls.push({ command: "investigation", args });
   return args.sandboxSessionId ? `sandbox:${String(args.sandboxSessionId)}` : (sessionStorage.getItem("harness.sandbox") === "1" ? "sandbox:sbx_demo" : null);
 });
-// Learner-layer inquiries (slice 2): an in-memory board with one exploration record.
+// Learner-layer inquiries (slice 2) and receipts (slice 3): an in-memory
+// board with one exploration record and one ink snapshot.
+type HarnessReceipt = Record<string, unknown> & { receipt_id: string; inquiry_id: string; body: string; self_assessment: string | null; listener_feedback: Array<Record<string, unknown>> };
 const inquiryBoard = {
-  inquiries: [] as Array<Record<string, unknown> & { inquiry_id: string; serving: Array<Record<string, unknown>> }>,
+  inquiries: [] as Array<Record<string, unknown> & { inquiry_id: string; serving: Array<Record<string, unknown>>; receipts: HarnessReceipt[] }>,
   explorations: [{ changeSetId: "mathscape:change-set/explore", investigationId: "sandbox:sbx_demo", title: "【表示建模】试试表示核", state: "staged", origin: "proposal", recordedAt: "t0", note: null }] as Array<Record<string, unknown>>,
+  inkSnapshots: [{ snapshotId: "mathscape:ink-snapshot/s1", documentId: "doc-1", documentTitle: "第一章手稿", label: "习题 8", createdAt: "t0" }],
+};
+const findReceipt = (receiptId: unknown) => {
+  for (const inquiry of inquiryBoard.inquiries) {
+    const receipt = inquiry.receipts.find(item => item.receipt_id === receiptId);
+    if (receipt) return { inquiry, receipt };
+  }
+  throw new Error(`未找到回执 ${String(receiptId)}`);
 };
 extraCommands.set("list_inquiries", () => structuredClone(inquiryBoard));
 extraCommands.set("create_inquiry", (args) => {
   const input = args.input as { text: string; mode: string };
   const inquiry = { inquiry_id: `mathscape:inquiry/${inquiryBoard.inquiries.length + 1}`, text: input.text, refined_text: null, mode: input.mode,
     status: "open", parent_id: null, anchors: [], mode_history: [{ mode: input.mode, at: "t1" }], created_by: "mathscape-desktop-user",
-    created_at: "t1", updated_at: "t1", serving: [] as Array<Record<string, unknown>> };
+    created_at: "t1", updated_at: "t1", status_history: [{ status: "open", at: "t1" }], resolution: null,
+    serving: [] as Array<Record<string, unknown>>, receipts: [] as HarnessReceipt[] };
   inquiryBoard.inquiries.push(inquiry);
   return inquiry;
 });
@@ -1109,6 +1140,43 @@ extraCommands.set("update_inquiry", (args) => {
   const update = args.update as Record<string, unknown> & { inquiry_id: string };
   const inquiry = inquiryBoard.inquiries.find(item => item.inquiry_id === update.inquiry_id)!;
   for (const key of ["mode", "status", "refined_text", "text"]) if (key in update) inquiry[key] = update[key];
+  if ("status" in update) inquiry.resolution = null;
+  return inquiry;
+});
+extraCommands.set("create_inquiry_receipt", (args) => {
+  sandboxCalls.push({ command: "create_receipt", args });
+  const input = args.input as Record<string, unknown> & { inquiry_id: string; body?: string };
+  const inquiry = inquiryBoard.inquiries.find(item => item.inquiry_id === input.inquiry_id)!;
+  const source = input.source as Record<string, unknown>;
+  const snapshot = inquiryBoard.inkSnapshots.find(item => item.snapshotId === source.snapshot_id);
+  const receipt: HarnessReceipt = {
+    receipt_id: `mathscape:inquiry-receipt/${inquiry.receipts.length + 1}`, inquiry_id: inquiry.inquiry_id, form: input.form,
+    body: String(input.body ?? "").trim(), source: snapshot ? { ...source, document_title: snapshot.documentTitle, label: snapshot.label } : source,
+    covers: input.covers ?? [], self_assessment: (input.self_assessment as string | null | undefined) ?? null, listener_feedback: [],
+    created_by: "mathscape-desktop-user", created_at: "t2", updated_at: "t2",
+  };
+  inquiry.receipts.push(receipt);
+  return receipt;
+});
+extraCommands.set("update_inquiry_receipt", (args) => {
+  const update = args.update as Record<string, unknown>;
+  const { receipt } = findReceipt(update.receipt_id);
+  if ("self_assessment" in update) receipt.self_assessment = update.self_assessment as string | null;
+  if ("covers" in update) receipt.covers = update.covers;
+  return receipt;
+});
+extraCommands.set("withdraw_inquiry_receipt", (args) => {
+  const { inquiry, receipt } = findReceipt(args.receiptId);
+  inquiry.receipts = inquiry.receipts.filter(item => item !== receipt);
+  return { ...receipt, withdrawn_at: "t9" };
+});
+extraCommands.set("resolve_inquiry", (args) => {
+  sandboxCalls.push({ command: "resolve", args });
+  const inquiry = inquiryBoard.inquiries.find(item => item.inquiry_id === args.inquiryId)!;
+  const understood = inquiry.receipts.filter(item => item.self_assessment === "understood").map(item => item.receipt_id);
+  if (understood.length === 0) throw new Error("需要自评为已理解的回执");
+  inquiry.status = "answered";
+  inquiry.resolution = { summary: args.summary ?? null, receipt_ids: understood, at: "t3" };
   return inquiry;
 });
 extraCommands.set("attach_change_set_to_inquiry", (args) => {

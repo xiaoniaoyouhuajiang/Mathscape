@@ -120,7 +120,7 @@ pub const INQUIRY_LIST: &str = "inquiry.list";
 /// `/25`: Learner-layer inquiries (docs/proposals/inquiry-anchored-learning-map-v0.1.md):
 /// new read-only `inquiry.list` (21 tools); `propose_changes` accepts
 /// `serves` (inquiry ids or `"exploration"`).
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/25";
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/26";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -357,8 +357,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/25",
-        "37f387dc86ea7a7b250a63ef6af8333f3ea032dffff099ce7941720f291ead56",
+        "mathscape-mcp/26",
+        "040bb814391865a636c9b598a9fbaf6500c6766efcda6e1402bd9ca66cc56ccc",
     );
 
     #[test]

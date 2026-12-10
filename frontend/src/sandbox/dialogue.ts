@@ -103,7 +103,7 @@ import {
 } from "./scene-card";
 import { createSandboxSideAskController } from "./side-ask-client";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
-import { InquiryDock } from "../inquiry/inline";
+import { INQUIRY_FOCUS_EVENT, InquiryDock } from "../inquiry/inline";
 import "../review/change-sets.css";
 
 export const DIALOGUE_EVENT = "sandbox://dialogue";
@@ -475,7 +475,15 @@ export class SandboxDialogueDock {
     this.inquiryButton.type = "button";
     this.inquiryButton.title = t("inquiry.panel.openTitle");
     this.inquiryButton.onclick = () => this.inquiries.toggle();
-    this.inquiries = new InquiryDock(this.inquiryButton, this.toast, () => this.inquiryButton.focus());
+    this.inquiries = new InquiryDock(
+      this.inquiryButton,
+      this.toast,
+      () => this.inquiryButton.focus(),
+      (receiptId) => this.listenReceipt(receiptId),
+    );
+    this.inquiries.capsule.addEventListener(INQUIRY_FOCUS_EVENT, () => {
+      if (this.sessionId) this.renderLog(false);
+    });
     this.threadRow.append(threadLabel, this.newThreadButton, this.reviewButton, this.inquiryButton);
     const pickers = el("div", "sandbox-dock-pickers");
     pickers.append(backendRow, this.modelRow, this.effortRow);
@@ -1411,6 +1419,8 @@ export class SandboxDialogueDock {
         // Replay buttons unlock once the round is over.
         this.renderLog(false);
         this.renderQuestionDeck();
+        // A listening round copies its reply into the receipt.
+        this.inquiries.refresh();
         break;
     }
   }
@@ -1479,6 +1489,36 @@ export class SandboxDialogueDock {
           /* keep what we have */
         }
       }
+    } finally {
+      this.sending = false;
+      this.renderAll();
+    }
+  }
+
+  /** "讲给小π听" from the inquiry panel: one listening round in the active thread. */
+  private async listenReceipt(receiptId: string): Promise<boolean> {
+    const sessionId = this.sessionId;
+    if (!sessionId || this.sending || this.switchingThread) return false;
+    if (this.activeRoundId) {
+      this.toast(t("inquiry.receipt.listenBusy"), "error");
+      return false;
+    }
+    if (this.viewThreadId !== this.activeThreadId) this.viewThreadId = this.activeThreadId;
+    this.sending = true;
+    this.syncControls();
+    try {
+      const outcome = await invoke<SendOutcome>("sandbox_listen_receipt", { sandboxSessionId: sessionId, receiptId });
+      if (this.sessionId !== sessionId) return false;
+      this.activeRoundId = outcome.roundId;
+      if (outcome.activeThreadId) this.activeThreadId = outcome.activeThreadId;
+      this.viewThreadId = this.activeThreadId;
+      if (!this.transcript.some((entry) => sameEntry(entry, outcome.userEntry))) {
+        this.transcript.push(outcome.userEntry);
+      }
+      return true;
+    } catch (error) {
+      this.toast(errorMessage(error), "error");
+      return false;
     } finally {
       this.sending = false;
       this.renderAll();
@@ -1827,6 +1867,13 @@ export class SandboxDialogueDock {
         if (!row.process) {
           const item = el("li", `sandbox-line role-${entry.role}`);
           item.append(el("span", "sandbox-line-role", ROLE_LABEL[entry.role] ?? entry.role), messageBody(entry.role, entry.text, resolve));
+          if (entry.role === "user" && canKeepAsReceipt(entry.text) && this.inquiries.canSaveMessage()) {
+            const keep = el("button", "sandbox-line-action", t("inquiry.receipt.fromMessage"));
+            keep.type = "button";
+            keep.title = t("inquiry.receipt.fromMessageTitle");
+            keep.onclick = () => void this.inquiries.saveMessageReceipt(entry);
+            item.append(keep);
+          }
           return item;
         }
         return this.renderTurn(entry.role, entry.text, row.process, resolve);
@@ -2149,6 +2196,11 @@ function isInteractive(target: EventTarget | null): boolean {
     target.closest("button, select, option, input, textarea, a, label, [contenteditable], [data-no-drag]") !==
       null
   );
+}
+
+/** Listening and handwritten turns (〔…〕 bubbles) are not the user's own words. */
+function canKeepAsReceipt(text: string): boolean {
+  return text.trim().length > 0 && !text.trimStart().startsWith("〔");
 }
 
 function sameEntry(a: TranscriptEntry, b: TranscriptEntry): boolean {

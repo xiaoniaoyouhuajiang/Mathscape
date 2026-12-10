@@ -57,3 +57,7 @@
 ## 仓库版变更（v0.9.0）
 
 - 对齐 `mathscape-mcp/25`：新增只读 `inquiry.list` 与 `propose_changes.serves`。`SKILL.md` §4.4 规定先读用户的问题、提案写明服务哪个问题（或 `"exploration"`），并按问题的主模式（mastery / unblock / perspective）决定扩图深度；问题只属于用户，Agent 不创建、改写或关闭。
+
+## 仓库版变更（v0.9.5）
+
+- 对齐 `mathscape-mcp/26`：`inquiry.list` 的每个问题附带用户的演绎回执（形式、正文摘录、自评、覆盖的提案、倾听轮数）与「已理解」时的 resolution。`SKILL.md` §4.5 规定：按回执决定下一步扩图；「讲给小π听」一轮（`mathscape.receipt_listen`）按 `feynman_align` 倾听，不认证、不打分、不提案；Sage / Lean 检查可选，只在有可运行代码或具体断言值得核验时调用，结果只算证据。

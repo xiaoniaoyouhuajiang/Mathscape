@@ -24,6 +24,8 @@ External 是预留的显式模式，不是 Managed 导入失败时的回退。�
 
 migration 25 的 `study_marks` 保存用户本地 `unread` / `studying` / `mastered` 状态与可选笔记，不写地图对象或提升可信度。migration 26 的 `markdown_block_errata` 在不可变物理 Markdown 上保存块 / 连续块范围的校对叠加层，保留原文、校对文、物理字节范围、作者及 manual / discovery_patch 来源；支持历史、替代与撤销。已接受的发现校对也写入该叠加层，不生成替换原快照的新 Artifact。
 
+migration 29 的 `inquiries` / `inquiry_links` 保存用户自己的学习问题及服务它的提案（含探索记录）；migration 30 的 `inquiry_receipts` 保存用户的演绎回执（冻结的正文与来源、自评、倾听反馈），并给问题加上状态历史与「已理解」结论。这些都是用户层侧车，不写地图对象、不产生地图修订；Agent 只能通过只读 `inquiry.list` 读取，倾听反馈由 Desktop 在回合结束时写入。见 [以问题为锚的学习地图提案](proposals/inquiry-anchored-learning-map-v0.1.md) §2、§4。
+
 受影响来源单元的非阻塞审核确认存入 `markdown_errata_unit_reviews`，决定为 `acknowledged` / `sent_to_sandbox`，不创建地图提交。Desktop 提供 `list_markdown_errata` / `list_markdown_errata_history` / `save_markdown_errata` / `revert_markdown_errata` 和单元审核入口。Reader 及 MCP 的 read / grep / locate 使用有效校对正文，定位仍映射到物理快照；详见 [canonical 契约](canonical-markdown.md)。代码：[Desktop 校对服务](../apps/mathscape-desktop/src/markdown_errata.rs)、[发现校对接入](../apps/mathscape-desktop/src/markdown_patch.rs)、[叠加与字节映射](../crates/mathscape-orchestrator/src/markdown_errata.rs)。
 
 ## 手稿历史、快照与来源证据

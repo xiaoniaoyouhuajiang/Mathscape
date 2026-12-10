@@ -46,7 +46,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: min(46vh, 420px);
+  max-height: min(56vh, 520px);
   overflow-y: auto;
   padding: 12px 16px 14px;
 }
@@ -289,6 +289,251 @@
   flex: 1 1 auto;
 }
 
+/* Demonstration receipts (details of a question). */
+.inquiry-receipts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ms-border);
+}
+
+.inquiry-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px 12px;
+  border: 1px solid var(--ms-border);
+  border-left: 3px solid var(--ms-control-border);
+  border-radius: 8px;
+  background: var(--ms-panel-deep);
+}
+
+.inquiry-receipt.assess-understood { border-left-color: color-mix(in srgb, var(--ms-success) 70%, var(--ms-control-border)); }
+.inquiry-receipt.assess-partly { border-left-color: color-mix(in srgb, var(--ms-star-gold) 70%, var(--ms-control-border)); }
+.inquiry-receipt.assess-not_yet { border-left-color: color-mix(in srgb, var(--ms-candidate) 60%, var(--ms-control-border)); }
+
+.inquiry-receipt-head,
+.inquiry-receipt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.inquiry-receipt-form {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--ms-text-secondary);
+  background: var(--ms-control);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.inquiry-receipt-withdraw {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ms-text-muted);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+
+.inquiry-receipt-withdraw:hover,
+.inquiry-receipt-withdraw.is-confirming {
+  color: var(--ms-error);
+  background: var(--ms-control);
+}
+
+.inquiry-receipt-ink {
+  margin: 0;
+  color: var(--ms-text-secondary);
+  font-size: 12px;
+}
+
+.inquiry-receipt-body-view {
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 12.5px;
+}
+
+.inquiry-receipt-body-view.is-code pre {
+  margin: 0;
+}
+
+.inquiry-receipt-covers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.inquiry-cover-chip {
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 10px;
+  border: 1px dashed var(--ms-control-border);
+  border-radius: 999px;
+  color: var(--ms-text-muted);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inquiry-cover-chip.is-on {
+  border-style: solid;
+  color: var(--ms-text);
+  background: var(--ms-panel-raised);
+}
+
+.inquiry-receipt-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ms-panel-raised);
+}
+
+.inquiry-feedback-item + .inquiry-feedback-item {
+  padding-top: 8px;
+  border-top: 1px dashed var(--ms-border);
+}
+
+.inquiry-feedback-item .markdown-body {
+  font-size: 12.5px;
+}
+
+.inquiry-feedback-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 6px;
+}
+
+.inquiry-check-chip {
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--ms-text-secondary);
+  background: var(--ms-control);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10.5px;
+}
+
+.inquiry-receipt-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 10px;
+  background: var(--ms-panel-raised);
+}
+
+.inquiry-receipt-body {
+  min-height: 34px;
+  padding: 8px 12px;
+  line-height: 1.5;
+  resize: vertical;
+  font-size: 12.5px;
+}
+
+.inquiry-receipt-body.is-code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.inquiry-receipt-new {
+  align-self: flex-start;
+}
+
+.inquiry-ink-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.inquiry-ink-choices .inquiry-pill {
+  border: 1px solid var(--ms-border);
+}
+
+.inquiry-resolve {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.inquiry-resolve.is-answered {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ms-success) 14%, var(--ms-panel-raised));
+}
+
+.inquiry-resolve-done {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.inquiry-resolve-summary {
+  color: var(--ms-text-secondary);
+  font-size: 12px;
+}
+
+.inquiry-resolve-summary-input {
+  flex: 1 1 220px;
+  min-height: 30px;
+}
+
+.inquiry-cover-chip:focus-visible,
+.inquiry-receipt-withdraw:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}
+
+/* "存为回执" on the user's own dialogue messages. */
+.sandbox-line.role-user {
+  position: relative;
+}
+
+.sandbox-line-action {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--ms-border);
+  border-radius: 999px;
+  color: var(--ms-text-muted);
+  background: var(--ms-panel-raised);
+  cursor: pointer;
+  font: inherit;
+  font-size: 10.5px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.sandbox-line:hover .sandbox-line-action,
+.sandbox-line-action:focus-visible {
+  opacity: 1;
+}
+
+.sandbox-line-action:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}
+
 /* Focus capsule above the composer. */
 .inquiry-focus-capsule {
   display: flex;
@@ -367,7 +612,8 @@
 html.reduce-motion .inquiry-inline,
 html.reduce-motion .inquiry-focus-slot,
 html.reduce-motion .inquiry-pill,
-html.reduce-motion .inquiry-row {
+html.reduce-motion .inquiry-row,
+html.reduce-motion .sandbox-line-action {
   transition: none;
 }
 

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { modeLabel, questionText, servesLines } from "../../src/inquiry/model";
+import {
+  GROUP_FORMS, RECEIPT_GROUPS, canResolve, groupOf, modeLabel, modeRequirement, questionText, receiptMarkdown,
+  receiptSummary, servesLines, understoodReceipts,
+} from "../../src/inquiry/model";
+import type { InquiryReceipt } from "../../src/inquiry/api";
 
 describe("inquiry model", () => {
   it("names the question a proposal answers, preferring the refined wording", () => {
@@ -27,5 +31,37 @@ describe("inquiry model", () => {
     ] })[0]).toMatchObject({ kind: "missing" });
     expect(servesLines(undefined)).toEqual([]);
     expect(questionText({ text: " a ", refined_text: null })).toBe("a");
+  });
+
+  it("groups every receipt form once", () => {
+    const forms = RECEIPT_GROUPS.flatMap(group => GROUP_FORMS[group]);
+    expect(new Set(forms).size).toBe(forms.length);
+    expect(groupOf("exercise")).toBe("example");
+    expect(groupOf("lean")).toBe("code");
+    expect(modeRequirement("unblock")).toContain("前提");
+  });
+
+  const receipt = (over: Partial<InquiryReceipt>): InquiryReceipt => ({
+    receipt_id: "r", inquiry_id: "q", form: "explain_back", body: "Q(0)=1，所以可逆", source: { kind: "typed" },
+    covers: [], self_assessment: null, listener_feedback: [], created_by: "u", created_at: "t", updated_at: "t", ...over,
+  });
+
+  it("allows marking understood only with an understood, live receipt of the user", () => {
+    expect(canResolve({ status: "open", receipts: [] })).toBe(false);
+    expect(canResolve({ status: "open", receipts: [receipt({ self_assessment: "partly" })] })).toBe(false);
+    expect(canResolve({ status: "open", receipts: [receipt({ self_assessment: "understood", withdrawn_at: "t2" })] })).toBe(false);
+    expect(canResolve({ status: "open", receipts: [receipt({ self_assessment: "understood" })] })).toBe(true);
+    expect(canResolve({ status: "answered", receipts: [receipt({ self_assessment: "understood" })] })).toBe(false);
+    expect(understoodReceipts({ receipts: [receipt({ self_assessment: "understood" }), receipt({ receipt_id: "r2" })] })).toHaveLength(1);
+  });
+
+  it("summarises receipts and fences code", () => {
+    expect(receiptSummary(receipt({ body: "a\n\n  b" }))).toBe("a b");
+    expect(receiptSummary(receipt({ body: "x".repeat(80) }), 10)).toBe(`${"x".repeat(10)}…`);
+    expect(receiptSummary(receipt({ form: "ink", body: "", source: { kind: "ink_snapshot", snapshot_id: "s", document_id: "d", document_title: "第一章", label: "习题 8" } })))
+      .toBe("第一章 · 习题 8");
+    expect(receiptMarkdown(receipt({ form: "lean", body: "theorem t : 1 = 1 := rfl" }))).toBe("```lean\ntheorem t : 1 = 1 := rfl\n```");
+    expect(receiptMarkdown(receipt({ form: "sage", body: "print('```')" }))).toMatch(/^~~~~python\n/);
+    expect(receiptMarkdown(receipt({ body: "$x$" }))).toBe("$x$");
   });
 });

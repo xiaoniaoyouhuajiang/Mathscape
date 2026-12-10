@@ -3927,4 +3927,46 @@ fn proposals_serve_user_inquiries_or_leave_exploration_records() {
         json!([served["change_set_id"]])
     );
     assert_eq!(listed["unattached_explorations"], 1);
+    assert_eq!(listed["inquiries"][0]["receipts"], json!([]));
+
+    // The user's receipts and self-assessment are listed, read-only.
+    {
+        use mathscape_store_sqlite::{NewReceipt, ReceiptForm, ReceiptSource, SelfAssessment};
+        let mut store = SqliteArtifactStore::open(&f.root.join("mathscape.sqlite3")).unwrap();
+        for (id, assessment) in [
+            ("r-live", SelfAssessment::Partly),
+            ("r-gone", SelfAssessment::NotYet),
+        ] {
+            store
+                .create_inquiry_receipt(
+                    id,
+                    &NewReceipt {
+                        inquiry_id: inquiry_id.into(),
+                        form: ReceiptForm::ExplainBack,
+                        body: "上确界存在，数列被它从下方逼近。".repeat(60),
+                        source: ReceiptSource::Typed,
+                        covers: vec![served["change_set_id"].as_str().unwrap().into()],
+                        self_assessment: Some(assessment),
+                    },
+                    "mathscape-desktop-user",
+                    "2026-12-10T10:00:00Z",
+                )
+                .unwrap();
+        }
+        store
+            .withdraw_inquiry_receipt("r-gone", "2026-12-10T10:01:00Z")
+            .unwrap();
+    }
+    let (listed, is_error) = call(&server, "inquiry.list", json!({}));
+    assert!(!is_error, "{listed}");
+    let receipts = listed["inquiries"][0]["receipts"].as_array().unwrap();
+    assert_eq!(receipts.len(), 1, "withdrawn receipts are not listed");
+    assert_eq!(receipts[0]["receipt_id"], "r-live");
+    assert_eq!(receipts[0]["form"], "explain_back");
+    assert_eq!(receipts[0]["self_assessment"], "partly");
+    assert_eq!(receipts[0]["body_truncated"], true);
+    assert_eq!(
+        receipts[0]["covers_change_sets"],
+        json!([served["change_set_id"]])
+    );
 }
