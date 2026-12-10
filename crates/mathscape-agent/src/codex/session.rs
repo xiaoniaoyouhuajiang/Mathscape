@@ -541,7 +541,14 @@ fn thread_base_params(spec: &SessionSpec, mcp_program: &Path, round_file: &Path)
             // forward only the Marker lookup variables (no secrets) and allow
             // the synchronous ensure wait plus margin.
             "mcp_servers.mathscape.env_vars": forwarded_env_vars(&spec.harness),
-            "mcp_servers.mathscape.tool_timeout_sec": MCP_TOOL_TIMEOUT_SEC
+            "mcp_servers.mathscape.tool_timeout_sec": MCP_TOOL_TIMEOUT_SEC,
+            // The workspace is the project root: Codex must not walk up to a
+            // surrounding git repository and load its AGENTS.md. Those files
+            // are someone else's instructions, and under the session profile
+            // they are unreadable, which fails `thread/start` (Codex 0.166:
+            // "failed to load AGENTS.md instructions … Operation not
+            // permitted").
+            "project_root_markers": []
         }
     });
     if spec.harness.uses_permission_profile() {
@@ -1086,6 +1093,7 @@ mod tests {
         assert!(params.get("sandbox").is_none());
         let config = &params["config"];
         assert_eq!(config["default_permissions"], SESSION_PERMISSION_PROFILE);
+        assert_eq!(config["project_root_markers"], json!([]));
         // Network stays off unless an approved curation round asks for it.
         assert!(config.get("web_search").is_none());
         assert!(
