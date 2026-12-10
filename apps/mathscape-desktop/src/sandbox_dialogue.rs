@@ -1609,6 +1609,12 @@ impl SandboxDialogueState {
                 {
                     extra_notes.push(inquiry_focus_note(&inquiry));
                 }
+                if let Some(note) = store
+                    .as_ref()
+                    .and_then(|store| curation::shelf_note(store, &investigation_id))
+                {
+                    extra_notes.push(note);
+                }
                 let later_thread = threads.threads.len() > 1;
                 let dialogue_thread = threads
                     .threads
@@ -4172,6 +4178,57 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(declined.state, CurationState::Declined);
+
+        // Shelved files reach ordinary rounds as `[mathscape.shelf]`.
+        {
+            use mathscape_store_sqlite::{
+                CurationItemKind, CurationMedia, NewCurationItem, ShelvedFile,
+            };
+            let mut store = SqliteArtifactStore::open(&db).unwrap();
+            let id = "mathscape:curation/shelf";
+            agent_request(id, &root);
+            store
+                .approve_curation_request(id, None, 5, 1024, "t")
+                .unwrap();
+            store
+                .set_curation_run_state(id, CurationState::Running, None, None, None, "t")
+                .unwrap();
+            let items = store
+                .replace_curation_items(
+                    id,
+                    &[NewCurationItem {
+                        kind: CurationItemKind::Url,
+                        locator: "https://example.org/blog".into(),
+                        media: CurationMedia::Web,
+                        byte_size: None,
+                        reason: "博客正文".into(),
+                        focus: None,
+                    }],
+                    "t",
+                )
+                .unwrap();
+            store
+                .set_curation_item_shelved(
+                    &items[0].item_id,
+                    &ShelvedFile {
+                        shelf_path: "shelf/abcdef12/01-blog.md".into(),
+                        media: CurationMedia::Web,
+                        byte_size: 10,
+                        sha256: "x".into(),
+                        content_type: Some("text/markdown".into()),
+                        title: Some("Weight-Space Programming".into()),
+                    },
+                    "t",
+                )
+                .unwrap();
+        }
+        let _ = send_and_wait(&state, &fx, "博客里那段怎么理解？");
+        let turn = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .unwrap()
+            .to_string();
+        assert!(turn.contains("mathscape.shelf"), "{turn}");
+        assert!(turn.contains("shelf/abcdef12/01-blog.md"), "{turn}");
         state.close_all();
     }
 

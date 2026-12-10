@@ -676,6 +676,106 @@ async fn prepare(
     })
 }
 
+/// What a curation item fetched for the shelf turned out to be.
+pub(crate) enum ShelfFetch {
+    /// An HTML page, reduced to its readable Markdown (images as alt text).
+    Page {
+        markdown: String,
+        title: Option<String>,
+        final_url: String,
+    },
+    /// Anything else (JSON, plain text, code, Markdown, PDF), byte for byte.
+    Raw {
+        bytes: Vec<u8>,
+        content_type: Option<String>,
+        final_url: String,
+    },
+}
+
+/// `github.com/<owner>/<repo>/blob/<ref>/<path>` shows GitHub's page around
+/// a file; the file itself is on `raw.githubusercontent.com`.
+pub(crate) fn raw_file_url(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://github.com/")?;
+    let mut parts = rest.splitn(4, '/');
+    let (owner, repo, blob, tail) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    if blob != "blob" || owner.is_empty() || repo.is_empty() || tail.is_empty() {
+        return None;
+    }
+    let tail = tail.split(['?', '#']).next()?;
+    Some(format!(
+        "https://raw.githubusercontent.com/{owner}/{repo}/{tail}"
+    ))
+}
+
+/// Fetches one curation URL for the shelf (public hosts only): pages become
+/// readable Markdown, every other type is kept as fetched.
+pub(crate) async fn fetch_for_shelf(
+    raw_url: &str,
+    max_bytes: usize,
+) -> Result<ShelfFetch, WebImportError> {
+    fetch_for_shelf_with(raw_url, max_bytes, false).await
+}
+
+async fn fetch_for_shelf_with(
+    raw_url: &str,
+    max_bytes: usize,
+    allow_private_hosts: bool,
+) -> Result<ShelfFetch, WebImportError> {
+    let target = raw_file_url(raw_url).unwrap_or_else(|| raw_url.to_owned());
+    let url = checked_url(&target, allow_private_hosts)?;
+    let fetcher = Fetcher::new(allow_private_hosts)?;
+    let (fetched, complete) = tokio::time::timeout(
+        TOTAL_TIMEOUT,
+        fetcher.get(
+            &url,
+            "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+            max_bytes,
+        ),
+    )
+    .await
+    .map_err(|_| WebImportError::Request("请求超时".to_owned()))??;
+    if !complete {
+        return Err(WebImportError::PageTooLarge);
+    }
+    let mime = mime_of(fetched.content_type.as_deref());
+    let looks_like_html = || {
+        let head = String::from_utf8_lossy(&fetched.bytes[..fetched.bytes.len().min(1024)])
+            .to_ascii_lowercase();
+        head.contains("<!doctype html") || head.contains("<html")
+    };
+    let html = match mime.as_deref() {
+        Some("text/html" | "application/xhtml+xml") => true,
+        None => looks_like_html(),
+        _ => false,
+    };
+    let final_url = fetched.final_url.to_string();
+    if !html {
+        return Ok(ShelfFetch::Raw {
+            bytes: fetched.bytes,
+            content_type: fetched.content_type,
+            final_url,
+        });
+    }
+    let (page, _) = decode_html(&fetched.bytes, fetched.content_type.as_deref());
+    let extracted = extract::extract(&page, &fetched.final_url);
+    if !extracted.has_text() {
+        return Err(WebImportError::NoStaticContent);
+    }
+    let markdown = extracted.render(|index| {
+        let alt = escape_inline(&extracted.images[index].alt);
+        if alt.is_empty() {
+            "*[图片]*".to_owned()
+        } else {
+            format!("*[图片：{alt}]*")
+        }
+    });
+    Ok(ShelfFetch::Page {
+        markdown,
+        title: extracted.title.clone(),
+        final_url,
+    })
+}
+
 fn display_title(prepared: &PreparedSnapshot) -> String {
     prepared
         .extracted
@@ -871,6 +971,69 @@ pub(crate) async fn import_web_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn shelf_fetch_keeps_json_raw_and_reduces_pages_to_markdown() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+        let server = MockServer::start().await;
+        Mock::given(path("/assets/benchmarks.json"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(b"{\"acc\": 0.9}".to_vec(), "application/json"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/post"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                b"<!doctype html><html><head><title>Weight Space</title></head><body><article><h1>Weight Space</h1><p>We scale attention by one over the square root of the key dimension so logits stay well conditioned.</p><img src=\"f.png\" alt=\"logits\"></article></body></html>".to_vec(),
+                "text/html; charset=utf-8",
+            ))
+            .mount(&server)
+            .await;
+        match fetch_for_shelf_with(
+            &format!("{}/assets/benchmarks.json", server.uri()),
+            1 << 20,
+            true,
+        )
+        .await
+        .unwrap()
+        {
+            ShelfFetch::Raw {
+                bytes,
+                content_type,
+                ..
+            } => {
+                assert_eq!(bytes, b"{\"acc\": 0.9}");
+                assert_eq!(content_type.as_deref(), Some("application/json"));
+            }
+            ShelfFetch::Page { .. } => panic!("json is not a page"),
+        }
+        match fetch_for_shelf_with(&format!("{}/post", server.uri()), 1 << 20, true)
+            .await
+            .unwrap()
+        {
+            ShelfFetch::Page {
+                markdown, title, ..
+            } => {
+                assert_eq!(title.as_deref(), Some("Weight Space"));
+                assert!(
+                    markdown.contains("square root of the key dimension"),
+                    "{markdown}"
+                );
+                assert!(markdown.contains("*[图片：logits]*"), "{markdown}");
+            }
+            ShelfFetch::Raw { .. } => panic!("html is a page"),
+        }
+        // Too large is refused, not cut short; the app never reaches loopback.
+        assert!(matches!(
+            fetch_for_shelf_with(&format!("{}/post", server.uri()), 10, true).await,
+            Err(WebImportError::PageTooLarge)
+        ));
+        assert!(matches!(
+            fetch_for_shelf(&format!("{}/post", server.uri()), 1 << 20).await,
+            Err(WebImportError::PrivateHost(_))
+        ));
+    }
 
     #[test]
     fn only_public_http_addresses_pass() {

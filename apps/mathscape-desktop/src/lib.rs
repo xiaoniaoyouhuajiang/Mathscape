@@ -279,7 +279,13 @@ impl DesktopService {
             LandscapeProjectionInput::from_snapshot(&landscape)
                 .with_display_lang(self.display_lang),
         )?;
-        let landscape_graph = IncidenceGraph::project(&landscape_projection);
+        let hidden = store.hidden_materials()?;
+        let landscape_graph =
+            IncidenceGraph::project(&landscape_projection).without_entities(&hidden);
+        let materials = materials
+            .into_iter()
+            .filter(|material| !hidden.contains(material.artifact_id()))
+            .collect();
 
         Ok(DesktopSnapshot {
             workspace_id,
@@ -292,7 +298,51 @@ impl DesktopService {
             materials,
             landscape_graph,
             investigation,
+            hidden_materials: hidden.into_iter().collect(),
         })
+    }
+
+    /// 「移出地图」: takes materials off the map and the material list. The
+    /// artifact bytes stay. A material that map objects still cite (source
+    /// units, spans, evidence) cannot be taken off.
+    pub fn hide_materials(&self, artifact_ids: &[String]) -> Result<DesktopSnapshot, String> {
+        let store = SqliteArtifactStore::open(&self.workspace_root.join("mathscape.sqlite3"))
+            .map_err(|e| e.to_string())?;
+        let objects = store
+            .map_edit_snapshot()
+            .map_err(|e| e.to_string())?
+            .objects;
+        for artifact_id in artifact_ids {
+            let citing = objects
+                .iter()
+                .filter(|object| object.lifecycle == "active")
+                .filter(|object| object.payload.to_string().contains(artifact_id.as_str()))
+                .count();
+            if citing > 0 {
+                return Err(format!(
+                    "这份材料还被地图上的 {citing} 个对象引用（内容单元、来源范围或证据），不能移出地图。"
+                ));
+            }
+        }
+        let at = mathscape_sandbox::now_rfc3339();
+        for artifact_id in artifact_ids {
+            store
+                .hide_material(artifact_id, "mathscape-desktop-user", &at)
+                .map_err(|e| e.to_string())?;
+        }
+        self.snapshot().map_err(|e| e.to_string())
+    }
+
+    /// Puts every material taken off the map back.
+    pub fn restore_hidden_materials(&self) -> Result<DesktopSnapshot, String> {
+        let store = SqliteArtifactStore::open(&self.workspace_root.join("mathscape.sqlite3"))
+            .map_err(|e| e.to_string())?;
+        for artifact_id in store.hidden_materials().map_err(|e| e.to_string())? {
+            store
+                .unhide_material(&artifact_id)
+                .map_err(|e| e.to_string())?;
+        }
+        self.snapshot().map_err(|e| e.to_string())
     }
 
     pub fn import_pdf(
@@ -596,6 +646,9 @@ pub struct DesktopSnapshot {
     /// are staged (「未审批」) and which accepted objects have competing
     /// staged replacements.
     investigation: Option<InvestigationSnapshot>,
+    /// Materials the user took off the map (「移出地图」); the map and the
+    /// material list leave them out.
+    hidden_materials: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1073,6 +1126,27 @@ async fn get_desktop_snapshot(state: State<'_, DesktopState>) -> Result<DesktopS
 }
 
 #[tauri::command]
+async fn hide_materials(
+    state: State<'_, DesktopState>,
+    artifact_ids: Vec<String>,
+) -> Result<DesktopSnapshot, String> {
+    let service = state.service();
+    tauri::async_runtime::spawn_blocking(move || service.hide_materials(&artifact_ids))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn restore_hidden_materials(
+    state: State<'_, DesktopState>,
+) -> Result<DesktopSnapshot, String> {
+    let service = state.service();
+    tauri::async_runtime::spawn_blocking(move || service.restore_hidden_materials())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn choose_and_import_pdf(
     app: AppHandle,
     state: State<'_, DesktopState>,
@@ -1230,6 +1304,8 @@ pub fn run() {
             external_link::open_external_link,
             get_desktop_snapshot,
             choose_and_import_pdf,
+            hide_materials,
+            restore_hidden_materials,
             material_import::choose_and_import_markdown,
             material_import::import_markdown_files,
             material_import::scaffold_markdown_outline,
@@ -1308,7 +1384,9 @@ pub fn run() {
             sandbox_dialogue::sandbox_create_curation,
             sandbox_dialogue::sandbox_decide_curation,
             sandbox_dialogue::sandbox_cancel_curation,
-            curation_import::sandbox_import_curation_items,
+            curation_import::sandbox_shelve_curation_items,
+            curation_import::sandbox_register_shelf_item,
+            curation_import::sandbox_remove_shelf_item,
             curation_import::pick_curation_directory,
             sandbox_dialogue::submit_pi_ink_turn,
             sandbox_dialogue::sandbox_answer_question,

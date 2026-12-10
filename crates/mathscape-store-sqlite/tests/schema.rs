@@ -146,7 +146,7 @@ fn creates_and_reopens_the_versioned_artifact_schema() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 31);
+    assert_eq!(version, 32);
     assert_eq!(
         connection
             .query_row(
@@ -402,7 +402,7 @@ fn refuses_to_downgrade_an_unknown_future_schema() {
         SqliteArtifactStore::prepare(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 99,
-            supported: 31
+            supported: 32
         })
     ));
     cleanup(&directory);
@@ -423,7 +423,7 @@ fn upgrades_an_existing_artifact_pool_database_through_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 31);
+    assert_eq!(version, 32);
     assert_eq!(
         connection
             .query_row(
@@ -472,7 +472,7 @@ fn upgrades_an_llm_profile_database_to_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 31);
+    assert_eq!(version, 32);
     assert_eq!(
         connection
             .query_row(
@@ -519,7 +519,7 @@ fn upgrades_workspace_settings_database_to_discovery_runs() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        31
+        32
     );
     assert_eq!(
         connection
@@ -573,7 +573,7 @@ fn repairs_a_v5_discovery_schema_missing_result_fingerprint() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        31
+        32
     );
     let has_result_fingerprint = connection
         .prepare("PRAGMA table_info(discovery_runs)")
@@ -1159,7 +1159,7 @@ fn upgrading_to_v10_preserves_discovery_runs_and_their_children() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        31
+        32
     );
     let violations = connection
         .prepare("PRAGMA foreign_key_check")
@@ -1421,7 +1421,7 @@ fn pending_questions_migrates_from_v26_and_enforces_round_and_answer_invariants(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 26,
-            supported: 31
+            supported: 32
         })
     ));
 
@@ -1544,7 +1544,7 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 27,
-            supported: 31
+            supported: 32
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1651,7 +1651,7 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 28,
-            supported: 31
+            supported: 32
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1838,7 +1838,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 29,
-            supported: 31
+            supported: 32
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -2080,7 +2080,8 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
             "DROP TABLE curation_items;
              DROP TABLE curation_requests;
              DROP TABLE curation_grants;
-             DELETE FROM schema_migrations WHERE version = 31;
+             DROP TABLE hidden_materials;
+             DELETE FROM schema_migrations WHERE version IN (31, 32);
              PRAGMA user_version = 30;",
         )
         .unwrap();
@@ -2089,7 +2090,7 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 30,
-            supported: 31
+            supported: 32
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -2222,15 +2223,19 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
         .unwrap();
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].focus.as_deref(), Some("第 10–40 行"));
+    let shelved = mathscape_store_sqlite::ShelvedFile {
+        shelf_path: "shelf/attn/a.py".into(),
+        media: CurationMedia::Text,
+        byte_size: 10,
+        sha256: "ab".into(),
+        content_type: Some("text/x-python".into()),
+        title: None,
+    };
     store
-        .set_curation_item_result(
-            &items[0].item_id,
-            Some("mathscape:artifact/sha256/a"),
-            None,
-            "t5",
-        )
+        .set_curation_item_shelved(&items[0].item_id, &shelved, "t5")
         .unwrap();
-    // A new list keeps imported items and replaces the proposed ones.
+    invariant(store.set_curation_item_shelved(&items[0].item_id, &shelved, "t5"));
+    // A new list keeps shelved items and replaces the proposed ones.
     let items = store
         .replace_curation_items(
             "c-1",
@@ -2244,10 +2249,54 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
             .map(|i| (i.locator.as_str(), i.state))
             .collect::<Vec<_>>(),
         vec![
-            ("/work/attn/a.py", CurationItemState::Imported),
+            ("/work/attn/a.py", CurationItemState::Shelved),
             ("/work/attn/c.py", CurationItemState::Proposed),
         ]
     );
+    // Registering is explicit and once; removing takes it off the shelf.
+    store
+        .set_curation_item_registered(&items[0].item_id, "mathscape:artifact/sha256/a", "t6")
+        .unwrap();
+    invariant(store.set_curation_item_registered(&items[0].item_id, "x", "t6"));
+    let shelf = store.list_curation_shelf(inv).unwrap();
+    assert_eq!(shelf.len(), 1);
+    assert_eq!(
+        shelf[0].inquiry_id.as_deref(),
+        Some("mathscape:inquiry/attn")
+    );
+    assert_eq!(
+        shelf[0].item.artifact_id.as_deref(),
+        Some("mathscape:artifact/sha256/a")
+    );
+    store
+        .set_curation_item_failed(&items[1].item_id, "404", "t6")
+        .unwrap();
+    store
+        .set_curation_item_removed(&items[1].item_id, "t6")
+        .unwrap();
+    invariant(store.set_curation_item_removed(&items[1].item_id, "t6"));
+    assert_eq!(
+        store
+            .get_curation_item(&items[1].item_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        CurationItemState::Removed
+    );
+    // 「移出地图」 is reversible bookkeeping.
+    store
+        .hide_material("mathscape:artifact/sha256/a", "u", "t6")
+        .unwrap();
+    store
+        .hide_material("mathscape:artifact/sha256/a", "u", "t7")
+        .unwrap();
+    assert_eq!(store.hidden_materials().unwrap().len(), 1);
+    assert!(
+        store
+            .unhide_material("mathscape:artifact/sha256/a")
+            .unwrap()
+    );
+    assert!(store.hidden_materials().unwrap().is_empty());
     store
         .set_curation_run_state(
             "c-1",

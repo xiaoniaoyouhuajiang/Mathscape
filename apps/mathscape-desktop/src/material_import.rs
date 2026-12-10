@@ -852,6 +852,58 @@ mod tests {
     use mathscape_orchestrator::anchor_markdown;
 
     #[test]
+    fn hidden_materials_leave_the_map_unless_map_objects_cite_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = DesktopService::open_with_credential_store(
+            dir.path().join("ws"),
+            std::sync::Arc::new(mathscape_llm::MemoryCredentialResolver::default()),
+        )
+        .unwrap();
+        let file = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, body).unwrap();
+            path
+        };
+        let loose = service
+            .import_markdown(file("loose.md", "# Fragment\n\nA page nobody cites.\n"))
+            .unwrap()
+            .artifact_id()
+            .to_owned();
+        let cited = service
+            .import_markdown(file("cited.md", "# Notes\n\n## Lemma\n\nBody.\n"))
+            .unwrap()
+            .artifact_id()
+            .to_owned();
+        service.scaffold_markdown_outline(&cited).unwrap();
+        let on_map = |snapshot: &DesktopSnapshot, id: &str| {
+            snapshot
+                .landscape_graph
+                .nodes()
+                .iter()
+                .any(|node| node.domain_id().is_some_and(|d| d.as_str() == id))
+        };
+        let before = service.snapshot().unwrap();
+        assert!(on_map(&before, &loose));
+        let after = service
+            .hide_materials(std::slice::from_ref(&loose))
+            .unwrap();
+        assert!(!on_map(&after, &loose));
+        assert!(after.materials().iter().all(|m| m.artifact_id() != loose));
+        assert_eq!(after.hidden_materials, vec![loose.clone()]);
+        // Cited by scaffolded units: refused, nothing hidden.
+        assert!(
+            service
+                .hide_materials(std::slice::from_ref(&cited))
+                .unwrap_err()
+                .contains("引用")
+        );
+        assert!(on_map(&service.snapshot().unwrap(), &cited));
+        let restored = service.restore_hidden_materials().unwrap();
+        assert!(on_map(&restored, &loose));
+        assert!(restored.hidden_materials.is_empty());
+    }
+
+    #[test]
     fn text_snapshots_fence_code_keep_line_offsets_and_unroll_notebooks() {
         let (md, offset) = text_snapshot_markdown("attn.py", "py", "x = 1\ny = \"```\"\n\n");
         // The fence outgrows backtick runs in the content.

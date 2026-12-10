@@ -537,6 +537,7 @@ impl SandboxDialogueState {
 
         let this = self.clone();
         let request_id = request.request_id.clone();
+        let workspace = workspace.clone();
         tauri::async_runtime::spawn(async move {
             let mut tools: std::collections::HashMap<String, String> = Default::default();
             let mut last_error: Option<String> = None;
@@ -606,6 +607,21 @@ impl SandboxDialogueState {
                     &now(),
                 );
             }
+            // The list goes onto the shelf by itself; the user only removes
+            // what is not needed and registers what should become source.
+            if state == CurationState::Completed {
+                let progress = crate::curation_import::shelve_progress(
+                    sink.clone(),
+                    session_id.clone(),
+                    request_id.clone(),
+                );
+                if let Err(error) =
+                    crate::curation_import::shelve_items(&workspace, &request_id, None, progress)
+                        .await
+                {
+                    eprintln!("mathscape: curation shelf failed: {error}");
+                }
+            }
             sink(DialogueUpdate::Curation {
                 sandbox_session_id: session_id,
                 request_id,
@@ -631,6 +647,50 @@ impl SandboxDialogueState {
                 .map_err(|error| error.to_string()),
         }
     }
+}
+
+const SHELF_NOTE_ITEMS: usize = 40;
+
+/// `[mathscape.shelf]`: what the curation shelf holds, so ordinary rounds
+/// can read it with their own tools. `None` while the shelf is empty.
+pub(crate) fn shelf_note(
+    store: &SqliteArtifactStore,
+    investigation_id: &str,
+) -> Option<ContextNote> {
+    let entries = store.list_curation_shelf(investigation_id).ok()?;
+    if entries.is_empty() {
+        return None;
+    }
+    let items: Vec<Value> = entries
+        .iter()
+        .take(SHELF_NOTE_ITEMS)
+        .map(|entry| {
+            let item = &entry.item;
+            json!({
+                "path": item.shelf_path,
+                "source": item.locator,
+                "media": item.media,
+                "title": item.title,
+                "reason": item.reason,
+                "focus": item.focus,
+                "inquiry_id": entry.inquiry_id,
+                "registered_as": item.artifact_id,
+            })
+        })
+        .collect();
+    let payload = json!({
+        "dir": crate::curation_import::SHELF_DIR,
+        "total": entries.len(),
+        "items": items,
+        "rule": "取材区里的文件在工作区的 shelf/ 下，用自己的 shell / 文件工具只读访问（rg、cat、ls，路径相对工作区根目录）。它们不是来源层材料：不能作为提案证据引用；需要锚定证据时，请用户在取材卡片里把那一项登记为来源材料（registered_as 非空的已登记，可用 material.read 读取）。",
+    });
+    Some(ContextNote {
+        key: "mathscape.shelf".into(),
+        text: payload
+            .to_string()
+            .replace('<', "\\u003c")
+            .replace('>', "\\u003e"),
+    })
 }
 
 /// What the dock shows: every request of the session with its items, and

@@ -196,9 +196,13 @@ pub enum CurationItemKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CurationItemState {
+    /// In the round's list, not on the shelf yet.
     Proposed,
-    Imported,
+    /// A file under `<workspace>/shelf/` the agent can read.
+    Shelved,
     Failed,
+    /// Taken off the shelf by the user.
+    Removed,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -216,13 +220,44 @@ pub struct CurationItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
     pub state: CurationItemState,
+    /// Workspace-relative file on the shelf (`shelf/...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shelf_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Source material the user registered it as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided_at: Option<String>,
+}
+
+/// What shelving one item stored.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ShelvedFile {
+    pub shelf_path: String,
+    pub media: CurationMedia,
+    pub byte_size: u64,
+    pub sha256: String,
+    pub content_type: Option<String>,
+    pub title: Option<String>,
+}
+
+/// One shelved item with its request's question, for the agent's turn context.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ShelfEntry {
+    pub item: CurationItem,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inquiry_id: Option<String>,
 }
 
 /// One checked item `ingest.propose` stores.
@@ -347,12 +382,17 @@ const SELECT_REQUEST: &str = "SELECT request_id, investigation_id, inquiry_id, o
     urls_json, queries_json, network, reason, state, max_items, max_file_bytes, round_ref,
     summary, error, requested_by, created_at, decided_at, finished_at FROM curation_requests";
 const SELECT_ITEM: &str = "SELECT item_id, request_id, ordinal, kind, locator, media, byte_size,
-    reason, focus, state, artifact_id, error, created_at, decided_at FROM curation_items";
+    reason, focus, state, artifact_id, error, created_at, decided_at, shelf_path, content_type,
+    sha256, title, registered_at FROM curation_items";
 
 pub(crate) fn validate_schema(connection: &Connection) -> Result<(), SqliteStoreError> {
     for (name, select) in [
         ("curation_requests", SELECT_REQUEST),
         ("curation_items", SELECT_ITEM),
+        (
+            "hidden_materials",
+            "SELECT artifact_id, hidden_at, hidden_by FROM hidden_materials",
+        ),
         (
             "curation_grants",
             "SELECT grant_id, investigation_id, inquiry_id, root, network, granted_at, revoked_at FROM curation_grants",
@@ -371,6 +411,7 @@ pub(crate) fn validate_schema(connection: &Connection) -> Result<(), SqliteStore
                 name: match name {
                     "curation_requests" => "curation_requests",
                     "curation_items" => "curation_items",
+                    "hidden_materials" => "hidden_materials",
                     _ => "curation_grants",
                 },
             });
@@ -669,6 +710,13 @@ fn read_items(
             row.get::<_, Option<String>>(11)?,
             row.get::<_, String>(12)?,
             row.get::<_, Option<String>>(13)?,
+            (
+                row.get::<_, Option<String>>(14)?,
+                row.get::<_, Option<String>>(15)?,
+                row.get::<_, Option<String>>(16)?,
+                row.get::<_, Option<String>>(17)?,
+                row.get::<_, Option<String>>(18)?,
+            ),
         ))
     })?;
     rows.map(|row| {
@@ -687,6 +735,7 @@ fn read_items(
             err,
             at,
             dec,
+            (shelf_path, content_type, sha256, title, registered_at),
         ) = row?;
         let stored = |field: &'static str, value: String| SqliteStoreError::InvalidStoredValue {
             field,
@@ -706,7 +755,12 @@ fn read_items(
             focus,
             state: serde_json::from_value(serde_json::Value::String(state.clone()))
                 .map_err(|_| stored("curation_items.state", state))?,
+            shelf_path,
+            content_type,
+            sha256,
+            title,
             artifact_id: art,
+            registered_at,
             error: err,
             created_at: at,
             decided_at: dec,
@@ -793,30 +847,143 @@ pub(crate) fn replace_items(
     Ok(stored)
 }
 
-/// Desktop records the outcome of importing one item.
-pub(crate) fn set_item_result(
-    connection: &Connection,
-    item_id: &str,
-    artifact_id: Option<&str>,
-    error: Option<&str>,
-    at: &str,
-) -> Result<(), SqliteStoreError> {
-    let state = if artifact_id.is_some() {
-        "imported"
-    } else {
-        "failed"
-    };
-    let changed = connection.execute(
-        "UPDATE curation_items SET state = ?2, artifact_id = ?3, error = ?4, decided_at = ?5
-         WHERE item_id = ?1 AND state != 'imported'",
-        params![item_id, state, artifact_id, error, at],
-    )?;
+fn one_changed(changed: usize, item_id: &str, what: &str) -> Result<(), SqliteStoreError> {
     if changed == 0 {
         return Err(invariant(format!(
-            "curation item {item_id} does not exist or is already imported"
+            "curation item {item_id} cannot be {what}"
         )));
     }
     Ok(())
+}
+
+/// Desktop put the item on the shelf (from proposed, or retrying a failure).
+pub(crate) fn set_item_shelved(
+    connection: &Connection,
+    item_id: &str,
+    file: &ShelvedFile,
+    at: &str,
+) -> Result<(), SqliteStoreError> {
+    let changed = connection.execute(
+        "UPDATE curation_items SET state = 'shelved', shelf_path = ?2, media = ?3,
+             byte_size = ?4, sha256 = ?5, content_type = ?6, title = ?7, error = NULL,
+             decided_at = ?8
+         WHERE item_id = ?1 AND state IN ('proposed', 'failed')",
+        params![
+            item_id,
+            file.shelf_path,
+            file.media.as_str(),
+            file.byte_size as i64,
+            file.sha256,
+            file.content_type,
+            file.title,
+            at,
+        ],
+    )?;
+    one_changed(changed, item_id, "shelved")
+}
+
+pub(crate) fn set_item_failed(
+    connection: &Connection,
+    item_id: &str,
+    error: &str,
+    at: &str,
+) -> Result<(), SqliteStoreError> {
+    let changed = connection.execute(
+        "UPDATE curation_items SET state = 'failed', error = ?2, decided_at = ?3
+         WHERE item_id = ?1 AND state IN ('proposed', 'failed')",
+        params![item_id, error, at],
+    )?;
+    one_changed(changed, item_id, "marked failed")
+}
+
+/// The user takes an item off the shelf (registered material stays).
+pub(crate) fn set_item_removed(
+    connection: &Connection,
+    item_id: &str,
+    at: &str,
+) -> Result<(), SqliteStoreError> {
+    let changed = connection.execute(
+        "UPDATE curation_items SET state = 'removed', decided_at = ?2
+         WHERE item_id = ?1 AND state IN ('shelved', 'failed', 'proposed')",
+        params![item_id, at],
+    )?;
+    one_changed(changed, item_id, "removed")
+}
+
+/// The user registered a shelved item as source material.
+pub(crate) fn set_item_registered(
+    connection: &Connection,
+    item_id: &str,
+    artifact_id: &str,
+    at: &str,
+) -> Result<(), SqliteStoreError> {
+    let changed = connection.execute(
+        "UPDATE curation_items SET artifact_id = ?2, registered_at = ?3
+         WHERE item_id = ?1 AND state = 'shelved' AND artifact_id IS NULL",
+        params![item_id, artifact_id, at],
+    )?;
+    one_changed(changed, item_id, "registered")
+}
+
+pub(crate) fn get_item(
+    connection: &Connection,
+    item_id: &str,
+) -> Result<Option<CurationItem>, SqliteStoreError> {
+    Ok(read_items(connection, "WHERE item_id = ?1", [item_id])?
+        .into_iter()
+        .next())
+}
+
+/// Shelved items of an investigation (with a file), newest request first.
+pub(crate) fn list_shelf(
+    connection: &Connection,
+    investigation_id: &str,
+) -> Result<Vec<ShelfEntry>, SqliteStoreError> {
+    let requests = list_requests(connection, investigation_id)?;
+    let mut entries = vec![];
+    for request in requests.iter().rev() {
+        for item in list_items(connection, &request.request_id)? {
+            if item.state == CurationItemState::Shelved && item.shelf_path.is_some() {
+                entries.push(ShelfEntry {
+                    item,
+                    inquiry_id: request.inquiry_id.clone(),
+                });
+            }
+        }
+    }
+    Ok(entries)
+}
+
+pub(crate) fn hide_material(
+    connection: &Connection,
+    artifact_id: &str,
+    hidden_by: &str,
+    at: &str,
+) -> Result<(), SqliteStoreError> {
+    connection.execute(
+        "INSERT INTO hidden_materials(artifact_id, hidden_at, hidden_by) VALUES (?1, ?2, ?3)
+         ON CONFLICT(artifact_id) DO NOTHING",
+        params![artifact_id, at, hidden_by],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn unhide_material(
+    connection: &Connection,
+    artifact_id: &str,
+) -> Result<bool, SqliteStoreError> {
+    Ok(connection.execute(
+        "DELETE FROM hidden_materials WHERE artifact_id = ?1",
+        [artifact_id],
+    )? > 0)
+}
+
+pub(crate) fn hidden_materials(
+    connection: &Connection,
+) -> Result<std::collections::BTreeSet<String>, SqliteStoreError> {
+    let mut stmt = connection.prepare("SELECT artifact_id FROM hidden_materials")?;
+    let ids = stmt.query_map([], |row| row.get(0))?;
+    Ok(ids.collect::<Result<_, _>>()?)
 }
 
 pub(crate) fn add_grant(

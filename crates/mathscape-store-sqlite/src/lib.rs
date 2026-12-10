@@ -51,8 +51,8 @@ pub use canonical_markdown::project_canonical_markdown;
 pub use curation::{
     CurationGrant, CurationItem, CurationItemKind, CurationItemState, CurationMedia,
     CurationOrigin, CurationRequest, CurationState, NewCurationItem, NewCurationRequest,
-    clean_root as clean_curation_root, clean_url as clean_curation_url, curation_media_for_path,
-    text_fence_language,
+    ShelfEntry, ShelvedFile, clean_root as clean_curation_root, clean_url as clean_curation_url,
+    curation_media_for_path, text_fence_language,
 };
 pub use discovery::{
     AcceptedRegistrationPlanRecord, DiscoveryAttemptCheckpoint, DiscoveryCheckpointStatus,
@@ -156,7 +156,8 @@ const INQUIRIES_MIGRATION: &str = include_str!("../../../migrations/0029_inquiri
 const INQUIRY_RECEIPTS_MIGRATION: &str =
     include_str!("../../../migrations/0030_inquiry_receipts.sql");
 const CURATION_MIGRATION: &str = include_str!("../../../migrations/0031_curation.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 31;
+const CURATION_SHELF_MIGRATION: &str = include_str!("../../../migrations/0032_curation_shelf.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 32;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -684,14 +685,72 @@ impl SqliteArtifactStore {
         curation::replace_items(&mut self.connection, request_id, items, at)
     }
 
-    pub fn set_curation_item_result(
+    pub fn get_curation_item(
         &self,
         item_id: &str,
-        artifact_id: Option<&str>,
-        error: Option<&str>,
+    ) -> Result<Option<CurationItem>, SqliteStoreError> {
+        curation::get_item(&self.connection, item_id)
+    }
+
+    pub fn set_curation_item_shelved(
+        &self,
+        item_id: &str,
+        file: &ShelvedFile,
         at: &str,
     ) -> Result<(), SqliteStoreError> {
-        curation::set_item_result(&self.connection, item_id, artifact_id, error, at)
+        curation::set_item_shelved(&self.connection, item_id, file, at)
+    }
+
+    pub fn set_curation_item_failed(
+        &self,
+        item_id: &str,
+        error: &str,
+        at: &str,
+    ) -> Result<(), SqliteStoreError> {
+        curation::set_item_failed(&self.connection, item_id, error, at)
+    }
+
+    pub fn set_curation_item_removed(
+        &self,
+        item_id: &str,
+        at: &str,
+    ) -> Result<(), SqliteStoreError> {
+        curation::set_item_removed(&self.connection, item_id, at)
+    }
+
+    pub fn set_curation_item_registered(
+        &self,
+        item_id: &str,
+        artifact_id: &str,
+        at: &str,
+    ) -> Result<(), SqliteStoreError> {
+        curation::set_item_registered(&self.connection, item_id, artifact_id, at)
+    }
+
+    /// Shelved curation files of an investigation, newest request first.
+    pub fn list_curation_shelf(
+        &self,
+        investigation_id: &str,
+    ) -> Result<Vec<ShelfEntry>, SqliteStoreError> {
+        curation::list_shelf(&self.connection, investigation_id)
+    }
+
+    /// 「移出地图」: the map and material list leave the artifact out.
+    pub fn hide_material(
+        &self,
+        artifact_id: &str,
+        hidden_by: &str,
+        at: &str,
+    ) -> Result<(), SqliteStoreError> {
+        curation::hide_material(&self.connection, artifact_id, hidden_by, at)
+    }
+
+    pub fn unhide_material(&self, artifact_id: &str) -> Result<bool, SqliteStoreError> {
+        curation::unhide_material(&self.connection, artifact_id)
+    }
+
+    pub fn hidden_materials(&self) -> Result<std::collections::BTreeSet<String>, SqliteStoreError> {
+        curation::hidden_materials(&self.connection)
     }
 
     pub fn add_curation_grant(&self, grant: &CurationGrant) -> Result<(), SqliteStoreError> {
@@ -1425,6 +1484,20 @@ impl SqliteArtifactStore {
                 connection.execute_batch(CURATION_MIGRATION)?;
             } else {
                 connection.pragma_update(None, "user_version", 31)?;
+            }
+        }
+        if version < 32 {
+            let applied: Option<String> = connection
+                .query_row(
+                    "SELECT name FROM schema_migrations WHERE version = 32",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if applied.is_none() {
+                connection.execute_batch(CURATION_SHELF_MIGRATION)?;
+            } else {
+                connection.pragma_update(None, "user_version", 32)?;
             }
         }
         validate_registration_schema(&connection)?;
