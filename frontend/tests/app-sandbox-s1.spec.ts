@@ -1355,17 +1355,32 @@ test.describe("S1 sandbox shell", () => {
     const card = dock.locator(".curation-card").first();
     await expect(card).toContainText("取材 · 你发起");
     await expect(card).toContainText("取材完成");
-    await expect(card.locator(".curation-item")).toHaveCount(2);
     await expect(card.locator(".curation-summary code")).toHaveText("attn/");
-    // Both are picked by default; keep only the notes.
-    await card.locator(".curation-item").nth(1).getByRole("checkbox").uncheck();
-    await card.getByRole("button", { name: "导入所选（1）" }).click();
-    await expect(card.locator(".curation-item").first()).toContainText("已入库");
-    await expect(page.locator("#toast")).toContainText("已导入 1 项材料");
-    await expect.poll(() => page.evaluate(() => (window.appHarness.sandboxCalls.find((c) => c.command === "import_curation")?.args.itemIds as string[]).length)).toBe(1);
+    // The list lands on the shelf by itself: files the agent reads, not map material.
+    await expect(card).toContainText("取材区（2）");
+    await expect(card.locator(".curation-item.state-shelved")).toHaveCount(2);
+    await expect(card.locator(".curation-item").first()).toContainText("/01-attention.md");
+    const failed = card.locator(".curation-item.state-failed");
+    await expect(failed).toContainText("未能放入取材区：请求超时");
+    await failed.getByRole("button", { name: "重试" }).click();
+    await expect(card).toContainText("取材区（3）");
+    // Registering as source material is explicit, per item.
+    await card.locator(".curation-item").first().getByRole("button", { name: "登记为来源材料" }).click();
+    await expect(card.locator(".curation-item").first()).toContainText("已登记为来源材料");
+    await expect(page.locator("#toast")).toContainText("已登记为来源材料");
+    await card.locator(".curation-item").nth(1).getByRole("button", { name: "从取材区移除" }).click();
+    await expect(card).toContainText("已从取材区移除 1 项");
+    await expect(card.locator(".curation-item")).toHaveCount(2);
+    const calls = await page.evaluate(() => window.appHarness.sandboxCalls.map((c) => c.command));
+    expect(calls).toEqual(expect.arrayContaining(["shelve_curation", "register_shelf", "remove_shelf"]));
     await page.screenshot({ path: "../.test-runs/curation-list.png" });
+    // Dismissed cards stay in the history and can be reopened.
     await card.getByRole("button", { name: "收起" }).click();
     await expect(dock.locator(".curation-card")).toHaveCount(0);
+    await dock.getByRole("button", { name: "取材记录（1）" }).click();
+    await dock.locator(".curation-history-row").getByRole("button", { name: "展开" }).click();
+    await expect(dock.locator(".curation-card")).toHaveCount(1);
+    await dock.locator(".curation-card").getByRole("button", { name: "收起" }).click();
 
     // The agent's request: the user narrows the scope, then approves.
     await page.evaluate(() => window.appHarness.agentCuration("sbx_demo", ["/Users/demo/notes", "/Users/demo"]));
@@ -1379,6 +1394,25 @@ test.describe("S1 sandbox shell", () => {
     const decided = await page.evaluate(() => window.appHarness.sandboxCalls.find((c) => c.command === "decide_curation")?.args);
     expect(decided).toMatchObject({ approve: true, scope: { roots: ["/Users/demo/notes"] } });
     await expect(dock.locator(".curation-card").first()).toContainText("取材完成");
+  });
+
+  test("Materials can be taken off the map and put back", async ({ page }) => {
+    await expect.poll(() => page.evaluate(() => window.appHarness.labels()["r-md-1"])).toBeTruthy();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.evaluate(() => window.appHarness.nodeContextMenu("r-md-1"));
+    await page.locator(".graph-context-menu button", { hasText: "移出地图" }).click();
+    await expect(page.locator("#toast")).toContainText("已移出地图");
+    await expect.poll(() => page.evaluate(() => window.appHarness.labels()["r-md-1"])).toBeUndefined();
+    // Only material nodes offer it (cited materials are refused by Desktop).
+    await page.evaluate(() => window.appHarness.nodeContextMenu("r-unit-thm"));
+    await expect(page.locator(".graph-context-menu button", { hasText: "移出地图" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    // Put back from the map's own menu.
+    const box = await page.locator("#graph").boundingBox();
+    await page.mouse.click(box!.x + 12, box!.y + box!.height - 12, { button: "right" });
+    await page.locator(".graph-context-menu button", { hasText: "恢复移出地图的材料（1）" }).click();
+    await expect(page.locator("#toast")).toContainText("已恢复 1 份材料");
+    await expect.poll(() => page.evaluate(() => window.appHarness.labels()["r-md-1"])).toBeTruthy();
   });
 
   test("user.ask Question Card: renders options + ink snapshot + note, submits structured answer, and supports dismiss", async ({ page }) => {

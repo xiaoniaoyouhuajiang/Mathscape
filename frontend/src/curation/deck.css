@@ -255,3 +255,54 @@
   outline: 2px solid var(--ms-focus);
   outline-offset: 1px;
 }
+
+.curation-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.curation-item code.curation-item-where {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10.5px;
+}
+
+.curation-item.is-registered {
+  border-color: color-mix(in srgb, var(--ms-success) 45%, var(--ms-border));
+}
+
+.curation-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.curation-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.curation-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  background: var(--ms-panel-raised);
+}
+
+.curation-history-reason {
+  flex: 1 1 160px;
+  min-width: 0;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

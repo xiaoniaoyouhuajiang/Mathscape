@@ -37,7 +37,12 @@ export interface CurationItem {
   byte_size?: number | null;
   reason: string;
   focus?: string | null;
-  state: "proposed" | "imported" | "failed";
+  state: "proposed" | "shelved" | "failed" | "removed";
+  /** Workspace-relative file on the shelf (`shelf/...`). */
+  shelf_path?: string | null;
+  content_type?: string | null;
+  title?: string | null;
+  /** Source material the user registered it as. */
   artifact_id?: string | null;
   error?: string | null;
 }
@@ -63,10 +68,9 @@ export interface CurationScope {
   reason: string;
 }
 
-export interface CurationImportOutcome {
+export interface ShelfRegistration {
   itemId: string;
-  artifactId: string | null;
-  error: string | null;
+  artifactId: string;
 }
 
 export const curationBoard = (sandboxSessionId: string) =>
@@ -76,8 +80,12 @@ export const createCuration = (sandboxSessionId: string, input: CurationScope) =
 export const decideCuration = (sandboxSessionId: string, requestId: string, approve: boolean, scope: CurationScope | null) =>
   safeInvoke<CurationRequest>("sandbox_decide_curation", { sandboxSessionId, requestId, approve, scope });
 export const cancelCuration = (requestId: string) => safeInvoke<boolean>("sandbox_cancel_curation", { requestId });
-export const importCurationItems = (sandboxSessionId: string, requestId: string, itemIds: string[]) =>
-  safeInvoke<CurationImportOutcome[]>("sandbox_import_curation_items", { sandboxSessionId, requestId, itemIds });
+export const shelveCurationItems = (sandboxSessionId: string, requestId: string, itemIds: string[]) =>
+  safeInvoke<void>("sandbox_shelve_curation_items", { sandboxSessionId, requestId, itemIds });
+export const registerShelfItem = (sandboxSessionId: string, itemId: string) =>
+  safeInvoke<ShelfRegistration>("sandbox_register_shelf_item", { sandboxSessionId, itemId });
+export const removeShelfItem = (sandboxSessionId: string, itemId: string) =>
+  safeInvoke<void>("sandbox_remove_shelf_item", { sandboxSessionId, itemId });
 export const pickCurationDirectory = () => safeInvoke<string | null>("pick_curation_directory");
 
 /** One line per entry, blanks dropped. */

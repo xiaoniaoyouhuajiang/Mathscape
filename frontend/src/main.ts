@@ -1,4 +1,4 @@
-import { initializeLocale, LOCALE_CHANGED } from "./i18n";
+import { initializeLocale, LOCALE_CHANGED, t } from "./i18n";
 import { initializeTheme } from "./shell/theme-manager";
 import { initializeMapStyle } from "./shell/map-style";
 import { invoke } from "@tauri-apps/api/core";
@@ -529,6 +529,28 @@ const graphController = new GraphController(
     onRequestCreateUnit: (parentId) => void inspectorController.enterCreateUnitMode(parentId),
     onRequestCreateRelation: (sourceId, targetId) =>
       void inspectorController.enterCreateRelationMode(sourceId, targetId),
+    onHideMaterial: (artifactIds, label) => {
+      if (!window.confirm(t("map.hideMaterialConfirm", { name: label }))) return;
+      void (async () => {
+        try {
+          renderSnapshot(await invoke<DesktopSnapshot>("hide_materials", { artifactIds }), { preserveReader: true });
+          shell.showToast(t("map.hideMaterialDone", { name: label }), "success");
+        } catch (error) {
+          shell.showToast(errorMessage(error), "error");
+        }
+      })();
+    },
+    onRestoreMaterials: () => {
+      const count = currentSnapshot?.hidden_materials?.length ?? 0;
+      void (async () => {
+        try {
+          renderSnapshot(await invoke<DesktopSnapshot>("restore_hidden_materials"), { preserveReader: true });
+          shell.showToast(t("map.restoreMaterialsDone", { count }), "success");
+        } catch (error) {
+          shell.showToast(errorMessage(error), "error");
+        }
+      })();
+    },
     onBeforeRenderGraph: () => {
       // Clump (临时收拢) is animation state: never let a sync see it.
       scenePlayer?.beforeGraphSync();

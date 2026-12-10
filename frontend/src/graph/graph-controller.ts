@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { THEME_CHANGED } from "../shell/theme-manager";
 import type { Core, EdgeSingular, NodeSingular } from "cytoscape";
 import type { DesktopSnapshot } from "../artifact/types";
@@ -111,6 +112,10 @@ export interface GraphControllerDelegate {
   getSnapshot: () => DesktopSnapshot | undefined;
   /** N2: a synthesized "我的手稿" node was clicked. */
   onOpenInkNote?: (documentId: string) => void;
+  /** 「移出地图」 for a material node (its id plus folded aliases). */
+  onHideMaterial?: (artifactIds: string[], label: string) => void;
+  /** Puts every material taken off the map back. */
+  onRestoreMaterials?: () => void;
 }
 
 export class GraphController {
@@ -996,6 +1001,13 @@ export class GraphController {
       if (this.focusRootId !== null) {
         items.push({ label: "返回全图", onSelect: () => this.exitFocus() });
       }
+      const hidden = this.delegate.getSnapshot()?.hidden_materials?.length ?? 0;
+      if (hidden > 0 && this.delegate.onRestoreMaterials) {
+        items.push({
+          label: t("map.restoreMaterials", { count: hidden }),
+          onSelect: () => this.delegate.onRestoreMaterials?.(),
+        });
+      }
       showContextMenu(event.originalEvent.clientX, event.originalEvent.clientY, items);
     });
   }
@@ -1012,6 +1024,13 @@ export class GraphController {
         label: "在研读透镜中展开此材料",
         onSelect: () => this.enterStudyPosture(matMatch?.artifact_id ?? targetMatId),
       });
+      if (this.delegate.onHideMaterial) {
+        const ids = [targetMatId, ...(node.aliased_artifact_ids ?? [])];
+        items.push({
+          label: t("map.hideMaterial"),
+          onSelect: () => this.delegate.onHideMaterial?.(ids, node.label),
+        });
+      }
     }
     if (node?.domain_kind === "SourceSemanticUnit" && node.domain_id !== null) {
       items.push({

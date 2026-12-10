@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lines, shortLocator, type CurationBoard, type CurationItem } from "../../src/curation/api";
-import { importable, visibleRequests } from "../../src/curation/deck";
+import { historyRequests, shelfItems, visibleRequests } from "../../src/curation/deck";
 
 const request = (id: string, state: CurationBoard["requests"][number]["request"]["state"]) => ({
   request: {
@@ -19,12 +19,14 @@ describe("curation deck", () => {
     expect(visibleRequests(board, new Set()).map(entry => entry.request.request_id)).toEqual(["p", "r", "c", "f"]);
     expect(visibleRequests(board, new Set(["c", "p"])).map(entry => entry.request.request_id)).toEqual(["p", "r", "f"]);
     expect(visibleRequests(null, new Set())).toEqual([]);
+    // History holds what the cards do not show, newest first.
+    expect(historyRequests(board, new Set(["c"])).map(entry => entry.request.request_id)).toEqual(["d", "c"]);
   });
 
   it("lists importable items, short locators and form lines", () => {
     const item = (locator: string, kind: "file" | "url", state: CurationItem["state"]) =>
       ({ item_id: locator, request_id: "r", ordinal: 0, kind, locator, media: "text", reason: "x", state }) as CurationItem;
-    expect(importable([item("/a/b.py", "file", "imported"), item("/a/c.py", "file", "failed")]).map(i => i.item_id)).toEqual(["/a/c.py"]);
+    expect(shelfItems([item("/a/b.py", "file", "removed"), item("/a/c.py", "file", "failed")]).map(i => i.item_id)).toEqual(["/a/c.py"]);
     expect(shortLocator(item("/Users/demo/notes/attn.py", "file", "proposed"))).toEqual({ name: "attn.py", where: "/Users/demo/notes" });
     expect(shortLocator(item("https://example.org/posts/attention/", "url", "proposed"))).toEqual({ name: "example.org/posts/attention", where: "" });
     expect(lines(" a \n\n b\n")).toEqual(["a", "b"]);

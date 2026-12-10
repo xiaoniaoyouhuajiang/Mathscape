@@ -13,6 +13,8 @@ export interface DesktopSnapshot {
   landscape_graph: IncidenceGraph;
   /** Phase2 scope=investigation projection marks (sandbox windows only). */
   investigation?: InvestigationSnapshot | null;
+  /** Materials the user took off the map (「移出地图」). */
+  hidden_materials?: string[];
 }
 
 /** Marks a staged (「未审批」) object of the investigation projection. */

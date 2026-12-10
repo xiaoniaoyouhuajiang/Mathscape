@@ -2,8 +2,9 @@
  * Curation cards above the composer (docs/proposals/inquiry-curation-v0.1.md):
  * an agent request waits for the user (scope editable, approve / decline),
  * a running round shows its latest tool steps (stop), a finished round shows
- * its list for the user to pick and import. Finished cards stay until
- * dismissed.
+ * its shelf: the items Desktop put under `<workspace>/shelf/` for the agent,
+ * each one registrable as source material or removable. Finished cards stay
+ * until dismissed; 「取材记录」 lists every request and reopens any of them.
  */
 import { textElement } from "../core/dom";
 import { errorMessage } from "../core/ipc";
@@ -11,7 +12,8 @@ import { eventBus } from "../core/events";
 import { t, type MessageKey } from "../i18n";
 import { renderBubbleHtml } from "../sandbox/bubble";
 import {
-  cancelCuration, curationBoard, decideCuration, importCurationItems, pickCurationDirectory, shortLocator,
+  cancelCuration, curationBoard, decideCuration, pickCurationDirectory, registerShelfItem, removeShelfItem,
+  shelveCurationItems, shortLocator,
   type CurationBoard, type CurationItem, type CurationRequest, type CurationScope,
 } from "./api";
 import "./deck.css";
@@ -38,18 +40,27 @@ export function visibleRequests(board: CurationBoard | null, dismissed: Readonly
       || (request.state !== "declined" && !dismissed.has(request.request_id)));
 }
 
-/** Items the user may still import. */
-export const importable = (items: CurationItem[]) => items.filter(item => item.state !== "imported");
+/** Items still shown on a card (removed ones are only counted). */
+export const shelfItems = (items: CurationItem[]) => items.filter(item => item.state !== "removed");
+
+/** Requests the cards do not show: dismissed, declined or otherwise hidden. */
+export function historyRequests(board: CurationBoard | null, dismissed: ReadonlySet<string>): CurationBoard["requests"] {
+  if (!board) return [];
+  const visible = new Set(visibleRequests(board, dismissed).map(entry => entry.request.request_id));
+  return board.requests.filter(entry => !visible.has(entry.request.request_id)).reverse();
+}
 
 export class CurationDeck {
   readonly element = el("div", "curation-deck");
   private sessionId: string | null = null;
   private board: CurationBoard | null = null;
   private readonly steps = new Map<string, string[]>();
-  private readonly picks = new Map<string, Set<string>>();
-  /** Items already shown once: new items start picked, the user's choice then stays. */
-  private readonly seenItems = new Set<string>();
+  /** `done/total` of a running shelving, by request. */
+  private readonly shelving = new Map<string, string>();
+  /** Items with a register / remove / retry in flight. */
+  private readonly working = new Set<string>();
   private readonly drafts = new Map<string, CurationScope>();
+  private showHistory = false;
   private dismissed = new Set<string>();
   private busy = false;
   private refreshing: Promise<void> | null = null;
@@ -63,8 +74,8 @@ export class CurationDeck {
     this.sessionId = sessionId;
     this.board = null;
     this.steps.clear();
-    this.picks.clear();
-    this.seenItems.clear();
+    this.shelving.clear();
+    this.working.clear();
     this.drafts.clear();
     this.dismissed = new Set(JSON.parse(sessionId ? localStorage.getItem(DISMISSED_KEY + sessionId) ?? "[]" : "[]") as string[]);
     this.render();
@@ -73,6 +84,14 @@ export class CurationDeck {
 
   /** A `curation` dialogue update: a tool step, or "re-read the board". */
   onUpdate(update: { request_id: string; tool?: string; status?: string }): void {
+    if (update.tool === "shelve") {
+      const [done, total] = (update.status ?? "0/0").split("/").map(Number);
+      if (total > 0 && done < total) this.shelving.set(update.request_id, update.status ?? "");
+      else this.shelving.delete(update.request_id);
+      if (done === total) void this.refresh();
+      else this.render();
+      return;
+    }
     if (update.tool) {
       const steps = this.steps.get(update.request_id) ?? [];
       const label = `${update.tool} · ${update.status ?? ""}`;
@@ -94,14 +113,6 @@ export class CurationDeck {
         const board = await curationBoard(sessionId);
         if (sessionId !== this.sessionId) return;
         this.board = board;
-        for (const { request, items } of board.requests) {
-          const picks = this.picks.get(request.request_id) ?? new Set<string>();
-          this.picks.set(request.request_id, picks);
-          for (const item of importable(items)) {
-            if (!this.seenItems.has(item.item_id)) picks.add(item.item_id);
-          }
-          for (const item of items) this.seenItems.add(item.item_id);
-        }
         this.render();
       } catch {
         /* the board is optional chrome; the dialogue keeps working */
@@ -133,10 +144,45 @@ export class CurationDeck {
     this.render();
   }
 
+  private reopen(requestId: string): void {
+    this.dismissed.delete(requestId);
+    if (this.sessionId) localStorage.setItem(DISMISSED_KEY + this.sessionId, JSON.stringify([...this.dismissed]));
+    this.showHistory = false;
+    this.render();
+  }
+
   private render(): void {
     const visible = visibleRequests(this.board, this.dismissed);
-    this.element.hidden = visible.length === 0;
-    this.element.replaceChildren(...visible.map(({ request, items }) => this.card(request, items)));
+    const history = historyRequests(this.board, this.dismissed);
+    this.element.hidden = visible.length === 0 && history.length === 0;
+    const children: HTMLElement[] = visible.map(({ request, items }) => this.card(request, items));
+    if (history.length) children.push(this.history(history));
+    this.element.replaceChildren(...children);
+  }
+
+  private history(entries: CurationBoard["requests"]): HTMLElement {
+    const box = el("div", "curation-history");
+    const toggle = button(t("curation.history.heading", { count: entries.length }), "inquiry-inline-disclosure", () => {
+      this.showHistory = !this.showHistory;
+      this.render();
+    });
+    toggle.setAttribute("aria-expanded", String(this.showHistory));
+    box.append(toggle);
+    if (!this.showHistory) return box;
+    const list = el("ul", "curation-history-list");
+    for (const { request, items } of entries) {
+      const row = el("li", "curation-history-row");
+      row.dataset.requestId = request.request_id;
+      row.append(
+        el("span", `curation-state state-${request.state}`, t(`curation.state.${request.state}` as MessageKey)),
+        el("span", "curation-history-reason", request.reason),
+        el("span", "curation-item-where", t("curation.shelf.heading", { count: items.filter(item => item.state === "shelved").length })),
+      );
+      if (request.state !== "declined") row.append(button(t("curation.history.reopen"), "curation-link", () => this.reopen(request.request_id)));
+      list.append(row);
+    }
+    box.append(list);
+    return box;
   }
 
   private card(request: CurationRequest, items: CurationItem[]): HTMLElement {
@@ -269,66 +315,77 @@ export class CurationDeck {
       box.append(el("p", "inquiry-inline-hint", t("curation.items.empty")));
       return box;
     }
-    box.append(el("div", "curation-label", t("curation.items.heading", { count: items.length })));
-    const picks = this.picks.get(request.request_id) ?? new Set<string>();
-    this.picks.set(request.request_id, picks);
+    const shown = shelfItems(items);
+    const shelved = shown.filter(item => item.state === "shelved").length;
+    box.append(el("div", "curation-label", t("curation.shelf.heading", { count: shelved })));
+    const progress = this.shelving.get(request.request_id);
+    if (progress) box.append(el("p", "curation-steps", t("curation.shelf.progress", { progress })));
+    else if (shelved) box.append(el("p", "inquiry-inline-hint", t("curation.shelf.hint")));
     const list = el("ul", "curation-item-list");
-    for (const item of items) {
-      const row = el("li", `curation-item state-${item.state}`);
-      row.dataset.itemId = item.item_id;
-      const { name, where } = shortLocator(item);
-      const label = el("label", "curation-item-main");
-      if (item.state !== "imported") {
-        const check = el("input");
-        check.type = "checkbox";
-        check.checked = picks.has(item.item_id);
-        check.onchange = () => {
-          if (check.checked) picks.add(item.item_id);
-          else picks.delete(item.item_id);
-          this.render();
-        };
-        label.append(check);
-      }
-      const text = el("span", "curation-item-text");
-      text.append(
-        el("span", `curation-media media-${item.media}`, t(`curation.media.${item.media}` as MessageKey)),
-        el("span", "curation-item-name", name),
-      );
-      if (where) text.append(el("span", "curation-item-where", where));
-      label.append(text);
-      row.append(label, el("p", "curation-item-reason", item.reason));
-      if (item.focus) row.append(el("p", "curation-item-focus", t("curation.items.focus", { focus: item.focus })));
-      if (item.state === "imported") row.append(el("span", "curation-chip is-done", t("curation.items.imported")));
-      if (item.state === "failed" && item.error) row.append(el("p", "curation-error", t("curation.items.failed", { error: item.error })));
-      list.append(row);
-    }
+    for (const item of shown) list.append(this.itemRow(item));
     box.append(list);
-    const chosen = importable(items).filter(item => picks.has(item.item_id));
-    if (importable(items).length) {
-      const actions = el("div", "curation-actions");
-      const run = button(t("curation.items.import", { count: chosen.length }), "sandbox-btn sandbox-btn-primary curation-import", () =>
-        void this.importChosen(request, chosen.map(item => item.item_id)));
-      run.disabled = chosen.length === 0;
-      actions.append(run);
-      box.append(actions);
-    }
+    const removed = items.length - shown.length;
+    if (removed) box.append(el("p", "curation-item-where", t("curation.shelf.removedCount", { count: removed })));
     return box;
   }
 
-  private async importChosen(request: CurationRequest, itemIds: string[]): Promise<void> {
-    const sessionId = this.sessionId;
-    if (!sessionId || itemIds.length === 0) return;
-    let outcomes: Awaited<ReturnType<typeof importCurationItems>> = [];
-    const ok = await this.run(async () => {
-      outcomes = await importCurationItems(sessionId, request.request_id, itemIds);
-    });
-    if (!ok) return;
-    const imported = outcomes.filter(outcome => outcome.artifactId).length;
-    const failed = outcomes.length - imported;
-    if (imported) {
-      eventBus.emit("source-map-changed", { reason: "curation", preserveReader: true });
-      this.toast(t("curation.importDone", { count: imported }), "success");
+  private itemRow(item: CurationItem): HTMLElement {
+    const row = el("li", `curation-item state-${item.state}${item.artifact_id ? " is-registered" : ""}`);
+    row.dataset.itemId = item.item_id;
+    const { name, where } = shortLocator(item);
+    const text = el("div", "curation-item-text");
+    text.append(
+      el("span", `curation-media media-${item.media}`, t(`curation.media.${item.media}` as MessageKey)),
+      el("span", "curation-item-name", item.title || name),
+    );
+    if (item.shelf_path) text.append(el("code", "curation-item-where", item.shelf_path));
+    else if (where) text.append(el("span", "curation-item-where", where));
+    row.append(text, el("p", "curation-item-reason", item.reason));
+    if (item.focus) row.append(el("p", "curation-item-focus", t("curation.items.focus", { focus: item.focus })));
+    const busy = this.working.has(item.item_id);
+    const actions = el("div", "curation-item-actions");
+    if (item.state === "proposed") {
+      actions.append(el("span", "curation-item-where", t("curation.shelf.pending")));
+    } else if (item.state === "failed") {
+      row.append(el("p", "curation-error", t("curation.shelf.failed", { error: item.error ?? "" })));
+      actions.append(
+        button(t("curation.shelf.retry"), "sandbox-btn sandbox-btn-quiet curation-retry", () =>
+          void this.itemAction(item, () => shelveCurationItems(this.sessionId!, item.request_id, [item.item_id]))),
+        button(t("curation.shelf.remove"), "curation-link", () =>
+          void this.itemAction(item, () => removeShelfItem(this.sessionId!, item.item_id))),
+      );
+    } else if (item.state === "shelved") {
+      if (item.artifact_id) {
+        actions.append(el("span", "curation-chip is-done", t("curation.shelf.registered")));
+      } else {
+        const register = button(busy ? t("curation.shelf.registering") : t("curation.shelf.register"),
+          "sandbox-btn sandbox-btn-quiet curation-register", () => void this.itemAction(item, async () => {
+            await registerShelfItem(this.sessionId!, item.item_id);
+            eventBus.emit("source-map-changed", { reason: "curation", preserveReader: true });
+            this.toast(t("curation.shelf.registeredToast", { name: item.title || name }), "success");
+          }));
+        actions.append(register);
+      }
+      actions.append(button(t("curation.shelf.remove"), "curation-link curation-remove", () =>
+        void this.itemAction(item, () => removeShelfItem(this.sessionId!, item.item_id))));
     }
-    if (failed) this.toast(t("curation.importSomeFailed", { failed }), "error");
+    for (const control of actions.querySelectorAll("button")) control.disabled = busy;
+    row.append(actions);
+    return row;
+  }
+
+  /** One item action at a time per item; the card shows it as busy. */
+  private async itemAction(item: CurationItem, work: () => Promise<unknown>): Promise<void> {
+    if (this.working.has(item.item_id)) return;
+    this.working.add(item.item_id);
+    this.render();
+    try {
+      await work();
+    } catch (error) {
+      this.toast(errorMessage(error), "error");
+    } finally {
+      this.working.delete(item.item_id);
+      await this.refresh();
+    }
   }
 }

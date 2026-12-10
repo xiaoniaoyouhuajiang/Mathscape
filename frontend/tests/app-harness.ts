@@ -254,7 +254,23 @@ extraCommands.set("get_desktop_snapshot", () => {
     const pdf = value.landscape_graph.nodes.find((node: { id: string }) => node.id === "r-pdf-notes");
     if (pdf) (pdf as { summary: string | null }).summary = "PDF · 解析中 第3–4页";
   }
+  // 「移出地图」: hidden materials leave the map.
+  const hiddenNow = hiddenMaterials();
+  if (hiddenNow.length) {
+    value.landscape_graph.nodes = value.landscape_graph.nodes.filter((node: { domain_id?: string | null }) => !hiddenNow.includes(node.domain_id ?? ""));
+  }
+  (value as Record<string, unknown>).hidden_materials = hiddenNow;
   return value;
+});
+const hiddenMaterials = (): string[] => JSON.parse(sessionStorage.getItem("harness.hidden") ?? "[]");
+extraCommands.set("hide_materials", (args) => {
+  const ids = args.artifactIds as string[];
+  sessionStorage.setItem("harness.hidden", JSON.stringify([...new Set([...hiddenMaterials(), ...ids])]));
+  return (extraCommands.get("get_desktop_snapshot") as (a: Record<string, unknown>) => unknown)({});
+});
+extraCommands.set("restore_hidden_materials", () => {
+  sessionStorage.removeItem("harness.hidden");
+  return (extraCommands.get("get_desktop_snapshot") as (a: Record<string, unknown>) => unknown)({});
 });
 for (const command of ["list_discovery_runs", "list_parse_jobs", "list_review_items"]) extraCommands.set(command, () => []);
 extraCommands.set("get_llm_settings_summary", () => ({ configured: false }));
@@ -852,8 +868,18 @@ const runCuration = (sessionId: string, entry: HarnessCuration) => {
     entry.items = [
       { item_id: `${entry.request.request_id}/1`, request_id: entry.request.request_id, ordinal: 0, kind: "file", locator: `${root}/attention.md`, media: "markdown", reason: "笔记里推导了缩放因子", focus: "## Scaled dot-product", state: "proposed" },
       { item_id: `${entry.request.request_id}/2`, request_id: entry.request.request_id, ordinal: 1, kind: "file", locator: `${root}/attn.py`, media: "text", reason: "实现里的 scale = d ** -0.5", state: "proposed" },
+      { item_id: `${entry.request.request_id}/3`, request_id: entry.request.request_id, ordinal: 2, kind: "url", locator: "https://example.org/assets/benchmarks.json", media: "web", reason: "基准数据", state: "proposed" },
     ];
     curationUpdate(sessionId, entry.request.request_id);
+    // Desktop shelves the list by itself, with progress.
+    const id = entry.request.request_id;
+    curationUpdate(sessionId, id, { tool: "shelve", status: "0/3" });
+    setTimeout(() => {
+      Object.assign(entry.items[0], { state: "shelved", shelf_path: `shelf/${id.slice(-8)}/01-attention.md` });
+      Object.assign(entry.items[1], { state: "shelved", shelf_path: `shelf/${id.slice(-8)}/02-attn.py` });
+      Object.assign(entry.items[2], { state: "failed", error: "请求超时" });
+      curationUpdate(sessionId, id, { tool: "shelve", status: "3/3" });
+    }, 120);
   }, 150);
 };
 extraCommands.set("sandbox_curation_board", () => structuredClone(curationBoard));
@@ -881,15 +907,30 @@ extraCommands.set("sandbox_decide_curation", (args) => {
   return entry.request;
 });
 extraCommands.set("sandbox_cancel_curation", () => true);
-extraCommands.set("sandbox_import_curation_items", (args) => {
-  sandboxCalls.push({ command: "import_curation", args });
-  const entry = curationBoard.requests.find(item => item.request.request_id === args.requestId)!;
-  return (args.itemIds as string[]).map(itemId => {
-    const item = entry.items.find(candidate => candidate.item_id === itemId)!;
-    item.state = "imported";
-    item.artifact_id = `mathscape:artifact/sha256/${itemId.length}`;
-    return { itemId, artifactId: item.artifact_id, error: null };
-  });
+const curationItem = (itemId: unknown) => {
+  for (const entry of curationBoard.requests) {
+    const item = entry.items.find(candidate => candidate.item_id === itemId);
+    if (item) return item;
+  }
+  throw new Error(`未找到取材条目 ${String(itemId)}`);
+};
+extraCommands.set("sandbox_shelve_curation_items", (args) => {
+  sandboxCalls.push({ command: "shelve_curation", args });
+  for (const itemId of args.itemIds as string[]) {
+    Object.assign(curationItem(itemId), { state: "shelved", error: null, shelf_path: `shelf/retry/${String(itemId).slice(-1)}-benchmarks.json`, media: "text" });
+  }
+  return null;
+});
+extraCommands.set("sandbox_register_shelf_item", (args) => {
+  sandboxCalls.push({ command: "register_shelf", args });
+  const item = curationItem(args.itemId);
+  item.artifact_id = `mathscape:artifact/sha256/${String(args.itemId).length}`;
+  return { itemId: args.itemId, artifactId: item.artifact_id };
+});
+extraCommands.set("sandbox_remove_shelf_item", (args) => {
+  sandboxCalls.push({ command: "remove_shelf", args });
+  curationItem(args.itemId).state = "removed";
+  return null;
 });
 /** The agent called `curation.request` in its round. */
 const agentCuration = (sessionId: string, roots: string[]) => {
@@ -1336,6 +1377,8 @@ const appHarness = {
   citeArtId,
   panTo: (x: number, y: number) => { core().pan({ x, y }); },
   /** Model position (rounded), to check the scene clump moves and restores nodes. */
+  /** Right-clicks a map node (cytoscape `cxttap`). */
+  nodeContextMenu: (id: string) => { core().getElementById(id).emit("cxttap"); },
   nodePosition: (id: string) => { const node = core().getElementById(id); if (node.empty()) return null; const p = node.position(); return { x: Math.round(p.x), y: Math.round(p.y) }; },
   /** Place a node (sets up a sparse focus before a scene). */
   setNodePosition: (id: string, x: number, y: number) => { core().getElementById(id).position({ x, y }); },
