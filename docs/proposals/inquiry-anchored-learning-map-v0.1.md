@@ -191,7 +191,7 @@ Receipt {
 - 存储：`migrations/0029_inquiries.sql`（schema 29）新增 `inquiries`（用户原话、精确问法、主模式、状态、父问题、锚点、模式历史）与 `inquiry_links`（change set ↔ 问题；`inquiry_id IS NULL` 即探索记录；`origin` 区分 `proposal` 与用户挂接 `user`）。`crates/mathscape-store-sqlite/src/inquiries.rs`；保存提案版本时在同一事务内按 `serves` 替换 `proposal` 链接。`answered` 暂被拒绝，等切片 3 的演绎回执。
 - MCP（`mathscape-mcp/25`）：只读 `inquiry.list`；`propose_changes.serves`（`unknown_inquiry` 阻塞，`inquiry_dropped` / `serves_unspecified` 提示）。
 - Desktop：`list_inquiries` / `create_inquiry` / `update_inquiry` / `attach_change_set_to_inquiry` / `detach_change_set_from_inquiry`（`apps/mathscape-desktop/src/inquiries.rs`，可指定沙箱调查）；审核队列每项带 `serves`。
-- 前端：对话侧栏「我的问题」面板（记下问题、改主模式 / 状态 / 精确问法、把探索记录挂到问题）；审核页顶部显示「这份提案要回答：…」或探索提示。
+- 前端：对话侧栏工具栏下方内嵌展开的「我的问题」面板（记下问题、改主模式 / 状态 / 精确问法、把探索记录挂到聚焦问题；Esc 收起、Enter 记下，遵循「减少动效」）；记下或选中的问题以「聚焦」胶囊出现在输入框上方，随每条消息以 `mathscape.inquiry_focus` 注入 turn context（`sandbox_send_message.inquiry_id`）；审核页顶部显示「这份提案要回答：…」或探索提示。
 - skill v0.9.0 §4.4：先读问题、写 `serves`、按主模式决定扩图深度、问题只属于用户。
 
 ## 8. 决定记录（用户 2026-12-09）

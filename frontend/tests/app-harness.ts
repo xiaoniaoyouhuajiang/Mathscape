@@ -1105,6 +1105,12 @@ extraCommands.set("create_inquiry", (args) => {
   inquiryBoard.inquiries.push(inquiry);
   return inquiry;
 });
+extraCommands.set("update_inquiry", (args) => {
+  const update = args.update as Record<string, unknown> & { inquiry_id: string };
+  const inquiry = inquiryBoard.inquiries.find(item => item.inquiry_id === update.inquiry_id)!;
+  for (const key of ["mode", "status", "refined_text", "text"]) if (key in update) inquiry[key] = update[key];
+  return inquiry;
+});
 extraCommands.set("attach_change_set_to_inquiry", (args) => {
   const index = inquiryBoard.explorations.findIndex(item => item.changeSetId === args.changeSetId);
   const [exploration] = inquiryBoard.explorations.splice(index, 1);

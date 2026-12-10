@@ -103,7 +103,7 @@ import {
 } from "./scene-card";
 import { createSandboxSideAskController } from "./side-ask-client";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
-import { openInquiryPanel } from "../inquiry/panel";
+import { InquiryDock } from "../inquiry/inline";
 import "../review/change-sets.css";
 
 export const DIALOGUE_EVENT = "sandbox://dialogue";
@@ -360,6 +360,7 @@ export class SandboxDialogueDock {
   private readonly newThreadButton: HTMLButtonElement;
   private readonly reviewButton: HTMLButtonElement;
   private readonly inquiryButton: HTMLButtonElement;
+  private readonly inquiries: InquiryDock;
   private readonly questionDeck: HTMLElement;
   private readonly readonlyNote: HTMLElement;
   private readonly readonlyNoteText: HTMLElement;
@@ -473,9 +474,8 @@ export class SandboxDialogueDock {
     this.inquiryButton = el("button", "sandbox-btn sandbox-btn-quiet sandbox-dock-inquiries", t("inquiry.panel.open"));
     this.inquiryButton.type = "button";
     this.inquiryButton.title = t("inquiry.panel.openTitle");
-    this.inquiryButton.onclick = () => {
-      if (this.sessionId) openInquiryPanel(`sandbox:${this.sessionId}`, this.toast);
-    };
+    this.inquiryButton.onclick = () => this.inquiries.toggle();
+    this.inquiries = new InquiryDock(this.inquiryButton, this.toast, () => this.inquiryButton.focus());
     this.threadRow.append(threadLabel, this.newThreadButton, this.reviewButton, this.inquiryButton);
     const pickers = el("div", "sandbox-dock-pickers");
     pickers.append(backendRow, this.modelRow, this.effortRow);
@@ -552,7 +552,7 @@ export class SandboxDialogueDock {
     };
     readonlyActions.append(this.activateThreadButton, backToActive);
     this.readonlyNote.append(this.readonlyNoteText, readonlyActions);
-    composer.append(this.questionDeck, this.readonlyNote, this.input.element, actions);
+    composer.append(this.questionDeck, this.readonlyNote, this.inquiries.capsule, this.input.element, actions);
     composer.addEventListener("submit", (event) => {
       event.preventDefault();
       void this.send();
@@ -575,7 +575,7 @@ export class SandboxDialogueDock {
     this.sideResizeHandle.title = "拖动调整侧栏宽度（←/→ 微调）";
     this.bindSideResize(this.sideResizeHandle);
 
-    this.root.append(header, body, this.resizeHandle, this.sideResizeHandle);
+    this.root.append(header, this.inquiries.panel, body, this.resizeHandle, this.sideResizeHandle);
 
     this.floatHandle = el("button", "sandbox-dock-float", "");
     this.floatHandle.append(createPiMascotSvg());
@@ -1453,7 +1453,11 @@ export class SandboxDialogueDock {
     this.sending = true;
     this.syncControls();
     try {
-      const outcome = await invoke<SendOutcome>("sandbox_send_message", { sandboxSessionId: sessionId, text });
+      const outcome = await invoke<SendOutcome>("sandbox_send_message", {
+        sandboxSessionId: sessionId,
+        text,
+        inquiryId: this.inquiries.focusedInquiryId(),
+      });
       if (this.sessionId === sessionId) {
         this.activeRoundId = outcome.roundId;
         if (outcome.activeThreadId) this.activeThreadId = outcome.activeThreadId;
@@ -2079,6 +2083,7 @@ export class SandboxDialogueDock {
       ? (this.sessionId ? "本轮对话进行中，结束后才能审核提案" : "没有打开沙箱会话")
       : "审核当前对话调查的 staged / blocked 提案";
     this.inquiryButton.disabled = !this.sessionId;
+    this.inquiries.setInvestigation(this.sessionId ? `sandbox:${this.sessionId}` : null);
     if (!this.modelRow.hidden) {
       this.modelSelect.disabled = running || this.sending || this.modelSelect.options.length < 2;
     }

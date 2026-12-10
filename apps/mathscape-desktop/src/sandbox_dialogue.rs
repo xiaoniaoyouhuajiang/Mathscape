@@ -361,6 +361,8 @@ struct Prepared {
 enum Submission {
     FreeMessage {
         text: String,
+        /// The user's focused inquiry (learner layer), sent as turn context.
+        inquiry_id: Option<String>,
     },
     QuestionAnswer {
         question_id: String,
@@ -756,6 +758,24 @@ fn format_answer_user_bubble(
         lines.push(format!("（演算快照：{snap}）"));
     }
     lines.join("\n")
+}
+
+/// The question the user has in focus for this message (learner layer).
+fn inquiry_focus_note(inquiry: &mathscape_store_sqlite::Inquiry) -> ContextNote {
+    ContextNote {
+        key: "mathscape.inquiry_focus".to_owned(),
+        text: format!(
+            "用户这条消息聚焦在自己的问题上；回答和提案都应服务它（提案的 serves 写这个 inquiry_id，按主模式决定扩图深度）：\n{}",
+            serde_json::to_string_pretty(&json!({
+                "inquiry_id": inquiry.inquiry_id,
+                "text": inquiry.text,
+                "refined_text": inquiry.refined_text,
+                "mode": inquiry.mode,
+                "status": inquiry.status,
+            }))
+            .unwrap_or_default()
+        ),
+    }
 }
 
 fn format_answer_context_note(
@@ -1167,6 +1187,7 @@ impl SandboxDialogueState {
         .await
     }
 
+    #[cfg(test)]
     async fn send(
         &self,
         home: Arc<Mutex<SandboxHome>>,
@@ -1174,8 +1195,25 @@ impl SandboxDialogueState {
         text: String,
         sink: Sink,
     ) -> Result<SendOutcome, String> {
-        self.send_turn(home, session_id, Submission::FreeMessage { text }, sink)
-            .await
+        self.send_focused(home, session_id, text, None, sink).await
+    }
+
+    /// [`Self::send`] with the user's focused inquiry attached as turn context.
+    async fn send_focused(
+        &self,
+        home: Arc<Mutex<SandboxHome>>,
+        session_id: String,
+        text: String,
+        inquiry_id: Option<String>,
+        sink: Sink,
+    ) -> Result<SendOutcome, String> {
+        self.send_turn(
+            home,
+            session_id,
+            Submission::FreeMessage { text, inquiry_id },
+            sink,
+        )
+        .await
     }
 
     async fn answer_question(
@@ -1252,7 +1290,7 @@ impl SandboxDialogueState {
     ) -> Result<SendOutcome, String> {
         let backend = self.backend();
         let normalized = match submission {
-            Submission::FreeMessage { text } => {
+            Submission::FreeMessage { text, inquiry_id } => {
                 let text = text.trim().to_owned();
                 if text.is_empty() {
                     return Err("消息为空".into());
@@ -1260,7 +1298,10 @@ impl SandboxDialogueState {
                 if text.chars().count() > MAX_MESSAGE_CHARS {
                     return Err(format!("消息过长（上限 {MAX_MESSAGE_CHARS} 字符）"));
                 }
-                Submission::FreeMessage { text }
+                Submission::FreeMessage {
+                    text,
+                    inquiry_id: trim_non_empty(inquiry_id),
+                }
             }
             Submission::QuestionAnswer {
                 question_id,
@@ -1344,8 +1385,14 @@ impl SandboxDialogueState {
                         images = frozen.images;
                         (threads.active_thread_id.clone(), frozen.user_text)
                     }
-                    Submission::FreeMessage { text } => {
+                    Submission::FreeMessage { text, inquiry_id } => {
                         let thread = threads.active_thread_id.clone();
+                        if let (Some(id), Some(store)) = (inquiry_id.as_deref(), store.as_ref())
+                            && let Some(inquiry) =
+                                store.get_inquiry(id).map_err(|e| e.to_string())?
+                        {
+                            extra_notes.push(inquiry_focus_note(&inquiry));
+                        }
                         if let Some(store_mut) = store.as_mut() {
                             let open_for_thread: Vec<PendingQuestionRecord> = store_mut
                                 .list_pending_questions(&investigation_id, true)
@@ -2377,12 +2424,13 @@ pub async fn sandbox_send_message(
     dialogue: State<'_, SandboxDialogueState>,
     sandbox_session_id: String,
     text: String,
+    inquiry_id: Option<String>,
 ) -> Result<SendOutcome, String> {
     let sink: Sink = Arc::new(move |update| {
         let _ = app.emit(DIALOGUE_EVENT, update);
     });
     dialogue
-        .send(sandbox.home(), sandbox_session_id, text, sink)
+        .send_focused(sandbox.home(), sandbox_session_id, text, inquiry_id, sink)
         .await
 }
 
@@ -3489,6 +3537,56 @@ mod tests {
         assert_eq!(last.text, "再问", "second turn continues the new thread");
         drop(home);
         state.close_all();
+    }
+
+    #[test]
+    fn a_focused_message_carries_the_users_inquiry_as_turn_context() {
+        use mathscape_store_sqlite::{InquiryMode, NewInquiry, SqliteArtifactStore};
+
+        let fx = fixture("inquiry-focus");
+        let state = dialogue(&fx, &["app-server"]);
+        let _ = send_and_wait(&state, &fx, "先热身一下");
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3"))
+            .unwrap()
+            .create_inquiry(
+                "mathscape:inquiry/focus",
+                &NewInquiry {
+                    text: "定理 8 的分母为什么是特征多项式？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: None,
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "2026-12-10T00:00:00Z",
+            )
+            .unwrap();
+        let (sink, updates) = channel_sink();
+        tauri::async_runtime::block_on(state.send_focused(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "从哪里开始看？".into(),
+            Some("mathscape:inquiry/focus".into()),
+            sink,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates, finished);
+        let turns = logged(&fx, "codex-home", "turn/start");
+        let last = turns.last().expect("focused turn/start").to_string();
+        assert!(last.contains("mathscape.inquiry_focus"), "{last}");
+        assert!(last.contains("mathscape:inquiry/focus"), "{last}");
+        assert!(last.contains("unblock"), "{last}");
+        // An unfocused message carries no inquiry note.
+        let _ = send_and_wait(&state, &fx, "继续");
+        let turns = logged(&fx, "codex-home", "turn/start");
+        assert!(
+            !turns
+                .last()
+                .unwrap()
+                .to_string()
+                .contains("mathscape.inquiry_focus")
+        );
     }
 
     #[test]

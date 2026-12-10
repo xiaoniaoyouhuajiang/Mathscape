@@ -1164,24 +1164,54 @@ test.describe("S1 sandbox shell", () => {
     await expect(win.locator("img")).toHaveCount(0);
   });
 
-  test("My questions: record a question in your own words and attach an exploration record to it", async ({ page }) => {
+  test("My questions: inline panel records a question, focuses it above the composer and sends it with the message", async ({ page }) => {
     await page.locator("#sandbox-button").click();
     page.once("dialog", (dialog) => void dialog.accept());
     await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
     await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
     const dock = page.getByRole("complementary", { name: "沙箱对话" });
-    await dock.getByRole("button", { name: "我的问题" }).click();
-    const panel = page.getByRole("dialog", { name: "我的问题" });
-    await expect(panel.locator(".inquiry-exploration")).toContainText("【表示建模】试试表示核");
-    await panel.locator(".inquiry-text").fill("定理 8 的分母为什么是特征多项式？");
-    await panel.getByRole("button", { name: "记下" }).click();
-    const card = panel.locator(".inquiry-card");
-    await expect(card).toContainText("定理 8 的分母为什么是特征多项式？");
-    await expect(card).toContainText("还没有提案服务这个问题");
-    await panel.getByRole("button", { name: "挂到这个问题" }).click();
+    const toggle = dock.getByRole("button", { name: "我的问题" });
+    const panel = dock.locator(".inquiry-inline");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
+    await expect(panel).toHaveClass(/is-open/);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    // Inline, not a modal: no dialog overlay is opened.
+    await expect(page.locator(".settings-overlay.inquiry-overlay")).toHaveCount(0);
+    const text = panel.locator(".inquiry-inline-text");
+    await expect(text).toBeFocused();
+    // Esc collapses and returns focus to the toolbar button.
+    await page.keyboard.press("Escape");
+    await expect(panel).not.toHaveClass(/is-open/);
+    await expect(toggle).toBeFocused();
+
+    await toggle.click();
+    await panel.getByRole("radio", { name: "视角拓展" }).click();
+    await text.fill("定理 8 的分母为什么是特征多项式？");
+    await text.press("Enter");
+    await expect(panel).not.toHaveClass(/is-open/);
+    const capsule = dock.locator(".inquiry-focus-capsule");
+    await expect(capsule).toContainText("定理 8 的分母为什么是特征多项式？");
+    await expect(capsule).toContainText("视角拓展");
+    await page.screenshot({ path: "../.test-runs/inquiry-focus-capsule.png" });
+
+    // The message carries the focused inquiry.
+    await dock.getByRole("textbox", { name: "向沙箱里的 Agent 提问" }).fill("从哪里开始看？");
+    await dock.getByRole("button", { name: "发送" }).click();
+    await expect.poll(() => page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "send").map((c) => c.args.inquiryId)))
+      .toEqual(["mathscape:inquiry/1"]);
+
+    // Exploration records attach to the focused question; clearing the focus removes the capsule.
+    await capsule.locator(".inquiry-focus-main").click();
+    await expect(panel).toHaveClass(/is-open/);
+    await panel.getByRole("button", { name: /探索记录（1）/ }).click();
+    await page.screenshot({ path: "../.test-runs/inquiry-inline-panel.png" });
+    await panel.getByRole("button", { name: "挂到聚焦问题" }).click();
     await expect(panel.locator(".inquiry-exploration")).toHaveCount(0);
-    await expect(card).toContainText("服务这个问题的提案（1）");
-    await expect(card.locator(".inquiry-serving")).toContainText("【表示建模】试试表示核");
+    await expect(panel.locator(".inquiry-row")).toContainText("1 份提案");
+    await page.keyboard.press("Escape");
+    await capsule.getByRole("button", { name: "取消聚焦" }).click();
+    await expect(dock.locator(".inquiry-focus-capsule")).toHaveCount(0);
   });
 
   test("user.ask Question Card: renders options + ink snapshot + note, submits structured answer, and supports dismiss", async ({ page }) => {
