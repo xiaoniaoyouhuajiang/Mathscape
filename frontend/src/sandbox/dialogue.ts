@@ -361,6 +361,8 @@ export class SandboxDialogueDock {
   private readonly reviewButton: HTMLButtonElement;
   private readonly inquiryButton: HTMLButtonElement;
   private readonly inquiries: InquiryDock;
+  /** Last `${session}\0${inquiry}` sent to `sandbox_set_inquiry_focus`. */
+  private sentInquiryFocus: string | null = null;
   private readonly questionDeck: HTMLElement;
   private readonly readonlyNote: HTMLElement;
   private readonly readonlyNoteText: HTMLElement;
@@ -482,7 +484,9 @@ export class SandboxDialogueDock {
       (receiptId) => this.listenReceipt(receiptId),
     );
     this.inquiries.capsule.addEventListener(INQUIRY_FOCUS_EVENT, () => {
-      if (this.sessionId) this.renderLog(false);
+      if (!this.sessionId) return;
+      this.renderLog(false);
+      this.syncInquiryFocus();
     });
     this.threadRow.append(threadLabel, this.newThreadButton, this.reviewButton, this.inquiryButton);
     const pickers = el("div", "sandbox-dock-pickers");
@@ -1493,6 +1497,22 @@ export class SandboxDialogueDock {
       this.sending = false;
       this.renderAll();
     }
+  }
+
+  /**
+   * Tells Desktop which question is in focus, so `user.ask` answers and
+   * handwritten turns (also from the tablet) carry it like messages do.
+   */
+  private syncInquiryFocus(): void {
+    const sessionId = this.sessionId;
+    if (!sessionId) return;
+    const inquiryId = this.inquiries.focusedInquiryId();
+    const key = `${sessionId}\u0000${inquiryId ?? ""}`;
+    if (key === this.sentInquiryFocus) return;
+    this.sentInquiryFocus = key;
+    void invoke("sandbox_set_inquiry_focus", { sandboxSessionId: sessionId, inquiryId }).catch(() => {
+      this.sentInquiryFocus = null;
+    });
   }
 
   /** "讲给小π听" from the inquiry panel: one listening round in the active thread. */

@@ -6,6 +6,9 @@ import type {
 
 export const modeLabel = (mode: InquiryMode | null | undefined): string =>
   mode ? t(`inquiry.mode.${mode}` as MessageKey) : "";
+/** What one main mode means, for the selected mode only. */
+export const modeHint = (mode: InquiryMode): string =>
+  `${t(`inquiry.mode.hint.${mode}` as MessageKey)}${t("inquiry.mode.hintTail")}`;
 export const statusLabel = (status: InquiryStatus | null | undefined): string =>
   status ? t(`inquiry.status.${status}` as MessageKey) : "";
 
@@ -76,4 +79,22 @@ export function receiptMarkdown(receipt: Pick<InquiryReceipt, "form" | "body">):
   if (!isCodeForm(receipt.form)) return receipt.body;
   const fence = receipt.body.includes("```") ? "~~~~" : "```";
   return `${fence}${receipt.form === "lean" ? "lean" : "python"}\n${receipt.body}\n${fence}`;
+}
+
+/** Map objects the lens shows for a question: what its proposals touch plus its map anchors. */
+export function lensObjects(view: Pick<InquiryView, "serving" | "anchors">): string[] {
+  const ids = new Set<string>();
+  for (const changeSet of view.serving) for (const id of changeSet.objects ?? []) ids.add(id);
+  for (const anchor of view.anchors) if (anchor.kind === "map_object") ids.add(anchor.object_id);
+  return [...ids];
+}
+
+/** Map objects of the proposals the user's live receipts cover. */
+export function receiptCoveredObjects(view: Pick<InquiryView, "serving" | "receipts">): string[] {
+  const covered = new Set(view.receipts.filter(receipt => !receipt.withdrawn_at).flatMap(receipt => receipt.covers));
+  const ids = new Set<string>();
+  for (const changeSet of view.serving) {
+    if (covered.has(changeSet.changeSetId)) for (const id of changeSet.objects ?? []) ids.add(id);
+  }
+  return [...ids];
 }

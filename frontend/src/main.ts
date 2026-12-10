@@ -57,6 +57,7 @@ import { scaffoldMarkdownOutline } from "./semantic/api";
 import { StudyHudController } from "./semantic/study-hud";
 import { TutorialPlayer } from "./tutorial/player";
 import "./tutorial/tutorial.css";
+import { InquiryMapLens } from "./inquiry/map-lens";
 
 // The first snapshot must be named in the saved language.
 const localeReady = initializeLocale();
@@ -1145,6 +1146,15 @@ eventBus.on("open-proposal-for-object", (detail) => {
     objectId: detail.objectId,
     mapLinked: detail.mapLinked ?? true,
   });
+});
+
+// 「我的问题」 map lens: one question's objects in focus on the map.
+new InquiryMapLens({
+  graph: graphController,
+  getGraph: () => currentSnapshot?.landscape_graph,
+  showMap: () => showMap(() => true),
+  host: el.focusBar.parentElement ?? el.graphContainer,
+  toast: (message, kind) => shell.showToast(message, kind),
 });
 
 eventBus.on("review-map-scope", (detail) => {

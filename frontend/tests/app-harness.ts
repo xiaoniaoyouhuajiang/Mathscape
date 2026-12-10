@@ -831,6 +831,10 @@ extraCommands.set("sandbox_activate_dialogue_thread", (args) => {
 });
 // "讲给小π听": one listening round; the reply is copied into the receipt
 // before `round_finished`, as Desktop does.
+extraCommands.set("sandbox_set_inquiry_focus", (args) => {
+  sandboxCalls.push({ command: "set_focus", args });
+  return null;
+});
 extraCommands.set("sandbox_listen_receipt", (args) => {
   sandboxCalls.push({ command: "listen", args });
   const id = String(args.sandboxSessionId);
@@ -1116,7 +1120,7 @@ extraCommands.set("get_change_set_investigation", (args) => {
 type HarnessReceipt = Record<string, unknown> & { receipt_id: string; inquiry_id: string; body: string; self_assessment: string | null; listener_feedback: Array<Record<string, unknown>> };
 const inquiryBoard = {
   inquiries: [] as Array<Record<string, unknown> & { inquiry_id: string; serving: Array<Record<string, unknown>>; receipts: HarnessReceipt[] }>,
-  explorations: [{ changeSetId: "mathscape:change-set/explore", investigationId: "sandbox:sbx_demo", title: "【表示建模】试试表示核", state: "staged", origin: "proposal", recordedAt: "t0", note: null }] as Array<Record<string, unknown>>,
+  explorations: [{ changeSetId: "mathscape:change-set/explore", investigationId: "sandbox:sbx_demo", title: "【表示建模】试试表示核", state: "staged", origin: "proposal", recordedAt: "t0", note: null, objects: ["unit-thm", "sem-c"] }] as Array<Record<string, unknown>>,
   inkSnapshots: [{ snapshotId: "mathscape:ink-snapshot/s1", documentId: "doc-1", documentTitle: "第一章手稿", label: "习题 8", createdAt: "t0" }],
 };
 const findReceipt = (receiptId: unknown) => {

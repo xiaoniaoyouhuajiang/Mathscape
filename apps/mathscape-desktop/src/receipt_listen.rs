@@ -59,6 +59,8 @@ fn mode_focus(mode: InquiryMode) -> &'static str {
 pub(crate) struct ListenTurn {
     pub user_text: String,
     pub note: ContextNote,
+    /// The receipt's question, sent as the round's inquiry focus.
+    pub inquiry_id: String,
 }
 
 fn user_text(receipt: &InquiryReceipt) -> String {
@@ -162,6 +164,7 @@ pub(crate) fn prepare(
     payload.insert("receipt".into(), item);
     payload.insert("posture_guide".into(), json!(posture_guide));
     Ok(ListenTurn {
+        inquiry_id: inquiry.inquiry_id.clone(),
         user_text: user_text(&receipt),
         note: ContextNote {
             key: RECEIPT_CONTEXT_KEY.into(),

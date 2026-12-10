@@ -7,6 +7,7 @@ import {
   showContextMenu,
   type ContextMenuItem,
 } from "./context-menu";
+import { applyInquiryReceiptMarks } from "./inquiry-overlay";
 import { applyStagedOverlay } from "./staged-overlay";
 import {
   applyFocusScope,
@@ -138,6 +139,8 @@ export class GraphController {
   private showInkNotes = false;
   private inkOverlayResult: InkOverlayResult = { drawn: 0, hidden: 0 };
   private errataReviewOverlay: Record<string, number> = {};
+  /** Objects covered by the user's receipts while the inquiry lens is on. */
+  private inquiryReceiptMarks: ReadonlySet<string> = new Set();
   private inkToggleLabel: HTMLElement | undefined;
   /** Order-invariant base positions computed by deterministic `cose` on the full active landscape. */
   private basePositions = new Map<string, MapPoint>();
@@ -331,6 +334,22 @@ export class GraphController {
     this.customFocusScope =
       nodeIds === null ? null : { nodeIds, relationIds: relationIds ?? null };
     this.applyEffectiveFocusAndSelection();
+  }
+
+  /** 「我的问题」 lens: receipt-covered objects get a mark (empty set clears). */
+  setInquiryReceiptMarks(domainIds: ReadonlySet<string>): void {
+    this.inquiryReceiptMarks = domainIds;
+    if (this.graphCore) applyInquiryReceiptMarks(this.graphCore, domainIds);
+  }
+
+  /** Fits the view to the elements in the current focus scope. */
+  fitFocus(): void {
+    this.fitInFocusElements();
+  }
+
+  /** Whether a root-node focus (the focus bar) is active. */
+  hasRootFocus(): boolean {
+    return this.focusRootId !== null;
   }
 
   centerDomainObject(domainId: string): void {
@@ -778,6 +797,7 @@ export class GraphController {
     this.focusScope = posture.inScopeNodeIds;
     this.focusRelationScope = posture.inScopeRelationIds;
     applyStagedOverlay(this.graphCore, this.delegate.getSnapshot()?.investigation);
+    applyInquiryReceiptMarks(this.graphCore, this.inquiryReceiptMarks);
     this.inkOverlayResult = applyInkOverlay(this.graphCore, this.inkOverlay, this.showInkNotes);
     applyErrataReviewOverlay(this.graphCore, this.errataReviewOverlay);
     this.applyEffectiveFocusAndSelection();

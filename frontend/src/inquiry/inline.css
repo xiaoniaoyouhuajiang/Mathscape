@@ -575,6 +575,55 @@
   white-space: nowrap;
 }
 
+.inquiry-focus-lens {
+  flex: none;
+  align-self: center;
+  margin: 0 2px;
+  padding: 1px 9px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 999px;
+  color: var(--ms-text-muted);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10.5px;
+}
+
+.inquiry-focus-lens:hover {
+  color: var(--ms-text);
+  background: var(--ms-control);
+}
+
+.inquiry-focus-lens.is-on,
+.inquiry-lens-toggle.is-on {
+  border-color: color-mix(in srgb, var(--ms-accent) 60%, var(--ms-control-border));
+  color: var(--ms-text);
+  background: var(--ms-selected);
+}
+
+.inquiry-lens-toggle {
+  align-self: flex-start;
+}
+
+.inquiry-focus-lens:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}
+
+/* Map side of the lens: shares the focus bar's look, sits where it does. */
+.inquiry-lens-bar {
+  border-color: color-mix(in srgb, var(--ms-accent) 50%, var(--ms-control-border));
+}
+
+.inquiry-lens-bar strong {
+  max-width: 28em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  display: inline-block;
+}
+
 .inquiry-focus-clear {
   flex: none;
   width: 28px;

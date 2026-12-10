@@ -111,6 +111,8 @@ export interface LinkedChangeSet {
   state: string | null;
   origin: "proposal" | "user";
   recordedAt: string;
+  /** Map object ids the active version creates, edits or retires. */
+  objects: string[];
 }
 
 export type InquiryView = Inquiry & { serving: LinkedChangeSet[]; receipts: InquiryReceipt[] };

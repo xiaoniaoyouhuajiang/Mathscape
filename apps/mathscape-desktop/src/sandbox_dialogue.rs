@@ -333,6 +333,10 @@ struct Inner {
     side_asks: Mutex<HashMap<String, ActiveSideAsk>>,
     /// Sandbox sessions with an open harness session (app-server).
     opened: Mutex<HashSet<String>>,
+    /// The question the user has in focus per sandbox session (the dock's
+    /// capsule). Every round kind carries it as `mathscape.inquiry_focus`,
+    /// including handwritten turns that come from the tablet.
+    inquiry_focus: Mutex<HashMap<String, String>>,
 }
 
 /// Everything `send` gathers under the sandbox lock before talking to Codex.
@@ -869,6 +873,7 @@ impl SandboxDialogueState {
                 active: Mutex::new(HashMap::new()),
                 side_asks: Mutex::new(HashMap::new()),
                 opened: Mutex::new(HashSet::new()),
+                inquiry_focus: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -929,6 +934,32 @@ impl SandboxDialogueState {
             .active
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Records (or clears) the question the user has in focus for a session.
+    pub(crate) fn set_inquiry_focus(&self, session_id: &str, inquiry_id: Option<String>) {
+        let mut focus = self
+            .inner
+            .inquiry_focus
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match trim_non_empty(inquiry_id) {
+            Some(id) => {
+                focus.insert(session_id.to_owned(), id);
+            }
+            None => {
+                focus.remove(session_id);
+            }
+        }
+    }
+
+    fn inquiry_focus(&self, session_id: &str) -> Option<String> {
+        self.inner
+            .inquiry_focus
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)
+            .cloned()
     }
 
     /// Whether `round_id` is the round the session is running right now.
@@ -1387,6 +1418,7 @@ impl SandboxDialogueState {
         }
 
         let tools = sandbox_tool_allowlist();
+        let stored_focus = self.inquiry_focus(&session_id);
         let prepared = {
             let (session_id, tools) = (session_id.clone(), tools.clone());
             with_home_str(&home, move |home| {
@@ -1407,6 +1439,10 @@ impl SandboxDialogueState {
                 let mut extra_notes = Vec::new();
                 let mut images = Vec::new();
                 let skill = locate_skills_root().and_then(|root| load_worknet_skill(&root).ok());
+                // The question this round is about: the one sent with a free
+                // message, the receipt's own question for a listening round,
+                // else the session's focused question.
+                let mut focus = stored_focus;
 
                 let (thread, user_text) = match normalized {
                     Submission::PiInkTurn { request } => {
@@ -1437,15 +1473,13 @@ impl SandboxDialogueState {
                             skill.as_ref().map(|pack| pack.dir.as_path()),
                         )?;
                         extra_notes.push(turn.note);
+                        focus = Some(turn.inquiry_id);
                         (threads.active_thread_id.clone(), turn.user_text)
                     }
                     Submission::FreeMessage { text, inquiry_id } => {
                         let thread = threads.active_thread_id.clone();
-                        if let (Some(id), Some(store)) = (inquiry_id.as_deref(), store.as_ref())
-                            && let Some(inquiry) =
-                                store.get_inquiry(id).map_err(|e| e.to_string())?
-                        {
-                            extra_notes.push(inquiry_focus_note(&inquiry));
+                        if inquiry_id.is_some() {
+                            focus = inquiry_id;
                         }
                         if let Some(store_mut) = store.as_mut() {
                             let open_for_thread: Vec<PendingQuestionRecord> = store_mut
@@ -1536,6 +1570,11 @@ impl SandboxDialogueState {
                     }
                 };
 
+                if let (Some(id), Some(store)) = (focus.as_deref(), store.as_ref())
+                    && let Some(inquiry) = store.get_inquiry(id).map_err(|e| e.to_string())?
+                {
+                    extra_notes.push(inquiry_focus_note(&inquiry));
+                }
                 let later_thread = threads.threads.len() > 1;
                 let dialogue_thread = threads
                     .threads
@@ -2486,6 +2525,18 @@ pub async fn sandbox_send_message(
     dialogue
         .send_focused(sandbox.home(), sandbox_session_id, text, inquiry_id, sink)
         .await
+}
+
+/// The question in the dock's focus capsule; every later round of the
+/// session (messages, `user.ask` answers, handwritten and listening turns)
+/// carries it as turn context. `None` clears it.
+#[tauri::command]
+pub fn sandbox_set_inquiry_focus(
+    dialogue: State<'_, SandboxDialogueState>,
+    sandbox_session_id: String,
+    inquiry_id: Option<String>,
+) {
+    dialogue.set_inquiry_focus(&sandbox_session_id, inquiry_id);
 }
 
 /// "讲给小π听": hears one of the user's receipts; the reply arrives on
@@ -3754,6 +3805,127 @@ mod tests {
             ))
             .is_err()
         );
+        state.close_all();
+    }
+
+    #[test]
+    fn the_focused_question_rides_on_answers_handwritten_and_listening_turns() {
+        use mathscape_store_sqlite::{
+            CreatePendingQuestionInput, InquiryMode, NewInquiry, NewReceipt, ReceiptForm,
+            ReceiptSource, SqliteArtifactStore,
+        };
+
+        let fx = fixture("focus-everywhere");
+        let state = dialogue(&fx, &["app-server"]);
+        let (first, _) = send_and_wait(&state, &fx, "开始");
+        pi_write_note(&fx);
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let inv = mathscape_mcp::investigation::sandbox_investigation_id(&fx.session_id);
+        let mut store = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3")).unwrap();
+        for (id, text) in [
+            (
+                "mathscape:inquiry/focus",
+                "注意力里的 softmax 为什么要除以根号 d？",
+            ),
+            ("mathscape:inquiry/other", "母函数是什么？"),
+        ] {
+            store
+                .create_inquiry(
+                    id,
+                    &NewInquiry {
+                        text: text.into(),
+                        refined_text: None,
+                        mode: InquiryMode::Unblock,
+                        parent_id: None,
+                        anchors: vec![],
+                    },
+                    "mathscape-desktop-user",
+                    "2026-12-10T00:00:00Z",
+                )
+                .unwrap();
+        }
+        store
+            .create_pending_question(&CreatePendingQuestionInput {
+                question_id: "mathscape:question/q-focus".into(),
+                investigation_id: inv,
+                round_id: first.round_id.clone(),
+                origin: "mcp_user_ask".into(),
+                harness_ref: None,
+                question: "按哪一章？".into(),
+                options: Some(vec!["第一章".into()]),
+                ink_requested: false,
+                created_at: "2026-12-10T00:00:00Z".into(),
+            })
+            .unwrap();
+        store
+            .create_inquiry_receipt(
+                "mathscape:inquiry-receipt/other",
+                &NewReceipt {
+                    inquiry_id: "mathscape:inquiry/other".into(),
+                    form: ReceiptForm::ExplainBack,
+                    body: "母函数把数列编码成形式幂级数。".into(),
+                    source: ReceiptSource::Typed,
+                    covers: vec![],
+                    self_assessment: None,
+                },
+                "mathscape-desktop-user",
+                "2026-12-10T00:01:00Z",
+            )
+            .unwrap();
+        drop(store);
+        let last_turn = || {
+            logged(&fx, "codex-home", "turn/start")
+                .last()
+                .unwrap()
+                .to_string()
+        };
+        state.set_inquiry_focus(&fx.session_id, Some("mathscape:inquiry/focus".into()));
+
+        // 1. Answering a `user.ask` question.
+        let (sink, updates) = channel_sink();
+        tauri::async_runtime::block_on(state.answer_question(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "mathscape:question/q-focus".into(),
+            None,
+            Some("第一章".into()),
+            None,
+            sink,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates, finished);
+        let turn = last_turn();
+        assert!(turn.contains("mathscape.user_answer"), "{turn}");
+        assert!(turn.contains("mathscape.inquiry_focus"), "{turn}");
+        assert!(turn.contains("mathscape:inquiry/focus"), "{turn}");
+
+        // 2. A handwritten turn from the tablet.
+        let (target, updates) = pi_target(&fx, &state);
+        pi_submit(&target, pi_request("req-focus", 2, &["s2"], "continue")).unwrap();
+        let _ = wait_for(&updates, finished);
+        let turn = last_turn();
+        assert!(turn.contains("mathscape.ink_alignment"), "{turn}");
+        assert!(turn.contains("mathscape:inquiry/focus"), "{turn}");
+
+        // 3. A listening round carries the receipt's own question.
+        let (sink, updates) = channel_sink();
+        tauri::async_runtime::block_on(state.listen_receipt(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "mathscape:inquiry-receipt/other".into(),
+            sink,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates, finished);
+        let turn = last_turn();
+        assert!(turn.contains("mathscape.receipt_listen"), "{turn}");
+        assert!(turn.contains("mathscape.inquiry_focus"), "{turn}");
+        assert!(!turn.contains("mathscape:inquiry/focus"), "{turn}");
+
+        // 4. Cleared focus: a plain message carries none.
+        state.set_inquiry_focus(&fx.session_id, None);
+        let _ = send_and_wait(&state, &fx, "继续");
+        assert!(!last_turn().contains("mathscape.inquiry_focus"));
         state.close_all();
     }
 

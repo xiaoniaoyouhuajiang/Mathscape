@@ -21,6 +21,7 @@
  * `inquiry.list`.
  */
 import { textElement } from "../core/dom";
+import { eventBus } from "../core/events";
 import { errorMessage } from "../core/ipc";
 import { t } from "../i18n";
 import { renderBubbleHtml } from "../sandbox/bubble";
@@ -32,7 +33,7 @@ import {
 } from "./api";
 import {
   GROUP_FORMS, RECEIPT_GROUPS, assessmentLabel, canResolve, formLabel, groupLabel, groupOf, isCodeForm,
-  modeLabel, modeRequirement, questionText, receiptMarkdown, receiptSummary, statusLabel,
+  lensObjects, modeHint, modeLabel, modeRequirement, questionText, receiptCoveredObjects, receiptMarkdown, receiptSummary, statusLabel,
   type ReceiptGroup,
 } from "./model";
 import "./inline.css";
@@ -130,6 +131,8 @@ export class InquiryDock {
   private readonly openFeedback = new Set<string>();
   private pendingWithdraw: string | null = null;
   private resolving: { inquiryId: string; summary: string } | null = null;
+  /** The question whose map lens is on. */
+  private lensId: string | null = null;
 
   constructor(
     private readonly toggleButton: HTMLButtonElement,
@@ -150,6 +153,12 @@ export class InquiryDock {
       }
     });
     this.renderCapsule(false);
+    eventBus.on("inquiry-map-lens-closed", () => {
+      if (this.lensId === null) return;
+      this.lensId = null;
+      this.renderCapsule(false);
+      if (this.isOpen) this.render();
+    });
   }
 
   get isOpen(): boolean {
@@ -196,6 +205,7 @@ export class InquiryDock {
     this.investigationId = investigationId;
     this.board = null;
     this.draft = null;
+    this.setLens(null);
     this.resolving = null;
     this.focused = investigationId ? localStorage.getItem(FOCUS_KEY + investigationId) : null;
     this.collapse(false);
@@ -241,6 +251,8 @@ export class InquiryDock {
       return;
     }
     if (this.focused && !this.board.inquiries.some(item => item.inquiry_id === this.focused)) this.setFocus(null, false);
+    // Keep an open lens in step with new proposals and receipts.
+    if (this.lensId) this.setLens(this.board.inquiries.find(item => item.inquiry_id === this.lensId) ?? null, true);
     this.render();
     this.renderCapsule(false);
   }
@@ -270,6 +282,34 @@ export class InquiryDock {
     if (this.isOpen) this.render();
   }
 
+  /**
+   * Turns the map lens on for `view` (off for `null`). `quiet` refreshes an
+   * open lens without the empty-question hint.
+   */
+  private setLens(view: InquiryView | null, quiet = false): void {
+    const objects = view ? lensObjects(view) : [];
+    if (!view || objects.length === 0) {
+      if (view && !quiet) this.toast(t("inquiry.lens.empty"), "error");
+      if (this.lensId === null) return;
+      this.lensId = null;
+      eventBus.emit("inquiry-map-lens", { active: false, domainIds: [], receiptDomainIds: [] });
+    } else {
+      this.lensId = view.inquiry_id;
+      eventBus.emit("inquiry-map-lens", {
+        active: true,
+        question: summary(questionText(view)),
+        domainIds: objects,
+        receiptDomainIds: receiptCoveredObjects(view),
+      });
+    }
+    this.renderCapsule(false);
+    if (this.isOpen) this.render();
+  }
+
+  private toggleLens(view: InquiryView): void {
+    this.setLens(this.lensId === view.inquiry_id ? null : view);
+  }
+
   private focusedView(): InquiryView | null {
     return this.board?.inquiries.find(item => item.inquiry_id === this.focused) ?? null;
   }
@@ -293,10 +333,14 @@ export class InquiryDock {
       el("span", "inquiry-focus-text", summary(questionText(view))),
       el("span", `inquiry-mode-chip mode-${view.mode}`, modeLabel(view.mode)),
     );
+    const lensOn = this.lensId === view.inquiry_id;
+    const lens = button(t("inquiry.lens.capsule"), `inquiry-focus-lens${lensOn ? " is-on" : ""}`, () => this.toggleLens(view));
+    lens.setAttribute("aria-pressed", String(lensOn));
+    lens.title = lensOn ? t("inquiry.lens.hide") : t("inquiry.lens.showTitle");
     const clear = button("×", "inquiry-focus-clear", () => this.setFocus(null, false));
     clear.setAttribute("aria-label", t("inquiry.focus.clear"));
     clear.title = t("inquiry.focus.clear");
-    capsule.append(main, clear);
+    capsule.append(main, lens, clear);
     this.capsule.replaceChildren(el("div", "inquiry-focus-inner"));
     this.capsule.firstElementChild!.append(capsule);
     if (pulse) {
@@ -340,14 +384,21 @@ export class InquiryDock {
         void submit();
       }
     });
+    const hint = el("p", "inquiry-inline-hint inquiry-mode-hint", modeHint(this.mode));
+    hint.id = "inquiry-mode-hint";
+    hint.setAttribute("aria-live", "polite");
+    const modes = segmented<InquiryMode>(INQUIRY_MODES, this.mode, modeLabel, value => {
+      this.mode = value;
+      hint.textContent = modeHint(value);
+    }, t("inquiry.field.mode"));
+    modes.setAttribute("aria-describedby", hint.id);
     const row = el("div", "inquiry-inline-row");
     row.append(
-      segmented<InquiryMode>(INQUIRY_MODES, this.mode, modeLabel, value => { this.mode = value; }, t("inquiry.field.mode")),
+      modes,
       el("span", "inquiry-inline-spacer"),
       button(t("inquiry.new.add"), "sandbox-btn sandbox-btn-primary", () => void submit()),
     );
-    form.append(el("div", "inquiry-inline-heading", t("inquiry.new.heading")), text, row,
-      el("p", "inquiry-inline-hint", t("inquiry.mode.hint")));
+    form.append(el("div", "inquiry-inline-heading", t("inquiry.new.heading")), text, row, hint);
     return form;
   }
 
@@ -427,7 +478,12 @@ export class InquiryDock {
       }
       details.append(list);
     }
-    details.append(this.receiptSection(inquiry), this.resolveSection(inquiry));
+    const lensOn = this.lensId === inquiry.inquiry_id;
+    const lens = button(lensOn ? t("inquiry.lens.hide") : t("inquiry.lens.show"),
+      `sandbox-btn sandbox-btn-quiet inquiry-lens-toggle${lensOn ? " is-on" : ""}`, () => this.toggleLens(inquiry));
+    lens.setAttribute("aria-pressed", String(lensOn));
+    lens.title = t("inquiry.lens.showTitle");
+    details.append(lens, this.receiptSection(inquiry), this.resolveSection(inquiry));
     return details;
   }
 

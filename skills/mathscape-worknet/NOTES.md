@@ -61,3 +61,7 @@
 ## 仓库版变更（v0.9.5）
 
 - 对齐 `mathscape-mcp/26`：`inquiry.list` 的每个问题附带用户的演绎回执（形式、正文摘录、自评、覆盖的提案、倾听轮数）与「已理解」时的 resolution。`SKILL.md` §4.5 规定：按回执决定下一步扩图；「讲给小π听」一轮（`mathscape.receipt_listen`）按 `feynman_align` 倾听，不认证、不打分、不提案；Sage / Lean 检查可选，只在有可运行代码或具体断言值得核验时调用，结果只算证据。
+
+## 仓库版变更（v0.9.6）
+
+- `SKILL.md` §4.4 第 3 条：用户聚焦的问题现在随每一轮（普通消息、`user.ask` 回答、手稿提交）以 `mathscape.inquiry_focus` 送达；工具表未变（`mathscape-mcp/26`）。

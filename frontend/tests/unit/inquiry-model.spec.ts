@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  GROUP_FORMS, RECEIPT_GROUPS, canResolve, groupOf, modeLabel, modeRequirement, questionText, receiptMarkdown,
+  GROUP_FORMS, RECEIPT_GROUPS, canResolve, groupOf, lensObjects, modeHint, modeLabel, receiptCoveredObjects, modeRequirement, questionText, receiptMarkdown,
   receiptSummary, servesLines, understoodReceipts,
 } from "../../src/inquiry/model";
 import type { InquiryReceipt } from "../../src/inquiry/api";
@@ -63,5 +63,21 @@ describe("inquiry model", () => {
     expect(receiptMarkdown(receipt({ form: "lean", body: "theorem t : 1 = 1 := rfl" }))).toBe("```lean\ntheorem t : 1 = 1 := rfl\n```");
     expect(receiptMarkdown(receipt({ form: "sage", body: "print('```')" }))).toMatch(/^~~~~python\n/);
     expect(receiptMarkdown(receipt({ body: "$x$" }))).toBe("$x$");
+  });
+
+  it("explains only the selected mode", () => {
+    expect(modeHint("unblock")).toContain("卡壳解锁");
+    expect(modeHint("unblock")).not.toContain("系统掌握");
+  });
+
+  it("lens objects: what serving proposals touch plus map anchors; receipts mark covered proposals", () => {
+    const cs = (id: string, objects: string[]) => ({ changeSetId: id, investigationId: "i", title: id, state: "staged", origin: "proposal" as const, recordedAt: "t", objects });
+    const view = {
+      serving: [cs("cs-a", ["u1", "u2"]), cs("cs-b", ["u2", "u3"])],
+      anchors: [{ kind: "map_object" as const, object_id: "u9" }, { kind: "ink_note" as const, document_id: "doc" }],
+      receipts: [receipt({ covers: ["cs-b"] }), receipt({ receipt_id: "gone", covers: ["cs-a"], withdrawn_at: "t2" })],
+    };
+    expect(lensObjects(view).sort()).toEqual(["u1", "u2", "u3", "u9"]);
+    expect(receiptCoveredObjects(view).sort()).toEqual(["u2", "u3"]);
   });
 });

@@ -56,6 +56,9 @@ pub struct LinkedChangeSet {
     pub state: Option<String>,
     pub origin: InquiryLinkOrigin,
     pub recorded_at: String,
+    /// Map object ids the active version creates, edits or retires (staged
+    /// creations keep their ids when accepted); drives the inquiry map lens.
+    pub objects: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -165,11 +168,42 @@ pub fn serves_view(
     }
 }
 
-/// `(title, state)` of the active version of every change set in `links`.
+/// Object ids a proposal version touches: its staged ids and the targets of
+/// its edits and retirements.
+fn touched_objects(record: &mathscape_store_sqlite::ProposedChangeRecord) -> Vec<String> {
+    let mut ids: Vec<String> = vec![];
+    let mut push = |id: Option<&str>| {
+        if let Some(id) = id.filter(|id| !id.is_empty())
+            && !ids.iter().any(|seen| seen == id)
+        {
+            ids.push(id.to_owned());
+        }
+    };
+    if let Some(staged) = record.result["staged_ids"].as_object() {
+        for id in staged.values() {
+            push(id.as_str());
+        }
+    }
+    for slot in ["proposed_objects", "proposed_relations"] {
+        for item in record.proposal[slot].as_array().into_iter().flatten() {
+            push(item["target_id"].as_str());
+        }
+    }
+    ids
+}
+
+struct Summary {
+    title: String,
+    state: String,
+    objects: Vec<String>,
+}
+
+/// Title, state and touched objects of the active version of every change
+/// set in `links`.
 fn change_set_summaries(
     store: &SqliteArtifactStore,
     links: &[InquiryLink],
-) -> Result<BTreeMap<String, (String, String)>, String> {
+) -> Result<BTreeMap<String, Summary>, String> {
     let mut out = BTreeMap::new();
     let mut investigations: Vec<&str> = links.iter().map(|l| l.investigation_id.as_str()).collect();
     investigations.sort_unstable();
@@ -182,7 +216,7 @@ fn change_set_summaries(
             let record = item.record;
             let newer = out
                 .get(&record.change_set_id)
-                .is_none_or(|(_, _, version): &(String, String, i64)| record.version > *version);
+                .is_none_or(|(_, version): &(Summary, i64)| record.version > *version);
             if newer {
                 let title: String = record.proposal["rationale"]
                     .as_str()
@@ -190,13 +224,18 @@ fn change_set_summaries(
                     .chars()
                     .take(TITLE_CHARS)
                     .collect();
-                out.insert(record.change_set_id, (title, record.state, record.version));
+                let summary = Summary {
+                    title,
+                    objects: touched_objects(&record),
+                    state: record.state.clone(),
+                };
+                out.insert(record.change_set_id.clone(), (summary, record.version));
             }
         }
     }
     Ok(out
         .into_iter()
-        .map(|(id, (title, state, _))| (id, (title, state)))
+        .map(|(id, (summary, _))| (id, summary))
         .collect())
 }
 
@@ -247,10 +286,11 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
         LinkedChangeSet {
             change_set_id: link.change_set_id.clone(),
             investigation_id: link.investigation_id.clone(),
-            title: summary.map(|(title, _)| title.clone()).unwrap_or_default(),
-            state: summary.map(|(_, state)| state.clone()),
+            title: summary.map(|s| s.title.clone()).unwrap_or_default(),
+            state: summary.map(|s| s.state.clone()),
             origin: link.origin,
             recorded_at: link.recorded_at.clone(),
+            objects: summary.map(|s| s.objects.clone()).unwrap_or_default(),
         }
     };
     let inquiries = inquiries
@@ -486,4 +526,39 @@ pub async fn resolve_inquiry(
 ) -> Result<Inquiry, String> {
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
     blocking(move || resolve(&root, &inquiry_id, summary.as_deref())).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mathscape_store_sqlite::ProposedChangeRecord;
+    use serde_json::json;
+
+    #[test]
+    fn the_lens_covers_created_edited_and_retired_objects_once() {
+        let record = ProposedChangeRecord {
+            change_set_id: "cs".into(),
+            version: 1,
+            investigation_id: "sandbox:s".into(),
+            round_id: "r".into(),
+            generation: "r".into(),
+            request_id: "q".into(),
+            request_fingerprint: "sha256:x".into(),
+            proposal: json!({
+                "proposed_objects": [
+                    {"local_ref": "u1", "op": "create"},
+                    {"local_ref": "e1", "op": "update", "target_id": "obj-old"}
+                ],
+                "proposed_relations": [{"local_ref": "r1", "op": "retire", "target_id": "rel-old"}]
+            }),
+            result: json!({ "staged_ids": { "u1": "obj-new", "e1": "obj-old" } }),
+            state: "staged".into(),
+            base_commit: None,
+            created_at: "t".into(),
+            proposed_by: "agent:codex".into(),
+        };
+        let mut objects = touched_objects(&record);
+        objects.sort();
+        assert_eq!(objects, vec!["obj-new", "obj-old", "rel-old"]);
+    }
 }

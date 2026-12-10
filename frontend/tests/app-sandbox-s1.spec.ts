@@ -1186,7 +1186,13 @@ test.describe("S1 sandbox shell", () => {
     await expect(toggle).toBeFocused();
 
     await toggle.click();
+    // Only the selected mode is explained.
+    const hint = panel.locator(".inquiry-mode-hint");
+    await expect(hint).toContainText("卡壳解锁");
+    await expect(hint).not.toContainText("系统掌握");
     await panel.getByRole("radio", { name: "视角拓展" }).click();
+    await expect(hint).toContainText("视角拓展");
+    await expect(hint).not.toContainText("卡壳解锁");
     await text.fill("定理 8 的分母为什么是特征多项式？");
     await text.press("Enter");
     await expect(panel).not.toHaveClass(/is-open/);
@@ -1194,6 +1200,9 @@ test.describe("S1 sandbox shell", () => {
     await expect(capsule).toContainText("定理 8 的分母为什么是特征多项式？");
     await expect(capsule).toContainText("视角拓展");
     await page.screenshot({ path: "../.test-runs/inquiry-focus-capsule.png" });
+    // Desktop learns the focus too, so answers and handwritten turns carry it.
+    await expect.poll(() => page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "set_focus").map((c) => c.args.inquiryId).at(-1)))
+      .toBe("mathscape:inquiry/1");
 
     // The message carries the focused inquiry.
     await dock.getByRole("textbox", { name: "向沙箱里的 Agent 提问" }).fill("从哪里开始看？");
@@ -1209,9 +1218,29 @@ test.describe("S1 sandbox shell", () => {
     await panel.getByRole("button", { name: "挂到聚焦问题" }).click();
     await expect(panel.locator(".inquiry-exploration")).toHaveCount(0);
     await expect(panel.locator(".inquiry-row")).toContainText("1 份提案");
+
+    // Map lens: only what was built for this question stays in focus on the map.
+    await panel.locator(".inquiry-row-more").click();
+    await panel.getByRole("button", { name: "在地图上查看" }).click();
+    const lensBar = page.locator(".inquiry-lens-bar");
+    await expect(lensBar).toBeVisible();
+    await expect(lensBar).toContainText("定理 8 的分母为什么是特征多项式？");
+    // The harness sandbox map has the unit but not the semantic object.
+    await expect(lensBar).toContainText("1/2 个对象在当前地图上");
+    await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-unit-thm"))).not.toContain("is-out-of-focus");
+    await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-pdf-notes"))).toContain("is-out-of-focus");
+    await expect(capsule.getByRole("button", { name: "地图" })).toHaveAttribute("aria-pressed", "true");
+    await page.screenshot({ path: "../.test-runs/inquiry-map-lens.png" });
+    await lensBar.getByRole("button", { name: "退出透镜" }).click();
+    await expect(lensBar).toBeHidden();
+    await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-pdf-notes"))).not.toContain("is-out-of-focus");
+    await expect(capsule.getByRole("button", { name: "地图" })).toHaveAttribute("aria-pressed", "false");
+    await expect(panel.getByRole("button", { name: "在地图上查看" })).toBeVisible();
     await page.keyboard.press("Escape");
     await capsule.getByRole("button", { name: "取消聚焦" }).click();
     await expect(dock.locator(".inquiry-focus-capsule")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "set_focus").map((c) => c.args.inquiryId).at(-1)))
+      .toBeNull();
   });
 
   test("Receipts: keep a message, tell 小π, self-assess and mark the question understood", async ({ page }) => {
