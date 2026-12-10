@@ -550,6 +550,11 @@ fn thread_base_params(spec: &SessionSpec, mcp_program: &Path, round_file: &Path)
         let grants = session_filesystem_permissions(&workspace, &spec.harness);
         params["config"]["default_permissions"] = json!(SESSION_PERMISSION_PROFILE);
         params["config"][format!("permissions.{SESSION_PERMISSION_PROFILE}.filesystem")] = grants;
+        if spec.harness.network {
+            params["config"][format!("permissions.{SESSION_PERMISSION_PROFILE}.network.enabled")] =
+                json!(true);
+            params["config"]["web_search"] = json!("live");
+        }
     } else {
         params["sandbox"] = json!("read-only");
     }
@@ -703,8 +708,13 @@ fn developer_instructions(tools_allow: &[String], harness: &HarnessContext) -> S
     );
     if let Some(scratch) = &harness.scratch_dir {
         text.push_str(&format!(
-            " Your own file and shell tools may write only under {}; every other path is read-only and the network is off. Files there are drafts, not map changes: map changes go through mathscape proposals that the user accepts.",
-            absolute_path(scratch).display()
+            " Your own file and shell tools may write only under {}; every other path is read-only and the network is {}. Files there are drafts, not map changes: map changes go through mathscape proposals that the user accepts.",
+            absolute_path(scratch).display(),
+            if harness.network {
+                "on for this approved curation round"
+            } else {
+                "off"
+            }
         ));
     }
     if let Some(extra) = harness
@@ -1066,6 +1076,7 @@ mod tests {
                 fixture_path(&["lean", "profiles"]).display().to_string(),
             )],
             instructions: Some("Skill index: mathscape-worknet v0.6".into()),
+            network: false,
         };
         let mut spec = spec(true);
         spec.harness = request.harness.clone();
@@ -1075,6 +1086,26 @@ mod tests {
         assert!(params.get("sandbox").is_none());
         let config = &params["config"];
         assert_eq!(config["default_permissions"], SESSION_PERMISSION_PROFILE);
+        // Network stays off unless an approved curation round asks for it.
+        assert!(config.get("web_search").is_none());
+        assert!(
+            config
+                .get("permissions.mathscape-session.network.enabled")
+                .is_none()
+        );
+        let mut networked = spec.clone();
+        networked.harness.network = true;
+        let on = thread_start_message(3, &networked, Path::new("mathscape"), &round_file(), None);
+        assert_eq!(
+            on["params"]["config"]["permissions.mathscape-session.network.enabled"],
+            true
+        );
+        assert_eq!(on["params"]["config"]["web_search"], "live");
+        assert!(
+            on["params"]["developerInstructions"]
+                .as_str()
+                .is_some_and(|text| text.contains("network is on"))
+        );
         let grants = &config["permissions.mathscape-session.filesystem"];
         assert_eq!(grants[":minimal"], "read");
         assert_eq!(grants[resolved(&spec.workspace)], "read");

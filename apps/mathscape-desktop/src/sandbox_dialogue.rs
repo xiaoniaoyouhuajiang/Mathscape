@@ -66,6 +66,8 @@ use crate::sandbox_continuity::{
 };
 use crate::skill_pack::{SkillPack, load_worknet_skill, locate_skills_root};
 
+mod curation;
+
 /// Codex CLI used for dialogue rounds (default `codex` on `PATH`).
 pub(crate) const CODEX_PROGRAM_ENVIRONMENT_VARIABLE: &str = "MATHSCAPE_CODEX_PROGRAM";
 /// `mathscape` CLI that Codex spawns as `mathscape mcp` (default: the binary
@@ -183,6 +185,16 @@ pub enum DialogueUpdate {
         sandbox_session_id: String,
         round_id: String,
     },
+    /// A curation request changed (created, approved, running, finished,
+    /// new items), or its round used a tool (`tool` + `status`).
+    Curation {
+        sandbox_session_id: String,
+        request_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
+    },
 }
 
 pub(crate) type Sink = Arc<dyn Fn(DialogueUpdate) + Send + Sync>;
@@ -239,6 +251,12 @@ pub enum SideAskUpdate {
 }
 
 pub(crate) type SideAskSink = Arc<dyn Fn(SideAskUpdate) + Send + Sync>;
+
+/// A curation round in flight (cancel / close).
+struct ActiveCuration {
+    backend: AgentBackend,
+    round_id: RoundId,
+}
 
 struct ActiveSideAsk {
     sandbox_session_id: String,
@@ -337,6 +355,10 @@ struct Inner {
     /// capsule). Every round kind carries it as `mathscape.inquiry_focus`,
     /// including handwritten turns that come from the tablet.
     inquiry_focus: Mutex<HashMap<String, String>>,
+    /// Curation grants that last for this app session (per investigation).
+    curation_grants: Mutex<HashMap<String, Vec<curation::SessionGrant>>>,
+    /// Curation rounds in flight, by request id.
+    curations: Mutex<HashMap<String, ActiveCuration>>,
 }
 
 /// Everything `send` gathers under the sandbox lock before talking to Codex.
@@ -392,7 +414,10 @@ enum Submission {
 pub(crate) fn sandbox_tool_allowlist() -> Vec<String> {
     mathscape_mcp::tools::TOOL_NAMES
         .iter()
-        .filter(|name| **name != mathscape_mcp::tools::ARTIFACT_STAGE)
+        .filter(|name| {
+            **name != mathscape_mcp::tools::ARTIFACT_STAGE
+                && **name != mathscape_mcp::tools::INGEST_PROPOSE
+        })
         .map(|name| (*name).to_owned())
         .collect()
 }
@@ -874,6 +899,8 @@ impl SandboxDialogueState {
                 side_asks: Mutex::new(HashMap::new()),
                 opened: Mutex::new(HashSet::new()),
                 inquiry_focus: Mutex::new(HashMap::new()),
+                curation_grants: Mutex::new(HashMap::new()),
+                curations: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -1013,6 +1040,13 @@ impl SandboxDialogueState {
     fn opened(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         self.inner
             .opened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn curations(&self) -> std::sync::MutexGuard<'_, HashMap<String, ActiveCuration>> {
+        self.inner
+            .curations
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -1893,6 +1927,9 @@ impl SandboxDialogueState {
                 }
             }
             this.release(&session_id, Some(&round));
+            // The agent may have asked for a curation round in this one.
+            this.after_round_curation(home.clone(), session_id.clone(), sink.clone())
+                .await;
             sink(DialogueUpdate::RoundFinished {
                 sandbox_session_id: session_id,
                 round_id: round.as_str().to_owned(),
@@ -2537,6 +2574,70 @@ pub fn sandbox_set_inquiry_focus(
     inquiry_id: Option<String>,
 ) {
     dialogue.set_inquiry_focus(&sandbox_session_id, inquiry_id);
+}
+
+/// The session's curation requests with their items, and the workspace policy.
+#[tauri::command]
+pub async fn sandbox_curation_board(
+    sandbox: State<'_, SandboxState>,
+    sandbox_session_id: String,
+) -> Result<Value, String> {
+    let home = sandbox.home();
+    with_home_str(&home, move |home| {
+        let view = home
+            .live_session(&sandbox_session_id)
+            .map_err(|e| e.to_string())?;
+        let workspace = view
+            .workspace_root
+            .unwrap_or_else(|| home.session_workspace(&sandbox_session_id));
+        curation::board(&workspace, &sandbox_session_id)
+    })
+    .await
+}
+
+/// The user starts a curation round from a question (their approval).
+#[tauri::command]
+pub async fn sandbox_create_curation(
+    app: AppHandle,
+    sandbox: State<'_, SandboxState>,
+    dialogue: State<'_, SandboxDialogueState>,
+    sandbox_session_id: String,
+    input: mathscape_store_sqlite::NewCurationRequest,
+) -> Result<mathscape_store_sqlite::CurationRequest, String> {
+    dialogue
+        .create_curation(sandbox.home(), sandbox_session_id, input, tauri_sink(app))
+        .await
+}
+
+/// Approves (optionally with a changed scope) or declines a request.
+#[tauri::command]
+pub async fn sandbox_decide_curation(
+    app: AppHandle,
+    sandbox: State<'_, SandboxState>,
+    dialogue: State<'_, SandboxDialogueState>,
+    sandbox_session_id: String,
+    request_id: String,
+    approve: bool,
+    scope: Option<mathscape_store_sqlite::NewCurationRequest>,
+) -> Result<mathscape_store_sqlite::CurationRequest, String> {
+    dialogue
+        .decide_curation(
+            sandbox.home(),
+            sandbox_session_id,
+            request_id,
+            approve,
+            scope,
+            tauri_sink(app),
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn sandbox_cancel_curation(
+    dialogue: State<'_, SandboxDialogueState>,
+    request_id: String,
+) -> Result<bool, String> {
+    dialogue.cancel_curation(&request_id).await
 }
 
 /// "讲给小π听": hears one of the user's receipts; the reply arrives on
@@ -3207,7 +3308,7 @@ mod tests {
         let record = home.session(&fx.session_id).unwrap();
         assert_eq!(record.backend, "codex");
         assert_eq!(record.tool_allowlist, sandbox_tool_allowlist());
-        assert_eq!(record.tool_allowlist.len(), 20);
+        assert_eq!(record.tool_allowlist.len(), 21);
         let export = home.export_session(&fx.session_id, None, None).unwrap();
         assert!(export.export_dir.join(EVENTS_FILE).is_file());
         drop(home);
@@ -3926,6 +4027,151 @@ mod tests {
         state.set_inquiry_focus(&fx.session_id, None);
         let _ = send_and_wait(&state, &fx, "继续");
         assert!(!last_turn().contains("mathscape.inquiry_focus"));
+        state.close_all();
+    }
+
+    #[test]
+    fn curation_rounds_run_in_their_own_session_with_the_approved_scope_and_grants() {
+        use mathscape_store_sqlite::{
+            CurationOrigin, CurationState, NewCurationRequest, SqliteArtifactStore,
+        };
+
+        let fx = fixture("curation");
+        let state = dialogue(&fx, &["app-server"]);
+        let _ = send_and_wait(&state, &fx, "开始");
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let db = workspace.join("mathscape.sqlite3");
+        let notes = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(notes.path())
+            .unwrap()
+            .display()
+            .to_string();
+        // 「本会话」 grants: an approved directory covers later agent requests.
+        let settings: crate::workspace_settings::WorkspaceSettings =
+            serde_json::from_value(json!({
+                "version": crate::workspace_settings::WORKSPACE_SETTINGS_VERSION,
+                "discovery_admission": "review_before_publish",
+                "discovery_timeout_seconds": 600,
+                "connect_timeout_seconds": 15,
+                "curation_grant_scope": "session",
+                "curation_max_items": 5
+            }))
+            .unwrap();
+        SqliteArtifactStore::open(&db)
+            .unwrap()
+            .save_workspace_settings(&settings)
+            .unwrap();
+        let state_of = |id: &str| {
+            SqliteArtifactStore::open(&db)
+                .unwrap()
+                .get_curation_request(id)
+                .unwrap()
+                .unwrap()
+        };
+        let wait_final = |updates: &mpsc::Receiver<DialogueUpdate>, id: &str| {
+            let id = id.to_owned();
+            wait_for(updates, |update| {
+                matches!(update, DialogueUpdate::Curation { request_id, tool: None, .. } if *request_id == id)
+                    && state_of(&id).state.is_final()
+            })
+        };
+
+        let (sink, updates) = channel_sink();
+        let started = tauri::async_runtime::block_on(state.create_curation(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            NewCurationRequest {
+                inquiry_id: None,
+                roots: vec![root.clone()],
+                urls: vec![],
+                queries: vec![],
+                network: false,
+                reason: "找 attention 的实现".into(),
+            },
+            sink,
+        ))
+        .unwrap();
+        assert_eq!(started.state, CurationState::Approved);
+        assert_eq!(started.max_items, Some(5));
+        let _ = wait_final(&updates, &started.request_id);
+        let done = state_of(&started.request_id);
+        assert_eq!(done.state, CurationState::Completed, "{done:?}");
+        assert!(done.round_ref.is_some());
+
+        // The curation thread: its own profile with the approved directory,
+        // no network, only the curation tools, and the curation context.
+        let thread = logged(&fx, "codex-home", "thread/start")
+            .into_iter()
+            .last()
+            .unwrap();
+        let config = &thread["params"]["config"];
+        assert_eq!(
+            config["permissions.mathscape-session.filesystem"][&root],
+            "read"
+        );
+        assert!(config.get("web_search").is_none());
+        let tools = config["mcp_servers.mathscape.enabled_tools"].to_string();
+        assert!(
+            tools.contains("ingest.propose") && !tools.contains("propose_changes"),
+            "{tools}"
+        );
+        let turn = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .unwrap()
+            .to_string();
+        assert!(
+            turn.contains("mathscape.curation") && turn.contains("〔取材〕"),
+            "{turn}"
+        );
+
+        // An agent request inside the granted directory starts by itself;
+        // one outside waits for the user.
+        let investigation = mathscape_mcp::investigation::sandbox_investigation_id(&fx.session_id);
+        let agent_request = |id: &str, root: &str| {
+            SqliteArtifactStore::open(&db)
+                .unwrap()
+                .create_curation_request(
+                    id,
+                    &investigation,
+                    CurationOrigin::Agent,
+                    &NewCurationRequest {
+                        roots: vec![root.to_owned()],
+                        reason: "再看一眼".into(),
+                        ..Default::default()
+                    },
+                    "agent",
+                    "t",
+                )
+                .unwrap()
+        };
+        agent_request("mathscape:curation/inside", &format!("{root}/sub"));
+        agent_request("mathscape:curation/outside", "/elsewhere");
+        let (sink, updates) = channel_sink();
+        tauri::async_runtime::block_on(state.after_round_curation(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            sink,
+        ));
+        let _ = wait_final(&updates, "mathscape:curation/inside");
+        assert_eq!(
+            state_of("mathscape:curation/inside").state,
+            CurationState::Completed
+        );
+        assert_eq!(
+            state_of("mathscape:curation/outside").state,
+            CurationState::Pending
+        );
+        let (sink, _updates) = channel_sink();
+        let declined = tauri::async_runtime::block_on(state.decide_curation(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "mathscape:curation/outside".into(),
+            false,
+            None,
+            sink,
+        ))
+        .unwrap();
+        assert_eq!(declined.state, CurationState::Declined);
         state.close_all();
     }
 

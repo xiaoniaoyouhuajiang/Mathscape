@@ -65,3 +65,7 @@
 ## 仓库版变更（v0.9.6）
 
 - `SKILL.md` §4.4 第 3 条：用户聚焦的问题现在随每一轮（普通消息、`user.ask` 回答、手稿提交）以 `mathscape.inquiry_focus` 送达；工具表未变（`mathscape-mcp/26`）。
+
+## 仓库版变更（v0.10.0）
+
+- 对齐 `mathscape-mcp/27`：新增 `curation.request`（普通轮次请用户批准一次取材，非阻塞）与 `ingest.propose`（仅取材轮次，提交取材清单）。`SKILL.md` §4.6 规定何时请求、取材轮次能做什么（批准范围内只读 shell / 联网）、只交清单不搬运内容、不写图。

@@ -5,6 +5,7 @@
 
 mod canonical_ensure;
 mod canonical_markdown;
+mod curation;
 mod discovery;
 mod ink;
 mod ink_evidence;
@@ -47,6 +48,12 @@ pub use canonical_ensure::{
     CanonicalEnsureOutcome, CanonicalEnsureReceipt, unix_millis_now,
 };
 pub use canonical_markdown::project_canonical_markdown;
+pub use curation::{
+    CurationGrant, CurationItem, CurationItemKind, CurationItemState, CurationMedia,
+    CurationOrigin, CurationRequest, CurationState, NewCurationItem, NewCurationRequest,
+    clean_root as clean_curation_root, clean_url as clean_curation_url, curation_media_for_path,
+    text_fence_language,
+};
 pub use discovery::{
     AcceptedRegistrationPlanRecord, DiscoveryAttemptCheckpoint, DiscoveryCheckpointStatus,
     DiscoveryDiagnosticCheckpoint, DiscoveryFactCheckpointRecord, DiscoveryRunCheckpoint,
@@ -148,7 +155,8 @@ const MATERIAL_PROVENANCE_MIGRATION: &str =
 const INQUIRIES_MIGRATION: &str = include_str!("../../../migrations/0029_inquiries.sql");
 const INQUIRY_RECEIPTS_MIGRATION: &str =
     include_str!("../../../migrations/0030_inquiry_receipts.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 30;
+const CURATION_MIGRATION: &str = include_str!("../../../migrations/0031_curation.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 31;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -188,6 +196,8 @@ pub enum SqliteStoreError {
     ChangeSetConflict(String),
     #[error("{0}")]
     PendingQuestionConflict(String),
+    #[error("curation invariant failed: {0}")]
+    CurationInvariant(String),
     #[error("inquiry invariant failed: {0}")]
     InquiryInvariant(String),
     #[error("ink document was not found: {0}")]
@@ -480,6 +490,7 @@ impl SqliteArtifactStore {
         material_provenance::validate_schema(&connection)?;
         inquiries::validate_schema(&connection)?;
         inquiry_receipts::validate_schema(&connection)?;
+        curation::validate_schema(&connection)?;
         Ok(Self { connection })
     }
 
@@ -573,6 +584,125 @@ impl SqliteArtifactStore {
         feedback: &ListenerFeedback,
     ) -> Result<InquiryReceipt, SqliteStoreError> {
         inquiry_receipts::append_feedback(&mut self.connection, receipt_id, feedback)
+    }
+
+    pub fn list_curation_requests(
+        &self,
+        investigation_id: &str,
+    ) -> Result<Vec<CurationRequest>, SqliteStoreError> {
+        curation::list_requests(&self.connection, investigation_id)
+    }
+
+    pub fn get_curation_request(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<CurationRequest>, SqliteStoreError> {
+        curation::get_request(&self.connection, request_id)
+    }
+
+    pub fn create_curation_request(
+        &mut self,
+        request_id: &str,
+        investigation_id: &str,
+        origin: CurationOrigin,
+        input: &NewCurationRequest,
+        requested_by: &str,
+        at: &str,
+    ) -> Result<CurationRequest, SqliteStoreError> {
+        curation::create_request(
+            &mut self.connection,
+            request_id,
+            investigation_id,
+            origin,
+            input,
+            requested_by,
+            at,
+        )
+    }
+
+    /// The user approves a pending request, optionally with a changed scope.
+    pub fn approve_curation_request(
+        &mut self,
+        request_id: &str,
+        scope: Option<&NewCurationRequest>,
+        max_items: u32,
+        max_file_bytes: u64,
+        at: &str,
+    ) -> Result<CurationRequest, SqliteStoreError> {
+        curation::approve_request(
+            &mut self.connection,
+            request_id,
+            scope,
+            max_items,
+            max_file_bytes,
+            at,
+        )
+    }
+
+    pub fn decline_curation_request(
+        &mut self,
+        request_id: &str,
+        at: &str,
+    ) -> Result<CurationRequest, SqliteStoreError> {
+        curation::decline_request(&mut self.connection, request_id, at)
+    }
+
+    pub fn set_curation_run_state(
+        &self,
+        request_id: &str,
+        state: CurationState,
+        round_ref: Option<&str>,
+        summary: Option<&str>,
+        error: Option<&str>,
+        at: &str,
+    ) -> Result<(), SqliteStoreError> {
+        curation::set_run_state(
+            &self.connection,
+            request_id,
+            state,
+            round_ref,
+            summary,
+            error,
+            at,
+        )
+    }
+
+    pub fn list_curation_items(
+        &self,
+        request_id: &str,
+    ) -> Result<Vec<CurationItem>, SqliteStoreError> {
+        curation::list_items(&self.connection, request_id)
+    }
+
+    /// `ingest.propose`: the running round's list (replaces proposed items).
+    pub fn replace_curation_items(
+        &mut self,
+        request_id: &str,
+        items: &[NewCurationItem],
+        at: &str,
+    ) -> Result<Vec<CurationItem>, SqliteStoreError> {
+        curation::replace_items(&mut self.connection, request_id, items, at)
+    }
+
+    pub fn set_curation_item_result(
+        &self,
+        item_id: &str,
+        artifact_id: Option<&str>,
+        error: Option<&str>,
+        at: &str,
+    ) -> Result<(), SqliteStoreError> {
+        curation::set_item_result(&self.connection, item_id, artifact_id, error, at)
+    }
+
+    pub fn add_curation_grant(&self, grant: &CurationGrant) -> Result<(), SqliteStoreError> {
+        curation::add_grant(&self.connection, grant)
+    }
+
+    pub fn list_curation_grants(
+        &self,
+        investigation_id: &str,
+    ) -> Result<Vec<CurationGrant>, SqliteStoreError> {
+        curation::list_grants(&self.connection, investigation_id)
     }
 
     pub fn list_inquiry_links(&self) -> Result<Vec<InquiryLink>, SqliteStoreError> {
@@ -1283,6 +1413,20 @@ impl SqliteArtifactStore {
                 connection.pragma_update(None, "user_version", 30)?;
             }
         }
+        if version < 31 {
+            let applied: Option<String> = connection
+                .query_row(
+                    "SELECT name FROM schema_migrations WHERE version = 31",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if applied.is_none() {
+                connection.execute_batch(CURATION_MIGRATION)?;
+            } else {
+                connection.pragma_update(None, "user_version", 31)?;
+            }
+        }
         validate_registration_schema(&connection)?;
         connection.prepare("SELECT request_id, request_json, plan_fingerprint, commit_id, receipt_json FROM map_change_requests LIMIT 0")?;
         connection.prepare("SELECT commit_id, object_id, previous_revision, current_revision, action, reason FROM map_edit_operations LIMIT 0")?;
@@ -1305,6 +1449,7 @@ impl SqliteArtifactStore {
         material_provenance::validate_schema(&connection)?;
         inquiries::validate_schema(&connection)?;
         inquiry_receipts::validate_schema(&connection)?;
+        curation::validate_schema(&connection)?;
         Ok(Self { connection })
     }
 

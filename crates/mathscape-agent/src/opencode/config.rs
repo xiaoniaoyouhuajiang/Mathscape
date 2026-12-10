@@ -50,8 +50,13 @@ pub(crate) fn process(
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let instructions = dir.join("instructions.md");
     let mut text = format!(
-        "You are working in a Mathscape session. Use only these Mathscape MCP tools: {}. Native file reads are restricted to the workspace and explicitly granted roots. Native writes are restricted to scratch. Shell is disabled; per-command approval is not implemented yet. Network tools are disabled. Map changes must use Mathscape proposals accepted by the user.",
-        enabled_tools(&spec.tools_allow).join(", ")
+        "You are working in a Mathscape session. Use only these Mathscape MCP tools: {}. Native file reads are restricted to the workspace and explicitly granted roots. Native writes are restricted to scratch. Shell is disabled; per-command approval is not implemented yet. {} Map changes must use Mathscape proposals accepted by the user.",
+        enabled_tools(&spec.tools_allow).join(", "),
+        if spec.harness.network {
+            "Web fetch and web search are allowed in this approved curation round."
+        } else {
+            "Network tools are disabled."
+        }
     );
     if let Some(scratch) = &spec.harness.scratch_dir {
         text.push_str(&format!(" Scratch: {}.", scratch.display()));
@@ -75,8 +80,13 @@ pub(crate) fn process(
     ] {
         permissions.insert(name.into(), json!("ask"));
     }
+    let web = if spec.harness.network {
+        "allow"
+    } else {
+        "deny"
+    };
     for name in ["webfetch", "websearch"] {
-        permissions.insert(name.into(), json!("deny"));
+        permissions.insert(name.into(), json!(web));
     }
     // ACP instructions add to the user's own configuration; they do not replace it.
     let mut content = json!({"permission":permissions,"instructions":[instructions]});

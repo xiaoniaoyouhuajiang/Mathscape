@@ -103,6 +103,10 @@ pub struct HarnessContext {
     pub env: Vec<(String, String)>,
     /// Extra developer instructions (skill index, stable paths).
     pub instructions: Option<String>,
+    /// Network for harness tools (curation rounds the user approved with
+    /// network): Codex turns on the profile's network and live web search;
+    /// OpenCode allows `webfetch` / `websearch`. Off everywhere else.
+    pub network: bool,
 }
 
 impl HarnessContext {

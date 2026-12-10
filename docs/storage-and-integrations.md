@@ -26,6 +26,8 @@ migration 25 的 `study_marks` 保存用户本地 `unread` / `studying` / `maste
 
 migration 29 的 `inquiries` / `inquiry_links` 保存用户自己的学习问题及服务它的提案（含探索记录）；migration 30 的 `inquiry_receipts` 保存用户的演绎回执（冻结的正文与来源、自评、倾听反馈），并给问题加上状态历史与「已理解」结论。这些都是用户层侧车，不写地图对象、不产生地图修订；Agent 只能通过只读 `inquiry.list` 读取，倾听反馈由 Desktop 在回合结束时写入。见 [以问题为锚的学习地图提案](proposals/inquiry-anchored-learning-map-v0.1.md) §2、§4。
 
+migration 31 的 `curation_requests` / `curation_items` / `curation_grants` 保存取材请求（批准的目录、网址 / 搜索主题、是否联网、本轮上限）、取材轮次提交的清单与每项的入库结果，以及「本问题」时长的目录授权；入库的材料照常走不可变快照管线，出处详情记录取材请求与原路径或网址。见 [取材提案](proposals/inquiry-curation-v0.1.md)。
+
 受影响来源单元的非阻塞审核确认存入 `markdown_errata_unit_reviews`，决定为 `acknowledged` / `sent_to_sandbox`，不创建地图提交。Desktop 提供 `list_markdown_errata` / `list_markdown_errata_history` / `save_markdown_errata` / `revert_markdown_errata` 和单元审核入口。Reader 及 MCP 的 read / grep / locate 使用有效校对正文，定位仍映射到物理快照；详见 [canonical 契约](canonical-markdown.md)。代码：[Desktop 校对服务](../apps/mathscape-desktop/src/markdown_errata.rs)、[发现校对接入](../apps/mathscape-desktop/src/markdown_patch.rs)、[叠加与字节映射](../crates/mathscape-orchestrator/src/markdown_errata.rs)。
 
 ## 手稿历史、快照与来源证据

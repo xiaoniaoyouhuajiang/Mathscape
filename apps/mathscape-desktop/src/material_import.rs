@@ -172,7 +172,15 @@ impl DesktopService {
         &self,
         source_path: impl AsRef<Path>,
     ) -> Result<MarkdownImportItem, DesktopServiceError> {
-        let source_path = source_path.as_ref();
+        self.import_markdown_detailed(source_path.as_ref(), None)
+    }
+
+    /// [`Self::import_markdown`] with a provenance detail (e.g. curation).
+    pub(crate) fn import_markdown_detailed(
+        &self,
+        source_path: &Path,
+        detail: Option<serde_json::Value>,
+    ) -> Result<MarkdownImportItem, DesktopServiceError> {
         let filename = source_path
             .file_name()
             .and_then(|value| value.to_str())
@@ -199,7 +207,39 @@ impl DesktopService {
         if text.trim().is_empty() {
             return Err(DesktopServiceError::MarkdownEmpty(source_path.to_owned()));
         }
+        self.store_markdown_bytes(bytes, filename, detail)
+    }
 
+    /// Records one more arrival of an existing artifact (e.g. a curated PDF
+    /// or web page) with its detail.
+    pub(crate) fn record_provenance(
+        &self,
+        artifact_id: &str,
+        origin: MaterialOrigin,
+        filename: &str,
+        detail: serde_json::Value,
+    ) -> Result<(), DesktopServiceError> {
+        let mut store = SqliteArtifactStore::open(&self.workspace_root.join("mathscape.sqlite3"))?;
+        store.record_material_provenance(&RecordMaterialProvenanceInput {
+            provenance_id: provenance_id(artifact_id, origin, &format!("{filename}\u{0}{detail}")),
+            artifact_id: artifact_id.to_owned(),
+            origin,
+            original_filename: Some(filename.to_owned()),
+            detail_json: Some(detail.to_string()),
+            recorded_at: canonical_sync_timestamp().as_str().to_owned(),
+            recorded_by: IMPORT_ACTOR.to_owned(),
+        })?;
+        Ok(())
+    }
+
+    /// Stores checked Markdown bytes as a managed artifact and records how
+    /// they arrived (`detail` carries e.g. the curation request and source).
+    pub(crate) fn store_markdown_bytes(
+        &self,
+        bytes: &[u8],
+        filename: String,
+        detail: Option<serde_json::Value>,
+    ) -> Result<MarkdownImportItem, DesktopServiceError> {
         let metadata = ArtifactMetadata::new(
             None,
             MediaType::parse(MARKDOWN_MEDIA_TYPE)?,
@@ -225,7 +265,7 @@ impl DesktopService {
             artifact_id: artifact_id.clone(),
             origin,
             original_filename: Some(filename.clone()),
-            detail_json: None,
+            detail_json: detail.map(|detail| detail.to_string()),
             recorded_at: canonical_sync_timestamp().as_str().to_owned(),
             recorded_by: IMPORT_ACTOR.to_owned(),
         })?;
@@ -238,6 +278,57 @@ impl DesktopService {
             outcome,
             origin,
         })
+    }
+
+    /// Imports a local code or plain-text file as Managed Markdown: a title,
+    /// a line saying where it came from, and the content in a fenced block
+    /// (a notebook is unrolled cell by cell). The original path, hash and the
+    /// line offset of the fenced content go into the provenance detail.
+    pub fn import_text_snapshot(
+        &self,
+        source_path: impl AsRef<Path>,
+        detail: Option<serde_json::Value>,
+    ) -> Result<MarkdownImportItem, DesktopServiceError> {
+        let source_path = source_path.as_ref();
+        let filename = source_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| DesktopServiceError::InvalidFilename(source_path.to_owned()))?
+            .to_owned();
+        let extension = source_path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if text_language(&extension).is_none() {
+            return Err(DesktopServiceError::UnsupportedMarkdownImportType(
+                source_path.to_owned(),
+            ));
+        }
+        let bytes = read_bounded(source_path)?;
+        let bytes = bytes.strip_prefix(UTF8_BOM).unwrap_or(&bytes);
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| DesktopServiceError::MarkdownNotUtf8(source_path.to_owned()))?;
+        if text.trim().is_empty() {
+            return Err(DesktopServiceError::MarkdownEmpty(source_path.to_owned()));
+        }
+        let (markdown, line_offset) = text_snapshot_markdown(&filename, &extension, text);
+        if markdown.len() > MAX_MARKDOWN_BYTES {
+            return Err(DesktopServiceError::MarkdownTooLarge(
+                source_path.to_owned(),
+            ));
+        }
+        let mut detail = detail.unwrap_or_else(|| serde_json::json!({}));
+        detail["text_snapshot"] = serde_json::json!({
+            "source_extension": extension,
+            "source_sha256": Sha256::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>(),
+            "line_offset": line_offset,
+        });
+        self.store_markdown_bytes(markdown.as_bytes(), format!("{filename}.md"), Some(detail))
     }
 
     /// The one entry behind both the file picker and drag-and-drop.
@@ -585,6 +676,79 @@ fn extract_markdown_outline_sections(
     sections
 }
 
+/// Fence language of a supported code / plain-text extension.
+pub(crate) fn text_language(extension: &str) -> Option<&'static str> {
+    mathscape_store_sqlite::text_fence_language(extension)
+}
+
+/// A fence longer than any backtick run in `text`.
+fn fence_for(text: &str) -> String {
+    let mut longest = 0;
+    let mut run = 0;
+    for ch in text.chars() {
+        run = if ch == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    "`".repeat((longest + 1).max(3))
+}
+
+/// The Markdown body of a text snapshot and the line number (1-based) at
+/// which the source's first line sits inside it (0 for notebooks, which are
+/// re-flowed by cell).
+pub(crate) fn text_snapshot_markdown(
+    filename: &str,
+    extension: &str,
+    text: &str,
+) -> (String, usize) {
+    let language = text_language(extension).unwrap_or("text");
+    if extension == "ipynb"
+        && let Ok(notebook) = serde_json::from_str::<serde_json::Value>(text)
+        && let Some(cells) = notebook["cells"].as_array()
+    {
+        let language = notebook["metadata"]["kernelspec"]["language"]
+            .as_str()
+            .or(notebook["metadata"]["language_info"]["name"].as_str())
+            .unwrap_or(language)
+            .to_owned();
+        let mut out = format!("# {filename}\n\n> 代码快照（notebook，按单元格展开，输出已省略）\n");
+        for (index, cell) in cells.iter().enumerate() {
+            let source = match &cell["source"] {
+                serde_json::Value::Array(lines) => lines
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<String>(),
+                serde_json::Value::String(source) => source.clone(),
+                _ => String::new(),
+            };
+            if source.trim().is_empty() {
+                continue;
+            }
+            out.push('\n');
+            if cell["cell_type"] == "markdown" {
+                out.push_str(source.trim_end());
+                out.push('\n');
+            } else {
+                let fence = fence_for(&source);
+                out.push_str(&format!(
+                    "<!-- cell {} -->\n{fence}{language}\n{}\n{fence}\n",
+                    index + 1,
+                    source.trim_end()
+                ));
+            }
+        }
+        return (out, 0);
+    }
+    let fence = fence_for(text);
+    let header = format!(
+        "# {filename}\n\n> 代码快照（原文件行号从围栏内第 1 行起算）\n\n{fence}{language}\n"
+    );
+    let line_offset = header.lines().count() + 1;
+    (
+        format!("{header}{}\n{fence}\n", text.trim_end_matches(['\n', '\r'])),
+        line_offset,
+    )
+}
+
 fn read_bounded(source_path: &Path) -> Result<Vec<u8>, DesktopServiceError> {
     let read_error = |error: std::io::Error| DesktopServiceError::MarkdownUnreadable {
         path: source_path.to_owned(),
@@ -686,6 +850,27 @@ async fn import_on_worker(
 mod tests {
     use super::*;
     use mathscape_orchestrator::anchor_markdown;
+
+    #[test]
+    fn text_snapshots_fence_code_keep_line_offsets_and_unroll_notebooks() {
+        let (md, offset) = text_snapshot_markdown("attn.py", "py", "x = 1\ny = \"```\"\n\n");
+        // The fence outgrows backtick runs in the content.
+        assert!(
+            md.contains("````python\nx = 1\ny = \"```\"\n````\n"),
+            "{md}"
+        );
+        assert_eq!(md.lines().nth(offset - 1), Some("x = 1"));
+        let notebook = r##"{"metadata":{"kernelspec":{"language":"julia"}},"cells":[
+            {"cell_type":"markdown","source":["# Softmax\n","why divide by $\\sqrt d$"]},
+            {"cell_type":"code","source":"softmax(x) = exp.(x) ./ sum(exp.(x))","outputs":[{"text":"skip"}]},
+            {"cell_type":"code","source":[]}]}"##;
+        let (md, offset) = text_snapshot_markdown("attn.ipynb", "ipynb", notebook);
+        assert_eq!(offset, 0);
+        assert!(md.contains("why divide by $\\sqrt d$"), "{md}");
+        assert!(md.contains("<!-- cell 2 -->\n```julia\nsoftmax(x)"), "{md}");
+        assert!(!md.contains("skip") && !md.contains("cell 3"), "{md}");
+        assert_eq!(text_language("exe"), None);
+    }
 
     #[test]
     fn extracts_nested_heading_sections_and_skips_single_h1_title() {

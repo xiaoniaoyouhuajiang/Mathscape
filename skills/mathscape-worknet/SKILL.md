@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区中帮助用户搭建可回溯的数学地图（来源锚定、多分支守卫、约定卡符号表、表示核与表示绑定、欠账与证明上下文）。用户在 Mathscape 沙箱或调查中请求阅读材料、整理对象或构建工作网时使用。
 metadata:
-  version: "0.9.6"
-  tool_schema_version: "mathscape-mcp/26"
+  version: "0.10.0"
+  tool_schema_version: "mathscape-mcp/27"
 ---
 
-# Mathscape 数学地图构建 skill v0.9.6
+# Mathscape 数学地图构建 skill v0.10.0
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -398,6 +398,15 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 2. **倾听轮**：用户点「讲给小π听」时，本轮 `<mathscape_turn_context>` 带 `[mathscape.receipt_listen]`（`posture: feynman_align`、`listener_rule`、按主模式给的 `mode_focus`、`machine_check_rule`、问题与回执元数据），回执正文在用户消息里。按 `references/ink-alignment-postures.md` 的 `feynman_align` 回应：先用他的话复述讲对的骨架，再逐点指出偏差与缺失前提，优先提问；手稿回执用 `receipt.read_with` 给的 `ink.page_image` 读不可变快照。
 3. **你是倾听者，不是认证者**：不要宣布用户「已理解 / 没理解」，不要给回执打分；是否理解只由用户自评。倾听轮里不发起 `propose_changes` / `scene.propose`，除非用户另外要求。
 4. **机器检查可选**：只有回执含可运行的 Sage / Lean 代码，或某个具体代数、数值断言值得核验、且检查能让反馈更准确时，才调用 `sage.probe` / `lean.check`。理解层面的复述和概念解释不必检查。调用了就在回复里说明检查了什么、结果如何；检查通过只是证据，不等于理解。Desktop 会把你的回复和这些检查调用记到回执上。
+
+### 4.6 取材：工作区里缺材料时（`mathscape-mcp/27`）
+
+用户的困惑常起于工作区外的材料（网上的博客、电脑里某个目录）。你自己不能扩大读取范围；范围由用户批准（见 `docs/proposals/inquiry-curation-v0.1.md`）。
+
+1. **何时请求**：回答聚焦的问题明显需要工作区里没有的材料时，调用 `curation.request`：写要读的绝对目录 `roots`、网址 `urls` 或搜索主题 `queries`（后两者要 `network: true`）、一两句理由和 `inquiry_id`。它立刻返回 `next: end_turn`，结束本轮并告诉用户你请求了什么；同时只能有一个待批准的请求。不要为了"多看看"而请求，也不要猜用户电脑上的路径——不知道就用 `user.ask` 问。
+2. **取材轮次**：用户批准后，Desktop 另开一轮取材，`<mathscape_turn_context>` 带 `[mathscape.curation]`（批准的目录、网址 / 主题、是否联网、清单上限、问题与纪律）。这一轮可以用自己的只读 shell / 文件工具在批准目录里翻找（`rg`、`cat`、`ls`），批准联网时可以检索、抓取网页；范围外的路径会被操作系统沙箱拒绝。
+3. **只交清单**：用 `ingest.propose` 提交取材清单：每项是批准目录内的文件（Markdown、PDF、代码或纯文本）或公网网址，写清为什么能回答问题，可给重点范围（标题或行号）。少而准；重复调用会替换清单。被拒的条目会带诊断（`outside_approved_roots`、`unsupported_type`、`network_not_approved` 等），按诊断修正。
+4. **不搬运、不写图**：不要把读到的内容抄进回复当作来源；用户勾选后 Desktop 按原字节入库。取材轮次里不发提案。最后两三句话说明找了哪里、挑了什么、还缺什么；材料入库后，下一轮普通对话再扩图。
 
 如果某阶段所需能力不可用，输出应包含：
 

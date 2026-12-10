@@ -50,7 +50,10 @@ pub(crate) fn permitted(spec: &SessionSpec, params: &Value, decision: ApprovalDe
     let call = &params["toolCall"];
     let title = call["title"].as_str().unwrap_or("");
     let kind = call["kind"].as_str().unwrap_or("");
-    if kind == "execute" || matches!(title, "bash" | "shell" | "webfetch" | "websearch") {
+    if matches!(title, "webfetch" | "websearch") || kind == "fetch" {
+        return spec.harness.network;
+    }
+    if kind == "execute" || matches!(title, "bash" | "shell") {
         return false;
     }
     if title.starts_with("mathscape_") {
@@ -195,6 +198,28 @@ mod tests {
     fn request(kind: &str, path: &Path) -> Value {
         json!({"toolCall":{"kind":kind,"rawInput":{"filepath":path},"locations":[{"path":path}]}})
     }
+    #[test]
+    fn web_tools_only_in_networked_rounds_and_shell_never() {
+        let root = tempfile::tempdir().unwrap();
+        let mut spec = spec(root.path());
+        let call = |title: &str, kind: &str| json!({"toolCall":{"title":title,"kind":kind}});
+        let ask = |spec: &SessionSpec, title: &str, kind: &str| {
+            permitted(spec, &call(title, kind), ApprovalDecision::Policy)
+        };
+        assert!(!ask(&spec, "webfetch", "fetch"));
+        assert!(!ask(&spec, "websearch", "other"));
+        spec.harness.network = true;
+        assert!(ask(&spec, "webfetch", "fetch"));
+        assert!(ask(&spec, "websearch", "other"));
+        assert!(!ask(&spec, "bash", "execute"));
+        assert!(!ask(&spec, "shell", "other"));
+        assert!(!permitted(
+            &spec,
+            &call("webfetch", "fetch"),
+            ApprovalDecision::Decline
+        ));
+    }
+
     #[test]
     fn paths_and_fail_closed() {
         let root = tempfile::tempdir().unwrap();

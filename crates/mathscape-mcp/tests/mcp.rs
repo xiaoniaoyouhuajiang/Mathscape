@@ -536,7 +536,9 @@ fn tools_list_order_and_text_are_fixed() {
             "sage.probe",
             "scene.propose",
             "scene.get",
-            "inquiry.list"
+            "inquiry.list",
+            "curation.request",
+            "ingest.propose"
         ]
     );
     for tool in tools {
@@ -556,7 +558,11 @@ fn tools_list_order_and_text_are_fixed() {
             );
         } else if matches!(
             tool["name"].as_str(),
-            Some("artifact.stage") | Some("propose_changes") | Some("user.ask")
+            Some("artifact.stage")
+                | Some("propose_changes")
+                | Some("user.ask")
+                | Some("curation.request")
+                | Some("ingest.propose")
         ) {
             assert_eq!(
                 tool["annotations"],
@@ -3969,4 +3975,132 @@ fn proposals_serve_user_inquiries_or_leave_exploration_records() {
         receipts[0]["covers_change_sets"],
         json!([served["change_set_id"]])
     );
+}
+
+#[test]
+fn curation_requests_wait_for_the_user_and_rounds_stay_inside_the_approved_scope() {
+    use mathscape_store_sqlite::{CurationState, InquiryMode, NewInquiry};
+
+    let f = fixture();
+    let server = McpServer::new(
+        McpWorkspace::open(&f.root)
+            .unwrap()
+            .with_round(Some("round-cur".into()))
+            .with_investigation(Some("sandbox:cur".into())),
+    );
+    SqliteArtifactStore::open(&f.root.join("mathscape.sqlite3"))
+        .unwrap()
+        .create_inquiry(
+            "mathscape:inquiry/attn",
+            &NewInquiry {
+                text: "注意力为什么除以根号 d？".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "t0",
+        )
+        .unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let granted = tempfile::tempdir().unwrap();
+    std::fs::write(granted.path().join("attn.py"), "scale = d ** -0.5\n").unwrap();
+    std::fs::write(granted.path().join("notes.md"), "# Notes\n").unwrap();
+    std::fs::write(granted.path().join("tool.exe"), "MZ").unwrap();
+    std::fs::write(outside.path().join("secret.py"), "x = 1\n").unwrap();
+    let root = granted.path().display().to_string();
+
+    // Without a curation round, ingest.propose is refused.
+    let (refused, is_error) = call(&server, "ingest.propose", json!({ "items": [] }));
+    assert!(is_error, "{refused}");
+    assert_eq!(
+        refused["error"]["details"]["reason"],
+        "not_a_curation_round"
+    );
+
+    let (asked, is_error) = call(
+        &server,
+        "curation.request",
+        json!({
+            "reason": "读用户 notebook 里的 attention 实现",
+            "inquiry_id": "mathscape:inquiry/attn",
+            "roots": [root],
+        }),
+    );
+    assert!(!is_error, "{asked}");
+    assert_eq!(asked["state"], "pending");
+    assert_eq!(asked["next"], "end_turn");
+    let request_id = asked["request_id"].as_str().unwrap().to_owned();
+    let (again, is_error) = call(
+        &server,
+        "curation.request",
+        json!({ "reason": "再要一次", "roots": ["/tmp"] }),
+    );
+    assert!(is_error, "{again}");
+    assert_eq!(again["error"]["details"]["reason"], "awaiting_user");
+    let (no_net, is_error) = call(
+        &server,
+        "curation.request",
+        json!({ "reason": "x", "urls": ["https://example.org"] }),
+    );
+    assert!(is_error, "URLs need network: {no_net}");
+
+    // The user approves; Desktop starts the round bound to the request.
+    {
+        let mut store = SqliteArtifactStore::open(&f.root.join("mathscape.sqlite3")).unwrap();
+        store
+            .approve_curation_request(&request_id, None, 3, 1024, "t1")
+            .unwrap();
+        store
+            .set_curation_run_state(&request_id, CurationState::Running, None, None, None, "t2")
+            .unwrap();
+    }
+    let round = McpServer::new(
+        McpWorkspace::open(&f.root)
+            .unwrap()
+            .with_investigation(Some("sandbox:cur".into()))
+            .with_curation_request(Some(request_id.clone())),
+    );
+    let (nested, is_error) = call(
+        &round,
+        "curation.request",
+        json!({ "reason": "x", "roots": [root] }),
+    );
+    assert!(is_error, "{nested}");
+    let file = |name: &str| granted.path().join(name).display().to_string();
+    let (listed, is_error) = call(
+        &round,
+        "ingest.propose",
+        json!({ "items": [
+            { "kind": "file", "path": file("attn.py"), "reason": "缩放因子在这里", "focus": "第 1 行" },
+            { "kind": "file", "path": file("notes.md"), "reason": "用户的笔记" },
+            { "kind": "file", "path": file("tool.exe"), "reason": "x" },
+            { "kind": "file", "path": outside.path().join("secret.py").display().to_string(), "reason": "x" },
+            { "kind": "file", "path": format!("{root}/../secret.py"), "reason": "x" },
+            { "kind": "url", "url": "https://example.org", "reason": "x" },
+            { "kind": "file", "path": file("attn.py"), "reason": "again" }
+        ] }),
+    );
+    assert!(!is_error, "{listed}");
+    let codes: Vec<&str> = listed["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        vec![
+            "unsupported_type",
+            "outside_approved_roots",
+            "path_not_found",
+            "network_not_approved",
+            "duplicate"
+        ]
+    );
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["media"], "text");
+    assert_eq!(items[1]["media"], "markdown");
 }

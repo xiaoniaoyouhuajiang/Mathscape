@@ -4,6 +4,7 @@ mod canonical_reader;
 mod change_set_anchors;
 mod change_sets;
 mod content;
+mod curation_import;
 mod discovery;
 mod discovery_view;
 mod external_link;
@@ -1303,6 +1304,12 @@ pub fn run() {
             sandbox_dialogue::sandbox_send_message,
             sandbox_dialogue::sandbox_listen_receipt,
             sandbox_dialogue::sandbox_set_inquiry_focus,
+            sandbox_dialogue::sandbox_curation_board,
+            sandbox_dialogue::sandbox_create_curation,
+            sandbox_dialogue::sandbox_decide_curation,
+            sandbox_dialogue::sandbox_cancel_curation,
+            curation_import::sandbox_import_curation_items,
+            curation_import::pick_curation_directory,
             sandbox_dialogue::submit_pi_ink_turn,
             sandbox_dialogue::sandbox_answer_question,
             sandbox_dialogue::sandbox_dismiss_question,

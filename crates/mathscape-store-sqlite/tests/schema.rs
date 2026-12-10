@@ -146,7 +146,7 @@ fn creates_and_reopens_the_versioned_artifact_schema() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 30);
+    assert_eq!(version, 31);
     assert_eq!(
         connection
             .query_row(
@@ -402,7 +402,7 @@ fn refuses_to_downgrade_an_unknown_future_schema() {
         SqliteArtifactStore::prepare(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 99,
-            supported: 30
+            supported: 31
         })
     ));
     cleanup(&directory);
@@ -423,7 +423,7 @@ fn upgrades_an_existing_artifact_pool_database_through_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 30);
+    assert_eq!(version, 31);
     assert_eq!(
         connection
             .query_row(
@@ -472,7 +472,7 @@ fn upgrades_an_llm_profile_database_to_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 30);
+    assert_eq!(version, 31);
     assert_eq!(
         connection
             .query_row(
@@ -519,7 +519,7 @@ fn upgrades_workspace_settings_database_to_discovery_runs() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        30
+        31
     );
     assert_eq!(
         connection
@@ -573,7 +573,7 @@ fn repairs_a_v5_discovery_schema_missing_result_fingerprint() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        30
+        31
     );
     let has_result_fingerprint = connection
         .prepare("PRAGMA table_info(discovery_runs)")
@@ -1159,7 +1159,7 @@ fn upgrading_to_v10_preserves_discovery_runs_and_their_children() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        30
+        31
     );
     let violations = connection
         .prepare("PRAGMA foreign_key_check")
@@ -1421,7 +1421,7 @@ fn pending_questions_migrates_from_v26_and_enforces_round_and_answer_invariants(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 26,
-            supported: 30
+            supported: 31
         })
     ));
 
@@ -1544,7 +1544,7 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 27,
-            supported: 30
+            supported: 31
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1651,7 +1651,7 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 28,
-            supported: 30
+            supported: 31
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1838,7 +1838,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 29,
-            supported: 30
+            supported: 31
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -2058,6 +2058,254 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
         store
             .resolve_inquiry(&q.inquiry_id, None, "t11")
             .map(|_| ()),
+    );
+    drop(store);
+    cleanup(&directory);
+}
+
+#[test]
+fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
+    use mathscape_store_sqlite::{
+        CurationGrant, CurationItemKind, CurationItemState, CurationMedia, CurationOrigin,
+        CurationState, InquiryMode, InquiryStatus, InquiryUpdate, NewCurationItem,
+        NewCurationRequest, NewInquiry, curation_media_for_path,
+    };
+
+    let directory = test_directory("curation-v31");
+    let database = directory.join("catalog.sqlite3");
+    drop(SqliteArtifactStore::prepare(&database).unwrap());
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE curation_items;
+             DROP TABLE curation_requests;
+             DROP TABLE curation_grants;
+             DELETE FROM schema_migrations WHERE version = 31;
+             PRAGMA user_version = 30;",
+        )
+        .unwrap();
+    drop(connection);
+    assert!(matches!(
+        SqliteArtifactStore::open(&database),
+        Err(SqliteStoreError::UnsupportedSchemaVersion {
+            actual: 30,
+            supported: 31
+        })
+    ));
+    let mut store = SqliteArtifactStore::prepare(&database).unwrap();
+    let inv = "sandbox:s";
+    assert!(store.list_curation_requests(inv).unwrap().is_empty());
+    store
+        .create_inquiry(
+            "mathscape:inquiry/attn",
+            &NewInquiry {
+                text: "注意力为什么除以根号 d？".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "t0",
+        )
+        .unwrap();
+    let invariant = |result: Result<(), SqliteStoreError>| {
+        assert!(
+            matches!(result, Err(SqliteStoreError::CurationInvariant(_))),
+            "{result:?}"
+        )
+    };
+    let request = |roots: &[&str], urls: &[&str], network: bool| NewCurationRequest {
+        inquiry_id: Some("mathscape:inquiry/attn".into()),
+        roots: roots.iter().map(|r| (*r).to_owned()).collect(),
+        urls: urls.iter().map(|u| (*u).to_owned()).collect(),
+        queries: vec![],
+        network,
+        reason: "找到 notebook 里 scaled dot-product 的实现".into(),
+    };
+    let create = |store: &mut SqliteArtifactStore, id: &str, input: &NewCurationRequest| {
+        store
+            .create_curation_request(id, inv, CurationOrigin::Agent, input, "agent:codex", "t1")
+            .map(|_| ())
+    };
+    invariant(create(&mut store, "c-empty", &request(&[], &[], false)));
+    invariant(create(
+        &mut store,
+        "c-rel",
+        &request(&["notes"], &[], false),
+    ));
+    invariant(create(&mut store, "c-root", &request(&["/"], &[], false)));
+    invariant(create(
+        &mut store,
+        "c-up",
+        &request(&["/a/../etc"], &[], false),
+    ));
+    invariant(create(
+        &mut store,
+        "c-net",
+        &request(&[], &["https://example.org/post"], false),
+    ));
+    invariant(create(
+        &mut store,
+        "c-private",
+        &request(&[], &["http://192.168.1.2/x"], true),
+    ));
+    create(
+        &mut store,
+        "c-1",
+        &request(&["/work/attn/", "/work/attn"], &[], false),
+    )
+    .unwrap();
+    let pending = store.get_curation_request("c-1").unwrap().unwrap();
+    assert_eq!(pending.state, CurationState::Pending);
+    assert_eq!(pending.roots, vec!["/work/attn".to_owned()]);
+
+    // Items only while running, inside the request's limits.
+    invariant(store.replace_curation_items("c-1", &[], "t2").map(|_| ()));
+    let mut widened = request(&["/work/attn"], &["https://example.org/post"], true);
+    widened.reason = "x".into();
+    let approved = store
+        .approve_curation_request("c-1", Some(&widened), 2, 1024, "t2")
+        .unwrap();
+    assert_eq!(approved.state, CurationState::Approved);
+    assert!(approved.network);
+    assert_eq!(approved.max_items, Some(2));
+    assert_eq!(
+        approved.reason,
+        "找到 notebook 里 scaled dot-product 的实现"
+    );
+    invariant(store.decline_curation_request("c-1", "t3").map(|_| ()));
+    store
+        .set_curation_run_state(
+            "c-1",
+            CurationState::Running,
+            Some("round-9"),
+            None,
+            None,
+            "t3",
+        )
+        .unwrap();
+    let item = |locator: &str, kind| NewCurationItem {
+        kind,
+        locator: locator.into(),
+        media: if kind == CurationItemKind::Url {
+            CurationMedia::Web
+        } else {
+            CurationMedia::Text
+        },
+        byte_size: Some(10),
+        reason: "实现在这里".into(),
+        focus: Some(" 第 10–40 行 ".into()),
+    };
+    invariant(
+        store
+            .replace_curation_items(
+                "c-1",
+                &[
+                    item("/work/attn/a.py", CurationItemKind::File),
+                    item("/work/attn/b.py", CurationItemKind::File),
+                    item("https://example.org/post", CurationItemKind::Url),
+                ],
+                "t4",
+            )
+            .map(|_| ()),
+    );
+    let items = store
+        .replace_curation_items(
+            "c-1",
+            &[
+                item("/work/attn/a.py", CurationItemKind::File),
+                item("https://example.org/post", CurationItemKind::Url),
+            ],
+            "t4",
+        )
+        .unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].focus.as_deref(), Some("第 10–40 行"));
+    store
+        .set_curation_item_result(
+            &items[0].item_id,
+            Some("mathscape:artifact/sha256/a"),
+            None,
+            "t5",
+        )
+        .unwrap();
+    // A new list keeps imported items and replaces the proposed ones.
+    let items = store
+        .replace_curation_items(
+            "c-1",
+            &[item("/work/attn/c.py", CurationItemKind::File)],
+            "t6",
+        )
+        .unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|i| (i.locator.as_str(), i.state))
+            .collect::<Vec<_>>(),
+        vec![
+            ("/work/attn/a.py", CurationItemState::Imported),
+            ("/work/attn/c.py", CurationItemState::Proposed),
+        ]
+    );
+    store
+        .set_curation_run_state(
+            "c-1",
+            CurationState::Completed,
+            None,
+            Some("挑了 2 个文件"),
+            None,
+            "t7",
+        )
+        .unwrap();
+    invariant(store.set_curation_run_state("c-1", CurationState::Running, None, None, None, "t8"));
+    assert_eq!(
+        store
+            .get_curation_request("c-1")
+            .unwrap()
+            .unwrap()
+            .summary
+            .as_deref(),
+        Some("挑了 2 个文件")
+    );
+
+    // Grants of a question end when it is no longer open.
+    store
+        .add_curation_grant(&CurationGrant {
+            grant_id: "g-1".into(),
+            investigation_id: inv.into(),
+            inquiry_id: "mathscape:inquiry/attn".into(),
+            root: "/work/attn/".into(),
+            network: false,
+            granted_at: "t9".into(),
+        })
+        .unwrap();
+    let grants = store.list_curation_grants(inv).unwrap();
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].root, "/work/attn");
+    store
+        .update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: "mathscape:inquiry/attn".into(),
+                status: Some(InquiryStatus::Dormant),
+                ..Default::default()
+            },
+            "t10",
+        )
+        .unwrap();
+    assert!(store.list_curation_grants(inv).unwrap().is_empty());
+
+    assert_eq!(
+        curation_media_for_path(std::path::Path::new("/a/b.IPYNB")),
+        Some(CurationMedia::Text)
+    );
+    assert_eq!(
+        curation_media_for_path(std::path::Path::new("/a/b.pdf")),
+        Some(CurationMedia::Pdf)
+    );
+    assert_eq!(
+        curation_media_for_path(std::path::Path::new("/a/b.exe")),
+        None
     );
     drop(store);
     cleanup(&directory);
