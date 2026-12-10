@@ -25,6 +25,7 @@ import { eventBus } from "../core/events";
 import { errorMessage } from "../core/ipc";
 import { t } from "../i18n";
 import { renderBubbleHtml } from "../sandbox/bubble";
+import { lines, pickCurationDirectory, type CurationScope } from "../curation/api";
 import {
   INQUIRY_MODES, SELF_ASSESSMENTS, SETTABLE_STATUSES, attachChangeSet, createInquiry, createReceipt,
   listInquiries, resolveInquiry, updateInquiry, updateReceipt, withdrawReceipt,
@@ -41,6 +42,17 @@ import "./inline.css";
 type Toast = (message: string, kind: "success" | "error") => void;
 /** Starts a listening round for a receipt in the dialogue; false when refused. */
 type Listen = (receiptId: string) => Promise<boolean>;
+/** Starts a curation round the user asked for; false when refused. */
+type Curate = (scope: CurationScope) => Promise<boolean>;
+
+interface CurationDraft {
+  inquiryId: string;
+  roots: string[];
+  urls: string;
+  queries: string;
+  network: boolean;
+  reason: string;
+}
 
 /** A transcript line the user may keep as a receipt. */
 export interface MessageForReceipt {
@@ -133,12 +145,14 @@ export class InquiryDock {
   private resolving: { inquiryId: string; summary: string } | null = null;
   /** The question whose map lens is on. */
   private lensId: string | null = null;
+  private curationDraft: CurationDraft | null = null;
 
   constructor(
     private readonly toggleButton: HTMLButtonElement,
     private readonly toast: Toast,
     private readonly returnFocus: () => void,
     private readonly listen: Listen,
+    private readonly curate: Curate,
   ) {
     this.panel.id = "sandbox-inquiry-panel";
     this.panel.setAttribute("aria-label", t("inquiry.panel.title"));
@@ -205,6 +219,7 @@ export class InquiryDock {
     this.investigationId = investigationId;
     this.board = null;
     this.draft = null;
+    this.curationDraft = null;
     this.setLens(null);
     this.resolving = null;
     this.focused = investigationId ? localStorage.getItem(FOCUS_KEY + investigationId) : null;
@@ -483,8 +498,107 @@ export class InquiryDock {
       `sandbox-btn sandbox-btn-quiet inquiry-lens-toggle${lensOn ? " is-on" : ""}`, () => this.toggleLens(inquiry));
     lens.setAttribute("aria-pressed", String(lensOn));
     lens.title = t("inquiry.lens.showTitle");
-    details.append(lens, this.receiptSection(inquiry), this.resolveSection(inquiry));
+    const curating = this.curationDraft?.inquiryId === inquiry.inquiry_id;
+    const curate = button(t("curation.form.open"), `sandbox-btn sandbox-btn-quiet inquiry-curate-toggle${curating ? " is-on" : ""}`, () => {
+      this.curationDraft = curating ? null : {
+        inquiryId: inquiry.inquiry_id, roots: [], urls: "", queries: "", network: false, reason: questionText(inquiry),
+      };
+      this.render();
+    });
+    curate.title = t("curation.form.openTitle");
+    curate.setAttribute("aria-expanded", String(curating));
+    const tools = el("div", "inquiry-inline-row");
+    tools.append(lens, curate);
+    details.append(tools);
+    if (curating && this.curationDraft) details.append(this.curationForm(this.curationDraft));
+    details.append(this.receiptSection(inquiry), this.resolveSection(inquiry));
     return details;
+  }
+
+  private curationForm(draft: CurationDraft): HTMLElement {
+    const form = el("div", "inquiry-receipt-draft inquiry-curation-form");
+    form.append(el("div", "inquiry-inline-heading", t("curation.form.heading")));
+    const roots = el("ul", "curation-roots");
+    roots.setAttribute("aria-label", t("curation.scope.roots"));
+    for (const root of draft.roots) {
+      const row = el("li", "curation-root");
+      row.append(el("code", "", root));
+      const remove = button("×", "curation-root-remove", () => {
+        draft.roots = draft.roots.filter(item => item !== root);
+        this.render();
+      });
+      remove.setAttribute("aria-label", t("curation.scope.removeRoot"));
+      row.append(remove);
+      roots.append(row);
+    }
+    const add = button(t("curation.scope.addRoot"), "sandbox-btn sandbox-btn-quiet inquiry-curation-pick", () => void (async () => {
+      try {
+        const picked = await pickCurationDirectory();
+        if (picked && !draft.roots.includes(picked)) draft.roots.push(picked);
+        this.render();
+      } catch (error) {
+        this.toast(errorMessage(error), "error");
+      }
+    })());
+    form.append(this.labelled(t("curation.scope.roots"), roots, add));
+    const textarea = (value: string, placeholder: string, onInput: (value: string) => void) => {
+      const node = el("textarea", "sandbox-input inquiry-receipt-body");
+      node.rows = 2;
+      node.value = value;
+      node.placeholder = placeholder;
+      node.setAttribute("aria-label", placeholder);
+      node.addEventListener("input", () => onInput(node.value));
+      return node;
+    };
+    const network = el("label", "curation-network");
+    const check = el("input");
+    check.type = "checkbox";
+    check.checked = draft.network;
+    check.onchange = () => { draft.network = check.checked; };
+    network.append(check, el("span", "", t("curation.scope.network")));
+    form.append(
+      textarea(draft.urls, t("curation.form.urlsPlaceholder"), value => {
+        draft.urls = value;
+        if (value.trim() && !draft.network) { draft.network = true; check.checked = true; }
+      }),
+      textarea(draft.queries, t("curation.form.queriesPlaceholder"), value => {
+        draft.queries = value;
+        if (value.trim() && !draft.network) { draft.network = true; check.checked = true; }
+      }),
+      network,
+    );
+    const reason = el("input", "sandbox-input inquiry-inline-refined");
+    reason.value = draft.reason;
+    reason.placeholder = t("curation.form.reasonPlaceholder");
+    reason.setAttribute("aria-label", t("curation.form.reasonPlaceholder"));
+    reason.addEventListener("input", () => { draft.reason = reason.value; });
+    form.append(reason);
+    const start = async () => {
+      const scope: CurationScope = {
+        inquiry_id: draft.inquiryId,
+        roots: draft.roots,
+        urls: lines(draft.urls),
+        queries: lines(draft.queries),
+        network: draft.network,
+        reason: draft.reason.trim(),
+      };
+      if (!scope.roots.length && !scope.urls.length && !scope.queries.length) {
+        this.toast(t("curation.form.needScope"), "error");
+        return;
+      }
+      if (await this.curate(scope)) {
+        this.curationDraft = null;
+        this.render();
+      }
+    };
+    const footer = el("div", "inquiry-inline-row");
+    footer.append(
+      el("span", "inquiry-inline-spacer"),
+      button(t("inquiry.receipt.cancel"), "sandbox-btn sandbox-btn-quiet", () => { this.curationDraft = null; this.render(); }),
+      button(t("curation.form.start"), "sandbox-btn sandbox-btn-primary inquiry-curation-start", () => void start()),
+    );
+    form.append(footer);
+    return form;
   }
 
   private receiptSection(inquiry: InquiryView): HTMLElement {

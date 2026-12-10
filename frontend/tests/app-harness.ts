@@ -831,6 +831,75 @@ extraCommands.set("sandbox_activate_dialogue_thread", (args) => {
 });
 // "讲给小π听": one listening round; the reply is copied into the receipt
 // before `round_finished`, as Desktop does.
+// Curation (docs/proposals/inquiry-curation-v0.1.md): an in-memory board;
+// an approved round "runs" for 150 ms, then proposes two items.
+type HarnessCuration = { request: Record<string, unknown> & { request_id: string; state: string }; items: Array<Record<string, unknown> & { item_id: string; state: string }> };
+const curationBoard = {
+  requests: [] as HarnessCuration[],
+  policy: { network: "allowed", grantScope: "round", maxItems: 30, maxFileBytes: 8 * 1024 * 1024 },
+};
+const curationUpdate = (sessionId: string, requestId: string, extra: Record<string, unknown> = {}) =>
+  emitDialogue({ kind: "curation", sandbox_session_id: sessionId, request_id: requestId, ...extra });
+const runCuration = (sessionId: string, entry: HarnessCuration) => {
+  entry.request.state = "running";
+  curationUpdate(sessionId, entry.request.request_id);
+  setTimeout(() => curationUpdate(sessionId, entry.request.request_id, { tool: "shell", status: "running" }), 30);
+  setTimeout(() => {
+    const roots = entry.request.roots as string[];
+    const root = roots[0] ?? "/Users/demo/notes";
+    entry.request.state = "completed";
+    entry.request.summary = "在 `attn/` 里找到了实现和一篇笔记。";
+    entry.items = [
+      { item_id: `${entry.request.request_id}/1`, request_id: entry.request.request_id, ordinal: 0, kind: "file", locator: `${root}/attention.md`, media: "markdown", reason: "笔记里推导了缩放因子", focus: "## Scaled dot-product", state: "proposed" },
+      { item_id: `${entry.request.request_id}/2`, request_id: entry.request.request_id, ordinal: 1, kind: "file", locator: `${root}/attn.py`, media: "text", reason: "实现里的 scale = d ** -0.5", state: "proposed" },
+    ];
+    curationUpdate(sessionId, entry.request.request_id);
+  }, 150);
+};
+extraCommands.set("sandbox_curation_board", () => structuredClone(curationBoard));
+extraCommands.set("pick_curation_directory", () => "/Users/demo/notes");
+extraCommands.set("sandbox_create_curation", (args) => {
+  sandboxCalls.push({ command: "create_curation", args });
+  const input = args.input as Record<string, unknown>;
+  const entry: HarnessCuration = {
+    request: { request_id: `mathscape:curation/${curationBoard.requests.length + 1}`, investigation_id: "sandbox:x", origin: "user", state: "approved", created_at: "t", ...input },
+    items: [],
+  };
+  curationBoard.requests.push(entry);
+  runCuration(String(args.sandboxSessionId), entry);
+  return entry.request;
+});
+extraCommands.set("sandbox_decide_curation", (args) => {
+  sandboxCalls.push({ command: "decide_curation", args });
+  const entry = curationBoard.requests.find(item => item.request.request_id === args.requestId)!;
+  if (args.approve) {
+    Object.assign(entry.request, args.scope ?? {});
+    runCuration(String(args.sandboxSessionId), entry);
+  } else {
+    entry.request.state = "declined";
+  }
+  return entry.request;
+});
+extraCommands.set("sandbox_cancel_curation", () => true);
+extraCommands.set("sandbox_import_curation_items", (args) => {
+  sandboxCalls.push({ command: "import_curation", args });
+  const entry = curationBoard.requests.find(item => item.request.request_id === args.requestId)!;
+  return (args.itemIds as string[]).map(itemId => {
+    const item = entry.items.find(candidate => candidate.item_id === itemId)!;
+    item.state = "imported";
+    item.artifact_id = `mathscape:artifact/sha256/${itemId.length}`;
+    return { itemId, artifactId: item.artifact_id, error: null };
+  });
+});
+/** The agent called `curation.request` in its round. */
+const agentCuration = (sessionId: string, roots: string[]) => {
+  const entry: HarnessCuration = {
+    request: { request_id: `mathscape:curation/agent-${curationBoard.requests.length + 1}`, investigation_id: "sandbox:x", origin: "agent", state: "pending", roots, urls: [], queries: [], network: false, reason: "需要读你 notebook 里的 attention 实现", created_at: "t" },
+    items: [],
+  };
+  curationBoard.requests.push(entry);
+  curationUpdate(sessionId, entry.request.request_id);
+};
 extraCommands.set("sandbox_set_inquiry_focus", (args) => {
   sandboxCalls.push({ command: "set_focus", args });
   return null;
@@ -1236,6 +1305,7 @@ await import("../src/main");
 const core = (): Core => (document.querySelector("#graph") as unknown as { _cyreg: { cy: Core } } | null)?._cyreg?.cy
   ?? ([...document.querySelectorAll<HTMLElement>("div")].find(div => (div as unknown as { _cyreg?: unknown })._cyreg) as unknown as { _cyreg: { cy: Core } })._cyreg.cy;
 const appHarness = {
+  agentCuration,
   documents: { a: a.document_id, b: b.document_id }, notes, links, behavior, storedDocuments: documents, noteCalls, unexpected,
   windowEvents, requestWindowClose,
   importedMarkdown, dropFiles, webSnapshot,

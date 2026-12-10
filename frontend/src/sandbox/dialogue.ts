@@ -104,6 +104,8 @@ import {
 import { createSandboxSideAskController } from "./side-ask-client";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
 import { INQUIRY_FOCUS_EVENT, InquiryDock } from "../inquiry/inline";
+import { CurationDeck } from "../curation/deck";
+import { createCuration, type CurationScope } from "../curation/api";
 import "../review/change-sets.css";
 
 export const DIALOGUE_EVENT = "sandbox://dialogue";
@@ -194,7 +196,8 @@ type DialogueUpdate =
       ink_snapshots: SandboxInkSnapshotChoice[];
     }
   | { kind: "round_started"; sandbox_session_id: string; round_id: string; thread_id: string; source: string }
-  | { kind: "round_finished"; sandbox_session_id: string; round_id: string };
+  | { kind: "round_finished"; sandbox_session_id: string; round_id: string }
+  | { kind: "curation"; sandbox_session_id: string; request_id: string; tool?: string; status?: string };
 
 type Toast = (message: string, kind: "success" | "error") => void;
 
@@ -361,6 +364,7 @@ export class SandboxDialogueDock {
   private readonly reviewButton: HTMLButtonElement;
   private readonly inquiryButton: HTMLButtonElement;
   private readonly inquiries: InquiryDock;
+  private readonly curation: CurationDeck;
   /** Last `${session}\0${inquiry}` sent to `sandbox_set_inquiry_focus`. */
   private sentInquiryFocus: string | null = null;
   private readonly questionDeck: HTMLElement;
@@ -482,7 +486,9 @@ export class SandboxDialogueDock {
       this.toast,
       () => this.inquiryButton.focus(),
       (receiptId) => this.listenReceipt(receiptId),
+      (scope) => this.startCuration(scope),
     );
+    this.curation = new CurationDeck(this.toast);
     this.inquiries.capsule.addEventListener(INQUIRY_FOCUS_EVENT, () => {
       if (!this.sessionId) return;
       this.renderLog(false);
@@ -564,7 +570,7 @@ export class SandboxDialogueDock {
     };
     readonlyActions.append(this.activateThreadButton, backToActive);
     this.readonlyNote.append(this.readonlyNoteText, readonlyActions);
-    composer.append(this.questionDeck, this.readonlyNote, this.inquiries.capsule, this.input.element, actions);
+    composer.append(this.curation.element, this.questionDeck, this.readonlyNote, this.inquiries.capsule, this.input.element, actions);
     composer.addEventListener("submit", (event) => {
       event.preventDefault();
       void this.send();
@@ -1425,6 +1431,10 @@ export class SandboxDialogueDock {
         this.renderQuestionDeck();
         // A listening round copies its reply into the receipt.
         this.inquiries.refresh();
+        void this.curation.refresh();
+        break;
+      case "curation":
+        this.curation.onUpdate(update);
         break;
     }
   }
@@ -1513,6 +1523,21 @@ export class SandboxDialogueDock {
     void invoke("sandbox_set_inquiry_focus", { sandboxSessionId: sessionId, inquiryId }).catch(() => {
       this.sentInquiryFocus = null;
     });
+  }
+
+  /** 「取材」 from a question: the user's request is their approval. */
+  private async startCuration(scope: CurationScope): Promise<boolean> {
+    const sessionId = this.sessionId;
+    if (!sessionId) return false;
+    try {
+      await createCuration(sessionId, scope);
+      void this.curation.refresh();
+      this.toast(t("curation.form.started"), "success");
+      return true;
+    } catch (error) {
+      this.toast(errorMessage(error), "error");
+      return false;
+    }
   }
 
   /** "讲给小π听" from the inquiry panel: one listening round in the active thread. */
@@ -2151,6 +2176,7 @@ export class SandboxDialogueDock {
       : "审核当前对话调查的 staged / blocked 提案";
     this.inquiryButton.disabled = !this.sessionId;
     this.inquiries.setInvestigation(this.sessionId ? `sandbox:${this.sessionId}` : null);
+    this.curation.setSession(this.sessionId);
     if (!this.modelRow.hidden) {
       this.modelSelect.disabled = running || this.sending || this.modelSelect.options.length < 2;
     }

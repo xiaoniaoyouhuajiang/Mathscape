@@ -1,6 +1,6 @@
 # 以问题为起点的取材：取材请求、取材线程与按原字节入库 v0.1
 
-状态：开发提案（2026-12-10）。承接 [以问题为锚的学习地图](inquiry-anchored-learning-map-v0.1.md)（问题、`serves`、演绎回执）与 [外部材料摄取](ink-feynman-alignment-and-external-ingest-v0.1.md) §7（PDF / Markdown / 网页快照入库）。本文解决：用户的困惑常常起于工作区外的材料（网上的博客、电脑里某个目录），如何借 harness 本身翻目录、联网的能力，切出回答这个问题所需的干净工作区，同时不破坏 Mathscape 的来源不变式。
+状态：已实现首版（2026-12-10，见 §8）。承接 [以问题为锚的学习地图](inquiry-anchored-learning-map-v0.1.md)（问题、`serves`、演绎回执）与 [外部材料摄取](ink-feynman-alignment-and-external-ingest-v0.1.md) §7（PDF / Markdown / 网页快照入库）。本文解决：用户的困惑常常起于工作区外的材料（网上的博客、电脑里某个目录），如何借 harness 本身翻目录、联网的能力，切出回答这个问题所需的干净工作区，同时不破坏 Mathscape 的来源不变式。
 
 ## 1. 原则：规则划定范围，Agent 在范围内挑选，Desktop 入库
 
@@ -66,3 +66,13 @@
 - 不做常驻爬虫或网页订阅；网页仍按抓取时刻冻结。
 - 取材线程不写地图；材料入库后由普通对话扩图并走提案审核。
 - 不在取材里放开写权限，也不放开 OpenCode 的 shell。
+
+## 8. 实现记录（2026-12-10）
+
+- 设置：工作区设置新增取材联网（默认允许）、目录授权时长（默认仅本次）、单次清单条数（默认 30）、单文件上限（默认 8 MiB）。
+- 存储：`migrations/0031_curation.sql`（schema 31）新增 `curation_requests`、`curation_items`、`curation_grants`（「本问题」授权；「本会话」授权留在 Desktop 内存）。`crates/mathscape-store-sqlite/src/curation.rs` 校验目录（绝对路径、无 `..`、不可为根目录）与公网 http(s) 网址，清单只在运行中可替换，已入库条目保留。
+- MCP（`mathscape-mcp/27`）：`curation.request`（普通轮次，非阻塞，同时只能有一个待批准请求）与 `ingest.propose`（仅取材轮次；路径须在批准目录内且类型受支持，网址须已批准联网，被拒条目带诊断）。`ingest.propose` 不挂在普通沙箱轮次。
+- 取材线程：`apps/mathscape-desktop/src/sandbox_dialogue/curation.rs`，独立的一次性会话；Codex 权限配置按批准范围生成，联网时打开 `network.enabled` 与 `web_search = "live"`；OpenCode 联网时放开 `webfetch` / `websearch`，shell 仍禁止；`rg` 所在目录加入只读目录。普通轮次结束后检查 Agent 的待批准请求，授权覆盖的自动开始。
+- 入库：`apps/mathscape-desktop/src/curation_import.rs` 重新检查路径仍在批准目录内，按类型走 Managed Markdown、PDF、网页快照与新的纯文本 / 代码快照（`import_text_snapshot`，围栏代码块、`.ipynb` 按单元格展开），出处详情记录取材请求、条目、原路径或网址与问题。
+- 前端：问题详情里的「取材」表单（选目录、网址 / 搜索主题、联网、目的）；对话下方的取材卡片（Agent 请求可改范围后批准或拒绝、运行中显示最近工具步骤并可停止、完成后勾选清单导入）；设置页的取材策略。
+- skill v0.10.0 §4.6。

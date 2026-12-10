@@ -412,3 +412,20 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Curation policy (workspace settings). */
+.curation-settings {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+}
+
+.curation-settings legend {
+  padding: 0 6px;
+  color: var(--ms-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}

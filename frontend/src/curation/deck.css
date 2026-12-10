@@ -1,0 +1,257 @@
+/* Curation cards above the composer: same warm card language as the
+ * question deck and the 「我的问题」 panel. */
+.curation-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(44vh, 420px);
+  overflow-y: auto;
+}
+
+.curation-deck[hidden] {
+  display: none;
+}
+
+.curation-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 10px;
+  background: var(--ms-panel-raised);
+}
+
+.curation-card.state-pending {
+  border-color: color-mix(in srgb, var(--ms-accent) 55%, var(--ms-control-border));
+  background: color-mix(in srgb, var(--ms-selected) 36%, var(--ms-panel-raised));
+}
+
+.curation-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.curation-title {
+  flex: 1 1 auto;
+  color: var(--ms-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.curation-state {
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--ms-text-secondary);
+  background: var(--ms-control);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.curation-state.state-running,
+.curation-state.state-approved {
+  color: var(--ms-text);
+  background: color-mix(in srgb, var(--ms-star-gold) 30%, var(--ms-control));
+}
+
+.curation-state.state-completed {
+  background: color-mix(in srgb, var(--ms-success) 26%, var(--ms-control));
+}
+
+.curation-state.state-failed {
+  color: var(--ms-error);
+}
+
+.curation-reason {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.curation-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.curation-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.curation-label {
+  min-width: 4.5em;
+  color: var(--ms-text-muted);
+  font-size: 11px;
+}
+
+.curation-roots,
+.curation-values {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+  flex: 1 1 220px;
+  font-size: 11.5px;
+}
+
+.curation-root {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.curation-root code,
+.curation-values li {
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+}
+
+.curation-root-remove,
+.curation-link {
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ms-text-muted);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+
+.curation-root-remove:hover,
+.curation-link:hover {
+  color: var(--ms-text);
+  background: var(--ms-control);
+}
+
+.curation-network {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ms-text-secondary);
+  font-size: 11.5px;
+}
+
+.curation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.curation-steps,
+.curation-item-where,
+.curation-item-focus {
+  margin: 0;
+  color: var(--ms-text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.curation-error {
+  margin: 0;
+  color: var(--ms-error);
+  font-size: 11.5px;
+}
+
+.curation-summary {
+  font-size: 12.5px;
+}
+
+.curation-chip {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--ms-text-secondary);
+  background: var(--ms-control);
+  font-size: 10.5px;
+}
+
+.curation-chip.is-done {
+  background: color-mix(in srgb, var(--ms-success) 26%, var(--ms-control));
+}
+
+.curation-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.curation-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.curation-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  background: var(--ms-panel-deep);
+}
+
+.curation-item.state-imported {
+  opacity: 0.75;
+}
+
+.curation-item-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.curation-item-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.curation-item-name {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.curation-item-where {
+  flex-basis: 100%;
+}
+
+.curation-media {
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--ms-text-secondary);
+  background: var(--ms-control);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.curation-item-reason {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.curation-root-remove:focus-visible,
+.curation-link:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}

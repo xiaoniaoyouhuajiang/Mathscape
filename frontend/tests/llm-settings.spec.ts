@@ -36,6 +36,11 @@ test("persists workspace review and timeout policy independently of the LLM prof
   await page.getByLabel("内容发现请求总超时（秒）").fill("900");
   await page.getByText("高级连接设置").click();
   await page.getByLabel("连接超时（秒）").fill("20");
+  // Curation policy defaults: network allowed, grants for this round only.
+  await expect(page.getByLabel("取材联网")).toHaveValue("allowed");
+  await expect(page.getByLabel("目录授权时长")).toHaveValue("round");
+  await page.getByLabel("目录授权时长").selectOption("inquiry");
+  await page.getByLabel("单次清单条数上限").fill("12");
   await page.getByRole("button", { name: "保存运行策略" }).click();
 
   await expect(page.locator(".workspace-settings-result")).toContainText("运行策略已保存");
@@ -45,6 +50,10 @@ test("persists workspace review and timeout policy independently of the LLM prof
     discovery_timeout_seconds: 900,
     connect_timeout_seconds: 20,
     loogle_resident: true,
+    curation_network: "allowed",
+    curation_grant_scope: "inquiry",
+    curation_max_items: 12,
+    curation_max_file_mib: 8,
   });
   expect(await page.evaluate(() => (window as any).harness.saves.length)).toBe(0);
 });

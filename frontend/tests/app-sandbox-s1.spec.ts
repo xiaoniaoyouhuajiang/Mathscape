@@ -1324,6 +1324,63 @@ test.describe("S1 sandbox shell", () => {
     await expect(panel.locator(".inquiry-receipt")).toHaveCount(3);
   });
 
+  test("Curation: start from a question, pick from the list and import; the agent's request waits for approval", async ({ page }) => {
+    await page.locator("#sandbox-button").click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
+    await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    const panel = dock.locator(".inquiry-inline");
+    const toggle = dock.getByRole("button", { name: "我的问题" });
+    await toggle.click();
+    await panel.locator(".inquiry-inline-text").fill("注意力为什么除以根号 d？");
+    await panel.locator(".inquiry-inline-text").press("Enter");
+    await toggle.click();
+    await panel.locator(".inquiry-row-more").click();
+
+    // The user's request is their approval: pick a directory and start.
+    await panel.getByRole("button", { name: "取材", exact: true }).click();
+    const form = panel.locator(".inquiry-curation-form");
+    await expect(form.getByRole("textbox", { name: "一句话说明要找什么" })).toHaveValue("注意力为什么除以根号 d？");
+    await form.getByRole("button", { name: "开始取材" }).click();
+    await expect(page.locator("#toast")).toContainText("至少选一个目录");
+    await form.getByRole("button", { name: "＋ 选择目录" }).click();
+    await expect(form.locator(".curation-root")).toContainText("/Users/demo/notes");
+    await form.getByRole("button", { name: "开始取材" }).click();
+    await expect(form).toHaveCount(0);
+    const created = await page.evaluate(() => window.appHarness.sandboxCalls.find((c) => c.command === "create_curation")?.args.input as Record<string, unknown>);
+    expect(created).toMatchObject({ roots: ["/Users/demo/notes"], network: false, inquiry_id: "mathscape:inquiry/1" });
+
+    await page.keyboard.press("Escape");
+    const card = dock.locator(".curation-card").first();
+    await expect(card).toContainText("取材 · 你发起");
+    await expect(card).toContainText("取材完成");
+    await expect(card.locator(".curation-item")).toHaveCount(2);
+    await expect(card.locator(".curation-summary code")).toHaveText("attn/");
+    // Both are picked by default; keep only the notes.
+    await card.locator(".curation-item").nth(1).getByRole("checkbox").uncheck();
+    await card.getByRole("button", { name: "导入所选（1）" }).click();
+    await expect(card.locator(".curation-item").first()).toContainText("已入库");
+    await expect(page.locator("#toast")).toContainText("已导入 1 项材料");
+    await expect.poll(() => page.evaluate(() => (window.appHarness.sandboxCalls.find((c) => c.command === "import_curation")?.args.itemIds as string[]).length)).toBe(1);
+    await page.screenshot({ path: "../.test-runs/curation-list.png" });
+    await card.getByRole("button", { name: "收起" }).click();
+    await expect(dock.locator(".curation-card")).toHaveCount(0);
+
+    // The agent's request: the user narrows the scope, then approves.
+    await page.evaluate(() => window.appHarness.agentCuration("sbx_demo", ["/Users/demo/notes", "/Users/demo"]));
+    const request = dock.locator(".curation-card.state-pending");
+    await expect(request).toContainText("取材请求 · 来自小π");
+    await expect(request).toContainText("等你批准");
+    await request.locator(".curation-root").filter({ hasText: /^\/Users\/demo×$/ }).getByRole("button", { name: "移除这个目录" }).click();
+    await expect(request.locator(".curation-root")).toHaveCount(1);
+    await page.screenshot({ path: "../.test-runs/curation-request.png" });
+    await request.getByRole("button", { name: "批准并开始" }).click();
+    const decided = await page.evaluate(() => window.appHarness.sandboxCalls.find((c) => c.command === "decide_curation")?.args);
+    expect(decided).toMatchObject({ approve: true, scope: { roots: ["/Users/demo/notes"] } });
+    await expect(dock.locator(".curation-card").first()).toContainText("取材完成");
+  });
+
   test("user.ask Question Card: renders options + ink snapshot + note, submits structured answer, and supports dismiss", async ({ page }) => {
     const dock = await sandboxDock(page, {
       delayMs: 20,
