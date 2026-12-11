@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区中帮助用户搭建可回溯的数学地图（来源锚定、多分支守卫、约定卡符号表、表示核与表示绑定、欠账与证明上下文）。用户在 Mathscape 沙箱或调查中请求阅读材料、整理对象或构建工作网时使用。
 metadata:
-  version: "0.10.1"
+  version: "0.10.2"
   tool_schema_version: "mathscape-mcp/27"
 ---
 
-# Mathscape 数学地图构建 skill v0.10.1
+# Mathscape 数学地图构建 skill v0.10.2
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -32,9 +32,13 @@ D 不是跨表示的万能边，T 不是改名，X 不能隐藏需要证明的�
 
 ## 1. 第一次收到任务时怎么开始
 
-> **手稿对齐快车道**：若本轮 `<mathscape_turn_context>` 含 `[mathscape.ink_alignment]`，这是用户从手稿圈选片段发来的对齐/审证/点拨回合。**跳过下面常规建图开场（不要先建 `worknet_run`）**，直接读 `references/ink-alignment-postures.md`，结合本轮附带的片段图、短标签与关联材料（如有）按指定姿态回应；仅在用户明确要求建图或改图时才进入 S1–S5 流程。
+> **按本轮 `<mathscape_turn_context>` 信号路由（先于常规建图开场）**：
+> - **`[mathscape.ink_alignment]`（手稿对齐快车道）**：跳过常规建图开场与 `worknet_run`，直接读 `references/ink-alignment-postures.md`，结合附带的片段图、短标签与关联材料按指定姿态回应；仅在用户明确要求建图或改图时才进入 S1–S5。
+> - **`[mathscape.receipt_listen]`（演绎回执倾听轮）**：跳过常规建图开场与 `worknet_run`，按 §4.5 与 `feynman_align` 做倾听反馈，不认证、不发起 `propose_changes` / `scene.propose`。
+> - **`[mathscape.curation]`（独立取材轮）**：跳过常规建图开场与 `worknet_run`，按 §4.6 只在批准范围内找材料并提交 `ingest.propose`，不写地图。
+> - **普通问答 / 理解探索**：先看本轮 `[mathscape.inquiry_focus]`（或调 `inquiry.list`）与 `[mathscape.shelf]`，**优先帮用户搞懂问题**（可用 `sage.probe` 验算或 `scene.propose` 交互演示），仅在确实需要把可复用结构沉淀进地图时再进入下面 S1–S5，并严格按问题主模式（`mastery / unblock / perspective`）裁剪扩图深度。
 
-先不要创建节点或边，按下面顺序做：
+当确实进入地图构建（S1–S5）时，先不要创建节点或边，按下面顺序做：
 
 1. 读 `references/reader-primer.md`，确认自己理解 EMIR、R/D/T/X、Debt、guard 和 evidence；
 2. 读 `references/reference-index.md`，把本轮会用到的规范、案例和报告写成 `reference_reads`；
@@ -407,7 +411,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 2. **取材轮次**：用户批准后，Desktop 另开一轮取材，`<mathscape_turn_context>` 带 `[mathscape.curation]`（批准的目录、网址 / 主题、是否联网、清单上限、问题与纪律）。这一轮可以用自己的只读 shell / 文件工具在批准目录里翻找（`rg`、`cat`、`ls`），批准联网时可以检索、抓取网页；范围外的路径会被操作系统沙箱拒绝。
 3. **只交清单**：用 `ingest.propose` 提交取材清单：每项是批准目录内的文件（Markdown、PDF、代码或纯文本）或公网网址，写清为什么能回答问题，可给重点范围（标题或行号）。少而准；重复调用会替换清单。被拒的条目会带诊断（`outside_approved_roots`、`unsupported_type`、`network_not_approved` 等），按诊断修正。
 4. **不搬运、不写图**：不要把读到的内容抄进回复当作来源。取材轮次里不发提案。最后两三句话说明找了哪里、挑了什么、还缺什么。
-5. **取材区**：取材结束后，清单里的材料由 Desktop 从原路径 / 网址取回，放进工作区的 `shelf/`（网页存成可读的 Markdown，JSON / 文本 / 代码 / PDF 按原样）。之后每轮 `<mathscape_turn_context>` 带 `[mathscape.shelf]` 列出这些文件（路径、来源、理由、服务的问题）。用自己的 shell / 文件工具只读访问它们（`rg`、`cat`、`ls`，路径相对工作区根目录）。取材区的文件**不是来源层材料**：不上地图，也不能作为提案证据引用；需要锚定证据时，请用户在取材卡片里把那一项「登记为来源材料」（`registered_as` 非空即已登记，可用 `material.read` 读取并引用）。
+5. **取材区**：取材结束后，清单里的材料由 Desktop 从原路径 / 网址取回，放进工作区的 `shelf/`（网页存成可读的 Markdown，JSON / 文本 / 代码 / PDF 按原样）。之后每轮 `<mathscape_turn_context>` 带 `[mathscape.shelf]` 列出这些文件（路径、来源、理由、服务的问题）。请使用原生只读文件工具（`read` / `grep` / `glob` / `list`），在当前后端允许时也可使用只读 shell（`rg` / `cat` / `ls`），路径相对工作区根目录。取材区的文件**不是来源层材料**：不上地图，也不能作为提案证据引用；需要锚定证据时，请用户在取材卡片里把那一项「登记为来源材料」（`registered_as` 非空即已登记，可用 `material.read` 读取并引用）。
 
 如果某阶段所需能力不可用，输出应包含：
 

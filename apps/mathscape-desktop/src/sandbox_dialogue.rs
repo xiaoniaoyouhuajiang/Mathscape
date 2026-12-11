@@ -430,6 +430,7 @@ pub(crate) fn side_ask_tool_allowlist() -> Vec<String> {
         mathscape_mcp::tools::SCENE_GET,
         mathscape_mcp::tools::SAGE_PROBE,
         mathscape_mcp::tools::SAGE_DOCS,
+        mathscape_mcp::tools::INQUIRY_LIST,
         mathscape_mcp::tools::WORKSPACE_SEARCH,
         mathscape_mcp::tools::GRAPH_GET,
         mathscape_mcp::tools::GRAPH_NEIGHBORHOOD,

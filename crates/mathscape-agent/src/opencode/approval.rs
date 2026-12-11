@@ -350,4 +350,36 @@ mod tests {
             ApprovalDecision::Policy
         ));
     }
+
+    #[test]
+    fn shelf_files_are_readable_via_native_tools_and_not_editable() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("workspace/shelf/req-1")).unwrap();
+        std::fs::write(
+            root.path().join("workspace/shelf/req-1/01-note.md"),
+            "# note\n",
+        )
+        .unwrap();
+        let spec = spec(root.path());
+        assert!(permitted(
+            &spec,
+            &request("read", Path::new("shelf/req-1/01-note.md")),
+            ApprovalDecision::Policy
+        ));
+        assert!(permitted(
+            &spec,
+            &json!({"toolCall":{"title":"grep","kind":"search","rawInput":{"path":"shelf/req-1"}}}),
+            ApprovalDecision::Policy
+        ));
+        assert!(permitted(
+            &spec,
+            &json!({"toolCall":{"title":"list","kind":"other","rawInput":{"parentDir":"shelf","filepath":"shelf/req-1/01-note.md"}}}),
+            ApprovalDecision::Policy
+        ));
+        assert!(!permitted(
+            &spec,
+            &request("edit", Path::new("shelf/req-1/01-note.md")),
+            ApprovalDecision::Policy
+        ));
+    }
 }

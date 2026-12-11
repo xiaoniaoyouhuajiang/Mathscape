@@ -1352,6 +1352,7 @@ test.describe("S1 sandbox shell", () => {
     expect(created).toMatchObject({ roots: ["/Users/demo/notes"], network: false, inquiry_id: "mathscape:inquiry/1" });
 
     await page.keyboard.press("Escape");
+    await expect(panel).not.toHaveClass(/is-open/);
     const card = dock.locator(".curation-card").first();
     await expect(card).toContainText("取材 · 你发起");
     await expect(card).toContainText("取材完成");

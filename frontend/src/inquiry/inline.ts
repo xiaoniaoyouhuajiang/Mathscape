@@ -146,6 +146,23 @@ export class InquiryDock {
   /** The question whose map lens is on. */
   private lensId: string | null = null;
   private curationDraft: CurationDraft | null = null;
+  private readonly onDocumentKeydown = (event: KeyboardEvent): void => {
+    if (!this.isOpen || event.key !== "Escape" || event.defaultPrevented) return;
+    if (document.querySelector(".pi-lab-overlay, [role='dialog'][aria-modal='true']")) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (
+      active &&
+      active !== document.body &&
+      !this.panel.contains(active) &&
+      active !== this.toggleButton &&
+      (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    this.collapse(true);
+  };
 
   constructor(
     private readonly toggleButton: HTMLButtonElement,
@@ -155,6 +172,7 @@ export class InquiryDock {
     private readonly curate: Curate,
   ) {
     this.panel.id = "sandbox-inquiry-panel";
+    this.panel.tabIndex = -1;
     this.panel.setAttribute("aria-label", t("inquiry.panel.title"));
     this.panel.append(this.inner);
     this.setOpen(false);
@@ -253,6 +271,8 @@ export class InquiryDock {
     this.panel.setAttribute("aria-hidden", String(!open));
     this.toggleButton.setAttribute("aria-expanded", String(open));
     this.toggleButton.classList.toggle("is-active", open);
+    document.removeEventListener("keydown", this.onDocumentKeydown);
+    if (open) document.addEventListener("keydown", this.onDocumentKeydown);
   }
 
   private async reload(): Promise<void> {
@@ -365,6 +385,7 @@ export class InquiryDock {
   }
 
   private render(): void {
+    const hadFocus = this.panel.contains(document.activeElement);
     const board = this.board;
     const content = el("div", "inquiry-inline-content");
     content.append(this.newForm());
@@ -373,6 +394,9 @@ export class InquiryDock {
       if (board.explorations.length > 0) content.append(this.explorationList(board));
     }
     this.inner.replaceChildren(content);
+    if (hadFocus && this.isOpen && !this.panel.contains(document.activeElement)) {
+      this.panel.focus({ preventScroll: true });
+    }
   }
 
   private newForm(): HTMLElement {

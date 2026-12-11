@@ -32,7 +32,7 @@ use crate::workspace_settings::{CurationGrantScope, CurationNetworkPolicy, Works
 pub(crate) const CURATION_CONTEXT_KEY: &str = "mathscape.curation";
 const ACTOR: &str = "mathscape-desktop-user";
 
-const CURATION_RULES: &str = "这是一轮取材，不是普通对话：只在批准的目录和联网范围内找回答这个问题所需的材料。可以用自己的 shell / 文件工具（只读）翻目录、rg / cat、在批准联网时检索网页；用 ingest.propose 提交取材清单（每项写清为什么能回答问题，可选给出重点范围：标题或行号）。只挑真正需要的，少而准；不要把内容复述成来源，入库由用户勾选后 Desktop 按原字节完成。本轮不写地图、不发提案。最后用两三句话告诉用户你找了哪里、挑了什么、还缺什么。";
+const CURATION_RULES: &str = "这是一轮取材，不是普通对话：只在批准的目录和联网范围内找回答这个问题所需的材料。可以使用原生只读文件工具（read / grep / glob / list），在当前后端允许时也可使用只读 shell（rg / cat / ls）翻目录，批准联网时可检索网页；用 ingest.propose 提交取材清单（每项写清为什么能回答问题，可选给出重点范围：标题或行号）。只挑真正需要的，少而准；不要把内容复述成来源，入库由用户勾选后 Desktop 按原字节完成。本轮不写地图、不发提案。最后用两三句话告诉用户你找了哪里、挑了什么、还缺什么。";
 
 /// The read-only Mathscape tools a curation round may use, plus the list.
 pub(crate) fn curation_tool_allowlist() -> Vec<String> {
@@ -682,7 +682,7 @@ pub(crate) fn shelf_note(
         "dir": crate::curation_import::SHELF_DIR,
         "total": entries.len(),
         "items": items,
-        "rule": "取材区里的文件在工作区的 shelf/ 下，用自己的 shell / 文件工具只读访问（rg、cat、ls，路径相对工作区根目录）。它们不是来源层材料：不能作为提案证据引用；需要锚定证据时，请用户在取材卡片里把那一项登记为来源材料（registered_as 非空的已登记，可用 material.read 读取）。",
+        "rule": "取材区里的文件在工作区的 shelf/ 下，请使用原生只读文件工具（read / grep / glob / list），在当前后端允许时也可使用只读 shell（rg / cat / ls），路径相对工作区根目录。它们不是来源层材料：不能作为提案证据引用；需要锚定证据时，请用户在取材卡片里把那一项登记为来源材料（registered_as 非空的已登记，可用 material.read 读取）。",
     });
     Some(ContextNote {
         key: "mathscape.shelf".into(),

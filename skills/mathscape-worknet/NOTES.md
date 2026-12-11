@@ -73,3 +73,8 @@
 ## 仓库版变更（v0.10.1）
 
 - 取材区：取材清单由 Desktop 放进工作区 `shelf/`，每轮以 `mathscape.shelf` 列出；Agent 用自己的 shell / 文件工具只读访问。取材区不是来源层：不能作为提案证据，需用户手动「登记为来源材料」后才能引用（`SKILL.md` §4.6 第 5 条）。工具表未变（`mathscape-mcp/27`）。
+
+## 仓库版变更（v0.10.2）
+
+- `SKILL.md` §1 统一收口四类轮次路由（`mathscape.ink_alignment`、`mathscape.receipt_listen`、`mathscape.curation` 快车道与“先理解、后按主模式沉淀进地图”的普通探索规则），消除与常规建图开场的冲突。
+- `SKILL.md` §4.6 与取材区提示统一注明优先使用原生只读文件工具（`read` / `grep` / `glob` / `list`），在后端允许时配合只读 shell（`rg` / `cat` / `ls`），保证 Codex 与 OpenCode 双端一致读取 `shelf/`。工具表未变（`mathscape-mcp/27`）。
