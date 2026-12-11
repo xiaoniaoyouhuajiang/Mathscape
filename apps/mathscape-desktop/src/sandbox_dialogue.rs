@@ -186,7 +186,7 @@ pub enum DialogueUpdate {
         round_id: String,
     },
     /// A curation request changed (created, approved, running, finished,
-    /// new items), or its round used a tool (`tool` + `status`).
+    /// new items), or its round used a tool (`tool` + `status` + optional `detail`).
     Curation {
         sandbox_session_id: String,
         request_id: String,
@@ -194,6 +194,8 @@ pub enum DialogueUpdate {
         tool: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         status: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
 }
 
@@ -1706,10 +1708,9 @@ impl SandboxDialogueState {
                 {
                     extra_notes.push(inquiry_focus_note(&inquiry));
                 }
-                if let Some(note) = store
-                    .as_ref()
-                    .and_then(|store| curation::shelf_note(store, &investigation_id))
-                {
+                if let Some(note) = store.as_ref().and_then(|store| {
+                    curation::shelf_note(store, &investigation_id, focus.as_deref())
+                }) {
                     extra_notes.push(note);
                 }
                 let later_thread = threads.threads.len() > 1;

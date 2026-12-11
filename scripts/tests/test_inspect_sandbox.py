@@ -274,6 +274,221 @@ class InspectSandboxTests(unittest.TestCase):
             )
         self.assertEqual([c["pdf_page_index"] for c in checks], [1, 2])
 
+    def test_workspace_native_dialogue_and_pi_turns(self) -> None:
+        # Set up mother workspace SQLite with an ink_documents row and a workspace-native dialogue.
+        mother_db = self.ws / "mathscape.sqlite3"
+        conn = sqlite3.connect(mother_db)
+        conn.executescript(
+            """
+            CREATE TABLE ink_documents (
+                document_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL
+            );
+            CREATE TABLE proposed_change_sets (
+                change_set_id TEXT PRIMARY KEY,
+                investigation_id TEXT NOT NULL,
+                active_version INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE proposed_change_set_versions (
+                change_set_id TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                round_id TEXT NOT NULL,
+                proposal_json TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                state TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE change_set_decisions (
+                change_set_id TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                decided_by TEXT NOT NULL,
+                commit_id TEXT,
+                reason TEXT,
+                decided_at TEXT NOT NULL
+            );
+            CREATE TABLE map_objects (
+                object_id TEXT PRIMARY KEY,
+                object_shape TEXT NOT NULL,
+                entity_kind TEXT NOT NULL,
+                current_revision TEXT NOT NULL
+            );
+            CREATE TABLE map_object_revisions (
+                object_id TEXT NOT NULL,
+                revision_id TEXT NOT NULL,
+                lifecycle TEXT NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE artifact_locations (
+                artifact_id TEXT NOT NULL,
+                uri TEXT NOT NULL,
+                priority INTEGER NOT NULL
+            );
+            """
+        )
+        conn.execute("INSERT INTO ink_documents VALUES ('doc-astra', 'astra发现问题？')")
+        conn.commit()
+        conn.close()
+
+        ddir = self.ws / ".mathscape" / "dialogue"
+        pi_dir = ddir / "pi_turns" / "req-ink-001"
+        pi_dir.mkdir(parents=True)
+        (ddir / "session.json").write_text(
+            json.dumps(
+                {
+                    "sandbox_session_id": "workspace",
+                    "state": "active",
+                    "isolation": "workspace_native",
+                    "checkpoint_root": str(self.ws),
+                    "backend": "codex",
+                    "active_thread_id": "d1",
+                    "dialogue_threads": [
+                        {
+                            "thread_id": "d1",
+                            "created_at": "2026-12-11T14:00:00+08:00",
+                            "harness": {
+                                "backend": "codex",
+                                "tool_schema_version": "mathscape-mcp/27",
+                                "skill_version": "0.10.2",
+                                "last_turn_at": "2026-12-11T15:00:00+08:00",
+                            },
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (ddir / "transcript.jsonl").write_text(
+            "\n".join(
+                [
+                    json.dumps({"ts": "2026-12-11T14:10:00+08:00", "role": "user", "text": "普通提问", "thread_id": "d1"}),
+                    json.dumps(
+                        {
+                            "ts": "2026-12-11T14:11:00+08:00",
+                            "role": "agent",
+                            "text": "普通回答",
+                            "round_id": "codex-1",
+                            "outcome": "completed",
+                            "thread_id": "d1",
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "ts": "2026-12-11T14:28:00+08:00",
+                            "role": "user",
+                            "text": "〔卡壳点拨〕我对 mlp 的刻画对吗\n（手稿片段 ×1）",
+                            "thread_id": "d1",
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "ts": "2026-12-11T14:29:00+08:00",
+                            "role": "agent",
+                            "text": "残差更新式是对的",
+                            "round_id": "codex-2",
+                            "outcome": "completed",
+                            "thread_id": "d1",
+                        }
+                    ),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (ddir / "events.jsonl").write_text(
+            json.dumps(
+                {
+                    "round_id": "codex-2",
+                    "seq": 1,
+                    "type": "tool_call",
+                    "payload": {"call_id": "c-ink", "server": "mathscape", "tool": "inquiry.list", "args_summary": "{}"},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (pi_dir / "clip-1.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        (pi_dir / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "version": "mathscape-pi-turn/1",
+                    "frozen_at": "2026-12-11T14:28:00+08:00",
+                    "fingerprint": "fp-1",
+                    "clips": [
+                        {
+                            "index": 1,
+                            "file": "clip-1.png",
+                            "width": 1200,
+                            "height": 900,
+                            "page_id": "p1",
+                            "stroke_ids": ["s1", "s2", "s3"],
+                            "crop": {"x": 0, "y": 0, "width": 1200, "height": 900},
+                            "sha256": "deadbeef",
+                        }
+                    ],
+                    "request": {
+                        "request_id": "req-ink-001",
+                        "document_id": "doc-astra",
+                        "captured_head_seq": 42,
+                        "posture": "stuck_diagnose",
+                        "source_device": "pad",
+                        "thread_mode": "continue",
+                        "save_as_receipt": False,
+                        "note": "我对 mlp 的刻画对吗",
+                        "clips": [{"page_id": "p1", "stroke_ids": ["s1", "s2", "s3"], "label": "MLP图"}],
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (pi_dir / "receipt.json").write_text(
+            json.dumps(
+                {
+                    "request_id": "req-ink-001",
+                    "document_id": "doc-astra",
+                    "state": "completed",
+                    "seq": 2,
+                    "thread_id": "d1",
+                    "round_id": "codex-2",
+                    "fingerprint": "fp-1",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        # 1. `list` discovers both workspace-native dialogue and sandbox session, showing pi_turn_count.
+        listed = json.loads(self.run_cli("list", "--json"))
+        by_id = {entry["sandbox_session_id"]: entry for entry in listed}
+        self.assertIn("workspace", by_id)
+        self.assertIn("sbx-test-001", by_id)
+        self.assertEqual(by_id["workspace"]["isolation"], "workspace_native")
+        self.assertEqual(by_id["workspace"]["pi_turn_count"], 1)
+
+        # 2. `thread` on workspace pairs pi_turn onto the user turn and supports `--pi-only`.
+        thread_json = json.loads(self.run_cli("-s", "workspace", "thread", "d1", "--json"))
+        self.assertEqual(thread_json["pi_turn_count"], 1)
+        self.assertEqual(thread_json["turns"][2]["pi_turn"]["document_title"], "astra发现问题？")
+        self.assertEqual(thread_json["turns"][2]["pi_turn"]["clips"][0]["stroke_count"], 3)
+        self.assertEqual(thread_json["turns"][3]["pi_turn_request_id"], "req-ink-001")
+
+        pi_only = json.loads(self.run_cli("-s", "workspace", "thread", "d1", "--pi-only", "--json"))
+        self.assertEqual(pi_only["turn_count"], 2)
+
+        # 3. `pi-turns` lists and inspects individual handwritten submissions with clip path & paired reply.
+        pi_list = json.loads(self.run_cli("-s", "workspace", "pi-turns", "--json"))
+        self.assertEqual(pi_list["count"], 1)
+        self.assertTrue(pi_list["pi_turns"][0]["clips"][0]["path"].endswith("clip-1.png"))
+        self.assertEqual(pi_list["pi_turns"][0]["clips"][0]["label"], "MLP图")
+
+        pi_detail = self.run_cli("-s", "workspace", "ink", "latest", "--full")
+        self.assertIn("astra发现问题？", pi_detail)
+        self.assertIn("stuck_diagnose", pi_detail)
+        self.assertIn("clip-1.png", pi_detail)
+        self.assertIn("残差更新式是对的", pi_detail)
+        self.assertIn("mathscape.inquiry.list", pi_detail)
+
 
 if __name__ == "__main__":
     unittest.main()

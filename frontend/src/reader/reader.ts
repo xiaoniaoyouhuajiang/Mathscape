@@ -25,6 +25,8 @@ import {
 import { mountPdfViewer, type MountedPdfViewer } from "./pdf-viewer";
 import { showContextMenu } from "../graph/context-menu";
 import { eventBus } from "../core/events";
+import { errorMessage } from "../core/ipc";
+import { readShelfFile, registerShelfItem, type ShelfFilePreview } from "../curation/api";
 import { openInkSnapshot } from "../ink/persistence";
 import { mountInkSnapshotReader, type InkReaderFocus } from "../ink/snapshot-reader";
 import "./reader.css";
@@ -363,6 +365,233 @@ export class ArtifactReader {
         status.textContent = this.error;
       }
       return false;
+    }
+  }
+
+  /**
+   * Read-only preview of a workspace `shelf/` file (Markdown/KaTeX, code/text,
+   * or PDF) without registering it on the map. Offers one-click registration
+   * when the file belongs to an unregistered curation item.
+   */
+  async openShelfFile(
+    sandboxSessionId: string | null,
+    shelfPath: string,
+    options: {
+      title?: string;
+      onRegistered?: () => void;
+      onToast?: (message: string, kind: "success" | "error") => void;
+    } = {},
+  ): Promise<boolean> {
+    this.close();
+    this.openCount += 1;
+    this.state = "loading";
+    eventBus.emit("reader-opened");
+    const generation = this.generation;
+    const mainPane = element("div");
+    mainPane.className = "reader-main-pane reader-shelf-preview";
+    mainPane.dataset.shelfPath = shelfPath;
+    this.mainPane = mainPane;
+
+    const fallbackTitle = options.title || shelfPath.split("/").pop() || shelfPath;
+    const heading = element("h2", fallbackTitle);
+    const actions = element("div");
+    actions.className = "reader-shelf-actions";
+    const badge = element("span", t("curation.shelf.previewBadge"));
+    badge.className = "reader-shelf-badge";
+    actions.append(badge);
+
+    if (this.overlayCloseHandler && this.host.parentElement?.id !== "ink-split-reader") {
+      const closeBtn = element("button", t("curation.shelf.closeReader"));
+      closeBtn.type = "button";
+      closeBtn.className = "reader-close-overlay-btn";
+      closeBtn.onclick = () => this.overlayCloseHandler?.();
+      actions.append(closeBtn);
+    }
+
+    const headerRow = element("div");
+    headerRow.className = "reader-heading-row";
+    headerRow.append(heading, actions);
+    const status = element("p", t("curation.shelf.loading"));
+    mainPane.append(headerRow, status);
+    this.host.append(mainPane);
+
+    try {
+      const preview = await readShelfFile(sandboxSessionId, shelfPath);
+      if (generation !== this.generation) return false;
+      heading.textContent = preview.title || preview.filename || fallbackTitle;
+      this.mountShelfHeaderControls(actions, preview, sandboxSessionId, options);
+      mainPane.append(this.buildShelfMeta(preview));
+
+      if (preview.kind === "markdown") {
+        const stage = element("div");
+        stage.className = "md-paper-stage";
+        const body = element("article");
+        body.className = "markdown-body";
+        body.innerHTML = markdownRenderer().render(preview.text ?? "");
+        this.wireShelfMarkdownLinks(body, preview.shelfPath, sandboxSessionId, options);
+        stage.append(body);
+        mainPane.append(stage);
+      } else if (preview.kind === "pdf") {
+        const bytes = decodeBase64Bytes(preview.pdfBase64 ?? "");
+        if (!bytes.byteLength) throw new Error(t("curation.shelf.pdfEmpty"));
+        const syntheticInfo: ContentInfo = {
+          artifact_id: `shelf:${preview.shelfPath}`,
+          media_type: "application/pdf",
+          byte_size: bytes.byteLength,
+          contexts: [],
+        };
+        const mounted = await mountPdfViewer(
+          mainPane,
+          syntheticInfo,
+          () => generation !== this.generation,
+          {
+            bytes,
+            onError: (err) => {
+              this.error = err.message;
+            },
+          },
+        );
+        if (generation !== this.generation) {
+          mounted?.dispose();
+          return false;
+        }
+        if (mounted) {
+          this.disposeDocument = () => mounted.dispose();
+        }
+      } else {
+        const pre = element("pre", preview.text ?? "");
+        pre.className = "reader-text reader-shelf-code";
+        if (preview.language) pre.dataset.language = preview.language;
+        mainPane.append(pre);
+      }
+
+      if (generation !== this.generation) return false;
+      if (this.error) throw new Error(this.error);
+      status.remove();
+      this.state = "ready";
+      return true;
+    } catch (error) {
+      if (generation === this.generation) {
+        this.state = "error";
+        this.error = error instanceof Error ? error.message : String(error);
+        status.textContent = this.error;
+      }
+      return false;
+    }
+  }
+
+  private mountShelfHeaderControls(
+    actions: HTMLElement,
+    preview: ShelfFilePreview,
+    sandboxSessionId: string | null,
+    options: { onRegistered?: () => void; onToast?: (message: string, kind: "success" | "error") => void },
+  ): void {
+    const closeBtn = actions.querySelector(".reader-close-overlay-btn");
+    if (!preview.itemId) return;
+    if (preview.artifactId) {
+      const done = element("span", t("curation.shelf.registered"));
+      done.className = "reader-shelf-badge is-registered";
+      actions.insertBefore(done, closeBtn);
+      return;
+    }
+    if (!sandboxSessionId) return;
+    const itemId = preview.itemId;
+    const displayName = preview.title || preview.filename;
+    const registerBtn = element("button", t("curation.shelf.register"));
+    registerBtn.type = "button";
+    registerBtn.className = "reader-shelf-register-btn";
+    registerBtn.onclick = () => {
+      registerBtn.disabled = true;
+      registerBtn.textContent = t("curation.shelf.registering");
+      void registerShelfItem(sandboxSessionId, itemId)
+        .then((reg) => {
+          eventBus.emit("source-map-changed", { reason: "curation", preserveReader: true });
+          options.onRegistered?.();
+          const done = element("span", t("curation.shelf.registered"));
+          done.className = "reader-shelf-badge is-registered";
+          registerBtn.replaceWith(done);
+          const msg = reg.fallbackNote
+            ? t("curation.shelf.registeredWithFallback", { name: displayName, note: reg.fallbackNote })
+            : t("curation.shelf.registeredToast", { name: displayName });
+          options.onToast?.(msg, "success");
+        })
+        .catch((err) => {
+          registerBtn.disabled = false;
+          registerBtn.textContent = t("curation.shelf.register");
+          options.onToast?.(errorMessage(err), "error");
+        });
+    };
+    actions.insertBefore(registerBtn, closeBtn);
+  }
+
+  private buildShelfMeta(preview: ShelfFilePreview): HTMLElement {
+    const meta = element("div");
+    meta.className = "reader-shelf-meta";
+    const pathCode = element("code", preview.shelfPath);
+    pathCode.className = "reader-shelf-path";
+    meta.append(pathCode);
+    if (preview.locator) {
+      const src = element("span", t("curation.shelf.sourceLabel", { locator: preview.locator }));
+      src.className = "reader-shelf-meta-item";
+      meta.append(src);
+    }
+    if (preview.reason) {
+      const reason = element("p", t("curation.shelf.reasonLabel", { reason: preview.reason }));
+      reason.className = "reader-shelf-meta-line";
+      meta.append(reason);
+    }
+    if (preview.focus) {
+      const focus = element("p", t("curation.shelf.focusLabel", { focus: preview.focus }));
+      focus.className = "reader-shelf-meta-line";
+      meta.append(focus);
+    }
+    if (preview.truncated) {
+      const warn = element("p", t("curation.shelf.truncatedHint", { bytes: preview.byteSize }));
+      warn.className = "reader-shelf-truncated";
+      meta.append(warn);
+    }
+    return meta;
+  }
+
+  private wireShelfMarkdownLinks(
+    body: HTMLElement,
+    currentShelfPath: string,
+    sandboxSessionId: string | null,
+    options: { onRegistered?: () => void; onToast?: (message: string, kind: "success" | "error") => void },
+  ): void {
+    const baseDir = currentShelfPath.includes("/") ? currentShelfPath.slice(0, currentShelfPath.lastIndexOf("/") + 1) : "shelf/";
+    for (const code of body.querySelectorAll<HTMLElement>("code")) {
+      const candidate = code.textContent?.trim() ?? "";
+      if (!candidate.startsWith("shelf/") || /\s/.test(candidate) || candidate.includes("..")) continue;
+      code.classList.add("reader-shelf-path-link");
+      code.setAttribute("role", "button");
+      code.tabIndex = 0;
+      const openTarget = () => {
+        void this.openShelfFile(sandboxSessionId, candidate, options);
+      };
+      code.addEventListener("click", openTarget);
+      code.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openTarget();
+        }
+      });
+    }
+    for (const anchor of body.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+      const href = anchor.getAttribute("href")?.trim() ?? "";
+      if (!href) continue;
+      if (/^https?:\/\//i.test(href)) {
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+        continue;
+      }
+      if (href.startsWith("#")) continue;
+      const resolved = resolveRelativeShelfPath(baseDir, href);
+      if (!resolved) continue;
+      anchor.addEventListener("click", (event) => {
+        event.preventDefault();
+        void this.openShelfFile(sandboxSessionId, resolved, options);
+      });
     }
   }
 
@@ -2016,4 +2245,33 @@ export class ArtifactReader {
     });
     await render();
   }
+}
+
+function decodeBase64Bytes(encoded: string): Uint8Array {
+  const cleaned = encoded.replace(/\s+/g, "");
+  if (!cleaned) return new Uint8Array(0);
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function resolveRelativeShelfPath(baseDir: string, href: string): string | null {
+  const withoutHash = href.split("#")[0]?.split("?")[0]?.trim() ?? "";
+  if (!withoutHash) return null;
+  const raw = withoutHash.startsWith("shelf/") ? withoutHash : baseDir + withoutHash;
+  const segments: string[] = [];
+  for (const part of raw.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (segments.length <= 1) return null;
+      segments.pop();
+    } else {
+      segments.push(part);
+    }
+  }
+  if (segments[0] !== "shelf" || segments.length < 2) return null;
+  return segments.join("/");
 }

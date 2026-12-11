@@ -56,6 +56,8 @@ export interface PdfViewerMountOptions {
   onCloseReference?: () => void;
   /** Notifies the host when an async range read fails fatally. */
   onError?: (error: Error) => void;
+  /** Optional in-memory PDF bytes (used for read-only shelf previews without an artifact_id). */
+  bytes?: Uint8Array;
 }
 
 export interface MountedPdfViewer {
@@ -95,7 +97,12 @@ export async function mountPdfViewer(
   options: PdfViewerMountOptions = {},
 ): Promise<MountedPdfViewer | null> {
   const requestedPageIndex = options.pdfPageIndex;
-  const initial = await readRange(info.artifact_id, 0, Math.min(65536, info.byte_size));
+  const inMemoryBytes = options.bytes;
+  const byteSize = inMemoryBytes ? inMemoryBytes.byteLength : info.byte_size;
+  const readChunk = inMemoryBytes
+    ? (begin: number, length: number) => Promise.resolve(inMemoryBytes.subarray(begin, Math.min(inMemoryBytes.byteLength, begin + length)))
+    : (begin: number, length: number) => readRange(info.artifact_id, begin, length);
+  const initial = await readChunk(0, Math.min(65536, byteSize));
   if (isStale()) return null;
 
   const failure = element("p");
@@ -109,9 +116,9 @@ export async function mountPdfViewer(
   let disposeRef: () => void = () => {};
 
   const transport = new ArtifactPdfTransport(
-    info.byte_size,
+    byteSize,
     initial,
-    (begin, length) => readRange(info.artifact_id, begin, length),
+    readChunk,
     (error) => {
       if (isStale() || firstFailure) return;
       firstFailure = error;

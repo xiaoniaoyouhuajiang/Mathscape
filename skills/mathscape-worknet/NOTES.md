@@ -78,3 +78,7 @@
 
 - `SKILL.md` §1 统一收口四类轮次路由（`mathscape.ink_alignment`、`mathscape.receipt_listen`、`mathscape.curation` 快车道与“先理解、后按主模式沉淀进地图”的普通探索规则），消除与常规建图开场的冲突。
 - `SKILL.md` §4.6 与取材区提示统一注明优先使用原生只读文件工具（`read` / `grep` / `glob` / `list`），在后端允许时配合只读 shell（`rg` / `cat` / `ls`），保证 Codex 与 OpenCode 双端一致读取 `shelf/`。工具表未变（`mathscape-mcp/27`）。
+
+## 仓库版变更（v0.10.3）
+
+- 对齐 [以问题为锚的资料工作台与理解档案 v0.2](../../docs/proposals/inquiry-curation-v0.2.md)（Slice E + F）：`ingest.propose` 新增可选结构化 `dossier`（`premise_note`、`sections`、`gaps`、`follow_up_questions`），由 Desktop 确定性渲染问题导览 `INDEX.md`；`SKILL.md` §4.6 补充「区分引子页 vs 一手正文（arXiv 优先正文、仓库优先汇总）」「按主模式控制取材节奏」及「普通对话先读聚焦问题的 `INDEX.md`」纪律。工具表未变（`mathscape-mcp/27`）。

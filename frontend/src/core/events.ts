@@ -29,6 +29,13 @@ export interface MathscapeEventMap {
   "source-map-changed": { reason?: string; preserveReader?: boolean } | void;
   "discovery-runs-changed": void;
   "open-source": OpenSourceDetail;
+  /** Read-only in-app preview of a file under `<workspace>/shelf/` (Slice E/F). */
+  "open-shelf-file": {
+    sandboxSessionId: string | null;
+    shelfPath: string;
+    title?: string;
+    onRegistered?: () => void;
+  };
   "open-ink-document": { documentId: string };
   /** N2: a note link changed; overlays and reader markers reload. */
   "ink-links-changed": void;
@@ -114,6 +121,7 @@ export class MathscapeEventBus {
       "source-map-changed",
       "discovery-runs-changed",
       "open-source",
+      "open-shelf-file",
       "open-ink-document",
       "ink-links-changed",
       "ink-notes-changed",

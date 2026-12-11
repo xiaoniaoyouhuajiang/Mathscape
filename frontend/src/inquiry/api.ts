@@ -4,6 +4,7 @@
  * user's own questions; agents only read them and cite them in `serves`.
  */
 import { safeInvoke } from "../core/ipc";
+import type { CurationDossier, CurationItem } from "../curation/api";
 
 export type InquiryMode = "mastery" | "unblock" | "perspective";
 export type InquiryStatus = "open" | "narrowed" | "answered" | "dormant" | "dropped";
@@ -115,7 +116,17 @@ export interface LinkedChangeSet {
   objects: string[];
 }
 
-export type InquiryView = Inquiry & { serving: LinkedChangeSet[]; receipts: InquiryReceipt[] };
+export interface InquiryMaterialsView {
+  indexShelfPath?: string | null;
+  dossier?: CurationDossier | null;
+  items: CurationItem[];
+}
+
+export type InquiryView = Inquiry & {
+  serving: LinkedChangeSet[];
+  receipts: InquiryReceipt[];
+  materials?: InquiryMaterialsView;
+};
 export type ExplorationView = LinkedChangeSet & { note: string | null };
 
 export interface InquiryBoard {

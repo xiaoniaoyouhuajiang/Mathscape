@@ -1353,7 +1353,15 @@ test.describe("S1 sandbox shell", () => {
 
     await page.keyboard.press("Escape");
     await expect(panel).not.toHaveClass(/is-open/);
-    const card = dock.locator(".curation-card").first();
+    // Dialogue tab stays uncluttered: only a compact single-line curation banner sits above the composer.
+    const banner = dock.locator(".curation-banner");
+    await expect(banner).toContainText("取材完成 · 2 份材料");
+    await expect(dock.locator(".curation-deck")).toBeHidden();
+    // Clicking 「查看清单」 opens the full-height 「取材」 tab.
+    await banner.getByRole("button", { name: "查看清单" }).click();
+    const deck = dock.locator(".curation-deck");
+    await expect(deck).toBeVisible();
+    const card = deck.locator(".curation-card").first();
     await expect(card).toContainText("取材 · 你发起");
     await expect(card).toContainText("取材完成");
     await expect(card.locator(".curation-summary code")).toHaveText("attn/");
@@ -1377,15 +1385,17 @@ test.describe("S1 sandbox shell", () => {
     await page.screenshot({ path: "../.test-runs/curation-list.png" });
     // Dismissed cards stay in the history and can be reopened.
     await card.getByRole("button", { name: "收起" }).click();
-    await expect(dock.locator(".curation-card")).toHaveCount(0);
-    await dock.getByRole("button", { name: "取材记录（1）" }).click();
-    await dock.locator(".curation-history-row").getByRole("button", { name: "展开" }).click();
-    await expect(dock.locator(".curation-card")).toHaveCount(1);
-    await dock.locator(".curation-card").getByRole("button", { name: "收起" }).click();
+    await expect(deck.locator(".curation-card")).toHaveCount(0);
+    await deck.getByRole("button", { name: "取材记录（1）" }).click();
+    await deck.locator(".curation-history-row").getByRole("button", { name: "展开" }).click();
+    await expect(deck.locator(".curation-card")).toHaveCount(1);
+    await deck.locator(".curation-card").getByRole("button", { name: "收起" }).click();
 
-    // The agent's request: the user narrows the scope, then approves.
+    // Return to Dialogue tab: an agent's pending curation request still surfaces inline for approval.
+    await page.keyboard.press("Escape");
+    await expect(deck).toBeHidden();
     await page.evaluate(() => window.appHarness.agentCuration("sbx_demo", ["/Users/demo/notes", "/Users/demo"]));
-    const request = dock.locator(".curation-card.state-pending");
+    const request = dock.locator(".curation-banner-slot .curation-card.state-pending");
     await expect(request).toContainText("取材请求 · 来自小π");
     await expect(request).toContainText("等你批准");
     await request.locator(".curation-root").filter({ hasText: /^\/Users\/demo×$/ }).getByRole("button", { name: "移除这个目录" }).click();
@@ -1394,7 +1404,7 @@ test.describe("S1 sandbox shell", () => {
     await request.getByRole("button", { name: "批准并开始" }).click();
     const decided = await page.evaluate(() => window.appHarness.sandboxCalls.find((c) => c.command === "decide_curation")?.args);
     expect(decided).toMatchObject({ approve: true, scope: { roots: ["/Users/demo/notes"] } });
-    await expect(dock.locator(".curation-card").first()).toContainText("取材完成");
+    await expect(dock.locator(".curation-banner")).toContainText("取材完成");
   });
 
   test("Materials can be taken off the map and put back", async ({ page }) => {
@@ -1533,8 +1543,10 @@ test.describe("S1 sandbox shell", () => {
     await form.getByRole("button", { name: "开始取材" }).click();
     await page.keyboard.press("Escape");
     await expect(panel).not.toHaveClass(/is-open/);
-    await expect(dock.locator(".curation-card")).toBeVisible();
-    await expect(dock.locator(".curation-item")).toHaveCount(3);
+    await expect(dock.locator(".curation-banner")).toContainText("取材完成");
+    await dock.getByRole("button", { name: "取材", exact: true }).click();
+    await expect(dock.locator(".curation-deck .curation-card")).toBeVisible();
+    await expect(dock.locator(".curation-deck .curation-item")).toHaveCount(3);
     const curationCalls = await page.evaluate(() =>
       window.appHarness.sandboxCalls.filter((c) => c.command === "create_curation").map((c) => c.args),
     );
@@ -1547,6 +1559,100 @@ test.describe("S1 sandbox shell", () => {
       window.appHarness.proposalReview.calls.filter((c) => c.command === "investigation").map((c) => c.args),
     );
     expect(invCalls.at(-1)).toEqual({ sandboxSessionId: "workspace" });
+  });
+
+  test("Slice E & F: URL prefill, dossier/INDEX shelf preview, handoff to 小π, and resolved inquiry material archive", async ({ page }) => {
+    await page.getByRole("button", { name: "展开沙箱对话" }).click();
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    await expect(dock).toBeVisible();
+
+    // 1. Add a question containing a URL; opening 「取材」 auto-extracts the URL & enables network.
+    const inquiryToggle = dock.getByRole("button", { name: "我的问题", exact: true });
+    await inquiryToggle.click();
+    const panel = dock.locator(".inquiry-inline");
+    await panel.locator(".inquiry-inline-text").fill("请结合 https://example.org/weight-space，解释权重空间里的缩放因子");
+    await panel.locator(".inquiry-inline-text").press("Enter");
+    await inquiryToggle.click();
+    await panel.locator(".inquiry-row-more").click();
+    await panel.getByRole("button", { name: "取材", exact: true }).click();
+    const form = panel.locator(".inquiry-curation-form");
+    await expect(form.getByRole("textbox", { name: "网址，每行一个（需要联网）" })).toHaveValue("https://example.org/weight-space");
+    await expect(form.getByRole("checkbox", { name: "允许联网" })).toBeChecked();
+    await form.getByRole("button", { name: "开始取材" }).click();
+    await expect(form).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(panel).not.toHaveClass(/is-open/);
+
+    // 2. Dialogue tab shows compact banner; full header & window controls stay locked at top in every tab.
+    const assertHeaderLocked = async () => {
+      const dockBox = (await dock.boundingBox())!;
+      const headerBox = (await dock.locator(".sandbox-dock-header").boundingBox())!;
+      const modeBox = (await dock.locator(".sandbox-dock-mode").boundingBox())!;
+      expect(headerBox.y).toBeGreaterThanOrEqual(dockBox.y - 1);
+      expect(headerBox.height).toBeGreaterThan(40);
+      expect(modeBox.y).toBeGreaterThanOrEqual(dockBox.y);
+      expect(modeBox.height).toBeGreaterThanOrEqual(24);
+    };
+    const banner = dock.locator(".curation-banner");
+    await expect(banner).toContainText("取材完成 · 2 份材料");
+    await expect(dock.locator(".curation-deck")).toBeHidden();
+    await assertHeaderLocked();
+
+    // Switch to full 「取材」 tab via the banner button; verify dossier premise check, gaps, follow-ups, and locked header.
+    await banner.getByRole("button", { name: "查看清单" }).click();
+    const deck = dock.locator(".curation-deck");
+    await expect(deck).toBeVisible();
+    await assertHeaderLocked();
+    const card = deck.locator(".curation-card").first();
+    await expect(card).toContainText("取材完成");
+    await expect(card.locator(".curation-premise")).toContainText("前提校准");
+    await expect(card.locator(".curation-dossier-gap")).toContainText("LayerNorm");
+    await expect(card.locator(".curation-followup-row")).toContainText("cosine attention");
+
+    // 3. Clicking 「打开资料导览 (INDEX.md)」 opens read-only shelf preview without registering to map;
+    //    clicking the inline `shelf/...` link inside INDEX.md opens the sibling shelf Markdown with KaTeX.
+    await card.getByRole("button", { name: "打开资料导览 (INDEX.md)" }).click();
+    const reader = page.locator("#reader");
+    await expect(reader).toBeVisible();
+    await expect(reader.locator(".reader-shelf-badge")).toContainText("取材区 · 只读");
+    await expect(reader).toContainText("问题资料导览");
+    await reader.locator(".reader-shelf-path-link").first().click();
+    await expect(reader).toContainText("Scaled Dot-Product");
+    await expect(reader.locator(".reader-shelf-register-btn")).toBeVisible();
+    await reader.getByRole("button", { name: "← 返回当前地图" }).click();
+    await expect(reader).toBeHidden();
+
+    // 4. Clicking 「记为我的问题」 creates a user-owned sub-question; 「带着这批材料问小π」 auto-returns to Dialogue tab and sends.
+    await card.locator(".curation-followup-add").click();
+    await card.getByRole("button", { name: "带着这批材料问小π" }).click();
+    await expect(deck).toBeHidden();
+    await expect(dock.locator(".sandbox-dock-body")).toBeVisible();
+    await expect(dock.locator(".sandbox-line.role-user").last()).toContainText("INDEX.md");
+
+    // 5. Mark the original inquiry as understood (with an understood receipt); its 「问题资料区」 remains accessible!
+    await inquiryToggle.click();
+    await assertHeaderLocked();
+    const origRow = panel.locator(".inquiry-row").filter({ hasText: "权重空间里的缩放因子" });
+    await expect(panel.locator(".inquiry-row")).toHaveCount(2);
+    // Ensure details are expanded for the original inquiry.
+    if (await origRow.locator(".inquiry-row-details").count() === 0) {
+      await origRow.locator(".inquiry-row-more").click();
+    }
+    await origRow.getByRole("button", { name: "记一条回执" }).click();
+    await origRow.locator(".inquiry-receipt-body").fill("我用方差推导验证了除以根号 d 的原因。");
+    await origRow.getByRole("button", { name: "保存回执" }).click();
+    await origRow.locator(".inquiry-receipt").getByRole("radio", { name: "已理解" }).click();
+    await origRow.getByRole("button", { name: "标为已理解" }).click();
+    await origRow.getByRole("button", { name: "确认", exact: true }).click();
+    await expect(origRow.locator(".inquiry-resolve")).toContainText("已理解");
+
+    // Even after resolution, the learner can still open INDEX.md and shelved files directly from 「问题资料区」.
+    const materials = origRow.locator(".inquiry-materials");
+    await expect(materials).toBeVisible();
+    await expect(materials).toContainText("问题资料区（2）");
+    await materials.getByRole("button", { name: "阅读" }).first().click();
+    await expect(reader).toBeVisible();
+    await expect(reader).toContainText("Scaled Dot-Product");
   });
 
 });

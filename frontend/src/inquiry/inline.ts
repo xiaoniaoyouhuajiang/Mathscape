@@ -23,9 +23,12 @@
 import { textElement } from "../core/dom";
 import { eventBus } from "../core/events";
 import { errorMessage } from "../core/ipc";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { renderBubbleHtml } from "../sandbox/bubble";
-import { lines, pickCurationDirectory, type CurationScope } from "../curation/api";
+import {
+  extractUrlsFromText, lines, pickCurationDirectory, registerShelfItem, shortLocator,
+  type CurationItem, type CurationScope,
+} from "../curation/api";
 import {
   INQUIRY_MODES, SELF_ASSESSMENTS, SETTABLE_STATUSES, attachChangeSet, createInquiry, createReceipt,
   listInquiries, resolveInquiry, updateInquiry, updateReceipt, withdrawReceipt,
@@ -44,6 +47,14 @@ type Toast = (message: string, kind: "success" | "error") => void;
 type Listen = (receiptId: string) => Promise<boolean>;
 /** Starts a curation round the user asked for; false when refused. */
 type Curate = (scope: CurationScope) => Promise<boolean>;
+
+export interface InquiryDockExtras {
+  getSessionId?: () => string | null;
+  onAskPrompt?: (prompt: string, inquiryId: string) => void;
+  onShelfChanged?: () => void;
+  onOpenChange?: (open: boolean) => void;
+  onCountChange?: (count: number) => void;
+}
 
 interface CurationDraft {
   inquiryId: string;
@@ -146,9 +157,13 @@ export class InquiryDock {
   /** The question whose map lens is on. */
   private lensId: string | null = null;
   private curationDraft: CurationDraft | null = null;
+  private readonly workingShelfItems = new Set<string>();
+  private readonly addedFollowUps = new Set<string>();
   private readonly onDocumentKeydown = (event: KeyboardEvent): void => {
     if (!this.isOpen || event.key !== "Escape" || event.defaultPrevented) return;
-    if (document.querySelector(".pi-lab-overlay, [role='dialog'][aria-modal='true']")) return;
+    for (const modal of document.querySelectorAll<HTMLElement>(".pi-lab-overlay, [role='dialog'][aria-modal='true']")) {
+      if (!modal.closest("[hidden]") && getComputedStyle(modal).display !== "none") return;
+    }
     const active = document.activeElement as HTMLElement | null;
     if (
       active &&
@@ -170,6 +185,7 @@ export class InquiryDock {
     private readonly returnFocus: () => void,
     private readonly listen: Listen,
     private readonly curate: Curate,
+    private readonly extras: InquiryDockExtras = {},
   ) {
     this.panel.id = "sandbox-inquiry-panel";
     this.panel.tabIndex = -1;
@@ -200,6 +216,24 @@ export class InquiryDock {
   /** The inquiry the next message is about, if the user focused one. */
   focusedInquiryId(): string | null {
     return this.focused;
+  }
+
+  /** Programmatically focuses a question (e.g. curation handoff to 小π). */
+  focusInquiry(inquiryId: string | null, pulse = false): void {
+    this.setFocus(inquiryId, pulse);
+  }
+
+  /** Creates a user-owned sub-question from a dossier suggestion. */
+  async createSubInquiry(question: string, parentInquiryId: string | null): Promise<void> {
+    const trimmed = question.trim();
+    if (!trimmed || !this.investigationId) return;
+    const parent = parentInquiryId ? this.board?.inquiries.find(item => item.inquiry_id === parentInquiryId) : null;
+    const mode = parent?.mode ?? this.mode;
+    const ok = await this.run(() =>
+      createInquiry({ text: trimmed, mode, parent_id: parentInquiryId }, this.investigationId));
+    if (ok) {
+      this.toast(t("curation.dossier.addedAsInquiry", { question: summary(trimmed) }), "success");
+    }
   }
 
   /** Whether a dialogue message can be kept as a receipt (a question is focused). */
@@ -241,6 +275,7 @@ export class InquiryDock {
     this.setLens(null);
     this.resolving = null;
     this.focused = investigationId ? localStorage.getItem(FOCUS_KEY + investigationId) : null;
+    this.extras.onCountChange?.(0);
     this.collapse(false);
     this.renderCapsule(false);
     if (investigationId) void this.reload();
@@ -266,6 +301,8 @@ export class InquiryDock {
   }
 
   private setOpen(open: boolean): void {
+    const changed = this.isOpen !== open;
+    this.panel.hidden = !open;
     this.panel.classList.toggle("is-open", open);
     this.panel.toggleAttribute("inert", !open);
     this.panel.setAttribute("aria-hidden", String(!open));
@@ -273,6 +310,7 @@ export class InquiryDock {
     this.toggleButton.classList.toggle("is-active", open);
     document.removeEventListener("keydown", this.onDocumentKeydown);
     if (open) document.addEventListener("keydown", this.onDocumentKeydown);
+    if (changed) this.extras.onOpenChange?.(open);
   }
 
   private async reload(): Promise<void> {
@@ -281,6 +319,7 @@ export class InquiryDock {
       const board = await listInquiries(investigation);
       if (investigation !== this.investigationId) return;
       this.board = board;
+      this.extras.onCountChange?.(board.inquiries.length);
     } catch (error) {
       this.toast(errorMessage(error), "error");
       return;
@@ -524,9 +563,19 @@ export class InquiryDock {
     lens.title = t("inquiry.lens.showTitle");
     const curating = this.curationDraft?.inquiryId === inquiry.inquiry_id;
     const curate = button(t("curation.form.open"), `sandbox-btn sandbox-btn-quiet inquiry-curate-toggle${curating ? " is-on" : ""}`, () => {
-      this.curationDraft = curating ? null : {
-        inquiryId: inquiry.inquiry_id, roots: [], urls: "", queries: "", network: false, reason: questionText(inquiry),
-      };
+      if (curating) {
+        this.curationDraft = null;
+      } else {
+        const extracted = extractUrlsFromText(`${inquiry.text}\n${inquiry.refined_text ?? ""}`);
+        this.curationDraft = {
+          inquiryId: inquiry.inquiry_id,
+          roots: [],
+          urls: extracted.join("\n"),
+          queries: "",
+          network: extracted.length > 0,
+          reason: questionText(inquiry),
+        };
+      }
       this.render();
     });
     curate.title = t("curation.form.openTitle");
@@ -535,8 +584,158 @@ export class InquiryDock {
     tools.append(lens, curate);
     details.append(tools);
     if (curating && this.curationDraft) details.append(this.curationForm(this.curationDraft));
+    const materials = this.materialsSection(inquiry);
+    if (materials) details.append(materials);
     details.append(this.receiptSection(inquiry), this.resolveSection(inquiry));
     return details;
+  }
+
+  /**
+   * Read-only archive of curation materials & dossier anchored to this inquiry.
+   * Shown for both active and resolved (`answered`) questions so the learner
+   * can always trace back the primary sources behind their receipts.
+   */
+  private materialsSection(inquiry: InquiryView): HTMLElement | null {
+    const materials = inquiry.materials;
+    if (!materials) return null;
+    const items = materials.items ?? [];
+    const indexPath = materials.indexShelfPath ?? null;
+    const dossier = materials.dossier ?? null;
+    if (!indexPath && !dossier && items.length === 0) return null;
+
+    const section = el("div", "inquiry-materials");
+    section.append(el(
+      "div",
+      "inquiry-inline-heading",
+      items.length > 0
+        ? t("inquiry.materials.heading", { count: items.length })
+        : t("inquiry.materials.headingIndexOnly"),
+    ));
+
+    if (dossier?.premise_note?.trim()) {
+      const premise = el("div", "inquiry-materials-premise");
+      premise.append(el("span", "inquiry-materials-premise-label", t("curation.dossier.premiseLabel")));
+      const body = el("div", "markdown-body");
+      body.innerHTML = renderBubbleHtml(dossier.premise_note);
+      premise.append(body);
+      section.append(premise);
+    }
+
+    if (indexPath) {
+      section.append(button(t("inquiry.materials.openIndex"), "sandbox-btn sandbox-btn-quiet inquiry-materials-index", () => {
+        this.openShelfPreview(indexPath, "INDEX.md");
+      }));
+    }
+
+    if (items.length > 0) {
+      const list = el("ul", "inquiry-materials-list");
+      for (const item of items) list.append(this.materialRow(item));
+      section.append(list);
+    }
+
+    if (dossier?.follow_up_questions?.length) {
+      const block = el("div", "inquiry-materials-followups");
+      block.append(el("span", "inquiry-inline-label", t("curation.dossier.followUpsHeading")));
+      const list = el("ul", "inquiry-materials-followup-list");
+      for (const followUp of dossier.follow_up_questions) {
+        const row = el("li", "inquiry-materials-followup");
+        row.append(el("span", "inquiry-materials-followup-q", followUp.question));
+        if (followUp.reason) row.append(el("p", "inquiry-inline-hint", followUp.reason));
+        const actions = el("div", "inquiry-inline-row");
+        if (this.extras.onAskPrompt) {
+          actions.append(button(t("curation.dossier.askFollowUp"), "sandbox-btn sandbox-btn-quiet inquiry-followup-ask", () => {
+            this.collapse(false);
+            this.extras.onAskPrompt?.(followUp.question, inquiry.inquiry_id);
+          }));
+        }
+        const key = `${inquiry.inquiry_id}\u0000${followUp.question}`;
+        const addBtn = button(t("curation.dossier.addAsInquiry"), "curation-link inquiry-followup-add", () => {
+          if (this.addedFollowUps.has(key)) return;
+          this.addedFollowUps.add(key);
+          this.render();
+          void this.createSubInquiry(followUp.question, inquiry.inquiry_id);
+        });
+        addBtn.disabled = this.addedFollowUps.has(key);
+        actions.append(addBtn);
+        row.append(actions);
+        list.append(row);
+      }
+      block.append(list);
+      section.append(block);
+    }
+
+    return section;
+  }
+
+  private materialRow(item: CurationItem): HTMLElement {
+    const row = el("li", `inquiry-material-row${item.artifact_id ? " is-registered" : ""}`);
+    row.dataset.itemId = item.item_id;
+    const { name } = shortLocator(item);
+    const displayName = item.title || name;
+    const shelfPath = item.shelf_path ?? "";
+    const head = el("div", "inquiry-material-head");
+    head.append(el("span", `curation-media media-${item.media}`, t(`curation.media.${item.media}` as MessageKey)));
+    if (shelfPath) {
+      head.append(button(displayName, "inquiry-material-name-btn", () => this.openShelfPreview(shelfPath, displayName)));
+    } else {
+      head.append(el("span", "inquiry-material-name", displayName));
+    }
+    row.append(head);
+    if (shelfPath) row.append(el("code", "inquiry-material-path", shelfPath));
+    const actions = el("div", "inquiry-material-actions");
+    if (shelfPath) {
+      actions.append(button(t("curation.shelf.preview"), "sandbox-btn sandbox-btn-quiet inquiry-material-preview", () =>
+        this.openShelfPreview(shelfPath, displayName)));
+    }
+    if (item.artifact_id) {
+      actions.append(el("span", "curation-chip is-done", t("inquiry.materials.registered")));
+    } else {
+      const sessionId = this.extras.getSessionId?.() ?? null;
+      if (sessionId) {
+        const busy = this.workingShelfItems.has(item.item_id);
+        const regBtn = button(
+          busy ? t("curation.shelf.registering") : t("curation.shelf.register"),
+          "sandbox-btn sandbox-btn-quiet inquiry-material-register",
+          () => void this.registerMaterialItem(sessionId, item, displayName),
+        );
+        regBtn.disabled = busy;
+        actions.append(regBtn);
+      }
+    }
+    row.append(actions);
+    return row;
+  }
+
+  private openShelfPreview(shelfPath: string, title?: string): void {
+    eventBus.emit("open-shelf-file", {
+      sandboxSessionId: this.extras.getSessionId?.() ?? null,
+      shelfPath,
+      title,
+      onRegistered: () => {
+        this.refresh();
+        this.extras.onShelfChanged?.();
+      },
+    });
+  }
+
+  private async registerMaterialItem(sessionId: string, item: CurationItem, displayName: string): Promise<void> {
+    if (this.workingShelfItems.has(item.item_id)) return;
+    this.workingShelfItems.add(item.item_id);
+    this.render();
+    try {
+      const reg = await registerShelfItem(sessionId, item.item_id);
+      eventBus.emit("source-map-changed", { reason: "curation", preserveReader: true });
+      const msg = reg.fallbackNote
+        ? t("curation.shelf.registeredWithFallback", { name: displayName, note: reg.fallbackNote })
+        : t("curation.shelf.registeredToast", { name: displayName });
+      this.toast(msg, "success");
+    } catch (error) {
+      this.toast(errorMessage(error), "error");
+    } finally {
+      this.workingShelfItems.delete(item.item_id);
+      await this.reload();
+      this.extras.onShelfChanged?.();
+    }
   }
 
   private curationForm(draft: CurationDraft): HTMLElement {
@@ -613,6 +812,7 @@ export class InquiryDock {
       if (await this.curate(scope)) {
         this.curationDraft = null;
         this.render();
+        if (this.isOpen) this.panel.focus({ preventScroll: true });
       }
     };
     const footer = el("div", "inquiry-inline-row");

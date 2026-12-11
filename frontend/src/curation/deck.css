@@ -1,15 +1,117 @@
-/* Curation cards above the composer: same warm card language as the
- * question deck and the 「我的问题」 panel. */
+/* Full-height 「取材」 tab workbench inside the dialogue dock. */
 .curation-deck {
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: min(44vh, 420px);
+  gap: 10px;
+  padding: 12px 14px 16px;
   overflow-y: auto;
 }
 
 .curation-deck[hidden] {
   display: none;
+}
+
+.curation-empty-hint {
+  margin: 18px 8px;
+  color: var(--ms-text-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+/* Compact banner + pending approval slot mounted above the dialogue composer. */
+.curation-banner-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(32vh, 270px);
+  overflow-y: auto;
+}
+
+.curation-banner-slot[hidden] {
+  display: none;
+}
+
+.curation-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 9px;
+  background: var(--ms-panel-raised);
+  font-size: 11.5px;
+}
+
+.curation-banner.state-completed {
+  border-color: color-mix(in srgb, var(--ms-success) 45%, var(--ms-control-border));
+}
+
+.curation-banner.state-running,
+.curation-banner.state-approved {
+  border-color: color-mix(in srgb, var(--ms-star-gold) 55%, var(--ms-control-border));
+}
+
+.curation-banner-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ms-text-muted);
+}
+
+.curation-banner-dot.state-running,
+.curation-banner-dot.state-approved {
+  background: var(--ms-star-gold);
+  animation: sandbox-pulse 1.3s ease-in-out infinite;
+}
+
+.curation-banner-dot.state-completed {
+  background: var(--ms-success);
+}
+
+.curation-banner-dot.state-failed {
+  background: var(--ms-error);
+}
+
+.curation-banner-info {
+  flex: 1 1 150px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.curation-banner-label {
+  font-weight: 600;
+  color: var(--ms-text);
+}
+
+.curation-banner-detail {
+  color: var(--ms-text-muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.curation-banner-actions {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.curation-banner-actions .sandbox-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+  min-height: 24px;
 }
 
 .curation-card {
@@ -200,7 +302,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 6px 8px;
+  padding: 6px 9px;
   border: 1px solid var(--ms-border);
   border-radius: 8px;
   background: var(--ms-panel-deep);
@@ -208,6 +310,31 @@
 
 .curation-item.state-imported {
   opacity: 0.75;
+}
+
+.curation-item-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.curation-item-lead {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.curation-item-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .curation-item-main {
@@ -232,10 +359,14 @@
 }
 
 .curation-item-where {
-  flex-basis: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .curation-media {
+  flex: 0 0 auto;
   padding: 0 6px;
   border-radius: 999px;
   color: var(--ms-text-secondary);
@@ -246,8 +377,9 @@
 
 .curation-item-reason {
   margin: 0;
-  font-size: 11.5px;
-  line-height: 1.45;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ms-text-secondary);
 }
 
 .curation-root-remove:focus-visible,
@@ -257,10 +389,17 @@
 }
 
 .curation-item-actions {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 4px 6px;
+}
+
+.curation-item-actions .sandbox-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+  min-height: 24px;
 }
 
 .curation-item code.curation-item-where {
@@ -305,4 +444,132 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Slice E/F: elapsed pill, dossier callouts, handoff CTA, shelf preview button */
+.curation-elapsed {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--ms-text-muted);
+}
+
+.curation-premise {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--ms-accent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ms-selected) 34%, var(--ms-panel-deep));
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.curation-premise-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--ms-accent);
+}
+
+.curation-premise .markdown-body {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ms-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.curation-premise .markdown-body p {
+  margin: 0;
+}
+
+.curation-handoff-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.curation-item-name-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ms-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ms-accent) 45%, transparent);
+  text-underline-offset: 2px;
+}
+
+.curation-item-name-btn:hover {
+  color: var(--ms-accent);
+  text-decoration-color: var(--ms-accent);
+}
+
+.curation-dossier-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--ms-border);
+}
+
+.curation-dossier-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.curation-dossier-gap {
+  font-size: 11.5px;
+  color: var(--ms-text-secondary);
+  padding-left: 10px;
+  position: relative;
+}
+
+.curation-dossier-gap::before {
+  content: "•";
+  position: absolute;
+  left: 0;
+  color: var(--ms-text-muted);
+}
+
+.curation-followup-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--ms-border);
+  border-radius: 7px;
+  background: var(--ms-panel-deep);
+}
+
+.curation-followup-q {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--ms-text);
+}
+
+.curation-followup-why {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ms-text-muted);
+  line-height: 1.4;
+}
+
+.curation-followup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }

@@ -860,25 +860,36 @@ const curationUpdate = (sessionId: string, requestId: string, extra: Record<stri
 const runCuration = (sessionId: string, entry: HarnessCuration) => {
   entry.request.state = "running";
   curationUpdate(sessionId, entry.request.request_id);
-  setTimeout(() => curationUpdate(sessionId, entry.request.request_id, { tool: "shell", status: "running" }), 30);
+  setTimeout(() => curationUpdate(sessionId, entry.request.request_id, { tool: "shell", status: "running", detail: "rg scaled dot-product" }), 30);
   setTimeout(() => {
     const roots = entry.request.roots as string[];
     const root = roots[0] ?? "/Users/demo/notes";
+    const id = entry.request.request_id;
     entry.request.state = "completed";
     entry.request.summary = "在 `attn/` 里找到了实现和一篇笔记。";
+    entry.request.dossier = {
+      premise_note: "注意：缩放因子 $\\frac{1}{\\sqrt{d_k}}$ 控制点积方差，与激活函数本身无关。",
+      sections: [
+        { sub_question: "为什么除以根号 d？", item_indices: [0, 1], reading_note: "先看笔记推导，再核对代码。" },
+      ],
+      gaps: ["缺少 LayerNorm 与缩放因子交互的消融实验"],
+      follow_up_questions: [
+        { question: "如果换成 cosine attention，还需要温度参数吗？", reason: "对比单位球面归一化与方差缩放的等价性" },
+      ],
+    };
     entry.items = [
-      { item_id: `${entry.request.request_id}/1`, request_id: entry.request.request_id, ordinal: 0, kind: "file", locator: `${root}/attention.md`, media: "markdown", reason: "笔记里推导了缩放因子", focus: "## Scaled dot-product", state: "proposed" },
-      { item_id: `${entry.request.request_id}/2`, request_id: entry.request.request_id, ordinal: 1, kind: "file", locator: `${root}/attn.py`, media: "text", reason: "实现里的 scale = d ** -0.5", state: "proposed" },
-      { item_id: `${entry.request.request_id}/3`, request_id: entry.request.request_id, ordinal: 2, kind: "url", locator: "https://example.org/assets/benchmarks.json", media: "web", reason: "基准数据", state: "proposed" },
+      { item_id: `${id}/1`, request_id: id, ordinal: 0, kind: "file", locator: `${root}/attention.md`, media: "markdown", reason: "笔记里推导了缩放因子", focus: "## Scaled dot-product", state: "proposed" },
+      { item_id: `${id}/2`, request_id: id, ordinal: 1, kind: "file", locator: `${root}/attn.py`, media: "text", reason: "实现里的 scale = d ** -0.5", state: "proposed" },
+      { item_id: `${id}/3`, request_id: id, ordinal: 2, kind: "url", locator: "https://example.org/assets/benchmarks.json", media: "web", reason: "基准数据", state: "proposed" },
     ];
-    curationUpdate(sessionId, entry.request.request_id);
+    curationUpdate(sessionId, id);
     // Desktop shelves the list by itself, with progress.
-    const id = entry.request.request_id;
     curationUpdate(sessionId, id, { tool: "shelve", status: "0/3" });
     setTimeout(() => {
-      Object.assign(entry.items[0], { state: "shelved", shelf_path: `shelf/${id.slice(-8)}/01-attention.md` });
-      Object.assign(entry.items[1], { state: "shelved", shelf_path: `shelf/${id.slice(-8)}/02-attn.py` });
+      Object.assign(entry.items[0], { state: "shelved", shelf_path: `shelf/${id.slice(-8)}/01-attention.md`, title: "Scaled Dot-Product 推导笔记" });
+      Object.assign(entry.items[1], { state: "shelved", shelf_path: `shelf/${id.slice(-8)}/02-attn.py`, title: "attn.py" });
       Object.assign(entry.items[2], { state: "failed", error: "请求超时" });
+      entry.request.index_shelf_path = `shelf/${id.slice(-8)}/INDEX.md`;
       curationUpdate(sessionId, id, { tool: "shelve", status: "3/3" });
     }, 120);
   }, 150);
@@ -932,6 +943,47 @@ extraCommands.set("sandbox_remove_shelf_item", (args) => {
   sandboxCalls.push({ command: "remove_shelf", args });
   curationItem(args.itemId).state = "removed";
   return null;
+});
+extraCommands.set("read_shelf_file", (args) => {
+  sandboxCalls.push({ command: "read_shelf_file", args });
+  const shelfPath = String(args.shelfPath ?? "");
+  const filename = shelfPath.split("/").pop() || shelfPath;
+  for (const entry of curationBoard.requests) {
+    if (entry.request.index_shelf_path === shelfPath) {
+      const firstPath = String(entry.items[0]?.shelf_path ?? "");
+      return {
+        shelfPath,
+        filename: "INDEX.md",
+        kind: "markdown",
+        text: `# 问题资料导览（INDEX）\n\n> **前提校准**：缩放因子控制方差。\n\n- **\`${firstPath}\`**（Scaled Dot-Product 推导笔记）：先看推导\n`,
+        byteSize: 220,
+        truncated: false,
+        title: "INDEX.md",
+      };
+    }
+    const item = entry.items.find(candidate => candidate.shelf_path === shelfPath);
+    if (item) {
+      const isPy = shelfPath.endsWith(".py");
+      return {
+        shelfPath,
+        filename,
+        kind: isPy ? "text" : "markdown",
+        language: isPy ? "python" : undefined,
+        text: isPy
+          ? "def scaled_dot_product(q, k, d):\n    return (q @ k.T) * (d ** -0.5)\n"
+          : "# Scaled Dot-Product\n\n方差推导：$\\operatorname{Var}(q \\cdot k) = d_k$，因此除以 $\\sqrt{d_k}$。\n",
+        byteSize: 160,
+        truncated: false,
+        itemId: item.item_id,
+        locator: item.locator,
+        title: item.title ?? filename,
+        reason: item.reason,
+        focus: item.focus ?? null,
+        artifactId: item.artifact_id ?? null,
+      };
+    }
+  }
+  throw new Error(`找不到取材区文件：${shelfPath}`);
 });
 /** The agent called `curation.request` in its round. */
 const agentCuration = (sessionId: string, roots: string[]) => {
@@ -1244,11 +1296,33 @@ const findReceipt = (receiptId: unknown) => {
   }
   throw new Error(`未找到回执 ${String(receiptId)}`);
 };
-extraCommands.set("list_inquiries", () => structuredClone(inquiryBoard));
+extraCommands.set("list_inquiries", () => {
+  const snapshot = structuredClone(inquiryBoard);
+  for (const inquiry of snapshot.inquiries as Array<Record<string, unknown>>) {
+    const id = String(inquiry.inquiry_id);
+    let indexShelfPath: string | null = null;
+    let dossier: unknown = null;
+    const items: Array<Record<string, unknown>> = [];
+    for (const entry of curationBoard.requests) {
+      if (entry.request.inquiry_id !== id) continue;
+      if (entry.request.index_shelf_path) indexShelfPath = String(entry.request.index_shelf_path);
+      if (entry.request.dossier) dossier = structuredClone(entry.request.dossier);
+      for (const item of entry.items) {
+        if (item.state === "shelved" && item.shelf_path) items.push(structuredClone(item));
+      }
+    }
+    inquiry.materials = {
+      ...(indexShelfPath ? { indexShelfPath } : {}),
+      ...(dossier ? { dossier } : {}),
+      items,
+    };
+  }
+  return snapshot;
+});
 extraCommands.set("create_inquiry", (args) => {
-  const input = args.input as { text: string; mode: string };
+  const input = args.input as { text: string; mode: string; parent_id?: string | null };
   const inquiry = { inquiry_id: `mathscape:inquiry/${inquiryBoard.inquiries.length + 1}`, text: input.text, refined_text: null, mode: input.mode,
-    status: "open", parent_id: null, anchors: [], mode_history: [{ mode: input.mode, at: "t1" }], created_by: "mathscape-desktop-user",
+    status: "open", parent_id: input.parent_id ?? null, anchors: [], mode_history: [{ mode: input.mode, at: "t1" }], created_by: "mathscape-desktop-user",
     created_at: "t1", updated_at: "t1", status_history: [{ status: "open", at: "t1" }], resolution: null,
     serving: [] as Array<Record<string, unknown>>, receipts: [] as HarnessReceipt[] };
   inquiryBoard.inquiries.push(inquiry);

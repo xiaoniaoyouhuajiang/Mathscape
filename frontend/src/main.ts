@@ -893,6 +893,22 @@ eventBus.on("open-source", (detail) => {
     });
   })();
 });
+eventBus.on("open-shelf-file", (detail) => {
+  void (async () => {
+    if (inkSplit && inkOpen) {
+      placeReaderInSplit(true);
+      hideSplitEmpty(ensureSplitEmptyHost(el.inkSplitReader));
+    } else if (el.readerHost.parentElement !== readerHome) {
+      restoreReaderHome({ hide: false });
+    }
+    el.readerHost.hidden = false;
+    await reader.openShelfFile(detail.sandboxSessionId, detail.shelfPath, {
+      title: detail.title,
+      onRegistered: detail.onRegistered,
+      onToast: (message, kind) => shell.showToast(message, kind),
+    });
+  })();
+});
 
 // N3d workspace search. The panel renders; navigation lives here because it
 // reuses the reader / split / map plumbing above.

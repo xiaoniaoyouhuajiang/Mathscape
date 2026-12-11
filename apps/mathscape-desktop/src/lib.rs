@@ -1417,6 +1417,7 @@ pub fn run() {
             curation_import::sandbox_shelve_curation_items,
             curation_import::sandbox_register_shelf_item,
             curation_import::sandbox_remove_shelf_item,
+            curation_import::read_shelf_file,
             curation_import::pick_curation_directory,
             sandbox_dialogue::submit_pi_ink_turn,
             sandbox_dialogue::sandbox_answer_question,
