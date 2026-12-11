@@ -20,11 +20,20 @@ import "./deck.css";
 
 type Toast = (message: string, kind: "success" | "error") => void;
 
+export interface CurationTabSummary {
+  total: number;
+  visible: number;
+  running: number;
+  pending: number;
+}
+
 export interface CurationDeckCallbacks {
   onAskPi?: (request: CurationRequest, shelvedCount: number) => void;
   onAskPrompt?: (prompt: string, inquiryId: string | null) => void;
   onCreateInquiry?: (question: string, parentInquiryId: string | null) => Promise<void>;
   onShelfChanged?: () => void;
+  onOpenTab?: () => void;
+  onSummaryChange?: (summary: CurationTabSummary) => void;
 }
 
 const DISMISSED_KEY = "mathscape:curation-dismissed:";
@@ -67,7 +76,10 @@ export function historyRequests(board: CurationBoard | null, dismissed: Readonly
 }
 
 export class CurationDeck {
-  readonly element = el("div", "curation-deck");
+  /** Full-height workbench view mounted inside the 「取材」 tab. */
+  readonly element = el("section", "curation-deck");
+  /** Lightweight single-line status strip + pending approvals mounted above the dialogue composer. */
+  readonly bannerElement = el("div", "curation-banner-slot");
   private sessionId: string | null = null;
   private board: CurationBoard | null = null;
   private readonly steps = new Map<string, string[]>();
@@ -88,7 +100,8 @@ export class CurationDeck {
     private readonly toast: Toast,
     private readonly callbacks: CurationDeckCallbacks = {},
   ) {
-    this.element.hidden = true;
+    this.element.setAttribute("aria-label", t("sandbox.tabs.curation"));
+    this.bannerElement.hidden = true;
   }
 
   setSession(sessionId: string | null): void {
@@ -163,11 +176,13 @@ export class CurationDeck {
     }
     if (this.tickTimer === null) {
       this.tickTimer = window.setInterval(() => {
-        for (const node of this.element.querySelectorAll<HTMLElement>(".curation-elapsed[data-request-id]")) {
-          const id = node.dataset.requestId;
-          const started = id ? this.startedAt.get(id) : undefined;
-          if (started !== undefined) {
-            node.textContent = t("curation.elapsed", { elapsed: formatElapsed((Date.now() - started) / 1000) });
+        for (const root of [this.element, this.bannerElement]) {
+          for (const node of root.querySelectorAll<HTMLElement>(".curation-elapsed[data-request-id]")) {
+            const id = node.dataset.requestId;
+            const started = id ? this.startedAt.get(id) : undefined;
+            if (started !== undefined) {
+              node.textContent = t("curation.elapsed", { elapsed: formatElapsed((Date.now() - started) / 1000) });
+            }
           }
         }
       }, 1000);
@@ -225,10 +240,106 @@ export class CurationDeck {
     const visible = visibleRequests(this.board, this.dismissed);
     const history = historyRequests(this.board, this.dismissed);
     this.syncTimer(visible);
-    this.element.hidden = visible.length === 0 && history.length === 0;
-    const children: HTMLElement[] = visible.map(({ request, items }) => this.card(request, items));
-    if (history.length) children.push(this.history(history));
-    this.element.replaceChildren(...children);
+    const summary: CurationTabSummary = {
+      total: this.board?.requests.length ?? 0,
+      visible: visible.length,
+      running: visible.filter(({ request }) => request.state === "running" || request.state === "approved").length,
+      pending: visible.filter(({ request }) => request.state === "pending").length,
+    };
+    this.callbacks.onSummaryChange?.(summary);
+
+    // 1. Full 「取材」 tab view (always renders either cards/history or an explicit empty hint).
+    const tabChildren: HTMLElement[] = visible.map(({ request, items }) => this.card(request, items));
+    if (history.length) tabChildren.push(this.history(history));
+    if (tabChildren.length === 0) {
+      tabChildren.push(el("p", "curation-empty-hint", t("curation.empty")));
+    }
+    this.element.replaceChildren(...tabChildren);
+
+    // 2. Compact dialogue banner: pending approvals stay inline so the user never misses them;
+    //    other open/finished rounds compress into a single-line status & handoff strip.
+    const pendingEntries = visible.filter(({ request }) => request.state === "pending");
+    const nonPending = visible.filter(({ request }) => request.state !== "pending");
+    const bannerChildren: HTMLElement[] = pendingEntries.map(({ request, items }) => this.card(request, items));
+    const latest = nonPending[nonPending.length - 1];
+    if (latest) {
+      bannerChildren.push(this.compactBanner(latest.request, latest.items));
+    }
+    this.bannerElement.hidden = bannerChildren.length === 0;
+    this.bannerElement.replaceChildren(...bannerChildren);
+  }
+
+  /** Single-line compact curation strip mounted above the dialogue composer. */
+  private compactBanner(request: CurationRequest, items: CurationItem[]): HTMLElement {
+    const bar = el("div", `curation-banner state-${request.state}`);
+    bar.dataset.requestId = request.request_id;
+    const dot = el("span", `curation-banner-dot state-${request.state}`);
+    dot.setAttribute("aria-hidden", "true");
+    const info = el("div", "curation-banner-info");
+    const actions = el("div", "curation-banner-actions");
+
+    if (request.state === "running" || request.state === "approved") {
+      const started = this.startedAt.get(request.request_id) ?? Date.now();
+      const elapsed = el("span", "curation-elapsed", t("curation.elapsed", { elapsed: formatElapsed((Date.now() - started) / 1000) }));
+      elapsed.dataset.requestId = request.request_id;
+      const steps = this.steps.get(request.request_id) ?? [];
+      const latestStep = steps[steps.length - 1];
+      info.append(
+        el("span", "curation-banner-label", t("curation.banner.running")),
+        elapsed,
+      );
+      if (latestStep) info.append(el("span", "curation-banner-detail", latestStep));
+      if (this.callbacks.onOpenTab) {
+        actions.append(button(t("curation.banner.viewDetails"), "curation-link curation-banner-open", () => this.callbacks.onOpenTab?.()));
+      }
+      actions.append(button(t("curation.cancel"), "curation-link", () =>
+        void this.run(() => cancelCuration(request.request_id))));
+    } else if (request.state === "completed") {
+      const progress = this.shelving.get(request.request_id);
+      const shelvedCount = shelfItems(items).filter(item => item.state === "shelved").length;
+      if (progress) {
+        info.append(el("span", "curation-banner-label", t("curation.banner.shelving", { progress })));
+      } else {
+        info.append(el(
+          "span",
+          "curation-banner-label",
+          shelvedCount > 0 ? t("curation.banner.completed", { count: shelvedCount }) : t("curation.banner.completedEmpty"),
+        ));
+      }
+      if (request.index_shelf_path) {
+        const indexPath = request.index_shelf_path;
+        actions.append(button(t("curation.shelf.openIndex"), "sandbox-btn sandbox-btn-quiet curation-banner-index", () =>
+          this.openShelfPreview(indexPath, "INDEX.md")));
+      }
+      if (shelvedCount > 0 && this.callbacks.onAskPi) {
+        actions.append(button(t("curation.handoff.askPi"), "sandbox-btn sandbox-btn-primary curation-banner-ask", () =>
+          this.callbacks.onAskPi?.(request, shelvedCount)));
+      }
+      if (this.callbacks.onOpenTab) {
+        actions.append(button(t("curation.banner.viewList"), "curation-link curation-banner-open", () => this.callbacks.onOpenTab?.()));
+      }
+      const dismissBtn = button("×", "curation-link curation-banner-dismiss", () => this.dismiss(request.request_id));
+      dismissBtn.setAttribute("aria-label", t("curation.dismiss"));
+      dismissBtn.title = t("curation.dismiss");
+      actions.append(dismissBtn);
+    } else {
+      info.append(el(
+        "span",
+        "curation-banner-label",
+        request.state === "failed" ? t("curation.banner.failed") : t("curation.banner.cancelled"),
+      ));
+      if (request.error) info.append(el("span", "curation-banner-detail", request.error));
+      if (this.callbacks.onOpenTab) {
+        actions.append(button(t("curation.banner.viewDetails"), "curation-link curation-banner-open", () => this.callbacks.onOpenTab?.()));
+      }
+      const dismissBtn = button("×", "curation-link curation-banner-dismiss", () => this.dismiss(request.request_id));
+      dismissBtn.setAttribute("aria-label", t("curation.dismiss"));
+      dismissBtn.title = t("curation.dismiss");
+      actions.append(dismissBtn);
+    }
+
+    bar.append(dot, info, actions);
+    return bar;
   }
 
   private history(entries: CurationBoard["requests"]): HTMLElement {
@@ -480,24 +591,20 @@ export class CurationDeck {
     row.dataset.itemId = item.item_id;
     const { name, where } = shortLocator(item);
     const displayName = item.title || name;
-    const text = el("div", "curation-item-text");
-    text.append(el("span", `curation-media media-${item.media}`, t(`curation.media.${item.media}` as MessageKey)));
+    const top = el("div", "curation-item-top");
+    const lead = el("div", "curation-item-lead");
+    lead.append(el("span", `curation-media media-${item.media}`, t(`curation.media.${item.media}` as MessageKey)));
     if (item.state === "shelved" && item.shelf_path) {
       const shelfPath = item.shelf_path;
-      text.append(button(displayName, "curation-item-name-btn", () => this.openShelfPreview(shelfPath, displayName)));
+      lead.append(button(displayName, "curation-item-name-btn", () => this.openShelfPreview(shelfPath, displayName)));
     } else {
-      text.append(el("span", "curation-item-name", displayName));
+      lead.append(el("span", "curation-item-name", displayName));
     }
-    if (item.shelf_path) text.append(el("code", "curation-item-where", item.shelf_path));
-    else if (where) text.append(el("span", "curation-item-where", where));
-    row.append(text, el("p", "curation-item-reason", item.reason));
-    if (item.focus) row.append(el("p", "curation-item-focus", t("curation.items.focus", { focus: item.focus })));
     const busy = this.working.has(item.item_id);
     const actions = el("div", "curation-item-actions");
     if (item.state === "proposed") {
       actions.append(el("span", "curation-item-where", t("curation.shelf.pending")));
     } else if (item.state === "failed") {
-      row.append(el("p", "curation-error", t("curation.shelf.failed", { error: item.error ?? "" })));
       actions.append(
         button(t("curation.shelf.retry"), "sandbox-btn sandbox-btn-quiet curation-retry", () =>
           void this.itemAction(item, () => shelveCurationItems(this.sessionId!, item.request_id, [item.item_id]))),
@@ -528,7 +635,23 @@ export class CurationDeck {
         void this.itemAction(item, () => removeShelfItem(this.sessionId!, item.item_id))));
     }
     for (const control of actions.querySelectorAll("button")) control.disabled = busy;
-    row.append(actions);
+    top.append(lead, actions);
+    row.append(top);
+
+    const sub = el("div", "curation-item-sub");
+    if (item.reason) sub.append(el("span", "curation-item-reason", item.reason));
+    if (item.focus) sub.append(el("span", "curation-item-focus", t("curation.items.focus", { focus: item.focus })));
+    if (item.shelf_path) {
+      const pathEl = el("code", "curation-item-where", item.shelf_path);
+      pathEl.title = item.shelf_path;
+      sub.append(pathEl);
+    } else if (where) {
+      sub.append(el("span", "curation-item-where", where));
+    }
+    if (sub.childElementCount > 0) row.append(sub);
+    if (item.state === "failed") {
+      row.append(el("p", "curation-error", t("curation.shelf.failed", { error: item.error ?? "" })));
+    }
     return row;
   }
 

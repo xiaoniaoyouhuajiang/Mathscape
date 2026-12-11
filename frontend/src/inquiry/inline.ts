@@ -52,6 +52,8 @@ export interface InquiryDockExtras {
   getSessionId?: () => string | null;
   onAskPrompt?: (prompt: string, inquiryId: string) => void;
   onShelfChanged?: () => void;
+  onOpenChange?: (open: boolean) => void;
+  onCountChange?: (count: number) => void;
 }
 
 interface CurationDraft {
@@ -159,7 +161,9 @@ export class InquiryDock {
   private readonly addedFollowUps = new Set<string>();
   private readonly onDocumentKeydown = (event: KeyboardEvent): void => {
     if (!this.isOpen || event.key !== "Escape" || event.defaultPrevented) return;
-    if (document.querySelector(".pi-lab-overlay, [role='dialog'][aria-modal='true']")) return;
+    for (const modal of document.querySelectorAll<HTMLElement>(".pi-lab-overlay, [role='dialog'][aria-modal='true']")) {
+      if (!modal.closest("[hidden]") && getComputedStyle(modal).display !== "none") return;
+    }
     const active = document.activeElement as HTMLElement | null;
     if (
       active &&
@@ -271,6 +275,7 @@ export class InquiryDock {
     this.setLens(null);
     this.resolving = null;
     this.focused = investigationId ? localStorage.getItem(FOCUS_KEY + investigationId) : null;
+    this.extras.onCountChange?.(0);
     this.collapse(false);
     this.renderCapsule(false);
     if (investigationId) void this.reload();
@@ -296,6 +301,8 @@ export class InquiryDock {
   }
 
   private setOpen(open: boolean): void {
+    const changed = this.isOpen !== open;
+    this.panel.hidden = !open;
     this.panel.classList.toggle("is-open", open);
     this.panel.toggleAttribute("inert", !open);
     this.panel.setAttribute("aria-hidden", String(!open));
@@ -303,6 +310,7 @@ export class InquiryDock {
     this.toggleButton.classList.toggle("is-active", open);
     document.removeEventListener("keydown", this.onDocumentKeydown);
     if (open) document.addEventListener("keydown", this.onDocumentKeydown);
+    if (changed) this.extras.onOpenChange?.(open);
   }
 
   private async reload(): Promise<void> {
@@ -311,6 +319,7 @@ export class InquiryDock {
       const board = await listInquiries(investigation);
       if (investigation !== this.investigationId) return;
       this.board = board;
+      this.extras.onCountChange?.(board.inquiries.length);
     } catch (error) {
       this.toast(errorMessage(error), "error");
       return;

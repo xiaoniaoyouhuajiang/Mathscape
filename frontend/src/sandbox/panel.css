@@ -432,14 +432,112 @@
 }
 
 .sandbox-dock-header {
+  flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 12px 12px 10px 16px;
+  padding: 10px 12px 8px 14px;
   border-bottom: 1px solid var(--ms-border);
+  background: inherit;
   cursor: grab;
   touch-action: none;
   user-select: none;
+}
+
+.sandbox-dock-window-controls {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 3-Tab workbench switcher pinned directly under the dock header. */
+.sandbox-dock-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ms-border);
+  background: color-mix(in srgb, var(--ms-panel) 84%, var(--ms-panel-deep));
+}
+
+.sandbox-dock-tab {
+  position: relative;
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--ms-text-secondary);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.sandbox-dock-tab:hover {
+  color: var(--ms-text);
+  background: color-mix(in srgb, var(--ms-control) 65%, transparent);
+}
+
+.sandbox-dock-tab.is-active {
+  color: var(--ms-text);
+  font-weight: 600;
+  border-color: var(--ms-control-border);
+  background: var(--ms-panel-raised);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+.sandbox-dock-tab:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}
+
+.sandbox-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ms-control);
+  color: var(--ms-text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sandbox-dock-tab.is-active .sandbox-tab-badge {
+  background: color-mix(in srgb, var(--ms-accent) 18%, var(--ms-control));
+  color: var(--ms-text);
+}
+
+.sandbox-tab-badge[hidden] {
+  display: none;
+}
+
+.sandbox-tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ms-star-gold);
+  animation: sandbox-pulse 1.3s ease-in-out infinite;
+}
+
+.sandbox-tab-dot.is-attention {
+  background: var(--ms-accent);
+}
+
+.sandbox-tab-dot[hidden] {
+  display: none;
 }
 
 .sandbox-dock-header.is-dragging {
@@ -557,19 +655,23 @@
 
 .sandbox-dock-body {
   display: flex;
-  flex: 1;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 10px;
   min-height: 0;
-  padding: 12px 14px 14px;
+  padding: 10px 14px 12px;
+}
+
+.sandbox-dock-body[hidden] {
+  display: none;
 }
 
 .sandbox-dock-log {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  flex: 1;
-  min-height: 120px;
+  flex: 1 1 0;
+  min-height: 80px;
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -1137,9 +1239,10 @@ button.sandbox-cite:focus-visible {
 }
 
 .sandbox-dock-composer {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 /* Phase2 `user.ask` pending clarification question card. */
@@ -1147,7 +1250,7 @@ button.sandbox-cite:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 44vh;
+  max-height: min(30vh, 250px);
   overflow-y: auto;
 }
 
@@ -1501,7 +1604,10 @@ button.sandbox-cite:focus-visible {
   min-width: 0;
 }
 
-.sandbox-dock-new-thread {
+.sandbox-dock-new-thread,
+.sandbox-dock-review {
+  flex: 0 0 auto;
+  white-space: nowrap;
   margin-top: 0.35rem;
   padding: 0.15rem 0.6rem;
   font-size: 0.78rem;

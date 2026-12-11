@@ -104,7 +104,7 @@ import {
 import { createSandboxSideAskController } from "./side-ask-client";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
 import { INQUIRY_FOCUS_EVENT, InquiryDock } from "../inquiry/inline";
-import { CurationDeck } from "../curation/deck";
+import { CurationDeck, type CurationTabSummary } from "../curation/deck";
 import { createCuration, type CurationScope } from "../curation/api";
 import { WORKSPACE_DIALOGUE_ID, dialogueInvestigationId } from "./chrome";
 import "../review/change-sets.css";
@@ -363,9 +363,16 @@ export class SandboxDialogueDock {
   private readonly threadSelect: HTMLSelectElement;
   private readonly newThreadButton: HTMLButtonElement;
   private readonly reviewButton: HTMLButtonElement;
+  private readonly dialogueTabButton: HTMLButtonElement;
   private readonly inquiryButton: HTMLButtonElement;
+  private readonly inquiryTabBadge: HTMLSpanElement;
+  private readonly curationTabButton: HTMLButtonElement;
+  private readonly curationTabBadge: HTMLSpanElement;
+  private readonly curationTabDot: HTMLSpanElement;
+  private readonly body: HTMLDivElement;
   private readonly inquiries: InquiryDock;
   private readonly curation: CurationDeck;
+  private activeTab: "dialogue" | "inquiries" | "curation" = "dialogue";
   /** Last `${session}\0${inquiry}` sent to `sandbox_set_inquiry_focus`. */
   private sentInquiryFocus: string | null = null;
   private readonly questionDeck: HTMLElement;
@@ -478,10 +485,38 @@ export class SandboxDialogueDock {
     this.reviewButton.type = "button";
     this.reviewButton.title = "审核当前对话调查的 staged / blocked 提案";
     this.reviewButton.onclick = () => void this.reviewChanges();
-    this.inquiryButton = el("button", "sandbox-btn sandbox-btn-quiet sandbox-dock-inquiries", t("inquiry.panel.open"));
+    this.dialogueTabButton = el("button", "sandbox-dock-tab is-active", t("sandbox.tabs.dialogue"));
+    this.dialogueTabButton.type = "button";
+    this.dialogueTabButton.dataset.tab = "dialogue";
+    this.dialogueTabButton.setAttribute("aria-pressed", "true");
+    this.dialogueTabButton.onclick = () => this.setTab("dialogue");
+
+    this.inquiryButton = el("button", "sandbox-dock-tab sandbox-dock-inquiries");
     this.inquiryButton.type = "button";
+    this.inquiryButton.dataset.tab = "inquiries";
+    this.inquiryButton.setAttribute("aria-label", t("sandbox.tabs.inquiries"));
+    this.inquiryButton.setAttribute("aria-pressed", "false");
     this.inquiryButton.title = t("inquiry.panel.openTitle");
-    this.inquiryButton.onclick = () => this.inquiries.toggle();
+    this.inquiryTabBadge = el("span", "sandbox-tab-badge", "");
+    this.inquiryTabBadge.setAttribute("aria-hidden", "true");
+    this.inquiryTabBadge.hidden = true;
+    this.inquiryButton.append(el("span", "", t("sandbox.tabs.inquiries")), this.inquiryTabBadge);
+    this.inquiryButton.onclick = () => this.setTab(this.activeTab === "inquiries" ? "dialogue" : "inquiries");
+
+    this.curationTabButton = el("button", "sandbox-dock-tab sandbox-dock-curation-tab");
+    this.curationTabButton.type = "button";
+    this.curationTabButton.dataset.tab = "curation";
+    this.curationTabButton.setAttribute("aria-label", t("sandbox.tabs.curation"));
+    this.curationTabButton.setAttribute("aria-pressed", "false");
+    this.curationTabDot = el("span", "sandbox-tab-dot");
+    this.curationTabDot.setAttribute("aria-hidden", "true");
+    this.curationTabDot.hidden = true;
+    this.curationTabBadge = el("span", "sandbox-tab-badge", "");
+    this.curationTabBadge.setAttribute("aria-hidden", "true");
+    this.curationTabBadge.hidden = true;
+    this.curationTabButton.append(this.curationTabDot, el("span", "", t("sandbox.tabs.curation")), this.curationTabBadge);
+    this.curationTabButton.onclick = () => this.setTab(this.activeTab === "curation" ? "dialogue" : "curation");
+
     this.inquiries = new InquiryDock(
       this.inquiryButton,
       this.toast,
@@ -492,6 +527,14 @@ export class SandboxDialogueDock {
         getSessionId: () => this.sessionId,
         onAskPrompt: (prompt, inquiryId) => void this.sendAutomatedPrompt(prompt, inquiryId),
         onShelfChanged: () => void this.curation.refresh(),
+        onOpenChange: (open) => {
+          if (open && this.activeTab !== "inquiries") this.setTab("inquiries");
+          else if (!open && this.activeTab === "inquiries") this.setTab("dialogue");
+        },
+        onCountChange: (count) => {
+          this.inquiryTabBadge.textContent = count > 0 ? String(count) : "";
+          this.inquiryTabBadge.hidden = count <= 0;
+        },
       },
     );
     this.curation = new CurationDeck(this.toast, {
@@ -504,13 +547,24 @@ export class SandboxDialogueDock {
       onAskPrompt: (prompt, inquiryId) => void this.sendAutomatedPrompt(prompt, inquiryId),
       onCreateInquiry: (question, parentInquiryId) => this.inquiries.createSubInquiry(question, parentInquiryId),
       onShelfChanged: () => this.inquiries.refresh(),
+      onOpenTab: () => this.setTab("curation"),
+      onSummaryChange: (summary) => this.updateCurationTabBadge(summary),
+    });
+    this.curation.element.hidden = true;
+    this.curation.element.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && this.activeTab === "curation") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.setTab("dialogue");
+        this.curationTabButton.focus();
+      }
     });
     this.inquiries.capsule.addEventListener(INQUIRY_FOCUS_EVENT, () => {
       if (!this.sessionId) return;
       this.renderLog(false);
       this.syncInquiryFocus();
     });
-    this.threadRow.append(threadLabel, this.newThreadButton, this.reviewButton, this.inquiryButton);
+    this.threadRow.append(threadLabel, this.newThreadButton, this.reviewButton);
     const pickers = el("div", "sandbox-dock-pickers");
     pickers.append(backendRow, this.modelRow, this.effortRow);
     this.modelHint = el("span", "sandbox-dock-model-hint");
@@ -536,12 +590,20 @@ export class SandboxDialogueDock {
     this.modeButton = el("button", "sandbox-dock-icon sandbox-dock-mode");
     this.modeButton.type = "button";
     this.modeButton.onclick = () => this.setMode(this.mode === "sidebar" ? "floating" : "sidebar");
-    header.append(heading, this.modeButton, this.collapseButton, close);
+    const windowControls = el("div", "sandbox-dock-window-controls");
+    windowControls.append(this.modeButton, this.collapseButton, close);
+    header.append(heading, windowControls);
     this.bindDrag(header, () => ({ width: this.size.width, height: this.size.height }), false, () =>
       this.effectiveMode() === "floating",
     );
 
-    const body = el("div", "sandbox-dock-body");
+    const tabs = el("div", "sandbox-dock-tabs");
+    tabs.setAttribute("role", "group");
+    tabs.setAttribute("aria-label", t("sandbox.tabs.aria"));
+    tabs.append(this.dialogueTabButton, this.inquiryButton, this.curationTabButton);
+
+    this.body = el("div", "sandbox-dock-body");
+    const body = this.body;
     this.log = el("ol", "sandbox-dock-log");
     this.log.setAttribute("aria-live", "polite");
     this.log.addEventListener("click", (event) => this.onLogClick(event));
@@ -586,7 +648,7 @@ export class SandboxDialogueDock {
     };
     readonlyActions.append(this.activateThreadButton, backToActive);
     this.readonlyNote.append(this.readonlyNoteText, readonlyActions);
-    composer.append(this.curation.element, this.questionDeck, this.readonlyNote, this.inquiries.capsule, this.input.element, actions);
+    composer.append(this.curation.bannerElement, this.questionDeck, this.readonlyNote, this.input.element, actions);
     composer.addEventListener("submit", (event) => {
       event.preventDefault();
       void this.send();
@@ -609,7 +671,16 @@ export class SandboxDialogueDock {
     this.sideResizeHandle.title = "拖动调整侧栏宽度（←/→ 微调）";
     this.bindSideResize(this.sideResizeHandle);
 
-    this.root.append(header, this.inquiries.panel, body, this.resizeHandle, this.sideResizeHandle);
+    this.root.append(
+      header,
+      tabs,
+      this.inquiries.capsule,
+      this.body,
+      this.inquiries.panel,
+      this.curation.element,
+      this.resizeHandle,
+      this.sideResizeHandle,
+    );
 
     this.floatHandle = el("button", "sandbox-dock-float", "");
     this.floatHandle.append(createPiMascotSvg());
@@ -744,6 +815,7 @@ export class SandboxDialogueDock {
       this.pendingQuestions = [];
       this.inkSnapshots = [];
       this.questionDrafts.clear();
+      this.setTab("dialogue");
     }
     this.title.textContent = this.dialogueTitle(sessionId);
     this.applyGeometry();
@@ -1472,6 +1544,7 @@ export class SandboxDialogueDock {
     this.floatHandle.hidden = true;
     this.root.hidden = false;
     this.root.classList.remove("is-collapsed");
+    this.setTab("dialogue");
     this.applyGeometry();
     // A new thread (or a view of an older one) needs the session re-read;
     // the active thread already received this round's lines live.
@@ -1500,7 +1573,7 @@ export class SandboxDialogueDock {
       this.inquiries.focusInquiry(inquiryId, true);
       this.syncInquiryFocus();
     }
-    this.inquiries.collapse(false);
+    this.setTab("dialogue");
     if (this.viewThreadId !== this.activeThreadId) {
       this.viewThreadId = this.activeThreadId;
       this.renderAll();
@@ -1576,6 +1649,64 @@ export class SandboxDialogueDock {
     void invoke("sandbox_set_inquiry_focus", { sandboxSessionId: sessionId, inquiryId }).catch(() => {
       this.sentInquiryFocus = null;
     });
+  }
+
+  private readonly onCurationTabEscape = (event: KeyboardEvent): void => {
+    if (this.activeTab !== "curation" || this.root.hidden || event.key !== "Escape" || event.defaultPrevented) return;
+    for (const modal of document.querySelectorAll<HTMLElement>(".pi-lab-overlay, [role='dialog'][aria-modal='true']")) {
+      if (!modal.closest("[hidden]") && getComputedStyle(modal).display !== "none") return;
+    }
+    const active = document.activeElement as HTMLElement | null;
+    if (
+      active &&
+      active !== document.body &&
+      !this.curation.element.contains(active) &&
+      active !== this.curationTabButton &&
+      (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    this.setTab("dialogue");
+    this.curationTabButton.focus();
+  };
+
+  private setTab(tab: "dialogue" | "inquiries" | "curation"): void {
+    this.activeTab = tab;
+    if (tab === "inquiries") {
+      if (!this.inquiries.isOpen) void this.inquiries.expand();
+    } else if (this.inquiries.isOpen) {
+      this.inquiries.collapse(false);
+    }
+    this.body.hidden = tab !== "dialogue";
+    this.inquiries.panel.hidden = tab !== "inquiries";
+    this.curation.element.hidden = tab !== "curation";
+    document.removeEventListener("keydown", this.onCurationTabEscape);
+    if (tab === "curation") document.addEventListener("keydown", this.onCurationTabEscape);
+
+    const buttons: Array<["dialogue" | "inquiries" | "curation", HTMLButtonElement]> = [
+      ["dialogue", this.dialogueTabButton],
+      ["inquiries", this.inquiryButton],
+      ["curation", this.curationTabButton],
+    ];
+    for (const [id, btn] of buttons) {
+      const active = id === tab;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+    if (tab === "curation") {
+      void this.curation.refresh();
+    }
+  }
+
+  private updateCurationTabBadge(summary: CurationTabSummary): void {
+    const count = summary.visible > 0 ? summary.visible : summary.total;
+    this.curationTabBadge.textContent = count > 0 ? String(count) : "";
+    this.curationTabBadge.hidden = count <= 0;
+    const showDot = summary.running > 0 || summary.pending > 0;
+    this.curationTabDot.hidden = !showDot;
+    this.curationTabDot.classList.toggle("is-attention", summary.pending > 0);
   }
 
   /** 「取材」 from a question: the user's request is their approval. */
@@ -2233,6 +2364,10 @@ export class SandboxDialogueDock {
       ? (this.sessionId ? "本轮对话进行中，结束后才能审核提案" : "没有打开沙箱会话")
       : "审核当前对话调查的 staged / blocked 提案";
     this.inquiryButton.disabled = !this.sessionId;
+    this.curationTabButton.disabled = !this.sessionId;
+    if (!this.sessionId && this.activeTab !== "dialogue") {
+      this.setTab("dialogue");
+    }
     this.inquiries.setInvestigation(this.sessionId ? dialogueInvestigationId(this.sessionId) : null);
     this.curation.setSession(this.sessionId);
     if (!this.modelRow.hidden) {
