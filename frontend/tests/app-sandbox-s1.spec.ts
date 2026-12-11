@@ -1549,4 +1549,76 @@ test.describe("S1 sandbox shell", () => {
     expect(invCalls.at(-1)).toEqual({ sandboxSessionId: "workspace" });
   });
 
+  test("Slice E & F: URL prefill, dossier/INDEX shelf preview, handoff to 小π, and resolved inquiry material archive", async ({ page }) => {
+    await page.getByRole("button", { name: "展开沙箱对话" }).click();
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    await expect(dock).toBeVisible();
+
+    // 1. Add a question containing a URL; opening 「取材」 auto-extracts the URL & enables network.
+    const inquiryToggle = dock.getByRole("button", { name: "我的问题", exact: true });
+    await inquiryToggle.click();
+    const panel = dock.locator(".inquiry-inline");
+    await panel.locator(".inquiry-inline-text").fill("请结合 https://example.org/weight-space，解释权重空间里的缩放因子");
+    await panel.locator(".inquiry-inline-text").press("Enter");
+    await inquiryToggle.click();
+    await panel.locator(".inquiry-row-more").click();
+    await panel.getByRole("button", { name: "取材", exact: true }).click();
+    const form = panel.locator(".inquiry-curation-form");
+    await expect(form.getByRole("textbox", { name: "网址，每行一个（需要联网）" })).toHaveValue("https://example.org/weight-space");
+    await expect(form.getByRole("checkbox", { name: "允许联网" })).toBeChecked();
+    await form.getByRole("button", { name: "开始取材" }).click();
+    await expect(form).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(panel).not.toHaveClass(/is-open/);
+
+    // 2. Completed curation renders dossier premise check, INDEX.md button, gaps, follow-ups, and handoff CTA.
+    const card = dock.locator(".curation-card").first();
+    await expect(card).toContainText("取材完成");
+    await expect(card.locator(".curation-premise")).toContainText("前提校准");
+    await expect(card.locator(".curation-dossier-gap")).toContainText("LayerNorm");
+    await expect(card.locator(".curation-followup-row")).toContainText("cosine attention");
+
+    // 3. Clicking 「打开资料导览 (INDEX.md)」 opens read-only shelf preview without registering to map;
+    //    clicking the inline `shelf/...` link inside INDEX.md opens the sibling shelf Markdown with KaTeX.
+    await card.getByRole("button", { name: "打开资料导览 (INDEX.md)" }).click();
+    const reader = page.locator("#reader");
+    await expect(reader).toBeVisible();
+    await expect(reader.locator(".reader-shelf-badge")).toContainText("取材区 · 只读");
+    await expect(reader).toContainText("问题资料导览");
+    await reader.locator(".reader-shelf-path-link").first().click();
+    await expect(reader).toContainText("Scaled Dot-Product");
+    await expect(reader.locator(".reader-shelf-register-btn")).toBeVisible();
+    await reader.getByRole("button", { name: "← 返回当前地图" }).click();
+    await expect(reader).toBeHidden();
+
+    // 4. Clicking 「记为我的问题」 creates a user-owned sub-question; 「带着这批材料问小π」 sends a handoff turn.
+    await card.locator(".curation-followup-add").click();
+    await card.getByRole("button", { name: "带着这批材料问小π" }).click();
+    await expect(dock.locator(".sandbox-line.role-user").last()).toContainText("INDEX.md");
+
+    // 5. Mark the original inquiry as understood (with an understood receipt); its 「问题资料区」 remains accessible!
+    await inquiryToggle.click();
+    const origRow = panel.locator(".inquiry-row").filter({ hasText: "权重空间里的缩放因子" });
+    await expect(panel.locator(".inquiry-row")).toHaveCount(2);
+    // Ensure details are expanded for the original inquiry.
+    if (await origRow.locator(".inquiry-row-details").count() === 0) {
+      await origRow.locator(".inquiry-row-more").click();
+    }
+    await origRow.getByRole("button", { name: "记一条回执" }).click();
+    await origRow.locator(".inquiry-receipt-body").fill("我用方差推导验证了除以根号 d 的原因。");
+    await origRow.getByRole("button", { name: "保存回执" }).click();
+    await origRow.locator(".inquiry-receipt").getByRole("radio", { name: "已理解" }).click();
+    await origRow.getByRole("button", { name: "标为已理解" }).click();
+    await origRow.getByRole("button", { name: "确认", exact: true }).click();
+    await expect(origRow.locator(".inquiry-resolve")).toContainText("已理解");
+
+    // Even after resolution, the learner can still open INDEX.md and shelved files directly from 「问题资料区」.
+    const materials = origRow.locator(".inquiry-materials");
+    await expect(materials).toBeVisible();
+    await expect(materials).toContainText("问题资料区（2）");
+    await materials.getByRole("button", { name: "阅读" }).first().click();
+    await expect(reader).toBeVisible();
+    await expect(reader).toContainText("Scaled Dot-Product");
+  });
+
 });

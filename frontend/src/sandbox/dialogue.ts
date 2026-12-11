@@ -198,7 +198,7 @@ type DialogueUpdate =
     }
   | { kind: "round_started"; sandbox_session_id: string; round_id: string; thread_id: string; source: string }
   | { kind: "round_finished"; sandbox_session_id: string; round_id: string }
-  | { kind: "curation"; sandbox_session_id: string; request_id: string; tool?: string; status?: string };
+  | { kind: "curation"; sandbox_session_id: string; request_id: string; tool?: string; status?: string; detail?: string };
 
 type Toast = (message: string, kind: "success" | "error") => void;
 
@@ -488,8 +488,23 @@ export class SandboxDialogueDock {
       () => this.inquiryButton.focus(),
       (receiptId) => this.listenReceipt(receiptId),
       (scope) => this.startCuration(scope),
+      {
+        getSessionId: () => this.sessionId,
+        onAskPrompt: (prompt, inquiryId) => void this.sendAutomatedPrompt(prompt, inquiryId),
+        onShelfChanged: () => void this.curation.refresh(),
+      },
     );
-    this.curation = new CurationDeck(this.toast);
+    this.curation = new CurationDeck(this.toast, {
+      onAskPi: (request, shelvedCount) => {
+        const prompt = request.index_shelf_path
+          ? t("curation.handoff.promptWithIndex", { index: request.index_shelf_path, count: shelvedCount })
+          : t("curation.handoff.prompt", { count: shelvedCount });
+        void this.sendAutomatedPrompt(prompt, request.inquiry_id ?? null);
+      },
+      onAskPrompt: (prompt, inquiryId) => void this.sendAutomatedPrompt(prompt, inquiryId),
+      onCreateInquiry: (question, parentInquiryId) => this.inquiries.createSubInquiry(question, parentInquiryId),
+      onShelfChanged: () => this.inquiries.refresh(),
+    });
     this.inquiries.capsule.addEventListener(INQUIRY_FOCUS_EVENT, () => {
       if (!this.sessionId) return;
       this.renderLog(false);
@@ -1474,6 +1489,33 @@ export class SandboxDialogueDock {
   private async send(): Promise<void> {
     // Chips expand to their full ids: the agent gets the exact id strings.
     const text = this.input.value.trim();
+    if (!text) return;
+    await this.sendText(text, true);
+  }
+
+  private async sendAutomatedPrompt(prompt: string, inquiryId: string | null): Promise<void> {
+    const trimmed = prompt.trim();
+    if (!trimmed || !this.sessionId) return;
+    if (inquiryId) {
+      this.inquiries.focusInquiry(inquiryId, true);
+      this.syncInquiryFocus();
+    }
+    this.inquiries.collapse(false);
+    if (this.viewThreadId !== this.activeThreadId) {
+      this.viewThreadId = this.activeThreadId;
+      this.renderAll();
+    }
+    if (this.sending || this.activeRoundId || this.switchingThread) {
+      const current = this.input.value.trimEnd();
+      this.input.value = current ? `${current}\n\n${trimmed}` : trimmed;
+      this.input.focus();
+      this.toast(t("curation.handoff.busyInserted"), "success");
+      return;
+    }
+    await this.sendText(trimmed, false);
+  }
+
+  private async sendText(text: string, clearComposer: boolean): Promise<void> {
     const sessionId = this.sessionId;
     if (!text || !sessionId || this.sending || this.activeRoundId || this.switchingThread) return;
     if (this.viewThreadId !== this.activeThreadId) return;
@@ -1497,7 +1539,7 @@ export class SandboxDialogueDock {
         if (!this.transcript.some((entry) => sameEntry(entry, outcome.userEntry))) {
           this.transcript.push(outcome.userEntry);
         }
-        this.input.clear();
+        if (clearComposer) this.input.clear();
       }
     } catch (error) {
       this.toast(errorMessage(error), "error");

@@ -18,9 +18,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mathscape_store_sqlite::{
-    Inquiry, InquiryLink, InquiryLinkOrigin, InquiryMode, InquiryReceipt, InquiryStatus,
-    InquiryUpdate, NewInquiry, NewReceipt, ProposalServes, ReceiptSource, ReceiptUpdate,
-    SqliteArtifactStore,
+    CurationDossier, CurationItem, CurationItemState, Inquiry, InquiryLink, InquiryLinkOrigin,
+    InquiryMode, InquiryReceipt, InquiryStatus, InquiryUpdate, NewInquiry, NewReceipt,
+    ProposalServes, ReceiptSource, ReceiptUpdate, SqliteArtifactStore,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -61,6 +61,18 @@ pub struct LinkedChangeSet {
     pub objects: Vec<String>,
 }
 
+/// Aggregated curation dossier & shelved files for one inquiry (available
+/// whether the inquiry is `open` or already resolved `answered`).
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InquiryMaterialsView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index_shelf_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dossier: Option<CurationDossier>,
+    pub items: Vec<CurationItem>,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InquiryView {
@@ -69,6 +81,8 @@ pub struct InquiryView {
     pub serving: Vec<LinkedChangeSet>,
     /// The user's live (not withdrawn) receipts, oldest first.
     pub receipts: Vec<InquiryReceipt>,
+    /// Shelved curation files & structured dossier anchored to this question.
+    pub materials: InquiryMaterialsView,
 }
 
 /// An ink snapshot a handwritten receipt can cite.
@@ -293,6 +307,42 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
             objects: summary.map(|s| s.objects.clone()).unwrap_or_default(),
         }
     };
+    let mut materials_by_inquiry: BTreeMap<String, InquiryMaterialsView> = BTreeMap::new();
+    for request in store
+        .list_all_curation_requests()
+        .map_err(|error| error.to_string())?
+    {
+        let Some(inquiry_id) = request.inquiry_id.as_deref() else {
+            continue;
+        };
+        let entry = materials_by_inquiry
+            .entry(inquiry_id.to_owned())
+            .or_default();
+        if let Some(index_path) = request.index_shelf_path.as_deref()
+            && root.join(index_path).is_file()
+        {
+            entry.index_shelf_path = Some(index_path.to_owned());
+        }
+        if let Some(dossier) = request.dossier.filter(|d| !d.is_empty()) {
+            entry.dossier = Some(dossier);
+        }
+        for item in store
+            .list_curation_items(&request.request_id)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter(|i| i.state == CurationItemState::Shelved && i.shelf_path.is_some())
+        {
+            if let Some(pos) = entry
+                .items
+                .iter()
+                .position(|existing| existing.shelf_path == item.shelf_path)
+            {
+                entry.items[pos] = item;
+            } else {
+                entry.items.push(item);
+            }
+        }
+    }
     let inquiries = inquiries
         .into_iter()
         .map(|inquiry| {
@@ -309,10 +359,14 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
                 }
             }
             let receipts = receipts.remove(&inquiry.inquiry_id).unwrap_or_default();
+            let materials = materials_by_inquiry
+                .remove(&inquiry.inquiry_id)
+                .unwrap_or_default();
             InquiryView {
                 inquiry,
                 serving,
                 receipts,
+                materials,
             }
         })
         .collect();
@@ -560,5 +614,173 @@ mod tests {
         let mut objects = touched_objects(&record);
         objects.sort();
         assert_eq!(objects, vec!["obj-new", "obj-old", "rel-old"]);
+    }
+
+    #[test]
+    fn board_aggregates_shelf_materials_and_dossier_even_after_inquiry_is_resolved() {
+        use mathscape_store_sqlite::{
+            CurationDossier, CurationItemKind, CurationMedia, CurationOrigin, CurationState,
+            DossierFollowUp, DossierSection, InquiryMode, NewCurationItem, NewCurationRequest,
+            NewInquiry, NewReceipt, ReceiptForm, ReceiptSource, SelfAssessment, ShelvedFile,
+        };
+
+        let dir = std::env::temp_dir().join(format!(
+            "mathscape-inq-materials-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("mathscape.sqlite3");
+        let mut store = SqliteArtifactStore::prepare(&db).unwrap();
+        let inquiry = store
+            .create_inquiry(
+                "mathscape:inquiry/a1b2c3d4e5f6",
+                &NewInquiry {
+                    text: "权重空间为什么会出现稀疏线性结构？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: None,
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "2026-12-11T00:00:00Z",
+            )
+            .unwrap();
+        let req = store
+            .create_curation_request(
+                "mathscape:curation/r1",
+                "workspace:mother",
+                CurationOrigin::User,
+                &NewCurationRequest {
+                    inquiry_id: Some(inquiry.inquiry_id.clone()),
+                    roots: vec![],
+                    urls: vec!["https://example.org/blog".into()],
+                    queries: vec![],
+                    network: true,
+                    reason: "取材测试".into(),
+                },
+                "mathscape-desktop-user",
+                "2026-12-11T00:01:00Z",
+            )
+            .unwrap();
+        store
+            .approve_curation_request(&req.request_id, None, 5, 10_000_000, "2026-12-11T00:01:30Z")
+            .unwrap();
+        store
+            .set_curation_run_state(
+                &req.request_id,
+                CurationState::Running,
+                Some("r-1"),
+                None,
+                None,
+                "2026-12-11T00:01:45Z",
+            )
+            .unwrap();
+        let dossier = CurationDossier {
+            premise_note: Some("权重空间是参数空间而非激活空间。".into()),
+            sections: vec![DossierSection {
+                sub_question: "核心论文".into(),
+                item_indices: vec![0],
+                reading_note: Some("先看引言".into()),
+            }],
+            gaps: vec!["缺少完整证明附录".into()],
+            follow_up_questions: vec![DossierFollowUp {
+                question: "稀疏性和秩的关系是什么？".into(),
+                reason: "决定能否压缩表达".into(),
+                suggested_scope: None,
+            }],
+        };
+        let items = store
+            .replace_curation_items_with_dossier(
+                &req.request_id,
+                &[NewCurationItem {
+                    kind: CurationItemKind::Url,
+                    locator: "https://example.org/blog".into(),
+                    media: CurationMedia::Web,
+                    byte_size: Some(128),
+                    reason: "核心引子".into(),
+                    focus: Some("第一节".into()),
+                }],
+                Some(&dossier),
+                "2026-12-11T00:02:00Z",
+            )
+            .unwrap();
+        store
+            .set_curation_item_shelved(
+                &items[0].item_id,
+                &ShelvedFile {
+                    shelf_path: "shelf/inq-a1b2c3d4/web/example.org/blog.md".into(),
+                    media: CurationMedia::Web,
+                    content_type: Some("text/markdown".into()),
+                    sha256: "abc".into(),
+                    title: Some("Weight Space Blog".into()),
+                    byte_size: 128,
+                },
+                "2026-12-11T00:03:00Z",
+            )
+            .unwrap();
+        let index_file = dir.join("shelf/inq-a1b2c3d4/INDEX.md");
+        std::fs::create_dir_all(index_file.parent().unwrap()).unwrap();
+        std::fs::write(&index_file, "# 问题资料导览\n").unwrap();
+        store
+            .set_curation_index_shelf_path(&req.request_id, Some("shelf/inq-a1b2c3d4/INDEX.md"))
+            .unwrap();
+        store
+            .set_curation_run_state(
+                &req.request_id,
+                CurationState::Completed,
+                None,
+                Some("已整理 1 份材料"),
+                None,
+                "2026-12-11T00:03:00Z",
+            )
+            .unwrap();
+        let receipt = store
+            .create_inquiry_receipt(
+                "mathscape:receipt/r1",
+                &NewReceipt {
+                    inquiry_id: inquiry.inquiry_id.clone(),
+                    form: ReceiptForm::ExplainBack,
+                    body: "我复述了一遍核心机制".into(),
+                    source: ReceiptSource::Typed,
+                    covers: vec![],
+                    self_assessment: Some(SelfAssessment::Understood),
+                },
+                "mathscape-desktop-user",
+                "2026-12-11T00:04:00Z",
+            )
+            .unwrap();
+        assert_eq!(receipt.self_assessment, Some(SelfAssessment::Understood));
+        store
+            .resolve_inquiry(&inquiry.inquiry_id, Some("已理解"), "2026-12-11T00:05:00Z")
+            .unwrap();
+        drop(store);
+
+        let result = board(&dir).unwrap();
+        let view = result
+            .inquiries
+            .iter()
+            .find(|v| v.inquiry.inquiry_id == inquiry.inquiry_id)
+            .expect("resolved inquiry still on board");
+        assert_eq!(
+            view.materials.index_shelf_path.as_deref(),
+            Some("shelf/inq-a1b2c3d4/INDEX.md")
+        );
+        assert_eq!(
+            view.materials
+                .dossier
+                .as_ref()
+                .and_then(|d| d.premise_note.as_deref()),
+            Some("权重空间是参数空间而非激活空间。")
+        );
+        assert_eq!(view.materials.items.len(), 1);
+        assert_eq!(
+            view.materials.items[0].shelf_path.as_deref(),
+            Some("shelf/inq-a1b2c3d4/web/example.org/blog.md")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

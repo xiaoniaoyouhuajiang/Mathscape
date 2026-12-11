@@ -594,3 +594,53 @@
   flex: none; width: 100%; min-width: 0; max-width: none; height: 100%;
   border-left: none; box-shadow: 0 12px 32px rgba(0, 0, 0, .55);
 }
+
+/* Read-only shelf preview header & metadata (Slice E/F) */
+.reader-shelf-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0;
+}
+.reader-shelf-badge {
+  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+  font-size: 11px; font-weight: 600;
+  color: var(--ms-text-secondary); background: var(--ms-control); border: 1px solid var(--ms-control-border);
+}
+.reader-shelf-badge.is-registered {
+  background: color-mix(in srgb, var(--ms-success) 26%, var(--ms-control));
+  color: var(--ms-text);
+}
+.reader-shelf-register-btn {
+  flex-shrink: 0; background: var(--ms-panel-raised); color: var(--ms-text);
+  border: 1px solid var(--ms-accent); border-radius: 6px; padding: 5px 11px; font-size: 12px; cursor: pointer;
+}
+.reader-shelf-register-btn:hover:not(:disabled) { background: var(--ms-selected); }
+.reader-shelf-register-btn:disabled { opacity: 0.55; cursor: default; }
+.reader-shelf-meta {
+  display: flex; flex-direction: column; gap: 4px;
+  margin: 0 0 14px; padding: 10px 12px; border-radius: 8px;
+  background: var(--ms-panel-raised); border: 1px solid var(--ms-border);
+  font-size: 12px; color: var(--ms-text-secondary);
+}
+.reader-shelf-path {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px;
+  color: var(--ms-text); overflow-wrap: anywhere;
+}
+.reader-shelf-meta-item, .reader-shelf-meta-line {
+  margin: 0; overflow-wrap: anywhere; line-height: 1.5;
+}
+.reader-shelf-truncated {
+  margin: 4px 0 0; padding: 6px 9px; border-radius: 6px;
+  background: color-mix(in srgb, var(--ms-star-gold) 22%, var(--ms-panel-deep));
+  color: var(--ms-text); font-size: 11.5px;
+}
+.reader-shelf-code {
+  white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px 18px;
+  border-radius: 8px; background: var(--ms-panel-deep); border: 1px solid var(--ms-border);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; line-height: 1.55;
+}
+.reader-shelf-path-link {
+  cursor: pointer; text-decoration: underline; text-decoration-style: dotted;
+  text-underline-offset: 2px; color: var(--ms-accent);
+}
+.reader-shelf-path-link:hover {
+  background: color-mix(in srgb, var(--ms-accent) 14%, transparent); border-radius: 3px;
+}

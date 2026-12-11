@@ -49,10 +49,11 @@ pub use canonical_ensure::{
 };
 pub use canonical_markdown::project_canonical_markdown;
 pub use curation::{
-    CurationGrant, CurationItem, CurationItemKind, CurationItemState, CurationMedia,
-    CurationOrigin, CurationRequest, CurationState, NewCurationItem, NewCurationRequest,
-    ShelfEntry, ShelvedFile, clean_root as clean_curation_root, clean_url as clean_curation_url,
-    curation_media_for_path, text_fence_language,
+    CurationDossier, CurationGrant, CurationItem, CurationItemKind, CurationItemState,
+    CurationMedia, CurationOrigin, CurationRequest, CurationState, DossierFollowUp, DossierSection,
+    NewCurationItem, NewCurationRequest, ShelfEntry, ShelvedFile,
+    clean_root as clean_curation_root, clean_url as clean_curation_url, curation_media_for_path,
+    text_fence_language,
 };
 pub use discovery::{
     AcceptedRegistrationPlanRecord, DiscoveryAttemptCheckpoint, DiscoveryCheckpointStatus,
@@ -157,7 +158,9 @@ const INQUIRY_RECEIPTS_MIGRATION: &str =
     include_str!("../../../migrations/0030_inquiry_receipts.sql");
 const CURATION_MIGRATION: &str = include_str!("../../../migrations/0031_curation.sql");
 const CURATION_SHELF_MIGRATION: &str = include_str!("../../../migrations/0032_curation_shelf.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 32;
+const INQUIRY_DOSSIER_MIGRATION: &str =
+    include_str!("../../../migrations/0033_inquiry_dossier.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 33;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -594,6 +597,17 @@ impl SqliteArtifactStore {
         curation::list_requests(&self.connection, investigation_id)
     }
 
+    pub fn list_all_curation_requests(&self) -> Result<Vec<CurationRequest>, SqliteStoreError> {
+        curation::list_all_requests(&self.connection)
+    }
+
+    pub fn list_curation_requests_for_inquiry(
+        &self,
+        inquiry_id: &str,
+    ) -> Result<Vec<CurationRequest>, SqliteStoreError> {
+        curation::list_requests_for_inquiry(&self.connection, inquiry_id)
+    }
+
     pub fn get_curation_request(
         &self,
         request_id: &str,
@@ -683,6 +697,24 @@ impl SqliteArtifactStore {
         at: &str,
     ) -> Result<Vec<CurationItem>, SqliteStoreError> {
         curation::replace_items(&mut self.connection, request_id, items, at)
+    }
+
+    pub fn replace_curation_items_with_dossier(
+        &mut self,
+        request_id: &str,
+        items: &[NewCurationItem],
+        dossier: Option<&CurationDossier>,
+        at: &str,
+    ) -> Result<Vec<CurationItem>, SqliteStoreError> {
+        curation::replace_items_with_dossier(&mut self.connection, request_id, items, dossier, at)
+    }
+
+    pub fn set_curation_index_shelf_path(
+        &self,
+        request_id: &str,
+        index_shelf_path: Option<&str>,
+    ) -> Result<(), SqliteStoreError> {
+        curation::set_index_shelf_path(&self.connection, request_id, index_shelf_path)
     }
 
     pub fn get_curation_item(
@@ -1190,12 +1222,12 @@ impl SqliteArtifactStore {
             connection.execute_batch(include_str!("../../../migrations/0007_map_edits.sql"))?;
         } else {
             // Re-run the historical repair checks for already upgraded
-            // catalogs, then restore the current schema marker.
+            // catalogs without downgrading user_version or writing when healthy.
             reconcile_schema_v6(&connection)?;
             if version < 8 {
                 connection.execute_batch(MARKDOWN_PATCHES_MIGRATION)?;
+                connection.pragma_update(None, "user_version", 8)?;
             }
-            connection.pragma_update(None, "user_version", version.max(8))?;
         }
         if version < 7 {
             connection.execute_batch(MARKDOWN_PATCHES_MIGRATION)?;
@@ -1498,6 +1530,20 @@ impl SqliteArtifactStore {
                 connection.execute_batch(CURATION_SHELF_MIGRATION)?;
             } else {
                 connection.pragma_update(None, "user_version", 32)?;
+            }
+        }
+        if version < 33 {
+            let applied: Option<String> = connection
+                .query_row(
+                    "SELECT name FROM schema_migrations WHERE version = 33",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if applied.is_none() {
+                connection.execute_batch(INQUIRY_DOSSIER_MIGRATION)?;
+            } else {
+                connection.pragma_update(None, "user_version", 33)?;
             }
         }
         validate_registration_schema(&connection)?;
@@ -2608,7 +2654,7 @@ fn reconcile_schema_v6(connection: &Connection) -> Result<(), SqliteStoreError> 
     // Opening a healthy catalog is a read operation (including concurrent PDF
     // range reads). Do not replay DDL/user_version writes on every connection.
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version == 6 && validate_discovery_schema_v2(connection).is_ok() {
+    if version >= 6 && validate_discovery_schema_v2(connection).is_ok() {
         return Ok(());
     }
     // Reconciliation reads before writing. Acquire the writer slot up front;
@@ -2641,7 +2687,7 @@ fn reconcile_schema_v6(connection: &Connection) -> Result<(), SqliteStoreError> 
             ));
         }
     }
-    transaction.pragma_update(None, "user_version", 6)?;
+    transaction.pragma_update(None, "user_version", version.max(6))?;
     validate_discovery_schema_v2(&transaction)?;
     transaction.commit()?;
     validate_discovery_schema_v2(connection)

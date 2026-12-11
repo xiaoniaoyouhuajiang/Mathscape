@@ -13,8 +13,9 @@ use std::path::{Component, Path, PathBuf};
 use chrono::Utc;
 use mathscape_agent::{ToolError, ToolErrorCode};
 use mathscape_store_sqlite::{
-    CurationItemKind, CurationMedia, CurationOrigin, CurationState, NewCurationItem,
-    NewCurationRequest, SqliteStoreError, clean_curation_url, curation_media_for_path,
+    CurationDossier, CurationItemKind, CurationMedia, CurationOrigin, CurationState,
+    DossierFollowUp, DossierSection, NewCurationItem, NewCurationRequest, SqliteStoreError,
+    clean_curation_url, curation_media_for_path,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -56,8 +57,42 @@ struct ItemArgs {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DossierSectionArgs {
+    sub_question: String,
+    #[serde(default)]
+    item_indices: Vec<usize>,
+    #[serde(default)]
+    reading_note: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DossierFollowUpArgs {
+    question: String,
+    reason: String,
+    #[serde(default)]
+    suggested_scope: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DossierArgs {
+    #[serde(default)]
+    premise_note: Option<String>,
+    #[serde(default)]
+    sections: Vec<DossierSectionArgs>,
+    #[serde(default)]
+    gaps: Vec<String>,
+    #[serde(default)]
+    follow_up_questions: Vec<DossierFollowUpArgs>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProposeArgs {
     items: Vec<ItemArgs>,
+    #[serde(default)]
+    dossier: Option<DossierArgs>,
 }
 
 pub(super) fn request_definition() -> Value {
@@ -83,7 +118,7 @@ pub(super) fn request_definition() -> Value {
 pub(super) fn propose_definition() -> Value {
     json!({
         "name": INGEST_PROPOSE,
-        "description": "Only in a curation round: submit the curation list for the user's question. Each item is {kind:\"file\", path} (an absolute path inside an approved directory: Markdown, PDF, or code / plain text such as .py .rs .ts .json .toml .yaml .tex .txt .ipynb) or {kind:\"url\", url} (a public http(s) page, only when network was approved), with a reason (why this answers the question) and an optional focus (headings or line ranges worth reading). Pick only what the question needs; never paste content as a source: the user picks items and Desktop imports their original bytes. Calling again replaces the proposed list. Returns {status, request_id, items, diagnostics} where rejected items carry diagnostics.",
+        "description": "Only in a curation round: submit the curation list and an optional structured dossier for the user's question. Each item is {kind:\"file\", path} (an absolute path inside an approved directory: Markdown, PDF, or code / plain text such as .py .rs .ts .json .toml .yaml .tex .txt .ipynb) or {kind:\"url\", url} (a public http(s) page or primary document, only when network was approved; prefer primary texts such as arXiv /html/ or /pdf/ and repository summaries over stub pages), with a reason and an optional focus. Optionally include dossier: {premise_note, sections: [{sub_question, item_indices, reading_note}], gaps, follow_up_questions: [{question, reason, suggested_scope}]} so Desktop renders a question-oriented INDEX.md reading map for the user and main dialogue. Calling again replaces the proposed list and dossier. Returns {status, request_id, items, dossier, diagnostics}.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -102,6 +137,50 @@ pub(super) fn propose_definition() -> Value {
                         "required": ["kind", "reason"],
                         "additionalProperties": false
                     }
+                },
+                "dossier": {
+                    "type": "object",
+                    "properties": {
+                        "premise_note": { "type": "string", "maxLength": 2000 },
+                        "sections": {
+                            "type": "array",
+                            "maxItems": 16,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "sub_question": { "type": "string", "minLength": 1, "maxLength": 500 },
+                                    "item_indices": {
+                                        "type": "array",
+                                        "items": { "type": "integer", "minimum": 0 },
+                                        "maxItems": 30
+                                    },
+                                    "reading_note": { "type": "string", "maxLength": 1000 }
+                                },
+                                "required": ["sub_question"],
+                                "additionalProperties": false
+                            }
+                        },
+                        "gaps": {
+                            "type": "array",
+                            "items": { "type": "string", "minLength": 1, "maxLength": 500 },
+                            "maxItems": 20
+                        },
+                        "follow_up_questions": {
+                            "type": "array",
+                            "maxItems": 10,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "question": { "type": "string", "minLength": 1, "maxLength": 500 },
+                                    "reason": { "type": "string", "minLength": 1, "maxLength": 1000 },
+                                    "suggested_scope": { "type": "string", "maxLength": 500 }
+                                },
+                                "required": ["question", "reason"],
+                                "additionalProperties": false
+                            }
+                        }
+                    },
+                    "additionalProperties": false
                 }
             },
             "required": ["items"],
@@ -244,6 +323,7 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
     let max_items = request.max_items.unwrap_or(30) as usize;
     let max_bytes = request.max_file_bytes.unwrap_or(8 * 1024 * 1024);
     let mut accepted: Vec<NewCurationItem> = vec![];
+    let mut index_map = std::collections::HashMap::<usize, usize>::new();
     let mut diagnostics: Vec<Value> = vec![];
     let mut reject = |index: usize, code: &str, message: String| {
         let mut entry = diagnostic(code, message);
@@ -337,6 +417,8 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
             reject(index, "missing_reason", "each item needs a reason".into());
             continue;
         }
+        let ordinal = accepted.len();
+        index_map.insert(index, ordinal);
         accepted.push(NewCurationItem {
             kind: item.kind,
             locator: checked.0,
@@ -346,8 +428,17 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
             focus: item.focus,
         });
     }
+    let normalized_dossier = args
+        .dossier
+        .map(|raw| normalize_dossier(raw, &index_map, accepted.len(), &mut diagnostics))
+        .filter(|d| !d.is_empty());
     let stored = store
-        .replace_curation_items(request_id, &accepted, &Utc::now().to_rfc3339())
+        .replace_curation_items_with_dossier(
+            request_id,
+            &accepted,
+            normalized_dossier.as_ref(),
+            &Utc::now().to_rfc3339(),
+        )
         .map_err(store_error)?;
     Ok(json!({
         "status": "ok",
@@ -359,6 +450,93 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
             "media": item.media,
             "state": item.state,
         })).collect::<Vec<_>>(),
+        "dossier": normalized_dossier,
         "diagnostics": diagnostics,
     }))
+}
+
+fn trim_clipped(raw: &str, max_chars: usize) -> Option<String> {
+    let trimmed = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .take(max_chars)
+        .collect::<String>();
+    let trimmed = trimmed.trim().to_owned();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+fn normalize_dossier(
+    raw: DossierArgs,
+    index_map: &std::collections::HashMap<usize, usize>,
+    accepted_len: usize,
+    diagnostics: &mut Vec<Value>,
+) -> CurationDossier {
+    let premise_note = raw
+        .premise_note
+        .as_deref()
+        .and_then(|s| trim_clipped(s, 2000));
+    let mut sections = Vec::new();
+    for section in raw.sections.into_iter().take(16) {
+        let Some(sub_question) = trim_clipped(&section.sub_question, 500) else {
+            continue;
+        };
+        let mut mapped = Vec::new();
+        for idx in section.item_indices.into_iter().take(30) {
+            if let Some(&ordinal) = index_map.get(&idx) {
+                if !mapped.contains(&ordinal) {
+                    mapped.push(ordinal);
+                }
+            } else if idx < accepted_len {
+                if !mapped.contains(&idx) {
+                    mapped.push(idx);
+                }
+            } else {
+                diagnostics.push(diagnostic(
+                    "dossier_invalid_item_index",
+                    format!(
+                        "dossier section \"{sub_question}\" references out-of-range item index {idx}"
+                    ),
+                ));
+            }
+        }
+        sections.push(DossierSection {
+            sub_question,
+            item_indices: mapped,
+            reading_note: section
+                .reading_note
+                .as_deref()
+                .and_then(|s| trim_clipped(s, 1000)),
+        });
+    }
+    let gaps = raw
+        .gaps
+        .into_iter()
+        .filter_map(|g| trim_clipped(&g, 500))
+        .take(20)
+        .collect();
+    let follow_up_questions = raw
+        .follow_up_questions
+        .into_iter()
+        .filter_map(|f| {
+            let question = trim_clipped(&f.question, 500)?;
+            let reason = trim_clipped(&f.reason, 1000)?;
+            let suggested_scope = f
+                .suggested_scope
+                .as_deref()
+                .and_then(|s| trim_clipped(s, 500));
+            Some(DossierFollowUp {
+                question,
+                reason,
+                suggested_scope,
+            })
+        })
+        .take(10)
+        .collect();
+    CurationDossier {
+        premise_note,
+        sections,
+        gaps,
+        follow_up_questions,
+    }
 }

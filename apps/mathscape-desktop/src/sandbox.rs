@@ -86,6 +86,11 @@ pub(crate) fn open_for_workspace(
 ) -> Result<SandboxState, mathscape_sandbox::SandboxError> {
     let (root, overridden) = sandbox_root(mother);
     let home = SandboxHome::open_with_workspace(root, mother)?;
+    // Reclaim any temporary curation scratch folders left behind by a crash.
+    for session in home.list_sessions().unwrap_or_default() {
+        home.sweep_curation_tmp(&session.sandbox_session_id);
+    }
+    home.sweep_curation_tmp(mathscape_sandbox::WORKSPACE_DIALOGUE_ID);
     if !overridden
         && let Some(legacy) = legacy.filter(|legacy| legacy.is_dir() && legacy != home.root())
     {

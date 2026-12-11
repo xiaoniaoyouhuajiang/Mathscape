@@ -1,6 +1,6 @@
 # SageMath 计算探针与声明式交互数学场景提案 v0.1
 
-状态：开发提案草案（2026-12-06 修订：吸收 `VeryMath/AI4Math-Sagemath-skill` 调研启示，增补纯 Python 语法契约、`sage.docs` 运行时自省检索与认识论显式标注，启动 Slice 1 落地）。本文面向 Mathscape 的**中间层数学计算验证**与**高审美交互式可视化/动画渲染**提出架构与契约草案；不直接替代 [Lean 工具契约 v0](../lean-tool-contract.md) 或 EMIR/RDTX 核心规范，实施前需结合本文第 8 节待决项冻结版本化接口。
+状态：开发提案草案（Slice 1 `sage.docs` / `sage.probe`、Slice 2a `matrix_stepper`、Slice 2b `vector_space_3d` / `composite` /「问小π这一步」均已合入主干；2026-12-11 修订：基于真实 Astra 博客工作区对话复盘，增补 §9「工程到数学的交互图解桥接」与 Skill/姿态联动修复，规划为阶段 1 补充 PR / 阶段 2 前评估项）。本文面向 Mathscape 的**中间层数学计算验证**与**高审美交互式可视化/动画渲染**提出架构与契约草案；不直接替代 [Lean 工具契约 v0](../lean-tool-contract.md) 或 EMIR/RDTX 核心规范，实施前需结合本文第 8 节待决项冻结版本化接口。
 
 参考基础：[架构](../architecture.md)、[Lean 工具契约 v0](../lean-tool-contract.md)、[Phase 0 契约](../phase0-contract.md)、[核心工作流基础设施扩展草案 v0.1](core-workflow-foundations-extension-v0.1.md)、外部调研《“解释展开”的引导设计 · 内置数学动画引擎》（2026-10-27）、外部调研 `VeryMath/AI4Math-Sagemath-skill`（2026-12-06）以及与本文配对的[手稿驱动费曼演绎对齐提案 v0.1](ink-feynman-alignment-and-external-ingest-v0.1.md)。
 
@@ -231,3 +231,49 @@ flowchart LR
 | **SP-D2** | Slice 2 的前端动画原语顺序：先做「T2b 矩阵步进 + T2a 轻 3D」还是先做「T7 证明影片 + T1 参数板」？ | 视近期主攻主题二选一：若继续攻克高代/ML 论文，**先做矩阵步进 + 轻 3D**；若回归纯数分教材，先做 T7 + T1 |
 | **SP-D3** | `sage.probe` 是否允许 Agent 在普通对话里静默自检（不占用主正文版面，仅在折叠探针徽章中展示回执）？ | **推荐默认折叠徽章展示**，用户点击可展开源码、LaTeX 结果与验证回执 ID，兼顾透明与界面清爽 |
 | **SP-D4** | 出版级 Typst 导出是否纳入同一工作线，还是作为独立的阅读笔记导出提案？ | 建议**留在 Slice 3**，前期专注打通 `sage.probe` 与交互式 Scene Player 闭环 |
+| **SP-D5** | `sketch.propose`（受控沙箱交互图解）是否作为阶段 1 补充 PR 与 Skill/姿态修复一并落地（在阶段 2 细粒度审核之前）？ | 建议**先在阶段 2 前落地轻量版**（`iframe sandbox="allow-scripts"` + 零网络 CSP + 本地主题注入 + 持久化回放），与 `scene.propose` 形成工程桥接与数学内核的分工闭环 |
+| **SP-D6** | `sketch.propose` 的单文件体量上限与是否内联离线 KaTeX？ | 建议单文件上限 **`48 KiB`**（防冗长生成与卡顿），通过静态沙箱宿主按需注入本地 KaTeX 样式/字体（零外网依赖） |
+
+---
+
+## 9. 2026-12-11 实战修订：从工程迷惑到数学内核的交互图解桥接（阶段 1 补充 / 阶段 2 前评估）
+
+### 9.1 真实案例复盘（Astra *Weight-Space Programming* 工作区对话）
+
+在工作区原生小π实测（`.mathscape/dialogue/` 线程 `d1`，2026-12-11 `14:12–19:14`，共 10 轮对话、6 张 iPad 手写片段，文档 `astra发现问题？`，问题模式 `unblock`）中，通过 `scripts/inspect-sandbox.py -s workspace pi-turns` 复盘暴露出三个具体问题：
+
+1. **多模态读图已经成立，但空间同构靠纯文字拉扯极慢**：小π准确读出了 6 张 213–585 笔手稿中的细微错误（红框 `MLP 16` 误标、下标 `W_{21}` 反转、$\Delta h^{(p)}$ 减法方向相反、颜色区分等），但用户仅为了把「全连接二分图 ↔ 矩阵列向量 $w_j$ ↔ 激活标量 $a_j$ 写入残差流 $h_{16}$」这一层空间同构对齐，就消耗了 **2 小时与 4 轮手写返工**（片段 #1–#4）。全流程 10 轮内 `scene.propose` 与 `sage.probe` 调用次数均为 **0**。
+2. **引导规则失配（`unblock` 工程解惑 vs 习题证明防剧透）**：用户在片段 #1 明确写了「残差流如何和 `<网络结构>` 以及 `<具体过程>` 关联，算式和工程的大概代码是什么？」，但 `references/ink-alignment-postures.md` 中的 `stuck_diagnose` 沿用「奥数/证明习题不剧透」纪律，既压掉了带 shape 注释的最小 PyTorch/NumPy 骨架代码，也未提及 `scene.propose` 触发时机，导致用户在工程翻译层停留了 5 小时才刚走到 $s_j = \Delta a_j (u\cdot w_j)$，尚未进入真正的数学核心（$W = W_0 - 6 u(m_{64}\odot u^\top W_0)$ 的秩一编辑与过冲反转机制）。
+3. **视觉原语存在“桥前断层”**：现有 `math_scene` 原语（`matrix_stepper`、`vector_space_3d`、`composite`）擅长演示**进入数学 part 之后**的矩阵拆解与 3D 投影，但无法覆盖开放域的**工程-数学翻译层**（如二分图与矩阵列联动高亮、Transformer 残差流块图、双前向对照 $F_n/F_u$ 数据流）。为每个工程领域（Transformer、Diffusion、编译、物理…）在 Rust 中硬编码声明式 IR 会导致原语无限膨胀。
+
+### 9.2 三层计算与视觉分工（互补而非替代）
+
+| 层级 | 工具 | 核心职责 | 典型示例（以 Astra 为例） |
+| --- | --- | --- | --- |
+| **算准层 / 微型实验室** | `sage.probe` | 精确符号/数值验算、微型 toy model 数值对照、反例见证 | 跑一个 $d=3, n=4$ 的 toy MLP，打出 $F_n/F_u$ 的 $a, h, \Delta h, u, s_j$ 与系数 $\alpha=1$ vs $6$ 的输出差异 |
+| **工程直觉桥接层（新增）** | `sketch.propose`（受控沙箱交互图解） | 开放域工程架构、数据流、多表征空间同构（图论 ↔ 矩阵、模块 ↔ 残差流）的轻量可交互示意，帮用户 1 分钟跨过工程翻译进入数学核心 | 左侧神经元圆点（带 $a_j$ 滑块）↔ 悬停同步高亮二分图红线束与矩阵第 $j$ 列 $w_j$ ↔ 右侧残差 $L=\sum a_j w_j$ 与 $u$ 方向投影；$F_n/F_u$ 双路对照流程 |
+| **数学核心演示层（已有）** | `scene.propose`（`math_scene`） | 高精度声明式数学变换（绑定 `sage_receipt_ref`、先预测再揭示、轻 3D 子空间、接「问小π这一步」侧问） | $W'(\alpha) = W_0 - \alpha u (m_{64} \odot u^\top W_0)$ 矩阵分步 + 3D 超平面 $u^\perp$ 滑块演示 |
+
+### 9.3 阶段 1 补充 PR 范围（阶段 2 前评估与落地）
+
+#### Part A：Skill 与手稿姿态引导修复（低成本、立刻生效）
+1. **区分 `unblock` 工程/概念解惑与数学证明卡壳**（修订 `skills/mathscape-worknet/references/ink-alignment-postures.md` 与 `SKILL.md`）：
+   - 当 `[mathscape.inquiry_focus]` 的 `mode == "unblock"` 且用户明确询问工程结构、代码映射或实验流程时，`stuck_diagnose` 允许并鼓励直接给出 **10–20 行带张量 shape 注释的最小等价代码**或用 `sage.probe` 跑一组微型数值对照，把“留白思考”留给真正的数学结构问题，而非拖在工程记号翻译上；
+   - 仅在纯数学证明推演或用户主动请求不剧透时严格执行最小提示与结尾小测验。
+2. **在手稿对齐规范中显式接通 `scene.propose` / `sage.probe`**：
+   - 在 `ink-alignment-postures.md` 增补触发条件：当用户连续卡在矩阵乘/列空间/投影/秩一更新等变换过程时，主动调用 `scene.propose`（必要时先 `sage.probe` 算真值）呈现交互场景；当用户卡在具体数值直觉（如 $\Delta a_j$ 与 $u\cdot w_j$ 的作用分离）时，主动用 `sage.probe` 给一组小维数数值表。
+
+#### Part B：受控沙箱交互图解（`sketch.propose` / `sketch.get`，严格守住安全与认识论红线）
+不违反 §1.1「禁止在宿主 WebView 中执行任意未受控 JS」的原则，通过独立沙箱 iframe 隔离承接开放域工程与直觉图解：
+
+1. **安全与隔离红线**：
+   - 必须渲染在 `<iframe sandbox="allow-scripts">`（`srcdoc` 模式，**严禁** `allow-same-origin`、`allow-top-navigation`、`allow-popups`、`allow-forms`）；
+   - 注入严格 CSP：`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;`——彻底阻断外网请求、本地文件读取、Tauri IPC 与宿主 DOM 访问；
+   - 宿主仅通过只读内联样式表把当前主题色变量（`--ms-*`，兼容羊皮纸/黑曜石）及按需本地离线 KaTeX 传入 iframe，并通过 `postMessage` 只接受受限的高度自适应消息（`resize`，钳位在 `[180px, 680px]`）。
+2. **认识论红线**：
+   - `epistemic_status` 固定唯一值 `illustration`（不可声明 `numeric_check` 或 `proof`），`caveats` 必填非空；
+   - 卡片顶部常驻「**直觉与工程示意 · 非形式证明**」徽标与折叠 `caveats`；若图解展示真实算术数值，建议在元信息中附带可选 `sage_receipt_ref` 供溯源。
+3. **体量、校验与持久化**：
+   - MCP 工具 `sketch.propose` 接收 `{ title, summary, html, caveats, illustrates?, inquiry_id?, sage_receipt_ref? }`；Rust 侧执行大小上限校验（建议 ≤ `48 KiB`）、静态禁用外链标签（`<script src=...>`、`<link href="http...">`、`fetch(`、`XMLHttpRequest`、`window.parent` / `__TAURI__`）后，作为不可变对象落盘至 `.mathscape/sketch/<sha256>.json`；
+   - 前端在对话流中以可折叠/可全屏展开卡片渲染（与 `scene` 卡视觉语言一致），并可随聚焦问题在「问题资料区 / 对话回放」中持久复看；
+   - **触发克制**：仅当空间拓扑、数据流或多表征联动明显超出文字/静态公式表达能力且不适合 `scene.propose` 原语时使用，不抢占数学核心场景的 `scene.propose`。

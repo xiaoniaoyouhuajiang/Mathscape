@@ -137,6 +137,46 @@ pub fn curation_media_for_path(path: &Path) -> Option<CurationMedia> {
     }
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CurationDossier {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub premise_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<DossierSection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gaps: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub follow_up_questions: Vec<DossierFollowUp>,
+}
+
+impl CurationDossier {
+    pub fn is_empty(&self) -> bool {
+        self.premise_note
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+            && self.sections.is_empty()
+            && self.gaps.is_empty()
+            && self.follow_up_questions.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DossierSection {
+    pub sub_question: String,
+    #[serde(default)]
+    pub item_indices: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading_note: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DossierFollowUp {
+    pub question: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_scope: Option<String>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CurationRequest {
     pub request_id: String,
@@ -162,6 +202,10 @@ pub struct CurationRequest {
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dossier: Option<CurationDossier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_shelf_path: Option<String>,
     pub requested_by: String,
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -380,7 +424,8 @@ fn clean_list(
 
 const SELECT_REQUEST: &str = "SELECT request_id, investigation_id, inquiry_id, origin, roots_json,
     urls_json, queries_json, network, reason, state, max_items, max_file_bytes, round_ref,
-    summary, error, requested_by, created_at, decided_at, finished_at FROM curation_requests";
+    summary, error, requested_by, created_at, decided_at, finished_at, dossier_json,
+    index_shelf_path FROM curation_requests";
 const SELECT_ITEM: &str = "SELECT item_id, request_id, ordinal, kind, locator, media, byte_size,
     reason, focus, state, artifact_id, error, created_at, decided_at, shelf_path, content_type,
     sha256, title, registered_at FROM curation_items";
@@ -451,14 +496,33 @@ fn read_requests(
                 row.get::<_, String>(16)?,
                 row.get::<_, Option<String>>(17)?,
                 row.get::<_, Option<String>>(18)?,
+                row.get::<_, Option<String>>(19)?,
+                row.get::<_, Option<String>>(20)?,
             ),
         ))
     })?;
     rows.map(|row| {
         let (
             (id, investigation, inquiry, origin, roots, urls, queries, network, reason, state),
-            (max_items, max_bytes, round, summary, error, by, created, decided, finished),
+            (
+                max_items,
+                max_bytes,
+                round,
+                summary,
+                error,
+                by,
+                created,
+                decided,
+                finished,
+                dossier_json,
+                index_shelf_path,
+            ),
         ) = row?;
+        let dossier = dossier_json
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(serde_json::from_str::<CurationDossier>)
+            .transpose()?;
         Ok(CurationRequest {
             request_id: id,
             investigation_id: investigation,
@@ -479,6 +543,8 @@ fn read_requests(
             round_ref: round,
             summary,
             error,
+            dossier,
+            index_shelf_path,
             requested_by: by,
             created_at: created,
             decided_at: decided,
@@ -496,6 +562,23 @@ pub(crate) fn list_requests(
         connection,
         "WHERE investigation_id = ?1 ORDER BY created_at ASC, request_id ASC",
         [investigation_id],
+    )
+}
+
+pub(crate) fn list_all_requests(
+    connection: &Connection,
+) -> Result<Vec<CurationRequest>, SqliteStoreError> {
+    read_requests(connection, "ORDER BY created_at ASC, request_id ASC", [])
+}
+
+pub(crate) fn list_requests_for_inquiry(
+    connection: &Connection,
+    inquiry_id: &str,
+) -> Result<Vec<CurationRequest>, SqliteStoreError> {
+    read_requests(
+        connection,
+        "WHERE inquiry_id = ?1 ORDER BY created_at ASC, request_id ASC",
+        [inquiry_id],
     )
 }
 
@@ -787,6 +870,18 @@ pub(crate) fn replace_items(
     items: &[NewCurationItem],
     at: &str,
 ) -> Result<Vec<CurationItem>, SqliteStoreError> {
+    replace_items_with_dossier(connection, request_id, items, None, at)
+}
+
+/// Replaces the proposed items of a running request and optionally updates its
+/// structured dossier atomically in the same transaction.
+pub(crate) fn replace_items_with_dossier(
+    connection: &mut Connection,
+    request_id: &str,
+    items: &[NewCurationItem],
+    dossier: Option<&CurationDossier>,
+    at: &str,
+) -> Result<Vec<CurationItem>, SqliteStoreError> {
     let tx = connection.transaction()?;
     let request = get_request(&tx, request_id)?
         .ok_or_else(|| invariant(format!("curation request {request_id} does not exist")))?;
@@ -842,9 +937,38 @@ pub(crate) fn replace_items(
             ],
         )?;
     }
+    if let Some(dossier) = dossier {
+        let serialized = if dossier.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(dossier)?)
+        };
+        tx.execute(
+            "UPDATE curation_requests SET dossier_json = ?2 WHERE request_id = ?1",
+            params![request_id, serialized],
+        )?;
+    }
     let stored = list_items(&tx, request_id)?;
     tx.commit()?;
     Ok(stored)
+}
+
+/// Records the workspace-relative path of the rendered `INDEX.md` dossier.
+pub(crate) fn set_index_shelf_path(
+    connection: &Connection,
+    request_id: &str,
+    index_shelf_path: Option<&str>,
+) -> Result<(), SqliteStoreError> {
+    let changed = connection.execute(
+        "UPDATE curation_requests SET index_shelf_path = ?2 WHERE request_id = ?1",
+        params![request_id, index_shelf_path],
+    )?;
+    if changed == 0 {
+        return Err(invariant(format!(
+            "curation request {request_id} does not exist"
+        )));
+    }
+    Ok(())
 }
 
 fn one_changed(changed: usize, item_id: &str, what: &str) -> Result<(), SqliteStoreError> {

@@ -675,3 +675,138 @@ html.reduce-motion .inquiry-focus-capsule.is-pulsing {
 .inquiry-inline.is-open + .sandbox-dock-body {
   min-height: 300px;
 }
+
+/* Slice F: question-scoped shelf materials & dossier archive */
+.inquiry-materials {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ms-border);
+}
+
+.inquiry-materials-premise {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-left: 3px solid var(--ms-accent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ms-selected) 30%, var(--ms-panel-raised));
+  font-size: 12px;
+}
+
+.inquiry-materials-premise-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ms-accent);
+}
+
+.inquiry-materials-premise .markdown-body {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ms-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.inquiry-materials-premise .markdown-body p {
+  margin: 0;
+}
+
+.inquiry-materials-index {
+  align-self: flex-start;
+}
+
+.inquiry-materials-list,
+.inquiry-materials-followup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inquiry-material-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  background: var(--ms-panel-raised);
+}
+
+.inquiry-material-row.is-registered {
+  border-color: color-mix(in srgb, var(--ms-success) 45%, var(--ms-border));
+}
+
+.inquiry-material-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 7px;
+}
+
+.inquiry-material-name-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ms-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ms-accent) 45%, transparent);
+  text-underline-offset: 2px;
+}
+
+.inquiry-material-name-btn:hover {
+  color: var(--ms-accent);
+}
+
+.inquiry-material-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.inquiry-material-path {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--ms-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.inquiry-material-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.inquiry-materials-followups {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.inquiry-materials-followup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px dashed var(--ms-border);
+  border-radius: 7px;
+  background: var(--ms-panel-raised);
+}
+
+.inquiry-materials-followup-q {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ms-text);
+}

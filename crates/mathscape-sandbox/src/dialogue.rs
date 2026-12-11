@@ -40,6 +40,8 @@ pub const HARNESS_FILE: &str = "harness.jsonl";
 /// Lives beside `workspace/`, so the workspace copy itself stays read-only to
 /// harness tools; discard deletes it with the session.
 pub const SCRATCH_DIR: &str = "scratch";
+/// Per-request temporary scratch parent for curation rounds (auto-cleaned on finish).
+pub const CURATION_TMP_DIR: &str = "curation-tmp";
 /// Current round token for the session's long-lived MCP process
 /// (`mathscape mcp --round-file`). Written before every turn.
 pub const CURRENT_ROUND_FILE: &str = "current_round";
@@ -427,6 +429,45 @@ impl SandboxHome {
         Ok(path)
     }
 
+    /// An isolated per-request temporary scratch dir for one curation round so
+    /// exploratory downloads never pollute the main dialogue's `scratch/`.
+    pub fn ensure_curation_scratch(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> Result<std::path::PathBuf> {
+        self.session(session_id)?;
+        let tag = curation_tmp_slug(request_id);
+        let path = self
+            .session_dir(session_id)
+            .join(CURATION_TMP_DIR)
+            .join(tag);
+        std::fs::create_dir_all(&path).map_err(|e| SandboxError::io(&path, e))?;
+        Ok(path)
+    }
+
+    /// Best-effort removal of a finished curation round's temporary scratch dir.
+    pub fn remove_curation_scratch(&self, session_id: &str, request_id: &str) {
+        let parent = self.session_dir(session_id).join(CURATION_TMP_DIR);
+        let path = parent.join(curation_tmp_slug(request_id));
+        let _ = std::fs::remove_dir_all(&path);
+        if parent
+            .read_dir()
+            .ok()
+            .is_some_and(|mut entries| entries.next().is_none())
+        {
+            let _ = std::fs::remove_dir(&parent);
+        }
+    }
+
+    /// Cleans any stale curation temporary directories left by interrupted runs.
+    pub fn sweep_curation_tmp(&self, session_id: &str) {
+        let parent = self.session_dir(session_id).join(CURATION_TMP_DIR);
+        if parent.exists() {
+            let _ = std::fs::remove_dir_all(&parent);
+        }
+    }
+
     pub fn read_events(&self, session_id: &str) -> Result<Vec<Value>> {
         self.session(session_id)?;
         read_json_lines(&self.events_path(session_id))
@@ -511,6 +552,21 @@ pub fn build_dialogue_prompt(
     prompt.push_str("\n用户本轮消息：\n");
     prompt.push_str(message.trim());
     prompt
+}
+
+fn curation_tmp_slug(request_id: &str) -> String {
+    let tail: String = request_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let suffix = if tail.len() > 12 {
+        &tail[tail.len() - 12..]
+    } else if !tail.is_empty() {
+        &tail
+    } else {
+        "curation"
+    };
+    format!("req-{suffix}")
 }
 
 fn append_json_line<T: Serialize>(path: &Path, value: &T) -> Result<()> {

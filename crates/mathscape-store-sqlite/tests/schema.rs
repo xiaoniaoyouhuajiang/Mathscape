@@ -146,7 +146,7 @@ fn creates_and_reopens_the_versioned_artifact_schema() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 32);
+    assert_eq!(version, 33);
     assert_eq!(
         connection
             .query_row(
@@ -402,7 +402,7 @@ fn refuses_to_downgrade_an_unknown_future_schema() {
         SqliteArtifactStore::prepare(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 99,
-            supported: 32
+            supported: 33
         })
     ));
     cleanup(&directory);
@@ -423,7 +423,7 @@ fn upgrades_an_existing_artifact_pool_database_through_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 32);
+    assert_eq!(version, 33);
     assert_eq!(
         connection
             .query_row(
@@ -472,7 +472,7 @@ fn upgrades_an_llm_profile_database_to_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 32);
+    assert_eq!(version, 33);
     assert_eq!(
         connection
             .query_row(
@@ -519,7 +519,7 @@ fn upgrades_workspace_settings_database_to_discovery_runs() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        32
+        33
     );
     assert_eq!(
         connection
@@ -573,7 +573,7 @@ fn repairs_a_v5_discovery_schema_missing_result_fingerprint() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        32
+        33
     );
     let has_result_fingerprint = connection
         .prepare("PRAGMA table_info(discovery_runs)")
@@ -1159,7 +1159,7 @@ fn upgrading_to_v10_preserves_discovery_runs_and_their_children() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        32
+        33
     );
     let violations = connection
         .prepare("PRAGMA foreign_key_check")
@@ -1421,7 +1421,7 @@ fn pending_questions_migrates_from_v26_and_enforces_round_and_answer_invariants(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 26,
-            supported: 32
+            supported: 33
         })
     ));
 
@@ -1544,7 +1544,7 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 27,
-            supported: 32
+            supported: 33
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1651,7 +1651,7 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 28,
-            supported: 32
+            supported: 33
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1838,7 +1838,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 29,
-            supported: 32
+            supported: 33
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -2081,7 +2081,7 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
              DROP TABLE curation_requests;
              DROP TABLE curation_grants;
              DROP TABLE hidden_materials;
-             DELETE FROM schema_migrations WHERE version IN (31, 32);
+             DELETE FROM schema_migrations WHERE version IN (31, 32, 33);
              PRAGMA user_version = 30;",
         )
         .unwrap();
@@ -2090,7 +2090,7 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 30,
-            supported: 32
+            supported: 33
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -2356,6 +2356,73 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
         curation_media_for_path(std::path::Path::new("/a/b.exe")),
         None
     );
+
+    // Schema 33: structured dossier + index_shelf_path round-trip and inquiry queries.
+    use mathscape_store_sqlite::{CurationDossier, DossierFollowUp, DossierSection};
+    let req2 = request(&["/work/attn"], &[], false);
+    store
+        .create_curation_request("c-dossier", inv, CurationOrigin::User, &req2, "u", "t11")
+        .unwrap();
+    store
+        .approve_curation_request("c-dossier", None, 10, 1024, "t12")
+        .unwrap();
+    store
+        .set_curation_run_state(
+            "c-dossier",
+            CurationState::Running,
+            Some("r2"),
+            None,
+            None,
+            "t13",
+        )
+        .unwrap();
+    let dossier = CurationDossier {
+        premise_note: Some("实测用的是练习集而非测试集".into()),
+        sections: vec![DossierSection {
+            sub_question: "残差方向如何构造？".into(),
+            item_indices: vec![0],
+            reading_note: Some("看 t008".into()),
+        }],
+        gaps: vec!["激活缓存未公开".into()],
+        follow_up_questions: vec![DossierFollowUp {
+            question: "Gemma 对照实验为何失败？".into(),
+            reason: "提供反例对比".into(),
+            suggested_scope: Some("https://example.org/gemma".into()),
+        }],
+    };
+    store
+        .replace_curation_items_with_dossier(
+            "c-dossier",
+            &[NewCurationItem {
+                kind: CurationItemKind::File,
+                locator: "/work/attn/a.md".into(),
+                media: CurationMedia::Markdown,
+                byte_size: Some(42),
+                reason: "核心推导".into(),
+                focus: Some("## 1".into()),
+            }],
+            Some(&dossier),
+            "t14",
+        )
+        .unwrap();
+    store
+        .set_curation_index_shelf_path("c-dossier", Some("shelf/inq-attn/INDEX.md"))
+        .unwrap();
+    let reloaded = store.get_curation_request("c-dossier").unwrap().unwrap();
+    assert_eq!(reloaded.dossier, Some(dossier));
+    assert_eq!(
+        reloaded.index_shelf_path.as_deref(),
+        Some("shelf/inq-attn/INDEX.md")
+    );
+    assert_eq!(
+        store
+            .list_curation_requests_for_inquiry("mathscape:inquiry/attn")
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(store.list_all_curation_requests().unwrap().len(), 2);
+
     drop(store);
     cleanup(&directory);
 }

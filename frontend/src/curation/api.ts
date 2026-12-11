@@ -9,6 +9,25 @@ import { safeInvoke } from "../core/ipc";
 export type CurationState = "pending" | "approved" | "declined" | "running" | "completed" | "failed" | "cancelled";
 export type CurationMedia = "markdown" | "pdf" | "text" | "web";
 
+export interface DossierSection {
+  sub_question: string;
+  item_indices: number[];
+  reading_note?: string | null;
+}
+
+export interface DossierFollowUp {
+  question: string;
+  reason: string;
+  suggested_scope?: string | null;
+}
+
+export interface CurationDossier {
+  premise_note?: string | null;
+  sections?: DossierSection[];
+  gaps?: string[];
+  follow_up_questions?: DossierFollowUp[];
+}
+
 export interface CurationRequest {
   request_id: string;
   investigation_id: string;
@@ -24,6 +43,8 @@ export interface CurationRequest {
   max_file_bytes?: number | null;
   summary?: string | null;
   error?: string | null;
+  dossier?: CurationDossier | null;
+  index_shelf_path?: string | null;
   created_at: string;
 }
 
@@ -71,6 +92,24 @@ export interface CurationScope {
 export interface ShelfRegistration {
   itemId: string;
   artifactId: string;
+  fallbackNote?: string | null;
+}
+
+export interface ShelfFilePreview {
+  shelfPath: string;
+  filename: string;
+  kind: "markdown" | "text" | "pdf";
+  language?: string | null;
+  text?: string | null;
+  pdfBase64?: string | null;
+  byteSize: number;
+  truncated: boolean;
+  itemId?: string | null;
+  locator?: string | null;
+  title?: string | null;
+  reason?: string | null;
+  focus?: string | null;
+  artifactId?: string | null;
 }
 
 export const curationBoard = (sandboxSessionId: string) =>
@@ -87,9 +126,33 @@ export const registerShelfItem = (sandboxSessionId: string, itemId: string) =>
 export const removeShelfItem = (sandboxSessionId: string, itemId: string) =>
   safeInvoke<void>("sandbox_remove_shelf_item", { sandboxSessionId, itemId });
 export const pickCurationDirectory = () => safeInvoke<string | null>("pick_curation_directory");
+export const readShelfFile = (sandboxSessionId: string | null, shelfPath: string) =>
+  safeInvoke<ShelfFilePreview>("read_shelf_file", { sandboxSessionId, shelfPath });
 
 /** One line per entry, blanks dropped. */
 export const lines = (text: string): string[] => text.split("\n").map(line => line.trim()).filter(Boolean);
+
+const URL_PATTERN = /https?:\/\/[^\s<>"'`\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]+/gi;
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}>]+$/;
+
+/** Extracts deduplicated `http(s)://` URLs from free-form question text. */
+export function extractUrlsFromText(text: string): string[] {
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const match of text.matchAll(URL_PATTERN)) {
+    const cleaned = match[0].replace(TRAILING_PUNCTUATION, "");
+    if (!cleaned || seen.has(cleaned)) continue;
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+      seen.add(cleaned);
+      urls.push(cleaned);
+    } catch {
+      /* ignore malformed candidate */
+    }
+  }
+  return urls;
+}
 
 /** The last path segment, for compact item rows. */
 export function shortLocator(item: Pick<CurationItem, "kind" | "locator">): { name: string; where: string } {

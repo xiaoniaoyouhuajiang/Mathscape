@@ -16,10 +16,10 @@
 | [handwriting-input-infrastructure-v1.md](handwriting-input-infrastructure-v1.md) | 手写输入基础设施 | P0/P0.1 至 P3.1（含 P3.1.1）已实现并经用户回归确认；P3.2 暂缓 | 2026-10-17 |
 | [inquiry-anchored-learning-map-v0.1.md](inquiry-anchored-learning-map-v0.1.md) | 以问题为锚的学习地图：问题对象、学习模式、演绎回执与细粒度审核 | 提案草案（切片 1–3 已实现） | 2026-12-10 |
 | [inquiry-curation-v0.1.md](inquiry-curation-v0.1.md) | 以问题为起点的取材：取材请求、取材线程与按原字节入库 | 已实现首版（含 §9 取材区修订） | 2026-12-11 |
-| [inquiry-curation-v0.2.md](inquiry-curation-v0.2.md) | 以问题为锚的资料工作台与理解档案：结构化 `INDEX.md`、路径与正文保真、本地目录只读挂载与长期回溯 | 设计提案草案（待开工） | 2026-12-11 |
+| [inquiry-curation-v0.2.md](inquiry-curation-v0.2.md) | 以问题为锚的资料工作台与理解档案：结构化 `INDEX.md`、路径与正文保真、本地目录只读挂载与长期回溯 | Slice E + F 已实现待回归；Slice G 待做 | 2026-12-11 |
 | [ink-feynman-alignment-and-external-ingest-v0.1.md](ink-feynman-alignment-and-external-ingest-v0.1.md) | 手稿驱动费曼演绎对齐工作流与外部材料摄取 | 开发提案草案（模块四初版已落地；小π跨端连续闭环与对话解耦已修订） | 2026-12-05 |
 | [ink-notebook-integration-v1.md](ink-notebook-integration-v1.md) | 手稿融入数学笔记本 | 开发提案草案 | 2026-10-27 |
 | [markdown-patch-v1.md](markdown-patch-v1.md) | 内容发现中的 Markdown 校对 | 未标注 | 2026-10-07 |
 | [markdown-pdf-backlink-v1.md](markdown-pdf-backlink-v1.md) | Markdown 到 PDF 精确回链 | 未标注 | 2026-10-07 |
-| [sage-probe-and-interactive-scene-v0.1.md](sage-probe-and-interactive-scene-v0.1.md) | SageMath 计算探针与声明式交互数学场景 | 开发提案草案（Slice 1 & 2a 已合入主干；Slice 2b `vector_space_3d` + `composite` 实施中） | 2026-12-07 |
+| [sage-probe-and-interactive-scene-v0.1.md](sage-probe-and-interactive-scene-v0.1.md) | SageMath 计算探针与声明式交互数学场景 | Slice 1 & 2a/2b 已合入主干；§9 增补工程交互图解 `sketch.propose` 与姿态引导修复（阶段 1 补充 PR 候选） | 2026-12-11 |
 | [user-map-update-v1.md](user-map-update-v1.md) | 用户侧地图更新 | 未标注 | 2026-09-23 |

@@ -32,7 +32,32 @@ use crate::workspace_settings::{CurationGrantScope, CurationNetworkPolicy, Works
 pub(crate) const CURATION_CONTEXT_KEY: &str = "mathscape.curation";
 const ACTOR: &str = "mathscape-desktop-user";
 
-const CURATION_RULES: &str = "这是一轮取材，不是普通对话：只在批准的目录和联网范围内找回答这个问题所需的材料。可以使用原生只读文件工具（read / grep / glob / list），在当前后端允许时也可使用只读 shell（rg / cat / ls）翻目录，批准联网时可检索网页；用 ingest.propose 提交取材清单（每项写清为什么能回答问题，可选给出重点范围：标题或行号）。只挑真正需要的，少而准；不要把内容复述成来源，入库由用户勾选后 Desktop 按原字节完成。本轮不写地图、不发提案。最后用两三句话告诉用户你找了哪里、挑了什么、还缺什么。";
+const CURATION_RULES: &str = concat!(
+    "这是一轮取材，不是普通对话：只在批准的目录和联网范围内找回答这个问题所需的材料。",
+    "可以使用原生只读文件工具（read / grep / glob / list），在当前后端允许时也可使用只读 shell（rg / cat / ls）翻目录，批准联网时可检索网页。",
+    "选材纪律：",
+    "（1）区分引子页与一手正文：论文链接优先提交 /html/ 或 /pdf/ 正文，不要只交 /abs/ 摘要壳；大型仓库先找总览/汇总（README、readable/、final_report 等）再补关键代码与输出，不要顺手凑数塞无关数据集主页。",
+    "（2）按问题主模式控节奏：unblock 模式聚焦最短因果链，优先总览 + 3–8 份关键一手文件尽快收束；mastery / perspective 可覆盖更完整的章节与对照实现。",
+    "（3）用 ingest.propose 提交取材清单与结构化 dossier（premise_note 校准原问题前提偏差或术语错位；sections 按 2–4 个引导性子问题分组 item_indices 与阅读提示；gaps 写清未公开或未找到的缺口；follow_up_questions 给出值得后续追问的延伸问题），Desktop 会据此确定性生成问题导览 INDEX.md。",
+    "不要把内容复述成来源，本轮不写地图、不发提案。最后用两三句话告诉用户你找了哪里、挑了什么、还缺什么。"
+);
+
+fn clip_detail(raw: &str, max_chars: usize) -> Option<String> {
+    let single_line: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single_line.is_empty() {
+        return None;
+    }
+    let count = single_line.chars().count();
+    if count <= max_chars {
+        Some(single_line)
+    } else {
+        let prefix: String = single_line
+            .chars()
+            .take(max_chars.saturating_sub(1))
+            .collect();
+        Some(format!("{prefix}…"))
+    }
+}
 
 /// The read-only Mathscape tools a curation round may use, plus the list.
 pub(crate) fn curation_tool_allowlist() -> Vec<String> {
@@ -263,16 +288,22 @@ impl SandboxDialogueState {
     async fn session_workspace(
         home: &Arc<std::sync::Mutex<SandboxHome>>,
         session_id: &str,
-    ) -> Result<(PathBuf, PathBuf), String> {
+        curation_request_id: Option<&str>,
+    ) -> Result<(PathBuf, Option<PathBuf>), String> {
         let sid = session_id.to_owned();
+        let req = curation_request_id.map(str::to_owned);
         with_home_str(home, move |home| {
             let view = home.live_session(&sid).map_err(|e| e.to_string())?;
             let workspace = view
                 .workspace_root
                 .unwrap_or_else(|| home.session_workspace(&sid));
-            let scratch = home
-                .ensure_session_scratch(&sid)
-                .map_err(|e| e.to_string())?;
+            let scratch = match req.as_deref() {
+                Some(request_id) => Some(
+                    home.ensure_curation_scratch(&sid, request_id)
+                        .map_err(|e| e.to_string())?,
+                ),
+                None => None,
+            };
             Ok((workspace, scratch))
         })
         .await
@@ -287,7 +318,7 @@ impl SandboxDialogueState {
         input: NewCurationRequest,
         sink: Sink,
     ) -> Result<CurationRequest, String> {
-        let (workspace, _) = Self::session_workspace(&home, &session_id).await?;
+        let (workspace, _) = Self::session_workspace(&home, &session_id, None).await?;
         let investigation_id = mathscape_mcp::investigation::dialogue_investigation_id(&session_id);
         let request = {
             let mut store = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
@@ -322,7 +353,7 @@ impl SandboxDialogueState {
         scope: Option<NewCurationRequest>,
         sink: Sink,
     ) -> Result<CurationRequest, String> {
-        let (workspace, _) = Self::session_workspace(&home, &session_id).await?;
+        let (workspace, _) = Self::session_workspace(&home, &session_id, None).await?;
         let decided = {
             let mut store = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
                 .map_err(|e| e.to_string())?;
@@ -363,6 +394,7 @@ impl SandboxDialogueState {
             request_id: request_id.clone(),
             tool: None,
             status: None,
+            detail: None,
         });
         if approve {
             self.start_curation(home, session_id, decided.clone(), sink)
@@ -379,7 +411,7 @@ impl SandboxDialogueState {
         session_id: String,
         sink: Sink,
     ) {
-        let Ok((workspace, _)) = Self::session_workspace(&home, &session_id).await else {
+        let Ok((workspace, _)) = Self::session_workspace(&home, &session_id, None).await else {
             return;
         };
         let investigation_id = mathscape_mcp::investigation::dialogue_investigation_id(&session_id);
@@ -423,6 +455,7 @@ impl SandboxDialogueState {
                     request_id: request.request_id.clone(),
                     tool: None,
                     status: None,
+                    detail: None,
                 });
             }
         }
@@ -435,7 +468,9 @@ impl SandboxDialogueState {
         request: CurationRequest,
         sink: Sink,
     ) -> Result<(), String> {
-        let (workspace, scratch) = Self::session_workspace(&home, &session_id).await?;
+        let (workspace, scratch) =
+            Self::session_workspace(&home, &session_id, Some(&request.request_id)).await?;
+        let scratch = scratch.ok_or_else(|| "未能创建取材临时目录".to_owned())?;
         let db = workspace.join("mathscape.sqlite3");
         let investigation_id = request.investigation_id.clone();
         let backend = self.backend();
@@ -464,6 +499,7 @@ impl SandboxDialogueState {
                 request_id: request.request_id.clone(),
                 tool: None,
                 status: None,
+                detail: None,
             });
         };
         let started = async {
@@ -473,7 +509,7 @@ impl SandboxDialogueState {
                     session_key: session_key.clone(),
                     workspace: workspace.clone(),
                     tools_allow: curation_tool_allowlist(),
-                    harness: curation_harness(scratch, &request, &investigation_id),
+                    harness: curation_harness(scratch.clone(), &request, &investigation_id),
                     round_file: None,
                     ephemeral: true,
                 })
@@ -503,6 +539,14 @@ impl SandboxDialogueState {
             Ok(pair) => pair,
             Err(error) => {
                 let _ = executor.close_session(&session_key).await;
+                let cleanup_home = home.clone();
+                let cleanup_sid = session_id.clone();
+                let cleanup_req = request.request_id.clone();
+                let _ = with_home_str(&cleanup_home, move |home| {
+                    home.remove_curation_scratch(&cleanup_sid, &cleanup_req);
+                    Ok(())
+                })
+                .await;
                 let message = format!("未能启动本机 {} 取材：{error}", backend_name(backend));
                 fail(&message);
                 return Err(message);
@@ -533,38 +577,46 @@ impl SandboxDialogueState {
             request_id: request.request_id.clone(),
             tool: None,
             status: None,
+            detail: None,
         });
 
         let this = self.clone();
         let request_id = request.request_id.clone();
         let workspace = workspace.clone();
+        let cleanup_home = home.clone();
         tauri::async_runtime::spawn(async move {
-            let mut tools: std::collections::HashMap<String, String> = Default::default();
+            let mut tools: std::collections::HashMap<String, (String, Option<String>)> =
+                Default::default();
             let mut last_error: Option<String> = None;
             let mut finished: Option<(CurationState, Option<String>, Option<String>)> = None;
-            let step = |tool: String, status: &str| {
+            let step = |tool: String, status: &str, detail: Option<String>| {
                 sink(DialogueUpdate::Curation {
                     sandbox_session_id: session_id.clone(),
                     request_id: request_id.clone(),
                     tool: Some(tool),
                     status: Some(status.to_owned()),
+                    detail,
                 });
             };
             while let Some(event) = stream.next().await {
                 match &event.payload {
                     EventPayload::ToolCall(call) => {
-                        tools.insert(call.call_id.as_str().to_owned(), call.tool.clone());
-                        step(call.tool.clone(), "running");
+                        let detail = clip_detail(&call.args_summary, 72);
+                        tools.insert(
+                            call.call_id.as_str().to_owned(),
+                            (call.tool.clone(), detail.clone()),
+                        );
+                        step(call.tool.clone(), "running", detail);
                     }
                     EventPayload::ToolResult(result) => {
-                        let tool = tools
+                        let (tool, detail) = tools
                             .remove(result.call_id.as_str())
-                            .unwrap_or_else(|| "tool".to_owned());
+                            .unwrap_or_else(|| ("tool".to_owned(), None));
                         let status = serde_json::to_value(result.status)
                             .ok()
                             .and_then(|v| v.as_str().map(str::to_owned))
                             .unwrap_or_else(|| "ok".to_owned());
-                        step(tool, &status);
+                        step(tool, &status, detail);
                     }
                     EventPayload::Error(error) => last_error = Some(error.message.clone()),
                     EventPayload::TurnEnd(end) => {
@@ -597,6 +649,15 @@ impl SandboxDialogueState {
             });
             this.curations().remove(&request_id);
             let _ = executor.close_session(&session_key).await;
+            {
+                let cleanup_sid = session_id.clone();
+                let cleanup_req = request_id.clone();
+                let _ = with_home_str(&cleanup_home, move |home| {
+                    home.remove_curation_scratch(&cleanup_sid, &cleanup_req);
+                    Ok(())
+                })
+                .await;
+            }
             if let Ok(store) = SqliteArtifactStore::open(&db) {
                 let _ = store.set_curation_run_state(
                     &request_id,
@@ -627,6 +688,7 @@ impl SandboxDialogueState {
                 request_id,
                 tool: None,
                 status: None,
+                detail: None,
             });
         });
         Ok(())
@@ -651,18 +713,53 @@ impl SandboxDialogueState {
 
 const SHELF_NOTE_ITEMS: usize = 40;
 
-/// `[mathscape.shelf]`: what the curation shelf holds, so ordinary rounds
-/// can read it with their own tools. `None` while the shelf is empty.
+/// `[mathscape.shelf]`: what the curation shelf holds, prioritizing the
+/// currently focused inquiry's dossier (`INDEX.md`, premise calibration) and
+/// files first so earlier inquiries cannot push them past the cap.
 pub(crate) fn shelf_note(
     store: &SqliteArtifactStore,
     investigation_id: &str,
+    focused_inquiry_id: Option<&str>,
 ) -> Option<ContextNote> {
     let entries = store.list_curation_shelf(investigation_id).ok()?;
     if entries.is_empty() {
         return None;
     }
-    let items: Vec<Value> = entries
-        .iter()
+    let requests = store.list_curation_requests(investigation_id).ok()?;
+    let focused_req = focused_inquiry_id.and_then(|fid| {
+        requests
+            .iter()
+            .rev()
+            .find(|r| r.inquiry_id.as_deref() == Some(fid) && r.index_shelf_path.is_some())
+            .or_else(|| {
+                requests
+                    .iter()
+                    .rev()
+                    .find(|r| r.inquiry_id.as_deref() == Some(fid))
+            })
+    });
+    let focused_index_path = focused_req.and_then(|r| r.index_shelf_path.clone());
+    let focused_premise_note = focused_req
+        .and_then(|r| r.dossier.as_ref())
+        .and_then(|d| d.premise_note.clone());
+
+    let mut ordered: Vec<&mathscape_store_sqlite::ShelfEntry> = Vec::with_capacity(entries.len());
+    if let Some(fid) = focused_inquiry_id {
+        ordered.extend(
+            entries
+                .iter()
+                .filter(|e| e.inquiry_id.as_deref() == Some(fid)),
+        );
+        ordered.extend(
+            entries
+                .iter()
+                .filter(|e| e.inquiry_id.as_deref() != Some(fid)),
+        );
+    } else {
+        ordered.extend(entries.iter());
+    }
+    let items: Vec<Value> = ordered
+        .into_iter()
         .take(SHELF_NOTE_ITEMS)
         .map(|entry| {
             let item = &entry.item;
@@ -681,8 +778,10 @@ pub(crate) fn shelf_note(
     let payload = json!({
         "dir": crate::curation_import::SHELF_DIR,
         "total": entries.len(),
+        "focused_index_path": focused_index_path,
+        "focused_premise_note": focused_premise_note,
         "items": items,
-        "rule": "取材区里的文件在工作区的 shelf/ 下，请使用原生只读文件工具（read / grep / glob / list），在当前后端允许时也可使用只读 shell（rg / cat / ls），路径相对工作区根目录。它们不是来源层材料：不能作为提案证据引用；需要锚定证据时，请用户在取材卡片里把那一项登记为来源材料（registered_as 非空的已登记，可用 material.read 读取）。",
+        "rule": "取材区里的文件在工作区的 shelf/ 下。若 focused_index_path 非空，回答前请先用原生只读文件工具（read / grep / glob / list，或在当前后端允许时用只读 shell）阅读该 INDEX.md 导览，再按需精读具体文件（路径相对工作区根目录）。它们不是来源层材料：不能作为提案证据引用；需要锚定证据时，请用户在取材卡片或问题资料区把那一项登记为来源材料（registered_as 非空的已登记，可用 material.read 读取）。",
     });
     Some(ContextNote {
         key: "mathscape.shelf".into(),
@@ -743,6 +842,8 @@ mod tests {
             round_ref: None,
             summary: None,
             error: None,
+            dossier: None,
+            index_shelf_path: None,
             requested_by: "agent".into(),
             created_at: "t".into(),
             decided_at: None,

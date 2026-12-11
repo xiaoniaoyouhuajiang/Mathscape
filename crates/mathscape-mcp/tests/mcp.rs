@@ -4103,4 +4103,52 @@ fn curation_requests_wait_for_the_user_and_rounds_stay_inside_the_approved_scope
     assert_eq!(items.len(), 2);
     assert_eq!(items[0]["media"], "text");
     assert_eq!(items[1]["media"], "markdown");
+
+    // Structured dossier persists alongside items and remaps indices cleanly.
+    let (with_dossier, is_error) = call(
+        &round,
+        "ingest.propose",
+        json!({
+            "items": [
+                { "kind": "file", "path": file("tool.exe"), "reason": "bad" },
+                { "kind": "file", "path": file("attn.py"), "reason": "scale = d ** -0.5" },
+                { "kind": "file", "path": file("notes.md"), "reason": "推导说明" }
+            ],
+            "dossier": {
+                "premise_note": "缩放针对点积方差而非 L2 范数",
+                "sections": [
+                    { "sub_question": "代码里怎么缩放？", "item_indices": [1, 2, 99], "reading_note": "先看 attn.py 再对照 notes.md" }
+                ],
+                "gaps": ["未包含消融实验数据"],
+                "follow_up_questions": [
+                    { "question": "RMSNorm 下是否仍需要缩放？", "reason": "对比现代架构变体" }
+                ]
+            }
+        }),
+    );
+    assert!(!is_error, "{with_dossier}");
+    assert_eq!(
+        with_dossier["dossier"]["sections"][0]["item_indices"],
+        json!([0, 1])
+    );
+    assert!(
+        with_dossier["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "dossier_invalid_item_index")
+    );
+    let saved_req = SqliteArtifactStore::open(&f.root.join("mathscape.sqlite3"))
+        .unwrap()
+        .get_curation_request(&request_id)
+        .unwrap()
+        .unwrap();
+    let saved_dossier = saved_req.dossier.expect("dossier persisted");
+    assert_eq!(
+        saved_dossier.premise_note.as_deref(),
+        Some("缩放针对点积方差而非 L2 范数")
+    );
+    assert_eq!(saved_dossier.sections[0].item_indices, vec![0, 1]);
+    assert_eq!(saved_dossier.gaps, vec!["未包含消融实验数据".to_owned()]);
+    assert_eq!(saved_dossier.follow_up_questions.len(), 1);
 }

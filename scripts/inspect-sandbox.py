@@ -1,21 +1,29 @@
 #!/usr/bin/env python3
-"""Read-only debugger for Mathscape sandbox sessions, threads, and proposals.
+"""Read-only debugger for Mathscape workspace & sandbox dialogues, ink turns, and proposals.
 
-Inspects a sandbox session without mutating any file. A database whose app is
-closed (no `-wal` file) is opened `immutable=1`, so no WAL/SHM sidecars appear;
-a live one is opened `mode=ro` next to the sidecars the app already keeps.
-Combines four local sources in one view:
-  1. `session.json`    — threads, active thread, backend, skill & MCP schema version
+Inspects both workspace-native dialogues (`.mathscape/dialogue/`) and isolated
+sandbox sessions (`.mathscape/sandbox/sessions/<id>/`) without mutating any
+file. A database whose app is closed (no `-wal` file) is opened `immutable=1`,
+so no WAL/SHM sidecars appear; a live one is opened `mode=ro` next to the
+sidecars the app already keeps.
+
+Combines five local sources in one view:
+  1. `session.json`    — threads, active thread, isolation, backend, skill & MCP version
   2. `harness.jsonl`   — per-round launch config (skill path, Lean profile root)
   3. `transcript.jsonl` + `events.jsonl` — user/agent turns & tool-call timeline
      (including failed/blocked `propose_changes` calls that never created a version)
-  4. `workspace/mathscape.sqlite3` — `proposed_change_sets`, all versions (`v1..vN`),
-     validator diagnostics/debts, decisions, resolved `existing_refs`, and byte-exact
-     `source_span` quote checks against managed Markdown artifacts.
+  4. `pi_turns/<request_id>/` — user-uploaded handwritten ink clips (`clip-N.png`),
+     `manifest.json` (posture, device, document, note, stroke counts), and `receipt.json`
+  5. `mathscape.sqlite3` — `proposed_change_sets`, all versions (`v1..vN`),
+     `ink_documents`, validator diagnostics/debts, decisions, resolved `existing_refs`,
+     and byte-exact `source_span` quote checks against managed Markdown artifacts.
 
 Examples:
   python3 scripts/inspect-sandbox.py list
-  python3 scripts/inspect-sandbox.py thread d7
+  python3 scripts/inspect-sandbox.py -s workspace thread d1
+  python3 scripts/inspect-sandbox.py -s workspace thread d1 --pi-only --full
+  python3 scripts/inspect-sandbox.py -s workspace pi-turns
+  python3 scripts/inspect-sandbox.py -s workspace pi-turns latest --full
   python3 scripts/inspect-sandbox.py proposal latest
   python3 scripts/inspect-sandbox.py proposal a8cdc8ba --all-versions
 """
@@ -65,21 +73,81 @@ def resolve_workspace_root(explicit: str | None) -> Path:
     return DEFAULT_DEV_WORKSPACE
 
 
+def workspace_dialogue_dir(workspace_root: Path) -> Path:
+    return workspace_root / ".mathscape" / "dialogue"
+
+
+def is_workspace_dialogue_dir(session_dir: Path, meta: dict[str, Any] | None = None) -> bool:
+    if meta is not None:
+        if meta.get("isolation") == "workspace_native" or meta.get("sandbox_session_id") == "workspace":
+            return True
+    return session_dir.name == "dialogue" and session_dir.parent.name == ".mathscape"
+
+
+def session_workspace_dir(workspace_root: Path, session_dir: Path, meta: dict[str, Any] | None = None) -> Path:
+    """Returns the directory containing `mathscape.sqlite3` and `objects/` for this session."""
+    sbx_ws = session_dir / "workspace"
+    if (sbx_ws / "mathscape.sqlite3").is_file() or sbx_ws.is_dir():
+        return sbx_ws
+    if meta is None and (session_dir / "session.json").is_file():
+        try:
+            meta = read_json(session_dir / "session.json")
+        except (OSError, json.JSONDecodeError):
+            meta = None
+    if is_workspace_dialogue_dir(session_dir, meta):
+        # Prefer the enclosing workspace of `--session-dir` when pointing at `.mathscape/dialogue`.
+        if session_dir.name == "dialogue" and session_dir.parent.name == ".mathscape":
+            parent_ws = session_dir.parent.parent
+            if (parent_ws / "mathscape.sqlite3").is_file():
+                return parent_ws
+        if meta and meta.get("checkpoint_root"):
+            cp = Path(str(meta["checkpoint_root"]))
+            if (cp / "mathscape.sqlite3").is_file():
+                return cp
+        return workspace_root
+    return sbx_ws
+
+
+def session_display_id(session_dir: Path, meta: dict[str, Any] | None = None) -> str:
+    if meta is None and (session_dir / "session.json").is_file():
+        try:
+            meta = read_json(session_dir / "session.json")
+        except (OSError, json.JSONDecodeError):
+            meta = None
+    if meta and meta.get("sandbox_session_id"):
+        return str(meta["sandbox_session_id"])
+    return session_dir.name
+
+
 def list_session_dirs(workspace_root: Path) -> list[Path]:
+    dirs: list[Path] = []
+    dialogue_dir = workspace_dialogue_dir(workspace_root)
+    if dialogue_dir.is_dir() and (dialogue_dir / "session.json").is_file():
+        dirs.append(dialogue_dir)
     sessions_dir = workspace_root / ".mathscape" / "sandbox" / "sessions"
-    if not sessions_dir.is_dir():
-        return []
-    dirs = [p for p in sessions_dir.iterdir() if p.is_dir() and (p / "session.json").is_file()]
-    dirs.sort(key=session_last_activity_key, reverse=True)
+    if sessions_dir.is_dir():
+        dirs.extend(p for p in sessions_dir.iterdir() if p.is_dir() and (p / "session.json").is_file())
+    dirs.sort(key=lambda p: session_last_activity_key(p, workspace_root), reverse=True)
     return dirs
 
 
-def session_last_activity_key(session_dir: Path) -> float:
+def session_last_activity_key(session_dir: Path, workspace_root: Path | None = None) -> float:
     candidates = [
         session_dir / "transcript.jsonl",
+        session_dir / "events.jsonl",
         session_dir / "session.json",
-        session_dir / "workspace" / "mathscape.sqlite3",
+        session_dir / "pi_turns",
     ]
+    if workspace_root is not None:
+        candidates.append(session_workspace_dir(workspace_root, session_dir) / "mathscape.sqlite3")
+    else:
+        candidates.append(session_dir / "workspace" / "mathscape.sqlite3")
+    pi_dir = session_dir / "pi_turns"
+    if pi_dir.is_dir():
+        for child in pi_dir.iterdir():
+            if child.is_dir():
+                candidates.append(child / "receipt.json")
+                candidates.append(child / "manifest.json")
     return max((p.stat().st_mtime for p in candidates if p.exists()), default=0.0)
 
 
@@ -87,24 +155,32 @@ def resolve_session_dir(workspace_root: Path, session_selector: str | None, sess
     if session_dir_arg:
         p = Path(session_dir_arg).expanduser().resolve()
         if not (p / "session.json").is_file():
-            raise SystemExit(f"Not a sandbox session directory (missing session.json): {p}")
+            raise SystemExit(f"Not a dialogue or sandbox session directory (missing session.json): {p}")
         return p
     dirs = list_session_dirs(workspace_root)
     if not dirs:
-        raise SystemExit(f"No sandbox sessions found under {workspace_root / '.mathscape/sandbox/sessions'}")
+        raise SystemExit(
+            f"No workspace dialogue or sandbox sessions found under {workspace_root / '.mathscape'}"
+        )
     if not session_selector or session_selector == "latest":
         return dirs[0]
-    exact = [d for d in dirs if d.name == session_selector]
+    if session_selector in ("workspace", "main", "dialogue"):
+        dialogue_dir = workspace_dialogue_dir(workspace_root)
+        if dialogue_dir.is_dir() and (dialogue_dir / "session.json").is_file():
+            return dialogue_dir
+        raise SystemExit(f"No workspace-native dialogue found at {dialogue_dir}")
+    labeled = [(d, session_display_id(d)) for d in dirs]
+    exact = [d for d, sid in labeled if d.name == session_selector or sid == session_selector]
     if len(exact) == 1:
         return exact[0]
-    matches = [d for d in dirs if session_selector in d.name]
+    matches = [d for d, sid in labeled if session_selector in d.name or session_selector in sid]
     if len(matches) == 1:
         return matches[0]
     if not matches:
-        available = ", ".join(d.name for d in dirs)
-        raise SystemExit(f"No sandbox session matching {session_selector!r} (available: {available})")
-    ambiguous = ", ".join(d.name for d in matches)
-    raise SystemExit(f"Ambiguous sandbox session prefix {session_selector!r}: {ambiguous}")
+        available = ", ".join(sid for _, sid in labeled)
+        raise SystemExit(f"No dialogue/sandbox session matching {session_selector!r} (available: {available})")
+    ambiguous = ", ".join(sid for d, sid in labeled if d in matches)
+    raise SystemExit(f"Ambiguous session prefix {session_selector!r}: {ambiguous}")
 
 
 def read_json(path: Path) -> dict[str, Any]:
@@ -187,6 +263,133 @@ def has_table(conn: sqlite3.Connection, table_name: str) -> bool:
         (table_name,),
     ).fetchone()
     return row is not None
+
+
+def fetch_ink_document_titles(db_path: Path) -> dict[str, str]:
+    if not db_path.is_file():
+        return {}
+    try:
+        with open_readonly_db(db_path) as conn:
+            if not has_table(conn, "ink_documents"):
+                return {}
+            rows = conn.execute("SELECT document_id, title FROM ink_documents").fetchall()
+            return {str(r["document_id"]): str(r["title"] or "") for r in rows}
+    except sqlite3.Error:
+        return {}
+
+
+def load_pi_turns(
+    session_dir: Path,
+    db_path: Path | None = None,
+    include_stroke_ids: bool = False,
+) -> list[dict[str, Any]]:
+    pi_root = session_dir / "pi_turns"
+    if not pi_root.is_dir():
+        return []
+    titles = fetch_ink_document_titles(db_path) if db_path else {}
+    turns: list[dict[str, Any]] = []
+    for entry in sorted(pi_root.iterdir()):
+        if not entry.is_dir():
+            continue
+        manifest_path = entry / "manifest.json"
+        receipt_path = entry / "receipt.json"
+        if not manifest_path.is_file() and not receipt_path.is_file():
+            continue
+        manifest: dict[str, Any] = {}
+        receipt: dict[str, Any] = {}
+        if manifest_path.is_file():
+            try:
+                manifest = read_json(manifest_path)
+            except (OSError, json.JSONDecodeError):
+                manifest = {}
+        if receipt_path.is_file():
+            try:
+                receipt = read_json(receipt_path)
+            except (OSError, json.JSONDecodeError):
+                receipt = {}
+
+        req = manifest.get("request") if isinstance(manifest.get("request"), dict) else {}
+        req_clips = req.get("clips") if isinstance(req.get("clips"), list) else []
+        manifest_clips = manifest.get("clips") if isinstance(manifest.get("clips"), list) else []
+        request_id = str(receipt.get("request_id") or req.get("request_id") or entry.name)
+        document_id = str(receipt.get("document_id") or req.get("document_id") or "")
+
+        clips_out: list[dict[str, Any]] = []
+        for idx, mc in enumerate(manifest_clips):
+            if not isinstance(mc, dict):
+                continue
+            rc = req_clips[idx] if idx < len(req_clips) and isinstance(req_clips[idx], dict) else {}
+            fname = str(mc.get("file") or f"clip-{idx + 1}.png")
+            fpath = (entry / fname).resolve()
+            stroke_ids = mc.get("stroke_ids") if isinstance(mc.get("stroke_ids"), list) else []
+            clip_obj: dict[str, Any] = {
+                "index": mc.get("index", idx + 1),
+                "file": fname,
+                "path": str(fpath),
+                "exists": fpath.is_file(),
+                "byte_size": fpath.stat().st_size if fpath.is_file() else None,
+                "width": mc.get("width"),
+                "height": mc.get("height"),
+                "page_id": mc.get("page_id") or rc.get("page_id"),
+                "label": rc.get("label"),
+                "stroke_count": len(stroke_ids),
+                "crop": mc.get("crop"),
+                "sha256": mc.get("sha256"),
+            }
+            if include_stroke_ids:
+                clip_obj["stroke_ids"] = stroke_ids
+            clips_out.append(clip_obj)
+
+        turns.append(
+            {
+                "request_id": request_id,
+                "dir": str(entry.resolve()),
+                "frozen_at": manifest.get("frozen_at"),
+                "state": receipt.get("state") or "unknown",
+                "thread_id": receipt.get("thread_id"),
+                "round_id": receipt.get("round_id"),
+                "document_id": document_id,
+                "document_title": titles.get(document_id) or None,
+                "captured_head_seq": req.get("captured_head_seq"),
+                "posture": req.get("posture"),
+                "source_device": req.get("source_device"),
+                "thread_mode": req.get("thread_mode"),
+                "save_as_receipt": bool(req.get("save_as_receipt", False)),
+                "note": str(req.get("note") or ""),
+                "message": receipt.get("message"),
+                "fingerprint": receipt.get("fingerprint") or manifest.get("fingerprint"),
+                "clips": clips_out,
+            }
+        )
+    turns.sort(key=lambda t: (str(t.get("frozen_at") or ""), str(t.get("request_id") or "")))
+    return turns
+
+
+def format_pi_turn_lines(pt: dict[str, Any], indent: str = "    ") -> list[str]:
+    doc_label = pt["document_title"] or short_id(pt.get("document_id"), 12)
+    doc_extra = f" ({short_id(pt.get('document_id'), 10)})" if pt.get("document_title") else ""
+    receipt_flag = " save_as_receipt=true" if pt.get("save_as_receipt") else ""
+    lines = [
+        f"{indent}[INK HANDWRITE] req={short_id(pt['request_id'], 12)}  "
+        f"posture={pt.get('posture') or '-'}  device={pt.get('source_device') or '-'}  "
+        f"state={pt.get('state')}{receipt_flag}",
+        f"{indent}  doc={doc_label!r}{doc_extra}  head_seq={pt.get('captured_head_seq')}  "
+        f"frozen={pt.get('frozen_at') or '-'}",
+    ]
+    if pt.get("note"):
+        lines.append(f"{indent}  note: {pt['note']}")
+    if pt.get("message"):
+        lines.append(f"{indent}  receipt_msg: {pt['message']}")
+    for clip in pt.get("clips") or []:
+        label_part = f" label={clip['label']!r}" if clip.get("label") else ""
+        size_kb = f" ({clip['byte_size'] / 1024:.1f}KB)" if isinstance(clip.get("byte_size"), int) else ""
+        missing = " [MISSING]" if not clip.get("exists") else ""
+        lines.append(
+            f"{indent}  clip #{clip['index']}: {clip['file']} "
+            f"{clip.get('width')}x{clip.get('height')} strokes={clip.get('stroke_count')}{label_part}{size_kb}{missing}"
+        )
+        lines.append(f"{indent}    path: {clip['path']}")
+    return lines
 
 
 def fetch_recent_change_sets(conn: sqlite3.Connection, limit: int = 10) -> list[dict[str, Any]]:
@@ -283,20 +486,28 @@ def cmd_list(args: argparse.Namespace) -> int:
                 }
             )
 
-        db_path = sdir / "workspace" / "mathscape.sqlite3"
+        ws_dir = session_workspace_dir(workspace, sdir, meta)
+        db_path = ws_dir / "mathscape.sqlite3"
         change_sets: list[dict[str, Any]] = []
         if db_path.is_file():
             with open_readonly_db(db_path) as conn:
                 change_sets = fetch_recent_change_sets(conn, limit=args.limit)
 
+        pi_turns = load_pi_turns(sdir, db_path)
+        isolation = meta.get("isolation") or ("workspace_native" if is_workspace_dialogue_dir(sdir, meta) else "sandbox")
+
         payload_out.append(
             {
                 "sandbox_session_id": meta.get("sandbox_session_id", sdir.name),
+                "isolation": isolation,
                 "path": str(sdir),
+                "workspace_path": str(ws_dir),
                 "state": meta.get("state"),
                 "backend": meta.get("backend"),
                 "active_thread_id": meta.get("active_thread_id"),
                 "threads": threads_summary,
+                "pi_turn_count": len(pi_turns),
+                "pi_turns_latest": pi_turns[-1] if pi_turns else None,
                 "recent_change_sets": change_sets,
             }
         )
@@ -308,9 +519,11 @@ def cmd_list(args: argparse.Namespace) -> int:
     for idx, item in enumerate(payload_out):
         if idx > 0:
             print("\n" + "=" * 78)
+        kind_label = "Workspace" if item["isolation"] == "workspace_native" else "Sandbox"
         print(
-            f"Sandbox: {item['sandbox_session_id']}  "
-            f"[state={item['state']}, backend={item['backend']}, active_thread={item['active_thread_id']}]"
+            f"{kind_label}: {item['sandbox_session_id']}  "
+            f"[isolation={item['isolation']}, state={item['state']}, backend={item['backend']}, "
+            f"active_thread={item['active_thread_id']}]"
         )
         print(f"Path:    {item['path']}")
         print("\nThreads:")
@@ -321,6 +534,13 @@ def cmd_list(args: argparse.Namespace) -> int:
             print(
                 f"  {star} {th['thread_id']:<4} msgs={th['messages']:<3} "
                 f"schema={schema:<18} {skill:<12} last={th['last_turn_at']}"
+            )
+        if item["pi_turn_count"]:
+            latest = item["pi_turns_latest"] or {}
+            doc = latest.get("document_title") or short_id(latest.get("document_id"), 10)
+            print(
+                f"\nHandwritten Pi Turns: {item['pi_turn_count']} "
+                f"(latest: {latest.get('frozen_at') or '-'}, posture={latest.get('posture')}, doc={doc!r})"
             )
         print(f"\nRecent Change Sets (top {len(item['recent_change_sets'])}):")
         if not item["recent_change_sets"]:
@@ -449,8 +669,11 @@ def cmd_thread(args: argparse.Namespace) -> int:
     harness_by_round = {
         str(h["round_id"]): h for h in read_jsonl(sdir / "harness.jsonl") if h.get("round_id") in round_ids
     }
+    ws_dir = session_workspace_dir(workspace, sdir, meta)
+    pi_turns = load_pi_turns(sdir, ws_dir / "mathscape.sqlite3")
+    pi_by_round = {str(pt["round_id"]): pt for pt in pi_turns if pt.get("round_id")}
 
-    # Pair turns / enrich agent messages with round tool calls
+    # Pair turns / enrich messages with round tool calls and handwritten pi_turns
     enriched_turns: list[dict[str, Any]] = []
     for entry in transcript:
         item = dict(entry)
@@ -461,14 +684,33 @@ def cmd_thread(args: argparse.Namespace) -> int:
             h = harness_by_round[rid]
             item["skill"] = h.get("skill")
             item["lean_profile_root"] = h.get("lean_profile_root")
+        if rid and str(rid) in pi_by_round:
+            pt = pi_by_round[str(rid)]
+            # In Mathscape's transcript, user lines carry no round_id while the
+            # immediately following agent line carries the round_id from receipt.json.
+            if (
+                enriched_turns
+                and enriched_turns[-1].get("role") == "user"
+                and not enriched_turns[-1].get("round_id")
+                and "pi_turn" not in enriched_turns[-1]
+            ):
+                enriched_turns[-1]["pi_turn"] = pt
+                item["pi_turn_request_id"] = pt["request_id"]
+            else:
+                item["pi_turn"] = pt
         enriched_turns.append(item)
+
+    if getattr(args, "pi_only", False):
+        enriched_turns = [t for t in enriched_turns if t.get("pi_turn") or t.get("pi_turn_request_id")]
 
     if args.tail and args.tail > 0:
         enriched_turns = enriched_turns[-args.tail :]
 
     out = {
         "sandbox_session_id": meta.get("sandbox_session_id", sdir.name),
+        "isolation": meta.get("isolation") or ("workspace_native" if is_workspace_dialogue_dir(sdir, meta) else "sandbox"),
         "thread": thread_meta,
+        "pi_turn_count": sum(1 for pt in pi_turns if pt.get("thread_id") == thread_id),
         "turn_count": len(enriched_turns),
         "turns": enriched_turns,
     }
@@ -478,8 +720,9 @@ def cmd_thread(args: argparse.Namespace) -> int:
 
     harness = thread_meta.get("harness") or {}
     print(
-        f"Session: {out['sandbox_session_id']}  |  Thread: {thread_id}  "
-        f"|  schema={harness.get('tool_schema_version')}  skill={harness.get('skill_version')}"
+        f"Session: {out['sandbox_session_id']} ({out['isolation']})  |  Thread: {thread_id}  "
+        f"|  schema={harness.get('tool_schema_version')}  skill={harness.get('skill_version')}  "
+        f"|  pi_turns={out['pi_turn_count']}"
     )
     print("=" * 78)
     for idx, turn in enumerate(enriched_turns, start=1):
@@ -487,6 +730,9 @@ def cmd_thread(args: argparse.Namespace) -> int:
         ts = turn.get("ts", "")
         rid = f"  round={turn['round_id']}" if turn.get("round_id") else ""
         print(f"\n[{idx}] {role} @ {ts}{rid}")
+        if turn.get("pi_turn"):
+            for line in format_pi_turn_lines(turn["pi_turn"]):
+                print(line)
         if turn.get("lean_profile_root"):
             lpr = turn["lean_profile_root"]
             root_val = lpr.get("root") if isinstance(lpr, dict) else lpr
@@ -515,6 +761,153 @@ def cmd_thread(args: argparse.Namespace) -> int:
             text = text[:1600] + f"\n… [truncated {len(text) - 1600} chars; pass --full for complete text]"
         for line in text.splitlines() or [""]:
             print(f"  {line}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Subcommand: pi-turns (handwritten ink submissions)
+# ---------------------------------------------------------------------------
+
+
+def resolve_pi_turn_selection(turns: list[dict[str, Any]], selector: str) -> list[dict[str, Any]]:
+    if not turns:
+        raise SystemExit("No handwritten pi_turns found in this session.")
+    if selector in ("latest", "last"):
+        return [turns[-1]]
+    if selector.startswith("#") and selector[1:].isdigit():
+        idx = int(selector[1:]) - 1
+        if 0 <= idx < len(turns):
+            return [turns[idx]]
+        raise SystemExit(f"Index {selector} out of range (1..{len(turns)})")
+    exact = [
+        t for t in turns if t["request_id"] == selector or (t.get("round_id") and t["round_id"] == selector)
+    ]
+    if len(exact) == 1:
+        return exact
+    matches = [
+        t
+        for t in turns
+        if selector in t["request_id"] or (t.get("round_id") and selector in str(t["round_id"]))
+    ]
+    if len(matches) == 1:
+        return matches
+    if not matches:
+        raise SystemExit(f"No pi_turn matching {selector!r}")
+    raise SystemExit(
+        f"Ambiguous pi_turn selector {selector!r}: {', '.join(t['request_id'] for t in matches[:5])}"
+    )
+
+
+def cmd_pi_turns(args: argparse.Namespace) -> int:
+    workspace = resolve_workspace_root(args.workspace)
+    sdir = resolve_session_dir(workspace, args.session, args.session_dir)
+    meta = read_json(sdir / "session.json")
+    ws_dir = session_workspace_dir(workspace, sdir, meta)
+    turns = load_pi_turns(sdir, ws_dir / "mathscape.sqlite3", include_stroke_ids=args.with_strokes)
+
+    transcript = read_jsonl(sdir / "transcript.jsonl")
+    pair_by_round: dict[str, dict[str, Any]] = {}
+    for idx, entry in enumerate(transcript):
+        rid = entry.get("round_id")
+        if not rid:
+            continue
+        user_entry = (
+            transcript[idx - 1]
+            if idx > 0
+            and transcript[idx - 1].get("role") == "user"
+            and transcript[idx - 1].get("thread_id") == entry.get("thread_id")
+            and not transcript[idx - 1].get("round_id")
+            else None
+        )
+        pair_by_round[str(rid)] = {"user": user_entry, "agent": entry}
+
+    detailed = bool(args.selector or args.all)
+    selected = resolve_pi_turn_selection(turns, args.selector) if args.selector else turns
+    round_ids = {str(t["round_id"]) for t in selected if t.get("round_id")}
+    events_by_round = read_events_for_rounds(sdir / "events.jsonl", round_ids) if (detailed and not args.no_tools) else {}
+
+    enriched: list[dict[str, Any]] = []
+    for t in selected:
+        item = dict(t)
+        rid = str(t.get("round_id") or "")
+        pair = pair_by_round.get(rid) or {}
+        if pair.get("user"):
+            item["user_turn"] = pair["user"]
+        if pair.get("agent"):
+            item["agent_turn"] = pair["agent"]
+        if rid and rid in events_by_round:
+            item["round_events"] = summarize_round_events(events_by_round[rid])
+        enriched.append(item)
+
+    report = {
+        "sandbox_session_id": meta.get("sandbox_session_id", sdir.name),
+        "isolation": meta.get("isolation") or ("workspace_native" if is_workspace_dialogue_dir(sdir, meta) else "sandbox"),
+        "count": len(enriched),
+        "pi_turns": enriched,
+    }
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"Session: {report['sandbox_session_id']} ({report['isolation']})  |  Handwritten Pi Turns: {len(enriched)}")
+    if not enriched:
+        print("  (none)")
+        return 0
+
+    if not detailed:
+        print("=" * 78)
+        for i, item in enumerate(enriched, start=1):
+            doc = item.get("document_title") or short_id(item.get("document_id"), 10)
+            note_preview = (item.get("note") or "").replace("\n", " ")
+            if len(note_preview) > 64 and not args.full:
+                note_preview = note_preview[:64] + "…"
+            agent_text = str((item.get("agent_turn") or {}).get("text") or "").replace("\n", " ")
+            if len(agent_text) > 84 and not args.full:
+                agent_text = agent_text[:84] + "…"
+            print(
+                f"\n#{i:<2} {short_id(item['request_id'], 12)}  @ {item.get('frozen_at') or '-'}  "
+                f"[{item.get('posture') or '-'} / {item.get('source_device') or '-'} / {item.get('state')}]"
+            )
+            print(f"    thread={item.get('thread_id')}  round={item.get('round_id')}  doc={doc!r}")
+            if note_preview:
+                print(f"    note:  {note_preview}")
+            for clip in item.get("clips") or []:
+                print(
+                    f"    clip#{clip['index']}: {clip.get('width')}x{clip.get('height')} "
+                    f"strokes={clip.get('stroke_count')} -> {clip['path']}"
+                )
+            if agent_text:
+                print(f"    reply: {agent_text}")
+        return 0
+
+    for i, item in enumerate(enriched, start=1):
+        print("\n" + "=" * 78)
+        print(f"PI TURN #{i}  request_id={item['request_id']}  round={item.get('round_id')}")
+        for line in format_pi_turn_lines(item, indent="  "):
+            print(line)
+        if item.get("user_turn"):
+            print(f"\n  USER @ {item['user_turn'].get('ts', '')}:")
+            for line in str(item["user_turn"].get("text") or "").splitlines() or [""]:
+                print(f"    {line}")
+        round_ev = item.get("round_events")
+        if round_ev and round_ev.get("tool_calls"):
+            print(f"\n  Tool Calls ({len(round_ev['tool_calls'])}):")
+            for tc in round_ev["tool_calls"]:
+                dur = f"{tc['duration_ms']}ms" if tc["duration_ms"] is not None else "-"
+                args_str = str(tc["args_summary"] or "").replace("\n", " ")
+                if len(args_str) > 96 and not args.full:
+                    args_str = args_str[:96] + "…"
+                flag = "!!" if tc["status"] in ("error", "blocked") else "  "
+                print(f"  {flag} #{tc['seq']:<3} [{tc['status']:<9} {dur:>7}] {tc['server']}.{tc['tool']}({args_str})")
+                if tc["detail"]:
+                    print(f"         -> {tc['detail']}")
+        if item.get("agent_turn"):
+            print(f"\n  AGENT @ {item['agent_turn'].get('ts', '')}:")
+            text = str(item["agent_turn"].get("text") or "")
+            if not args.full and len(text) > 1600:
+                text = text[:1600] + f"\n… [truncated {len(text) - 1600} chars; pass --full for complete text]"
+            for line in text.splitlines() or [""]:
+                print(f"    {line}")
     return 0
 
 
@@ -742,8 +1135,10 @@ def format_proposed_object_brief(obj: dict[str, Any]) -> list[str]:
 def cmd_proposal(args: argparse.Namespace) -> int:
     workspace = resolve_workspace_root(args.workspace)
     sdir = resolve_session_dir(workspace, args.session, args.session_dir)
-    sbx_ws = sdir / "workspace"
+    meta = read_json(sdir / "session.json")
+    sbx_ws = session_workspace_dir(workspace, sdir, meta)
     db_path = sbx_ws / "mathscape.sqlite3"
+    sid = session_display_id(sdir, meta)
 
     with open_readonly_db(db_path) as conn:
         cs_id = resolve_change_set_id(conn, args.selector)
@@ -804,7 +1199,7 @@ def cmd_proposal(args: argparse.Namespace) -> int:
         raise SystemExit(f"Version {target_ver} not found for {cs_id} (available: {avail})")
 
     report = {
-        "sandbox_session_id": sdir.name,
+        "sandbox_session_id": sid,
         "change_set_id": cs_id,
         "active_version": cs_row["active_version"],
         "decisions": decisions,
@@ -817,7 +1212,7 @@ def cmd_proposal(args: argparse.Namespace) -> int:
         return 0
 
     print(f"Change Set: {cs_id}")
-    print(f"Sandbox:    {sdir.name}  |  active_version=v{cs_row['active_version']}  |  decisions={decisions or 'pending'}")
+    print(f"Session:    {sid}  |  active_version=v{cs_row['active_version']}  |  decisions={decisions or 'pending'}")
     print("\nVersion History:")
     for vh in version_summaries:
         codes = [f"{d.get('level')}:{d.get('code')}({d.get('local_ref')})" for d in vh["diagnostics"]]
@@ -934,11 +1329,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_list = sub.add_parser("list", parents=[sub_common], help="List sandbox sessions, threads, and recent proposals")
     p_list.add_argument("-n", "--limit", type=int, default=10, help="Max recent change sets per session (default: 10)")
 
-    p_thread = sub.add_parser("thread", parents=[sub_common], help="Inspect a dialogue thread and its MCP tool-call timeline")
-    p_thread.add_argument("thread_id", nargs="?", help="Thread ID such as d7 (defaults to session's active_thread_id)")
+    p_thread = sub.add_parser("thread", parents=[sub_common], help="Inspect a dialogue thread, handwritten ink turns, and MCP tool timeline")
+    p_thread.add_argument("thread_id", nargs="?", help="Thread ID such as d1 or d7 (defaults to session's active_thread_id)")
     p_thread.add_argument("--tail", type=int, default=0, help="Show only the last N messages")
+    p_thread.add_argument("--pi-only", action="store_true", help="Show only handwritten ink turns and their paired replies")
     p_thread.add_argument("--no-tools", action="store_true", help="Skip reading events.jsonl tool calls")
     p_thread.add_argument("--full", action="store_true", help="Do not truncate long messages or tool arguments")
+
+    p_pi = sub.add_parser(
+        "pi-turns",
+        aliases=["ink", "pi"],
+        parents=[sub_common],
+        help="Inspect user-uploaded handwritten ink submissions (clips, metadata, paired replies)",
+    )
+    p_pi.add_argument(
+        "selector",
+        nargs="?",
+        default=None,
+        help="Optional: 'latest', '#N', request_id substring, or round_id substring (omit to list all)",
+    )
+    p_pi.add_argument("--all", action="store_true", help="Show full paired transcript and tool calls for every pi_turn")
+    p_pi.add_argument("--no-tools", action="store_true", help="Skip reading events.jsonl tool calls")
+    p_pi.add_argument("--with-strokes", action="store_true", help="Include raw stroke_ids arrays in JSON output")
+    p_pi.add_argument("--full", action="store_true", help="Do not truncate long messages or tool arguments")
 
     p_prop = sub.add_parser("proposal", parents=[sub_common], help="Inspect a proposed change set, diagnostics, and span quotes")
     p_prop.add_argument(
@@ -968,6 +1381,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_list(args)
     if args.subcommand == "thread":
         return cmd_thread(args)
+    if args.subcommand in ("pi-turns", "ink", "pi"):
+        return cmd_pi_turns(args)
     if args.subcommand == "proposal":
         return cmd_proposal(args)
     parser.print_help()
