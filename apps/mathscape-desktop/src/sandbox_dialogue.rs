@@ -715,7 +715,7 @@ fn collect_session_questions_and_ink(
     let Some(store) = store else {
         return (Vec::new(), Vec::new());
     };
-    let investigation_id = mathscape_mcp::investigation::sandbox_investigation_id(session_id);
+    let investigation_id = mathscape_mcp::investigation::dialogue_investigation_id(session_id);
     let pending_questions: Vec<PendingQuestionView> = store
         .list_pending_questions(&investigation_id, true)
         .unwrap_or_default()
@@ -791,6 +791,57 @@ fn format_answer_user_bubble(
         lines.push(format!("（演算快照：{snap}）"));
     }
     lines.join("\n")
+}
+
+/// Creates an immutable InkSnapshot + `InquiryReceipt(form: Ink)` for a
+/// handwritten Pi submission (`save_as_receipt: true`) anchored to `inquiry_id`.
+fn record_pi_ink_receipt(
+    workspace: &Path,
+    inquiry_id: &str,
+    request: &crate::pi_turn::PiTurnRequest,
+) -> Result<String, String> {
+    let snapshot = crate::ink::create_ink_snapshot_at(
+        workspace,
+        crate::ink::CreateInkSnapshotRequest {
+            request_id: format!("pi-receipt-{}", request.request_id),
+            document_id: request.document_id.clone(),
+            expected_head: request.captured_head_seq,
+        },
+    )
+    .map_err(|error| error.message)?;
+    let mut parts: Vec<String> = request
+        .clips
+        .iter()
+        .filter_map(|clip| clip.label.as_deref())
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let note = request.note.trim();
+    if !note.is_empty() {
+        parts.push(note.to_owned());
+    }
+    let body = parts.join("\n");
+    let receipt = crate::inquiries::create_receipt(
+        workspace,
+        &mathscape_store_sqlite::NewReceipt {
+            inquiry_id: inquiry_id.to_owned(),
+            form: mathscape_store_sqlite::ReceiptForm::Ink,
+            body,
+            source: mathscape_store_sqlite::ReceiptSource::InkSnapshot {
+                snapshot_id: snapshot.snapshot_id,
+                document_id: snapshot.document_id,
+                document_title: String::new(),
+                label: Some(format!(
+                    "手稿提交 · {}",
+                    crate::pi_turn::posture_label(&request.posture)
+                )),
+            },
+            covers: Vec::new(),
+            self_assessment: None,
+        },
+    )?;
+    Ok(receipt.receipt_id)
 }
 
 /// The question the user has in focus for this message (learner layer).
@@ -1004,14 +1055,59 @@ impl SandboxDialogueState {
         sink: Sink,
     ) -> Result<SendOutcome, String> {
         let source = request.source_device.clone();
+        let save_as_receipt = request.save_as_receipt;
+        let focused_inquiry = self.inquiry_focus(&session_id);
+        let receipt_workspace = if save_as_receipt && focused_inquiry.is_some() {
+            let sid = session_id.clone();
+            with_home_str(&home, move |home| {
+                let view = home.live_session(&sid).map_err(|e| e.to_string())?;
+                Ok(view
+                    .workspace_root
+                    .unwrap_or_else(|| home.session_workspace(&sid)))
+            })
+            .await
+            .ok()
+        } else {
+            None
+        };
+        let recorder = receipt_workspace
+            .as_ref()
+            .map(|ws| crate::receipt_listen::ListenRecorder::new_deferred(ws.clone()));
+        let turn_sink = match &recorder {
+            Some(rec) => rec.sink(sink.clone()),
+            None => sink.clone(),
+        };
+        let receipt_request = save_as_receipt.then(|| request.clone());
         let outcome = self
             .send_turn(
                 home,
                 session_id.clone(),
                 Submission::PiInkTurn { request },
-                sink.clone(),
+                turn_sink,
             )
             .await?;
+        if let (Some(ws), Some(inquiry_id), Some(req), Some(rec)) = (
+            receipt_workspace,
+            focused_inquiry,
+            receipt_request,
+            recorder,
+        ) {
+            match tauri::async_runtime::spawn_blocking(move || {
+                record_pi_ink_receipt(&ws, &inquiry_id, &req)
+            })
+            .await
+            {
+                Ok(Ok(receipt_id)) => {
+                    rec.bind_and_start(receipt_id, &outcome.round_id, &outcome.active_thread_id);
+                }
+                Ok(Err(error)) => {
+                    eprintln!("mathscape: pi ink receipt not saved: {error}");
+                }
+                Err(error) => {
+                    eprintln!("mathscape: pi ink receipt worker failed: {error}");
+                }
+            }
+        }
         sink(DialogueUpdate::RoundStarted {
             sandbox_session_id: session_id,
             round_id: outcome.round_id.clone(),
@@ -1366,7 +1462,7 @@ impl SandboxDialogueState {
                 .unwrap_or_else(|| home.session_workspace(&sid));
             let mut store = open_or_upgrade_session_store(&workspace)?
                 .ok_or_else(|| "沙箱会话副本不可用，无法忽略问题".to_owned())?;
-            let investigation_id = mathscape_mcp::investigation::sandbox_investigation_id(&sid);
+            let investigation_id = mathscape_mcp::investigation::dialogue_investigation_id(&sid);
             store
                 .cancel_pending_question(
                     &investigation_id,
@@ -1461,9 +1557,9 @@ impl SandboxDialogueState {
                 let workspace = view
                     .workspace_root
                     .unwrap_or_else(|| home.session_workspace(&session_id));
-                // One sandbox session = one investigation; the thread is metadata.
+                // One dialogue target = one investigation; the thread is metadata.
                 let investigation_id =
-                    mathscape_mcp::investigation::sandbox_investigation_id(&session_id);
+                    mathscape_mcp::investigation::dialogue_investigation_id(&session_id);
                 let mut store = open_or_upgrade_session_store(&workspace)?;
                 let mut threads = home
                     .dialogue_threads(&session_id)
@@ -1645,7 +1741,11 @@ impl SandboxDialogueState {
 
                 home.record_backend(&session_id, backend.as_str(), &tools)
                     .map_err(|e| e.to_string())?;
-                let checkpoint_root = home.checkpoint(&view.checkpoint_id).ok().map(|c| c.root);
+                let checkpoint_root = if session_id == mathscape_sandbox::WORKSPACE_DIALOGUE_ID {
+                    Some(workspace.clone())
+                } else {
+                    home.checkpoint(&view.checkpoint_id).ok().map(|c| c.root)
+                };
                 let scratch = home
                     .ensure_session_scratch(&session_id)
                     .map_err(|e| e.to_string())?;
@@ -1770,7 +1870,7 @@ impl SandboxDialogueState {
             let (root, rid, inv) = (
                 round_workspace,
                 round.as_str().to_owned(),
-                mathscape_mcp::investigation::sandbox_investigation_id(&session_id),
+                mathscape_mcp::investigation::dialogue_investigation_id(&session_id),
             );
             let bound = tauri::async_runtime::spawn_blocking(move || {
                 mathscape_store_sqlite::SqliteArtifactStore::open(&root.join("mathscape.sqlite3"))
@@ -1904,7 +2004,7 @@ impl SandboxDialogueState {
                     if outcome == "cancelled"
                         && let Ok(Some(mut store)) = open_or_upgrade_session_store(&ws)
                     {
-                        let inv = mathscape_mcp::investigation::sandbox_investigation_id(&sid);
+                        let inv = mathscape_mcp::investigation::dialogue_investigation_id(&sid);
                         if let Ok(open_qs) = store.list_pending_questions(&inv, true) {
                             for q in open_qs.into_iter().filter(|q| q.round_id == rid) {
                                 let _ = store.cancel_pending_question(
@@ -2169,7 +2269,7 @@ impl SandboxDialogueState {
                     ),
                 }
             }
-            let investigation_id = mathscape_mcp::investigation::sandbox_investigation_id(&sid);
+            let investigation_id = mathscape_mcp::investigation::dialogue_investigation_id(&sid);
             match digest_workspace(&binding.workspace, &investigation_id) {
                 Ok(digest) => {
                     if let Err(error) = save_digest(&state_dir, &tid, &digest) {
@@ -4387,9 +4487,13 @@ mod tests {
     /// Note in the session copy: black `s1`, red `s2`, then `s1` erased
     /// (saved head 3).
     fn pi_write_note(fx: &Fixture) {
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        pi_write_note_at(&workspace);
+    }
+
+    fn pi_write_note_at(workspace: &Path) {
         use mathscape_domain::{InkLabDocument, InkLabOperation};
         use mathscape_store_sqlite::{InkTitleMode, SqliteArtifactStore};
-        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
         let mut store = SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
         let document: InkLabDocument = serde_json::from_value(json!({
             "version": "mathscape-ink-lab-1", "document_id": PI_NOTE, "title": "推演",
@@ -4454,6 +4558,7 @@ mod tests {
             }],
             note: String::new(),
             source_device: "pad".into(),
+            save_as_receipt: false,
         }
     }
 
@@ -4905,5 +5010,157 @@ mod tests {
         )));
         assert!(state_hold.side_asks().is_empty());
         state_hold.close_all();
+    }
+
+    #[test]
+    fn workspace_native_dialogue_runs_round_and_curation_on_mother_workspace() {
+        let fx = fixture("workspace-native");
+        // Re-open SandboxHome bound to the mother workspace (FA-D1).
+        let sandbox_root = SandboxHome::workspace_root_for(&fx.checkpoint);
+        let native_home = Arc::new(Mutex::new(
+            SandboxHome::open_with_workspace(&sandbox_root, &fx.checkpoint).unwrap(),
+        ));
+        let state = dialogue(&fx, &["app-server"]);
+        let ws_id = mathscape_sandbox::WORKSPACE_DIALOGUE_ID.to_owned();
+
+        // Create an inquiry directly on the mother workspace and focus it.
+        let inquiry = crate::inquiries::create(
+            &fx.checkpoint,
+            &mathscape_store_sqlite::NewInquiry {
+                text: "主工作区里为什么不需要先开沙箱？".into(),
+                refined_text: None,
+                mode: mathscape_store_sqlite::InquiryMode::Unblock,
+                parent_id: None,
+                anchors: Vec::new(),
+            },
+        )
+        .unwrap();
+        state.set_inquiry_focus(&ws_id, Some(inquiry.inquiry_id.clone()));
+
+        let (sink, rx) = channel_sink();
+        tauri::async_runtime::block_on(state.send_focused(
+            Arc::clone(&native_home),
+            ws_id.clone(),
+            "主工作区直接问小π".into(),
+            Some(inquiry.inquiry_id.clone()),
+            sink,
+        ))
+        .unwrap();
+        wait_for(&rx, finished);
+
+        // Transcript & harness live under `<mother>/.mathscape/dialogue`, never under sandbox sessions.
+        let home = native_home.lock().unwrap();
+        assert!(home.list_sessions().unwrap().is_empty());
+        assert_eq!(home.read_transcript(&ws_id).unwrap().len(), 2);
+        assert!(
+            fx.checkpoint
+                .join(mathscape_sandbox::WORKSPACE_DIALOGUE_DIR)
+                .join(EVENTS_FILE)
+                .is_file()
+        );
+        drop(home);
+
+        // Round was bound to `workspace:main` investigation on the mother workspace store.
+        let board = curation::board(&fx.checkpoint, &ws_id).unwrap();
+        assert!(board["requests"].is_array());
+        let calls = logged(&fx, "codex-home", "turn/start");
+        let last = calls.last().unwrap().to_string();
+        assert!(last.contains("mathscape.inquiry_focus"), "{last}");
+        assert!(last.contains("主工作区直接问小π"), "{last}");
+
+        // Ephemeral Side-Ask also works cleanly on `"workspace"`.
+        let (side_sink, side_rx) = side_ask_channel_sink();
+        tauri::async_runtime::block_on(state.side_ask(
+            Arc::clone(&native_home),
+            ws_id.clone(),
+            SideAskRequest {
+                scene_id: "mathscape:scene/ws".into(),
+                scene_title: "主工作区场景".into(),
+                scene_kind: "matrix_stepper".into(),
+                focus_label: "第 1 / 1 步".into(),
+                step_context: "ctx".into(),
+                question: "主工作区临时追问".into(),
+                history: Vec::new(),
+            },
+            side_sink,
+        ))
+        .unwrap();
+        let side_updates = wait_for_side_ask_finished(&side_rx);
+        assert!(side_updates.iter().any(|u| matches!(
+            u,
+            SideAskUpdate::Finished { outcome, .. } if outcome == "completed"
+        )));
+        // Main transcript stayed at 2 lines (zero pollution).
+        assert_eq!(
+            native_home
+                .lock()
+                .unwrap()
+                .read_transcript(&ws_id)
+                .unwrap()
+                .len(),
+            2
+        );
+        state.close_all();
+    }
+
+    #[test]
+    fn pi_ink_turn_with_save_as_receipt_creates_ink_receipt_and_records_feedback() {
+        let fx = fixture("pi-ink-receipt");
+        let sandbox_root = SandboxHome::workspace_root_for(&fx.checkpoint);
+        let native_home = Arc::new(Mutex::new(
+            SandboxHome::open_with_workspace(&sandbox_root, &fx.checkpoint).unwrap(),
+        ));
+        let state = dialogue(&fx, &["app-server"]);
+        let ws_id = mathscape_sandbox::WORKSPACE_DIALOGUE_ID.to_owned();
+
+        // Write an ink note directly on the mother workspace (head 3, stroke s2 live).
+        pi_write_note_at(&fx.checkpoint);
+
+        let inquiry = crate::inquiries::create(
+            &fx.checkpoint,
+            &mathscape_store_sqlite::NewInquiry {
+                text: "正交投影为什么零干扰？".into(),
+                refined_text: None,
+                mode: mathscape_store_sqlite::InquiryMode::Perspective,
+                parent_id: None,
+                anchors: Vec::new(),
+            },
+        )
+        .unwrap();
+        state.set_inquiry_focus(&ws_id, Some(inquiry.inquiry_id.clone()));
+
+        let (sink, updates) = channel_sink();
+        let target = crate::pi_turn::PiTarget {
+            home: Arc::clone(&native_home),
+            dialogue: state.clone(),
+            sandbox_session_id: ws_id.clone(),
+            sink,
+        };
+        let mut req = pi_request("ink-rcpt-1", 3, &["s2"], "continue");
+        req.posture = "feynman_align".into();
+        req.note = "这是我对正交补的推导".into();
+        req.save_as_receipt = true;
+        let receipt = pi_submit(&target, req).unwrap();
+        assert_eq!(receipt.state, "running");
+        wait_for(&updates, finished);
+
+        // Verify an Ink InquiryReceipt was created AND Xiao-Pi's reply was recorded as listener_feedback!
+        let board = crate::inquiries::board(&fx.checkpoint).unwrap();
+        let view = board
+            .inquiries
+            .iter()
+            .find(|i| i.inquiry.inquiry_id == inquiry.inquiry_id)
+            .expect("focused inquiry");
+        assert_eq!(view.receipts.len(), 1);
+        let saved = &view.receipts[0];
+        assert_eq!(saved.form, mathscape_store_sqlite::ReceiptForm::Ink);
+        assert!(saved.body.contains("正交补"));
+        assert!(matches!(
+            saved.source,
+            mathscape_store_sqlite::ReceiptSource::InkSnapshot { .. }
+        ));
+        assert_eq!(saved.listener_feedback.len(), 1);
+        assert_eq!(saved.listener_feedback[0].outcome, "completed");
+        state.close_all();
     }
 }

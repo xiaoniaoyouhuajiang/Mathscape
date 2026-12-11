@@ -288,7 +288,7 @@ impl SandboxDialogueState {
         sink: Sink,
     ) -> Result<CurationRequest, String> {
         let (workspace, _) = Self::session_workspace(&home, &session_id).await?;
-        let investigation_id = mathscape_mcp::investigation::sandbox_investigation_id(&session_id);
+        let investigation_id = mathscape_mcp::investigation::dialogue_investigation_id(&session_id);
         let request = {
             let mut store = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
                 .map_err(|e| e.to_string())?;
@@ -382,7 +382,7 @@ impl SandboxDialogueState {
         let Ok((workspace, _)) = Self::session_workspace(&home, &session_id).await else {
             return;
         };
-        let investigation_id = mathscape_mcp::investigation::sandbox_investigation_id(&session_id);
+        let investigation_id = mathscape_mcp::investigation::dialogue_investigation_id(&session_id);
         let (pending, auto) = {
             let Ok(store) = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3")) else {
                 return;
@@ -698,7 +698,7 @@ pub(crate) fn shelf_note(
 pub(crate) fn board(workspace: &Path, session_id: &str) -> Result<Value, String> {
     let store = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
         .map_err(|e| e.to_string())?;
-    let investigation_id = mathscape_mcp::investigation::sandbox_investigation_id(session_id);
+    let investigation_id = mathscape_mcp::investigation::dialogue_investigation_id(session_id);
     let settings = settings(&store);
     let requests: Vec<Value> = store
         .list_curation_requests(&investigation_id)

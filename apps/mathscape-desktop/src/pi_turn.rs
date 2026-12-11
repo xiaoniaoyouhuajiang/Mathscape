@@ -71,6 +71,11 @@ pub struct PiTurnRequest {
     pub note: String,
     /// `pad` or `desktop`.
     pub source_device: String,
+    /// When `true` and the active dialogue has a focused Inquiry, freeze an
+    /// immutable InkSnapshot + `InquiryReceipt(form: Ink)` and attach Xiao-Pi's
+    /// reply as `listener_feedback` (unifies tablet/desktop ink with receipts).
+    #[serde(default)]
+    pub save_as_receipt: bool,
 }
 
 /// `state`: `running`, `completed`, `failed`, `cancelled`, `interrupted`.
@@ -106,7 +111,7 @@ impl PiTurnError {
     pub(crate) fn no_target() -> Self {
         Self::new(
             "pi_no_target",
-            "电脑还在母工作区，没有可接收的对话。请先在电脑上进入目标沙箱，草稿已保留。",
+            "电脑端小π对话尚未就绪，请稍后重试，草稿已保留。",
         )
     }
     /// `send_turn` reports plain strings; `pi_<code>: message` carries a code.
@@ -239,7 +244,7 @@ fn stroke_input(stroke: &InkLabStroke, opacity: f32) -> Option<InkStrokeInput> {
     })
 }
 
-fn posture_label(posture: &str) -> &'static str {
+pub(crate) fn posture_label(posture: &str) -> &'static str {
     match posture {
         "audit_gaps" => "帮审漏洞",
         "stuck_diagnose" => "卡壳点拨",

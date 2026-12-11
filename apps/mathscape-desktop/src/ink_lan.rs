@@ -676,6 +676,8 @@ enum ClientMessage {
         clips: Vec<crate::pi_turn::PiClipRef>,
         #[serde(default)]
         note: String,
+        #[serde(default)]
+        save_as_receipt: bool,
     },
     /// Reconnect query for a submission the pad has no terminal state for.
     PiTurnStatus {
@@ -973,13 +975,13 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState) {
                                 Err(_)=>Some(error("service_unavailable","电脑暂时无法改名，请稍后重试。")),
                             }
                         }
-                        ClientMessage::SubmitPiTurn{request_id,captured_head_seq,posture,thread_mode,clips,note}=>{
+                        ClientMessage::SubmitPiTurn{request_id,captured_head_seq,posture,thread_mode,clips,note,save_as_receipt}=>{
                             // The note is the leased one: a pad can never name another manuscript.
                             let target=state.live.pi_target.lock().unwrap().clone();
                             match target {
                                 None=>Some(pi_error(&request_id,&crate::pi_turn::PiTurnError::no_target())),
                                 Some(target)=>{
-                                    let request=crate::pi_turn::PiTurnRequest{request_id:request_id.clone(),document_id:lease.document_id.clone(),captured_head_seq,posture,thread_mode,clips,note,source_device:"pad".into()};
+                                    let request=crate::pi_turn::PiTurnRequest{request_id:request_id.clone(),document_id:lease.document_id.clone(),captured_head_seq,posture,thread_mode,clips,note,source_device:"pad".into(),save_as_receipt};
                                     let live=state.live.clone();
                                     let notify:crate::pi_turn::PiNotify=Arc::new(move|receipt|{let _=live.control.send(Control::PiStatus{document_id:receipt.document_id.clone(),payload:pi_status_payload(receipt)});});
                                     match crate::pi_turn::submit(target,request,notify).await {

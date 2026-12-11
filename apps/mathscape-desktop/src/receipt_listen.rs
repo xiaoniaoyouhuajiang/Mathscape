@@ -191,6 +191,9 @@ fn machine_tool(tool: &str) -> Option<&'static str> {
 /// What one listening round produced so far.
 #[derive(Default)]
 struct Capture {
+    /// Target receipt id (present immediately for `listen_receipt`, or bound
+    /// right after `send_turn` for `PiInkTurn { save_as_receipt: true }`).
+    receipt_id: Option<String>,
     /// `(round_id, thread_id)` once the round has started.
     round: Option<(String, String)>,
     /// Closing line of each round seen: `(text, outcome, is_agent)`.
@@ -204,7 +207,6 @@ struct Capture {
 /// Records the listener's reply once the round is known and finished.
 pub(crate) struct ListenRecorder {
     workspace: PathBuf,
-    receipt_id: String,
     state: Mutex<Capture>,
 }
 
@@ -212,7 +214,16 @@ impl ListenRecorder {
     pub(crate) fn new(workspace: PathBuf, receipt_id: String) -> Arc<Self> {
         Arc::new(Self {
             workspace,
-            receipt_id,
+            state: Mutex::new(Capture {
+                receipt_id: Some(receipt_id),
+                ..Capture::default()
+            }),
+        })
+    }
+
+    pub(crate) fn new_deferred(workspace: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            workspace,
             state: Mutex::new(Capture::default()),
         })
     }
@@ -226,6 +237,16 @@ impl ListenRecorder {
     /// The round started by this listening request.
     pub(crate) fn started(&self, round_id: &str, thread_id: &str) {
         self.capture().round = Some((round_id.to_owned(), thread_id.to_owned()));
+        self.commit();
+    }
+
+    /// Binds a newly created receipt id and the started round atomically.
+    pub(crate) fn bind_and_start(&self, receipt_id: String, round_id: &str, thread_id: &str) {
+        {
+            let mut capture = self.capture();
+            capture.receipt_id = Some(receipt_id);
+            capture.round = Some((round_id.to_owned(), thread_id.to_owned()));
+        }
         self.commit();
     }
 
@@ -294,8 +315,11 @@ impl ListenRecorder {
     /// Writes the feedback once: the round is ours, finished, and closed by
     /// a completed agent reply. Cancelled or failed rounds leave nothing.
     fn commit(&self) {
-        let feedback = {
+        let (receipt_id, feedback) = {
             let mut capture = self.capture();
+            let Some(receipt_id) = capture.receipt_id.clone() else {
+                return;
+            };
             let Some((round, thread)) = capture.round.clone() else {
                 return;
             };
@@ -309,22 +333,25 @@ impl ListenRecorder {
             if outcome != "completed" {
                 return;
             }
-            ListenerFeedback {
-                text,
-                round_id: round.clone(),
-                thread_id: Some(thread),
-                outcome,
-                machine_checks: capture
-                    .checks
-                    .iter()
-                    .filter(|(r, _, _)| *r == round)
-                    .map(|(_, _, check)| check.clone())
-                    .collect(),
-                at: mathscape_sandbox::now_rfc3339(),
-            }
+            (
+                receipt_id,
+                ListenerFeedback {
+                    text,
+                    round_id: round.clone(),
+                    thread_id: Some(thread),
+                    outcome,
+                    machine_checks: capture
+                        .checks
+                        .iter()
+                        .filter(|(r, _, _)| *r == round)
+                        .map(|(_, _, check)| check.clone())
+                        .collect(),
+                    at: mathscape_sandbox::now_rfc3339(),
+                },
+            )
         };
         let written = SqliteArtifactStore::open(&self.workspace.join("mathscape.sqlite3"))
-            .and_then(|mut store| store.append_receipt_feedback(&self.receipt_id, &feedback));
+            .and_then(|mut store| store.append_receipt_feedback(&receipt_id, &feedback));
         if let Err(error) = written {
             eprintln!("mathscape: listener feedback not recorded: {error}");
         }

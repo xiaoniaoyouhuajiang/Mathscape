@@ -432,7 +432,7 @@ el.inkButton.addEventListener("click", () => {
 async function reviewProposalsOnExit(): Promise<boolean> {
   if (!await reviewBeforeLeaving(null, "exit", sandboxToast)) return false;
   const docked = sandboxDock.currentSessionId;
-  if (docked && docked !== sandboxWindowSessionId) return reviewBeforeLeaving(docked, "exit", sandboxToast);
+  if (docked && docked !== activeDialogueSessionId) return reviewBeforeLeaving(docked, "exit", sandboxToast);
   return true;
 }
 installInkCloseGuard({
@@ -489,11 +489,11 @@ const sandboxToast = (msg: string, kind: "success" | "error") => shell.showToast
 const sandboxDock = new SandboxDialogueDock(el.sandboxHost, sandboxToast);
 const sandboxPanel = new SandboxPanelController(el.sandboxHost, el.sandboxButton, sandboxToast, sandboxDock);
 sandboxDock.setFallbackOpen(() => void sandboxPanel.open());
-let sandboxWindowSessionId: string | null = null;
+let activeDialogueSessionId: string | null = null;
 void mountSandboxChrome(el.shell, { toast: sandboxToast, openDialogue: (id) => void sandboxDock.open(id) })
   .then(status => {
-    sandboxWindowSessionId = status?.sandbox?.sandboxSessionId ?? null;
-    sandboxDock.bindWindowSession(sandboxWindowSessionId);
+    activeDialogueSessionId = status?.dialogueSessionId ?? status?.sandbox?.sandboxSessionId ?? null;
+    sandboxDock.bindWindowSession(activeDialogueSessionId);
   });
 
 const discoveryLedger = new DiscoveryLedgerController(
@@ -1163,7 +1163,7 @@ const toggleStudyFromTopbar = () => {
 eventBus.on("open-learning-view", toggleStudyFromTopbar);
 
 eventBus.on("open-proposal-for-object", (detail) => {
-  void openProposalReview(sandboxWindowSessionId, sandboxToast, {
+  void openProposalReview(activeDialogueSessionId, sandboxToast, {
     changeSetId: detail.changeSetId,
     objectId: detail.objectId,
     mapLinked: detail.mapLinked ?? true,

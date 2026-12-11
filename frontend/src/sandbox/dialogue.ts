@@ -106,6 +106,7 @@ import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
 import { INQUIRY_FOCUS_EVENT, InquiryDock } from "../inquiry/inline";
 import { CurationDeck } from "../curation/deck";
 import { createCuration, type CurationScope } from "../curation/api";
+import { WORKSPACE_DIALOGUE_ID, dialogueInvestigationId } from "./chrome";
 import "../review/change-sets.css";
 
 export const DIALOGUE_EVENT = "sandbox://dialogue";
@@ -427,7 +428,7 @@ export class SandboxDialogueDock {
 
     const header = el("header", "sandbox-dock-header");
     const heading = el("div", "sandbox-dock-heading");
-    this.title = el("strong", "", "沙箱对话");
+    this.title = el("strong", "sandbox-dock-title", "沙箱对话");
     this.status = el("span", "sandbox-dock-status", t("sandbox.backend.detecting"));
     const backendRow = el("label", "sandbox-dock-model");
     backendRow.append(el("span", "sandbox-dock-model-label", t("sandbox.backend.label")));
@@ -632,13 +633,19 @@ export class SandboxDialogueDock {
     this.fallbackOpen = handler;
   }
 
-  /** Bind the window's active sandbox session on startup so Xiao-Pi opens its dialogue directly. */
+  private dialogueTitle(sessionId: string): string {
+    return sessionId === WORKSPACE_DIALOGUE_ID
+      ? t("sandbox.dialogue.workspaceTitle")
+      : `沙箱对话 · ${sessionId}`;
+  }
+
+  /** Bind the window's active dialogue session on startup so Xiao-Pi opens directly. */
   bindWindowSession(sessionId: string | null): void {
     this.pinnedSessionId = sessionId;
     if (!sessionId) return;
     if (!this.sessionId) {
       this.sessionId = sessionId;
-      this.title.textContent = `沙箱对话 · ${sessionId}`;
+      this.title.textContent = this.dialogueTitle(sessionId);
       this.ensureListening();
       void invoke<SessionDialogue>("sandbox_session_dialogue", { sandboxSessionId: sessionId })
         .then((dialogue) => {
@@ -723,7 +730,7 @@ export class SandboxDialogueDock {
       this.inkSnapshots = [];
       this.questionDrafts.clear();
     }
-    this.title.textContent = `沙箱对话 · ${sessionId}`;
+    this.title.textContent = this.dialogueTitle(sessionId);
     this.applyGeometry();
     void this.refreshStatus();
     try {
@@ -1519,6 +1526,10 @@ export class SandboxDialogueDock {
     const inquiryId = this.inquiries.focusedInquiryId();
     const key = `${sessionId}\u0000${inquiryId ?? ""}`;
     if (key === this.sentInquiryFocus) return;
+    if (this.sentInquiryFocus === null && inquiryId === null) {
+      this.sentInquiryFocus = key;
+      return;
+    }
     this.sentInquiryFocus = key;
     void invoke("sandbox_set_inquiry_focus", { sandboxSessionId: sessionId, inquiryId }).catch(() => {
       this.sentInquiryFocus = null;
@@ -1890,13 +1901,18 @@ export class SandboxDialogueDock {
     const rows = dialogueRows(view.transcript, view.events, view.activeRoundId, undefined, this.parsingCalls);
     if (rows.length === 0) {
       const continued = this.threads.length > 1 && this.viewThreadId !== FIRST_THREAD_ID;
+      const isWorkspace = this.sessionId === WORKSPACE_DIALOGUE_ID;
       this.log.replaceChildren(
         el(
           "li",
           "sandbox-empty",
-          continued
-            ? "新对话：Agent 不会看到之前对话的内容，但沙箱副本里的状态都还在。"
-            : "还没有对话。Agent 只能读写这个沙箱的隔离副本；检查点不会被修改。",
+          isWorkspace
+            ? (continued
+              ? t("sandbox.dialogue.workspaceEmptyNew")
+              : t("sandbox.dialogue.workspaceEmpty"))
+            : (continued
+              ? "新对话：Agent 不会看到之前对话的内容，但沙箱副本里的状态都还在。"
+              : "还没有对话。Agent 只能读写这个沙箱的隔离副本；检查点不会被修改。"),
         ),
       );
       return;
@@ -2175,7 +2191,7 @@ export class SandboxDialogueDock {
       ? (this.sessionId ? "本轮对话进行中，结束后才能审核提案" : "没有打开沙箱会话")
       : "审核当前对话调查的 staged / blocked 提案";
     this.inquiryButton.disabled = !this.sessionId;
-    this.inquiries.setInvestigation(this.sessionId ? `sandbox:${this.sessionId}` : null);
+    this.inquiries.setInvestigation(this.sessionId ? dialogueInvestigationId(this.sessionId) : null);
     this.curation.setSession(this.sessionId);
     if (!this.modelRow.hidden) {
       this.modelSelect.disabled = running || this.sending || this.modelSelect.options.length < 2;

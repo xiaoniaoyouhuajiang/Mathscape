@@ -23,7 +23,8 @@ use mathscape_domain::{
     UserChangeRequest,
 };
 use mathscape_mcp::investigation::{
-    record_operations, sandbox_investigation_id, staged_change_sets,
+    WORKSPACE_INVESTIGATION_ID, dialogue_investigation_id, record_operations,
+    sandbox_investigation_id, staged_change_sets,
 };
 use mathscape_orchestrator::change_set_plan::{
     ChangeSetKey, StagedChangeSet, combined_operations, ordered_selection,
@@ -234,6 +235,9 @@ pub(crate) async fn workspace_for(
     sandbox: &SandboxState,
     investigation_id: &str,
 ) -> Result<PathBuf, String> {
+    if investigation_id == WORKSPACE_INVESTIGATION_ID {
+        return Ok(desktop.mother_root().to_path_buf());
+    }
     let service = desktop.service();
     let own = service
         .investigation_id()
@@ -1070,8 +1074,9 @@ pub fn discard(
     })
 }
 
-/// The investigation of a sandbox session, or of this window when
-/// `sandbox_session_id` is omitted (`None` on the mother workspace).
+/// The investigation of a dialogue target (`"workspace"` or a sandbox session),
+/// or of this window when `sandbox_session_id` is omitted (`"workspace:main"` on
+/// the mother workspace).
 #[tauri::command]
 pub async fn get_change_set_investigation(
     sandbox_session_id: Option<String>,
@@ -1081,7 +1086,7 @@ pub async fn get_change_set_investigation(
     let Some(session_id) = sandbox_session_id else {
         return Ok(desktop.service().investigation_id().map(str::to_owned));
     };
-    let investigation = sandbox_investigation_id(&session_id);
+    let investigation = dialogue_investigation_id(&session_id);
     workspace_for(&desktop, &sandbox, &investigation).await?;
     Ok(Some(investigation))
 }

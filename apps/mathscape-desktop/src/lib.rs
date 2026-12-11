@@ -1013,6 +1013,13 @@ struct WorkspaceSlot {
 impl DesktopState {
     fn new(service: DesktopService) -> Self {
         let mother_root = service.workspace_root().to_path_buf();
+        let service = if service.investigation_id().is_some() {
+            service
+        } else {
+            service.with_investigation(Some(
+                mathscape_mcp::investigation::WORKSPACE_INVESTIGATION_ID.to_owned(),
+            ))
+        };
         Self {
             slot: Arc::new(std::sync::RwLock::new(WorkspaceSlot {
                 service,
@@ -1081,9 +1088,18 @@ impl DesktopState {
                 .slot
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let investigation = sandbox.as_ref().map(|current| {
-                mathscape_mcp::investigation::sandbox_investigation_id(&current.sandbox_session_id)
-            });
+            let investigation = Some(
+                sandbox
+                    .as_ref()
+                    .map(|current| {
+                        mathscape_mcp::investigation::sandbox_investigation_id(
+                            &current.sandbox_session_id,
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        mathscape_mcp::investigation::WORKSPACE_INVESTIGATION_ID.to_owned()
+                    }),
+            );
             let next_bound = next.clone().with_investigation(investigation);
             slot.service = next_bound;
             slot.sandbox = sandbox;
@@ -1217,13 +1233,27 @@ pub fn run() {
             if let Err(error) = loogle_host::start(log_dir.as_deref(), loogle_resident) {
                 eprintln!("mathscape: {error}");
             }
-            app.manage(DesktopState::new(service));
-            app.manage(sandbox_dialogue::SandboxDialogueState::from_environment(
+            let desktop_state = DesktopState::new(service);
+            let dialogue_state = sandbox_dialogue::SandboxDialogueState::from_environment(
                 resident_log::log_file(log_dir.as_deref()),
                 app.path().app_data_dir()?,
-            ));
+            );
             let legacy_sandbox = sandbox::legacy_sandbox_root(app.handle());
-            app.manage(sandbox::open_for_workspace(&mother, legacy_sandbox)?);
+            let sandbox_state = sandbox::open_for_workspace(&mother, legacy_sandbox)?;
+            // FA-D1: bind workspace-native Xiao-Pi immediately at startup so
+            // both Desktop ink and iPad InkPad can submit to Xiao-Pi without
+            // opening a Sandbox first.
+            desktop_state
+                .service()
+                .set_pi_target(Some(pi_turn::PiTarget {
+                    home: sandbox_state.home(),
+                    dialogue: dialogue_state.clone(),
+                    sandbox_session_id: mathscape_sandbox::WORKSPACE_DIALOGUE_ID.to_owned(),
+                    sink: sandbox_dialogue::tauri_sink(app.handle().clone()),
+                }));
+            app.manage(desktop_state);
+            app.manage(dialogue_state);
+            app.manage(sandbox_state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

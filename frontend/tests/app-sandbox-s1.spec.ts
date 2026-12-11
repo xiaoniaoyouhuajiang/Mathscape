@@ -1492,4 +1492,61 @@ test.describe("S1 sandbox shell", () => {
     expect(dismissCalls).toHaveLength(1);
   });
 
+  test("workspace-native Xiao-Pi works directly on the mother workspace without entering a sandbox", async ({ page }) => {
+    await expect(page.locator(".sandbox-banner")).toHaveCount(0);
+    await expect(page.locator(".shell")).not.toHaveClass(/is-sandbox/);
+
+    const floatHandle = page.getByRole("button", { name: "展开沙箱对话" });
+    await expect(floatHandle).toBeVisible();
+    await floatHandle.click();
+
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    await expect(dock).toBeVisible();
+    await expect(dock.locator(".sandbox-dock-title")).toHaveText("小π · 当前工作区");
+    await expect(dock.locator(".sandbox-empty")).toContainText("本工作区的材料与地图");
+
+    // Send a round directly in the mother workspace.
+    await dock.locator(".sandbox-dock-input").fill("解释定理 3.2");
+    await dock.getByRole("button", { name: "发送" }).click();
+    await expect(dock.locator(".sandbox-line.role-user")).toHaveText(/解释定理 3\.2/);
+    await expect(dock.locator(".sandbox-line.role-agent .sandbox-line-text")).toHaveText(/定理 3\.2/);
+
+    const sendCalls = await page.evaluate(() =>
+      window.appHarness.sandboxCalls.filter((c) => c.command === "send").map((c) => c.args),
+    );
+    expect(sendCalls[0]?.sandboxSessionId).toBe("workspace");
+
+    // Create an inquiry and trigger curation directly from the mother workspace dialogue.
+    const inquiryToggle = dock.getByRole("button", { name: "我的问题" });
+    await inquiryToggle.click();
+    const panel = dock.locator(".inquiry-inline");
+    await expect(panel).toHaveClass(/is-open/);
+    await panel.locator(".inquiry-inline-text").fill("为什么紧性保证极值存在？");
+    await panel.locator(".inquiry-inline-text").press("Enter");
+    // Adding a question focuses it and collapses the inline panel; reopen to expand details & start curation.
+    await inquiryToggle.click();
+    await expect(panel.locator(".inquiry-row")).toContainText("为什么紧性保证极值存在？");
+    await panel.locator(".inquiry-row-more").click();
+    await panel.getByRole("button", { name: "取材", exact: true }).click();
+    const form = panel.locator(".inquiry-curation-form");
+    await form.getByRole("button", { name: "＋ 选择目录" }).click();
+    await form.getByRole("button", { name: "开始取材" }).click();
+    await page.keyboard.press("Escape");
+    await expect(panel).not.toHaveClass(/is-open/);
+    await expect(dock.locator(".curation-card")).toBeVisible();
+    await expect(dock.locator(".curation-item")).toHaveCount(3);
+    const curationCalls = await page.evaluate(() =>
+      window.appHarness.sandboxCalls.filter((c) => c.command === "create_curation").map((c) => c.args),
+    );
+    expect(curationCalls[0]?.sandboxSessionId).toBe("workspace");
+
+    // Open proposal review directly against workspace:main without entering a sandbox.
+    await dock.getByRole("button", { name: "审核变更" }).click();
+    await expect(page.locator(".review-workspace")).toBeVisible();
+    const invCalls = await page.evaluate(() =>
+      window.appHarness.proposalReview.calls.filter((c) => c.command === "investigation").map((c) => c.args),
+    );
+    expect(invCalls.at(-1)).toEqual({ sandboxSessionId: "workspace" });
+  });
+
 });

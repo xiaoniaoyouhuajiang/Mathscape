@@ -638,6 +638,7 @@ const workspaceStatus = () => {
   return {
     motherWorkspaceRoot: "/w",
     currentWorkspaceRoot: inSandbox ? sandboxSession.workspace_root : "/w",
+    dialogueSessionId: inSandbox ? "sbx_demo" : "workspace",
     sandbox: inSandbox ? { sandboxSessionId: "sbx_demo", checkpointId: "ckpt_demo", workspaceRoot: sandboxSession.workspace_root } : null,
   };
 };
@@ -1223,7 +1224,10 @@ const multiSnapshotItem = () => {
 };
 extraCommands.set("get_change_set_investigation", (args) => {
   proposalReview.calls.push({ command: "investigation", args });
-  return args.sandboxSessionId ? `sandbox:${String(args.sandboxSessionId)}` : (sessionStorage.getItem("harness.sandbox") === "1" ? "sandbox:sbx_demo" : null);
+  const sid = args.sandboxSessionId as string | null | undefined;
+  if (sid === "workspace") return "workspace:main";
+  if (sid) return `sandbox:${String(sid)}`;
+  return sessionStorage.getItem("harness.sandbox") === "1" ? "sandbox:sbx_demo" : "workspace:main";
 });
 // Learner-layer inquiries (slice 2) and receipts (slice 3): an in-memory
 // board with one exploration record and one ink snapshot.

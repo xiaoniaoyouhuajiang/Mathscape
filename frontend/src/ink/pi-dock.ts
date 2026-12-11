@@ -71,6 +71,7 @@ export class InkPiDock {
   private readonly threadGroupEl: HTMLDivElement;
   private readonly threadContinueBtn: HTMLButtonElement;
   private readonly threadNewBtn: HTMLButtonElement;
+  private readonly saveReceiptBtn: HTMLButtonElement;
   private readonly noteInput: HTMLInputElement;
   private readonly micBtn: HTMLButtonElement;
   private readonly submitBtn: HTMLButtonElement;
@@ -81,6 +82,7 @@ export class InkPiDock {
   private corner: PiDockCorner;
   private posture: PiAlignmentPosture;
   private threadMode: PiThreadMode;
+  private saveAsReceipt = false;
   private baseState: Exclude<PiBadgeState, "receiving"> = "idle";
   private receiving = false;
   private open = false;
@@ -254,7 +256,15 @@ export class InkPiDock {
     this.threadNewBtn.addEventListener("click", () => this.setThreadMode("new"));
 
     this.threadGroupEl.append(this.threadContinueBtn, this.threadNewBtn);
-    controlsRow.append(this.threadGroupEl);
+
+    this.saveReceiptBtn = document.createElement("button");
+    this.saveReceiptBtn.type = "button";
+    this.saveReceiptBtn.className = "ink-pi-receipt-toggle";
+    this.saveReceiptBtn.dataset.action = "toggle-save-receipt";
+    this.saveReceiptBtn.setAttribute("aria-pressed", "false");
+    this.saveReceiptBtn.addEventListener("click", () => this.setSaveAsReceipt(!this.saveAsReceipt));
+
+    controlsRow.append(this.threadGroupEl, this.saveReceiptBtn);
 
     const submitRow = document.createElement("div");
     submitRow.className = "ink-pi-submit-row";
@@ -429,6 +439,10 @@ export class InkPiDock {
     return this.threadMode;
   }
 
+  isSaveAsReceipt(): boolean {
+    return this.saveAsReceipt;
+  }
+
   setFeedback(message: string): void {
     this.feedbackEl.textContent = message;
     this.feedbackEl.hidden = !message;
@@ -453,6 +467,9 @@ export class InkPiDock {
     this.threadGroupEl.setAttribute("aria-label", t("ink.pi.threadGroupAria"));
     this.threadContinueBtn.textContent = t("ink.pi.thread.continue");
     this.threadNewBtn.textContent = t("ink.pi.thread.new");
+    this.saveReceiptBtn.textContent = t("ink.pi.saveAsReceipt");
+    this.saveReceiptBtn.title = t("ink.pi.saveAsReceiptTitle");
+    this.saveReceiptBtn.setAttribute("aria-label", t("ink.pi.saveAsReceipt"));
     this.noteInput.placeholder = t("ink.pi.notePlaceholder");
     this.noteInput.setAttribute("aria-label", t("ink.pi.noteAria"));
     this.micBtn.title = t("ink.pi.micTitle");
@@ -484,11 +501,13 @@ export class InkPiDock {
       if (active) this.postureDescEl.textContent = t(spec.descKey);
     }
 
-    // Thread mode toggle
+    // Thread mode toggle & receipt option
     this.threadContinueBtn.classList.toggle("is-active", this.threadMode === "continue");
     this.threadContinueBtn.setAttribute("aria-pressed", String(this.threadMode === "continue"));
     this.threadNewBtn.classList.toggle("is-active", this.threadMode === "new");
     this.threadNewBtn.setAttribute("aria-pressed", String(this.threadMode === "new"));
+    this.saveReceiptBtn.classList.toggle("is-active", this.saveAsReceipt);
+    this.saveReceiptBtn.setAttribute("aria-pressed", String(this.saveAsReceipt));
 
     // Submit CTA label
     this.submitBtn.textContent = checkedCount > 0
@@ -652,6 +671,11 @@ export class InkPiDock {
     this.render();
   }
 
+  private setSaveAsReceipt(enabled: boolean): void {
+    this.saveAsReceipt = enabled;
+    this.render();
+  }
+
   private syncVisualState(): void {
     const effective: PiBadgeState = this.receiving ? "receiving" : this.baseState;
     this.dockEl.dataset.state = effective;
@@ -698,6 +722,7 @@ export class InkPiDock {
       clips,
       user_note: note,
       submitted_at: new Date().toISOString(),
+      ...(this.saveAsReceipt ? { save_as_receipt: true } : {}),
     };
     await this.dispatchDraft(draft, { clearNoteOnSuccess: true, openTrayOnError: false });
   }

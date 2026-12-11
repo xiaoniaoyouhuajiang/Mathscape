@@ -700,6 +700,34 @@ button.ink-pi-posture-chip.is-active:hover:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+button.ink-pi-receipt-toggle {
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 1px solid var(--pi-border);
+  border-radius: 999px;
+  background: var(--pi-surface-solid);
+  color: var(--pi-text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+button.ink-pi-receipt-toggle:hover:not(:disabled) {
+  border-color: var(--pi-accent);
+  color: var(--pi-text);
+}
+
+button.ink-pi-receipt-toggle.is-active,
+button.ink-pi-receipt-toggle.is-active:hover:not(:disabled) {
+  background: var(--pi-accent-soft);
+  border-color: var(--pi-accent);
+  color: var(--pi-accent);
+  font-weight: 600;
 }
 
 .ink-pi-thread-toggle {

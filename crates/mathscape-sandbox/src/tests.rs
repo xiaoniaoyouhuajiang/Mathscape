@@ -797,3 +797,59 @@ fn harness_binding_round_trips_through_session_json() {
     assert!(home.ensure_harness_state_dir(&id, "../x").is_err());
     assert!(home.current_round_path(&id).ends_with(CURRENT_ROUND_FILE));
 }
+
+#[test]
+fn workspace_native_dialogue_persists_outside_sandbox_and_is_excluded_from_copies() {
+    let tmp = TempDir::new("workspace-native");
+    let ws = tmp.path().join("mother");
+    fs::create_dir_all(&ws).unwrap();
+    fs::write(ws.join(WORKSPACE_DATABASE), b"sqlite-bytes").unwrap();
+
+    let sandbox_root = SandboxHome::workspace_root_for(&ws);
+    let home = SandboxHome::open_with_workspace(&sandbox_root, &ws).unwrap();
+
+    // Workspace-native dialogue initializes lazily under `<ws>/.mathscape/dialogue`.
+    let view = home.live_session(WORKSPACE_DIALOGUE_ID).unwrap();
+    assert_eq!(view.sandbox_session_id, WORKSPACE_DIALOGUE_ID);
+    assert_eq!(
+        view.workspace_root.as_deref(),
+        Some(ws.canonicalize().unwrap().as_path())
+    );
+    assert_eq!(
+        home.session_dir(WORKSPACE_DIALOGUE_ID),
+        ws.canonicalize().unwrap().join(WORKSPACE_DIALOGUE_DIR)
+    );
+
+    // Supports normal threads, transcripts, events, and scratch dir.
+    home.append_transcript(
+        WORKSPACE_DIALOGUE_ID,
+        TranscriptRole::User,
+        "hi",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        home.read_transcript(WORKSPACE_DIALOGUE_ID).unwrap().len(),
+        1
+    );
+    let threads = home.start_dialogue_thread(WORKSPACE_DIALOGUE_ID).unwrap();
+    assert_eq!(threads.active_thread_id, "d2");
+    let scratch = home.ensure_session_scratch(WORKSPACE_DIALOGUE_ID).unwrap();
+    fs::write(scratch.join("draft.txt"), "note").unwrap();
+
+    // Never appears in sandbox listings and cannot be discarded or exported.
+    assert!(home.list_sessions().unwrap().is_empty());
+    assert!(home.discard_session(WORKSPACE_DIALOGUE_ID).is_err());
+    assert!(
+        home.export_session(WORKSPACE_DIALOGUE_ID, None, None)
+            .is_err()
+    );
+
+    // Copying the mother workspace into a sandbox excludes `.mathscape/dialogue`.
+    let ckpt = home.register_checkpoint(&ws, Some("mother")).unwrap();
+    let copy = home.start_session(&ckpt.checkpoint_id).unwrap();
+    let copy_ws = copy.workspace_root.unwrap();
+    assert!(!copy_ws.join(WORKSPACE_DIALOGUE_DIR).exists());
+    assert!(!copy_ws.join(WORKSPACE_SANDBOX_DIR).exists());
+}

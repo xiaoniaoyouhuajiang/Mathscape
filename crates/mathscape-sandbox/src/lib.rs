@@ -70,6 +70,13 @@ pub const SESSION_SCHEMA: &str = "mathscape.sandbox_session.v0";
 pub const CHECKPOINT_REGISTRY_SCHEMA: &str = "mathscape.sandbox_checkpoints.v0";
 /// T1 (docs/sandbox-flow.md §6): v0 isolates by full copy.
 pub const ISOLATION_FULL_COPY: &str = "full_copy";
+/// Workspace-native Xiao-Pi dialogue (FA-D1): operates on the open workspace
+/// directly while keeping all agent proposals staged until user acceptance.
+pub const ISOLATION_WORKSPACE_NATIVE: &str = "workspace_native";
+/// Stable dialogue target id for the mother (regular) workspace.
+pub const WORKSPACE_DIALOGUE_ID: &str = "workspace";
+/// Dialogue storage directory relative to a mother workspace.
+pub const WORKSPACE_DIALOGUE_DIR: &str = ".mathscape/dialogue";
 /// S0 mounts no agent backend; S1 will record e.g. `codex`.
 pub const BACKEND_NONE: &str = "none";
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -272,19 +279,40 @@ pub struct ExportOutcome {
 #[derive(Clone, Debug)]
 pub struct SandboxHome {
     root: PathBuf,
+    /// Optional mother workspace bound for workspace-native Xiao-Pi dialogue
+    /// (`session_id == WORKSPACE_DIALOGUE_ID`, stored under
+    /// `<workspace>/.mathscape/dialogue`).
+    workspace_root: Option<PathBuf>,
 }
 
 impl SandboxHome {
     /// Open (creating if needed) a sandbox home and sweep leftovers of
     /// interrupted creates/discards.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
-        let root = root.as_ref();
+        Self::open_internal(root.as_ref(), None)
+    }
+
+    /// Open a sandbox home together with its mother workspace, enabling
+    /// workspace-native Xiao-Pi dialogue under `<workspace>/.mathscape/dialogue`.
+    pub fn open_with_workspace(
+        root: impl AsRef<Path>,
+        workspace_root: impl AsRef<Path>,
+    ) -> Result<Self> {
+        let ws = workspace_root.as_ref();
+        let canonical = ws.canonicalize().unwrap_or_else(|_| ws.to_path_buf());
+        Self::open_internal(root.as_ref(), Some(canonical))
+    }
+
+    fn open_internal(root: &Path, workspace_root: Option<PathBuf>) -> Result<Self> {
         for dir in [SESSIONS_DIR, EXPORTS_DIR, STAGING_DIR, TRASH_DIR] {
             let path = root.join(dir);
             fs::create_dir_all(&path).map_err(|e| SandboxError::io(&path, e))?;
         }
         let root = root.canonicalize().map_err(|e| SandboxError::io(root, e))?;
-        let home = Self { root };
+        let home = Self {
+            root,
+            workspace_root,
+        };
         home.sweep_internal();
         home.adopt_moved_root()?;
         Ok(home)
@@ -292,6 +320,10 @@ impl SandboxHome {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn workspace_root(&self) -> Option<&Path> {
+        self.workspace_root.as_deref()
     }
 
     /// Sandbox root of a mother workspace: `<workspace>/.mathscape/sandbox`.
@@ -304,10 +336,20 @@ impl SandboxHome {
     }
 
     pub fn session_dir(&self, session_id: &str) -> PathBuf {
+        if session_id == WORKSPACE_DIALOGUE_ID
+            && let Some(ws) = &self.workspace_root
+        {
+            return ws.join(WORKSPACE_DIALOGUE_DIR);
+        }
         self.root.join(SESSIONS_DIR).join(session_id)
     }
 
     pub fn session_workspace(&self, session_id: &str) -> PathBuf {
+        if session_id == WORKSPACE_DIALOGUE_ID
+            && let Some(ws) = &self.workspace_root
+        {
+            return ws.clone();
+        }
         self.session_dir(session_id).join(SESSION_WORKSPACE_DIR)
     }
 
@@ -469,12 +511,17 @@ impl SandboxHome {
         let result = (|| {
             let workspace = staging.join(SESSION_WORKSPACE_DIR);
             fs::create_dir_all(&workspace).map_err(|e| SandboxError::io(&workspace, e))?;
-            // The mother workspace holds this sandbox root: never copy it.
-            let exclude = self
-                .root
-                .starts_with(&checkpoint_root)
-                .then_some(self.root.as_path());
-            copy::copy_tree_excluding(&checkpoint_root, &workspace, exclude)?;
+            // The mother workspace holds `.mathscape/sandbox` and
+            // `.mathscape/dialogue`: never copy either into a sandbox copy.
+            let dialogue_dir = checkpoint_root.join(WORKSPACE_DIALOGUE_DIR);
+            let mut excludes: Vec<&Path> = Vec::new();
+            if self.root.starts_with(&checkpoint_root) {
+                excludes.push(self.root.as_path());
+            }
+            if dialogue_dir.exists() {
+                excludes.push(dialogue_dir.as_path());
+            }
+            copy::copy_tree_excluding(&checkpoint_root, &workspace, &excludes)?;
             let after = fingerprint_workspace(&checkpoint_root)?;
             if !after.same_content(&before) {
                 return Err(SandboxError::CheckpointChangedDuringCopy(
@@ -549,7 +596,13 @@ impl SandboxHome {
     }
 
     /// The live record of a session; errors for discarded or unknown ids.
+    /// For [`WORKSPACE_DIALOGUE_ID`], lazily initializes
+    /// `<workspace>/.mathscape/dialogue/session.json` when a mother workspace
+    /// is bound.
     pub fn session(&self, session_id: &str) -> Result<SessionRecord> {
+        if session_id == WORKSPACE_DIALOGUE_ID {
+            return self.workspace_dialogue_record();
+        }
         validate_session_id(session_id)?;
         let path = self.session_dir(session_id).join(SESSION_FILE);
         if path.is_file() {
@@ -565,11 +618,58 @@ impl SandboxHome {
         Err(SandboxError::UnknownSession(session_id.to_owned()))
     }
 
+    fn workspace_dialogue_record(&self) -> Result<SessionRecord> {
+        let Some(ws) = &self.workspace_root else {
+            return Err(SandboxError::UnknownSession(
+                WORKSPACE_DIALOGUE_ID.to_owned(),
+            ));
+        };
+        let dir = ws.join(WORKSPACE_DIALOGUE_DIR);
+        fs::create_dir_all(&dir).map_err(|e| SandboxError::io(&dir, e))?;
+        let path = dir.join(SESSION_FILE);
+        if path.is_file() {
+            let mut record: SessionRecord = read_json(&path)?;
+            if record.checkpoint_root != *ws {
+                record.checkpoint_root = ws.clone();
+                write_json_atomic(&path, &record)?;
+            }
+            return Ok(record);
+        }
+        let transcript = dir.join(TRANSCRIPT_FILE);
+        if !transcript.exists() {
+            fs::File::create(&transcript).map_err(|e| SandboxError::io(&transcript, e))?;
+        }
+        let record = SessionRecord {
+            schema: SESSION_SCHEMA.to_owned(),
+            sandbox_session_id: WORKSPACE_DIALOGUE_ID.to_owned(),
+            state: SessionState::Active,
+            checkpoint_id: WORKSPACE_DIALOGUE_ID.to_owned(),
+            checkpoint_root: ws.clone(),
+            checkpoint_fingerprint: CheckpointFingerprint {
+                algorithm: FINGERPRINT_ALGORITHM.to_owned(),
+                digest: String::new(),
+                files: Vec::new(),
+            },
+            isolation: ISOLATION_WORKSPACE_NATIVE.to_owned(),
+            backend: BACKEND_NONE.to_owned(),
+            tool_allowlist: Vec::new(),
+            created_at: now_rfc3339(),
+            exports: Vec::new(),
+            dialogue_threads: Vec::new(),
+            active_thread_id: None,
+        };
+        write_json_atomic(&path, &record)?;
+        Ok(record)
+    }
+
     /// Discard: physically delete the whole session isolation directory. The
     /// directory is first renamed out of `sessions/` (atomic), the tombstone
     /// is appended, then the bytes are removed; an interrupted removal is
     /// finished by the next [`SandboxHome::open`]/[`SandboxHome::list_sessions`].
     pub fn discard_session(&self, session_id: &str) -> Result<SessionView> {
+        if session_id == WORKSPACE_DIALOGUE_ID {
+            return Err(SandboxError::Invalid("主工作区原生对话不可丢弃".into()));
+        }
         let record = self.session(session_id)?;
         let source = self.session_dir(session_id);
         let trash = self.root.join(TRASH_DIR).join(session_id);
@@ -607,6 +707,11 @@ impl SandboxHome {
         destination_parent: Option<&Path>,
         notes: Option<&str>,
     ) -> Result<ExportOutcome> {
+        if session_id == WORKSPACE_DIALOGUE_ID {
+            return Err(SandboxError::Invalid(
+                "主工作区原生对话不可作为沙箱导出".into(),
+            ));
+        }
         let mut record = self.session(session_id)?;
         let parent = match destination_parent {
             Some(p) => p.to_owned(),
