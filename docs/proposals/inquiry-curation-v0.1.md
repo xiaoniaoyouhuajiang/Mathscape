@@ -1,6 +1,6 @@
 # 以问题为起点的取材：取材请求、取材线程与按原字节入库 v0.1
 
-状态：已实现首版（2026-12-10，见 §8）。承接 [以问题为锚的学习地图](inquiry-anchored-learning-map-v0.1.md)（问题、`serves`、演绎回执）与 [外部材料摄取](ink-feynman-alignment-and-external-ingest-v0.1.md) §7（PDF / Markdown / 网页快照入库）。本文解决：用户的困惑常常起于工作区外的材料（网上的博客、电脑里某个目录），如何借 harness 本身翻目录、联网的能力，切出回答这个问题所需的干净工作区，同时不破坏 Mathscape 的来源不变式。
+状态：已实现首版（2026-12-10，见 §8；§9 取材区修订于 2026-12-11 完成；下一阶段演进见 [以问题为锚的资料工作台与理解档案 v0.2](inquiry-curation-v0.2.md)）。承接 [以问题为锚的学习地图](inquiry-anchored-learning-map-v0.1.md)（问题、`serves`、演绎回执）与 [外部材料摄取](ink-feynman-alignment-and-external-ingest-v0.1.md) §7（PDF / Markdown / 网页快照入库）。本文解决：用户的困惑常常起于工作区外的材料（网上的博客、电脑里某个目录），如何借 harness 本身翻目录、联网的能力，切出回答这个问题所需的干净工作区，同时不破坏 Mathscape 的来源不变式。
 
 ## 1. 原则：规则划定范围，Agent 在范围内挑选，Desktop 入库
 
