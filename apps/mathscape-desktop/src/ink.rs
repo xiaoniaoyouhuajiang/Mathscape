@@ -318,66 +318,7 @@ impl DesktopService {
         &self,
         request: CreateInkSnapshotRequest,
     ) -> Result<StoredInkSnapshot, InkCommandError> {
-        let mut store = mathscape_store_sqlite::SqliteArtifactStore::open(
-            &self.workspace_root().join("mathscape.sqlite3"),
-        )
-        .map_err(fail)?;
-        let created_at = format!(
-            "unix:{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(fail)?
-                .as_secs()
-        );
-        let reservation = store
-            .reserve_ink_snapshot(
-                &request.request_id,
-                &request.document_id,
-                request.expected_head,
-                &created_at,
-            )
-            .map_err(fail)?;
-        if let Some(existing) = store
-            .ink_snapshot_for_request(&request.request_id)
-            .map_err(fail)?
-        {
-            return Ok(existing);
-        }
-        let manifest_json = reservation.manifest_json;
-        let title: SnapshotTitle = serde_json::from_str(&manifest_json).map_err(fail)?;
-        let actor = ActorRef::parse("mathscape-desktop").map_err(fail)?;
-        let metadata = ArtifactMetadata::derived(
-            MediaType::parse("application/vnd.mathscape.ink-snapshot+json").map_err(fail)?,
-            Some(format!(
-                "{} · 手稿快照 head {}.json",
-                title.document.title, reservation.through_seq
-            )),
-        )
-        .map_err(fail)?;
-        let mut pool = ArtifactPool::open(self.workspace_root()).map_err(fail)?;
-        let imported = pool
-            .import_bytes(manifest_json.as_bytes(), metadata, actor)
-            .map_err(fail)?;
-        let digest = imported
-            .content_hash()
-            .as_str()
-            .strip_prefix("sha256:")
-            .unwrap_or(imported.content_hash().as_str());
-        let snapshot_id =
-            StableId::parse(format!("mathscape:ink-snapshot/{digest}")).map_err(fail)?;
-        store
-            .record_ink_snapshot(
-                &request.request_id,
-                &request.document_id,
-                request.expected_head,
-                snapshot_id.as_str(),
-                imported.stable_id().as_str(),
-                imported.content_hash().as_str(),
-                imported.byte_size(),
-                &manifest_json,
-                &reservation.created_at,
-            )
-            .map_err(fail)
+        create_ink_snapshot_at(self.workspace_root(), request)
     }
 
     /// Sets or clears a snapshot name (N3d). Snapshot bytes, manifest and
@@ -756,6 +697,71 @@ pub async fn get_ink_document(
     tauri::async_runtime::spawn_blocking(move || service.open_ink_document(document_id))
         .await
         .map_err(|error| worker(format!("Ink document read worker failed: {error}")))?
+}
+
+pub(crate) fn create_ink_snapshot_at(
+    workspace_root: &std::path::Path,
+    request: CreateInkSnapshotRequest,
+) -> Result<StoredInkSnapshot, InkCommandError> {
+    let mut store = mathscape_store_sqlite::SqliteArtifactStore::open(
+        &workspace_root.join("mathscape.sqlite3"),
+    )
+    .map_err(fail)?;
+    let created_at = format!(
+        "unix:{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(fail)?
+            .as_secs()
+    );
+    let reservation = store
+        .reserve_ink_snapshot(
+            &request.request_id,
+            &request.document_id,
+            request.expected_head,
+            &created_at,
+        )
+        .map_err(fail)?;
+    if let Some(existing) = store
+        .ink_snapshot_for_request(&request.request_id)
+        .map_err(fail)?
+    {
+        return Ok(existing);
+    }
+    let manifest_json = reservation.manifest_json;
+    let title: SnapshotTitle = serde_json::from_str(&manifest_json).map_err(fail)?;
+    let actor = ActorRef::parse("mathscape-desktop").map_err(fail)?;
+    let metadata = ArtifactMetadata::derived(
+        MediaType::parse("application/vnd.mathscape.ink-snapshot+json").map_err(fail)?,
+        Some(format!(
+            "{} · 手稿快照 head {}.json",
+            title.document.title, reservation.through_seq
+        )),
+    )
+    .map_err(fail)?;
+    let mut pool = ArtifactPool::open(workspace_root).map_err(fail)?;
+    let imported = pool
+        .import_bytes(manifest_json.as_bytes(), metadata, actor)
+        .map_err(fail)?;
+    let digest = imported
+        .content_hash()
+        .as_str()
+        .strip_prefix("sha256:")
+        .unwrap_or(imported.content_hash().as_str());
+    let snapshot_id = StableId::parse(format!("mathscape:ink-snapshot/{digest}")).map_err(fail)?;
+    store
+        .record_ink_snapshot(
+            &request.request_id,
+            &request.document_id,
+            request.expected_head,
+            snapshot_id.as_str(),
+            imported.stable_id().as_str(),
+            imported.content_hash().as_str(),
+            imported.byte_size(),
+            &manifest_json,
+            &reservation.created_at,
+        )
+        .map_err(fail)
 }
 
 #[tauri::command]

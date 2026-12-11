@@ -70,6 +70,7 @@ export const SEMANTIC_REVIEW_CODES = new Set([
   "multi_target_change_set", "theory_aliases_missing", "theory_name_too_specific",
   "label_lang_missing", "possible_duplicate_name", "duplicate_mathlib_decl",
   "branch_coverage_unspecified", "duplicate_representation_binding",
+  "book_local_numbering", "branch_conclusion_without_formula", "target_expr_not_math",
 ]);
 
 export const SEMANTIC_PROPOSAL_KINDS = new Set([

@@ -50,4 +50,31 @@
 - 对齐 `mathscape-mcp/21`（Stage 2：S2 完整 + S3 前半），在 `SKILL.md` §4.1–§4.3 与 `references/creation-rules.md` 中补齐内聚多分支/守卫/排除边界（`guards`、`guard_partition`、`branches`、`exclusions`、`target_branches`）、约定卡局部符号表（`local_symbols`）、表示核（`representation_core`）与表示绑定（`representation_binding`）的完整建模规范。
 - 吸收沙箱实测典型反例：明确 `proposed_objects` 与 `proposed_relations` 槽位边界、禁止把过程性不适用提示写成 `branches`、禁止在共享对象内残留单书公式编号、规范 `symbol_map` 的数学目标表达式与跨解析快照章节父链处理。
 
+## 仓库版变更（v0.8.5）
 
+- 审核项码表补充四个不阻塞的自包含提示（见 `docs/semantic-write-contract.md` §S5.2、`docs/proposals/inquiry-anchored-learning-map-v0.1.md` §6.2）：`book_local_numbering`、`branch_conclusion_without_formula`、`target_expr_not_math`（warn）与 `section_anchor_not_heading`（info）。它们把 v0.8.0 的几条禁令变成定位到具体条目的审核信号；收到时按禁令修订后用 `supersedes` 重提。
+
+## 仓库版变更（v0.9.0）
+
+- 对齐 `mathscape-mcp/25`：新增只读 `inquiry.list` 与 `propose_changes.serves`。`SKILL.md` §4.4 规定先读用户的问题、提案写明服务哪个问题（或 `"exploration"`），并按问题的主模式（mastery / unblock / perspective）决定扩图深度；问题只属于用户，Agent 不创建、改写或关闭。
+
+## 仓库版变更（v0.9.5）
+
+- 对齐 `mathscape-mcp/26`：`inquiry.list` 的每个问题附带用户的演绎回执（形式、正文摘录、自评、覆盖的提案、倾听轮数）与「已理解」时的 resolution。`SKILL.md` §4.5 规定：按回执决定下一步扩图；「讲给小π听」一轮（`mathscape.receipt_listen`）按 `feynman_align` 倾听，不认证、不打分、不提案；Sage / Lean 检查可选，只在有可运行代码或具体断言值得核验时调用，结果只算证据。
+
+## 仓库版变更（v0.9.6）
+
+- `SKILL.md` §4.4 第 3 条：用户聚焦的问题现在随每一轮（普通消息、`user.ask` 回答、手稿提交）以 `mathscape.inquiry_focus` 送达；工具表未变（`mathscape-mcp/26`）。
+
+## 仓库版变更（v0.10.0）
+
+- 对齐 `mathscape-mcp/27`：新增 `curation.request`（普通轮次请用户批准一次取材，非阻塞）与 `ingest.propose`（仅取材轮次，提交取材清单）。`SKILL.md` §4.6 规定何时请求、取材轮次能做什么（批准范围内只读 shell / 联网）、只交清单不搬运内容、不写图。
+
+## 仓库版变更（v0.10.1）
+
+- 取材区：取材清单由 Desktop 放进工作区 `shelf/`，每轮以 `mathscape.shelf` 列出；Agent 用自己的 shell / 文件工具只读访问。取材区不是来源层：不能作为提案证据，需用户手动「登记为来源材料」后才能引用（`SKILL.md` §4.6 第 5 条）。工具表未变（`mathscape-mcp/27`）。
+
+## 仓库版变更（v0.10.2）
+
+- `SKILL.md` §1 统一收口四类轮次路由（`mathscape.ink_alignment`、`mathscape.receipt_listen`、`mathscape.curation` 快车道与“先理解、后按主模式沉淀进地图”的普通探索规则），消除与常规建图开场的冲突。
+- `SKILL.md` §4.6 与取材区提示统一注明优先使用原生只读文件工具（`read` / `grep` / `glob` / `list`），在后端允许时配合只读 shell（`rg` / `cat` / `ls`），保证 Codex 与 OpenCode 双端一致读取 `shelf/`。工具表未变（`mathscape-mcp/27`）。

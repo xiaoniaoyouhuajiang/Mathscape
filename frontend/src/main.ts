@@ -1,4 +1,4 @@
-import { initializeLocale, LOCALE_CHANGED } from "./i18n";
+import { initializeLocale, LOCALE_CHANGED, t } from "./i18n";
 import { initializeTheme } from "./shell/theme-manager";
 import { initializeMapStyle } from "./shell/map-style";
 import { invoke } from "@tauri-apps/api/core";
@@ -57,6 +57,7 @@ import { scaffoldMarkdownOutline } from "./semantic/api";
 import { StudyHudController } from "./semantic/study-hud";
 import { TutorialPlayer } from "./tutorial/player";
 import "./tutorial/tutorial.css";
+import { InquiryMapLens } from "./inquiry/map-lens";
 
 // The first snapshot must be named in the saved language.
 const localeReady = initializeLocale();
@@ -431,7 +432,7 @@ el.inkButton.addEventListener("click", () => {
 async function reviewProposalsOnExit(): Promise<boolean> {
   if (!await reviewBeforeLeaving(null, "exit", sandboxToast)) return false;
   const docked = sandboxDock.currentSessionId;
-  if (docked && docked !== sandboxWindowSessionId) return reviewBeforeLeaving(docked, "exit", sandboxToast);
+  if (docked && docked !== activeDialogueSessionId) return reviewBeforeLeaving(docked, "exit", sandboxToast);
   return true;
 }
 installInkCloseGuard({
@@ -488,11 +489,11 @@ const sandboxToast = (msg: string, kind: "success" | "error") => shell.showToast
 const sandboxDock = new SandboxDialogueDock(el.sandboxHost, sandboxToast);
 const sandboxPanel = new SandboxPanelController(el.sandboxHost, el.sandboxButton, sandboxToast, sandboxDock);
 sandboxDock.setFallbackOpen(() => void sandboxPanel.open());
-let sandboxWindowSessionId: string | null = null;
+let activeDialogueSessionId: string | null = null;
 void mountSandboxChrome(el.shell, { toast: sandboxToast, openDialogue: (id) => void sandboxDock.open(id) })
   .then(status => {
-    sandboxWindowSessionId = status?.sandbox?.sandboxSessionId ?? null;
-    sandboxDock.bindWindowSession(sandboxWindowSessionId);
+    activeDialogueSessionId = status?.dialogueSessionId ?? status?.sandbox?.sandboxSessionId ?? null;
+    sandboxDock.bindWindowSession(activeDialogueSessionId);
   });
 
 const discoveryLedger = new DiscoveryLedgerController(
@@ -528,6 +529,28 @@ const graphController = new GraphController(
     onRequestCreateUnit: (parentId) => void inspectorController.enterCreateUnitMode(parentId),
     onRequestCreateRelation: (sourceId, targetId) =>
       void inspectorController.enterCreateRelationMode(sourceId, targetId),
+    onHideMaterial: (artifactIds, label) => {
+      if (!window.confirm(t("map.hideMaterialConfirm", { name: label }))) return;
+      void (async () => {
+        try {
+          renderSnapshot(await invoke<DesktopSnapshot>("hide_materials", { artifactIds }), { preserveReader: true });
+          shell.showToast(t("map.hideMaterialDone", { name: label }), "success");
+        } catch (error) {
+          shell.showToast(errorMessage(error), "error");
+        }
+      })();
+    },
+    onRestoreMaterials: () => {
+      const count = currentSnapshot?.hidden_materials?.length ?? 0;
+      void (async () => {
+        try {
+          renderSnapshot(await invoke<DesktopSnapshot>("restore_hidden_materials"), { preserveReader: true });
+          shell.showToast(t("map.restoreMaterialsDone", { count }), "success");
+        } catch (error) {
+          shell.showToast(errorMessage(error), "error");
+        }
+      })();
+    },
     onBeforeRenderGraph: () => {
       // Clump (临时收拢) is animation state: never let a sync see it.
       scenePlayer?.beforeGraphSync();
@@ -1140,11 +1163,20 @@ const toggleStudyFromTopbar = () => {
 eventBus.on("open-learning-view", toggleStudyFromTopbar);
 
 eventBus.on("open-proposal-for-object", (detail) => {
-  void openProposalReview(sandboxWindowSessionId, sandboxToast, {
+  void openProposalReview(activeDialogueSessionId, sandboxToast, {
     changeSetId: detail.changeSetId,
     objectId: detail.objectId,
     mapLinked: detail.mapLinked ?? true,
   });
+});
+
+// 「我的问题」 map lens: one question's objects in focus on the map.
+new InquiryMapLens({
+  graph: graphController,
+  getGraph: () => currentSnapshot?.landscape_graph,
+  showMap: () => showMap(() => true),
+  host: el.focusBar.parentElement ?? el.graphContainer,
+  toast: (message, kind) => shell.showToast(message, kind),
 });
 
 eventBus.on("review-map-scope", (detail) => {

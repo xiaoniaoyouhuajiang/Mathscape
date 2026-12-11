@@ -229,7 +229,9 @@ fn lazy_resident_sessions_round_file_context_and_injected_config() {
         json!([
             "mcp",
             "--workspace",
-            env.spec().workspace,
+            // The executor hands the MCP server the canonical workspace
+            // (`/var` is a symlink to `/private/var` on macOS).
+            std::fs::canonicalize(env.spec().workspace).unwrap(),
             "--round-file",
             env.spec().round_file.unwrap()
         ])

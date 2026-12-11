@@ -66,6 +66,8 @@ use crate::sandbox_continuity::{
 };
 use crate::skill_pack::{SkillPack, load_worknet_skill, locate_skills_root};
 
+mod curation;
+
 /// Codex CLI used for dialogue rounds (default `codex` on `PATH`).
 pub(crate) const CODEX_PROGRAM_ENVIRONMENT_VARIABLE: &str = "MATHSCAPE_CODEX_PROGRAM";
 /// `mathscape` CLI that Codex spawns as `mathscape mcp` (default: the binary
@@ -183,6 +185,16 @@ pub enum DialogueUpdate {
         sandbox_session_id: String,
         round_id: String,
     },
+    /// A curation request changed (created, approved, running, finished,
+    /// new items), or its round used a tool (`tool` + `status`).
+    Curation {
+        sandbox_session_id: String,
+        request_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
+    },
 }
 
 pub(crate) type Sink = Arc<dyn Fn(DialogueUpdate) + Send + Sync>;
@@ -239,6 +251,12 @@ pub enum SideAskUpdate {
 }
 
 pub(crate) type SideAskSink = Arc<dyn Fn(SideAskUpdate) + Send + Sync>;
+
+/// A curation round in flight (cancel / close).
+struct ActiveCuration {
+    backend: AgentBackend,
+    round_id: RoundId,
+}
 
 struct ActiveSideAsk {
     sandbox_session_id: String,
@@ -333,6 +351,14 @@ struct Inner {
     side_asks: Mutex<HashMap<String, ActiveSideAsk>>,
     /// Sandbox sessions with an open harness session (app-server).
     opened: Mutex<HashSet<String>>,
+    /// The question the user has in focus per sandbox session (the dock's
+    /// capsule). Every round kind carries it as `mathscape.inquiry_focus`,
+    /// including handwritten turns that come from the tablet.
+    inquiry_focus: Mutex<HashMap<String, String>>,
+    /// Curation grants that last for this app session (per investigation).
+    curation_grants: Mutex<HashMap<String, Vec<curation::SessionGrant>>>,
+    /// Curation rounds in flight, by request id.
+    curations: Mutex<HashMap<String, ActiveCuration>>,
 }
 
 /// Everything `send` gathers under the sandbox lock before talking to Codex.
@@ -361,6 +387,8 @@ struct Prepared {
 enum Submission {
     FreeMessage {
         text: String,
+        /// The user's focused inquiry (learner layer), sent as turn context.
+        inquiry_id: Option<String>,
     },
     QuestionAnswer {
         question_id: String,
@@ -373,6 +401,9 @@ enum Submission {
     PiInkTurn {
         request: crate::pi_turn::PiTurnRequest,
     },
+    /// "讲给小π听": one of the user's demonstration receipts, heard with the
+    /// `feynman_align` posture. Never settles open `user.ask` questions.
+    ReceiptListen { receipt_id: String },
 }
 
 /// Mathscape MCP tools mounted in sandbox rounds. Proposal writes are safe
@@ -383,7 +414,10 @@ enum Submission {
 pub(crate) fn sandbox_tool_allowlist() -> Vec<String> {
     mathscape_mcp::tools::TOOL_NAMES
         .iter()
-        .filter(|name| **name != mathscape_mcp::tools::ARTIFACT_STAGE)
+        .filter(|name| {
+            **name != mathscape_mcp::tools::ARTIFACT_STAGE
+                && **name != mathscape_mcp::tools::INGEST_PROPOSE
+        })
         .map(|name| (*name).to_owned())
         .collect()
 }
@@ -396,6 +430,7 @@ pub(crate) fn side_ask_tool_allowlist() -> Vec<String> {
         mathscape_mcp::tools::SCENE_GET,
         mathscape_mcp::tools::SAGE_PROBE,
         mathscape_mcp::tools::SAGE_DOCS,
+        mathscape_mcp::tools::INQUIRY_LIST,
         mathscape_mcp::tools::WORKSPACE_SEARCH,
         mathscape_mcp::tools::GRAPH_GET,
         mathscape_mcp::tools::GRAPH_NEIGHBORHOOD,
@@ -680,7 +715,7 @@ fn collect_session_questions_and_ink(
     let Some(store) = store else {
         return (Vec::new(), Vec::new());
     };
-    let investigation_id = mathscape_mcp::investigation::sandbox_investigation_id(session_id);
+    let investigation_id = mathscape_mcp::investigation::dialogue_investigation_id(session_id);
     let pending_questions: Vec<PendingQuestionView> = store
         .list_pending_questions(&investigation_id, true)
         .unwrap_or_default()
@@ -756,6 +791,75 @@ fn format_answer_user_bubble(
         lines.push(format!("（演算快照：{snap}）"));
     }
     lines.join("\n")
+}
+
+/// Creates an immutable InkSnapshot + `InquiryReceipt(form: Ink)` for a
+/// handwritten Pi submission (`save_as_receipt: true`) anchored to `inquiry_id`.
+fn record_pi_ink_receipt(
+    workspace: &Path,
+    inquiry_id: &str,
+    request: &crate::pi_turn::PiTurnRequest,
+) -> Result<String, String> {
+    let snapshot = crate::ink::create_ink_snapshot_at(
+        workspace,
+        crate::ink::CreateInkSnapshotRequest {
+            request_id: format!("pi-receipt-{}", request.request_id),
+            document_id: request.document_id.clone(),
+            expected_head: request.captured_head_seq,
+        },
+    )
+    .map_err(|error| error.message)?;
+    let mut parts: Vec<String> = request
+        .clips
+        .iter()
+        .filter_map(|clip| clip.label.as_deref())
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let note = request.note.trim();
+    if !note.is_empty() {
+        parts.push(note.to_owned());
+    }
+    let body = parts.join("\n");
+    let receipt = crate::inquiries::create_receipt(
+        workspace,
+        &mathscape_store_sqlite::NewReceipt {
+            inquiry_id: inquiry_id.to_owned(),
+            form: mathscape_store_sqlite::ReceiptForm::Ink,
+            body,
+            source: mathscape_store_sqlite::ReceiptSource::InkSnapshot {
+                snapshot_id: snapshot.snapshot_id,
+                document_id: snapshot.document_id,
+                document_title: String::new(),
+                label: Some(format!(
+                    "手稿提交 · {}",
+                    crate::pi_turn::posture_label(&request.posture)
+                )),
+            },
+            covers: Vec::new(),
+            self_assessment: None,
+        },
+    )?;
+    Ok(receipt.receipt_id)
+}
+
+/// The question the user has in focus for this message (learner layer).
+fn inquiry_focus_note(inquiry: &mathscape_store_sqlite::Inquiry) -> ContextNote {
+    ContextNote {
+        key: "mathscape.inquiry_focus".to_owned(),
+        text: format!(
+            "用户这条消息聚焦在自己的问题上；回答和提案都应服务它（提案的 serves 写这个 inquiry_id，按主模式决定扩图深度）：\n{}",
+            serde_json::to_string_pretty(&json!({
+                "inquiry_id": inquiry.inquiry_id,
+                "text": inquiry.text,
+                "refined_text": inquiry.refined_text,
+                "mode": inquiry.mode,
+                "status": inquiry.status,
+            }))
+            .unwrap_or_default()
+        ),
+    }
 }
 
 fn format_answer_context_note(
@@ -846,6 +950,9 @@ impl SandboxDialogueState {
                 active: Mutex::new(HashMap::new()),
                 side_asks: Mutex::new(HashMap::new()),
                 opened: Mutex::new(HashSet::new()),
+                inquiry_focus: Mutex::new(HashMap::new()),
+                curation_grants: Mutex::new(HashMap::new()),
+                curations: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -908,6 +1015,32 @@ impl SandboxDialogueState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Records (or clears) the question the user has in focus for a session.
+    pub(crate) fn set_inquiry_focus(&self, session_id: &str, inquiry_id: Option<String>) {
+        let mut focus = self
+            .inner
+            .inquiry_focus
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match trim_non_empty(inquiry_id) {
+            Some(id) => {
+                focus.insert(session_id.to_owned(), id);
+            }
+            None => {
+                focus.remove(session_id);
+            }
+        }
+    }
+
+    fn inquiry_focus(&self, session_id: &str) -> Option<String> {
+        self.inner
+            .inquiry_focus
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)
+            .cloned()
+    }
+
     /// Whether `round_id` is the round the session is running right now.
     pub(crate) fn round_is_active(&self, session_id: &str, round_id: Option<&str>) -> bool {
         round_id.is_some()
@@ -922,14 +1055,59 @@ impl SandboxDialogueState {
         sink: Sink,
     ) -> Result<SendOutcome, String> {
         let source = request.source_device.clone();
+        let save_as_receipt = request.save_as_receipt;
+        let focused_inquiry = self.inquiry_focus(&session_id);
+        let receipt_workspace = if save_as_receipt && focused_inquiry.is_some() {
+            let sid = session_id.clone();
+            with_home_str(&home, move |home| {
+                let view = home.live_session(&sid).map_err(|e| e.to_string())?;
+                Ok(view
+                    .workspace_root
+                    .unwrap_or_else(|| home.session_workspace(&sid)))
+            })
+            .await
+            .ok()
+        } else {
+            None
+        };
+        let recorder = receipt_workspace
+            .as_ref()
+            .map(|ws| crate::receipt_listen::ListenRecorder::new_deferred(ws.clone()));
+        let turn_sink = match &recorder {
+            Some(rec) => rec.sink(sink.clone()),
+            None => sink.clone(),
+        };
+        let receipt_request = save_as_receipt.then(|| request.clone());
         let outcome = self
             .send_turn(
                 home,
                 session_id.clone(),
                 Submission::PiInkTurn { request },
-                sink.clone(),
+                turn_sink,
             )
             .await?;
+        if let (Some(ws), Some(inquiry_id), Some(req), Some(rec)) = (
+            receipt_workspace,
+            focused_inquiry,
+            receipt_request,
+            recorder,
+        ) {
+            match tauri::async_runtime::spawn_blocking(move || {
+                record_pi_ink_receipt(&ws, &inquiry_id, &req)
+            })
+            .await
+            {
+                Ok(Ok(receipt_id)) => {
+                    rec.bind_and_start(receipt_id, &outcome.round_id, &outcome.active_thread_id);
+                }
+                Ok(Err(error)) => {
+                    eprintln!("mathscape: pi ink receipt not saved: {error}");
+                }
+                Err(error) => {
+                    eprintln!("mathscape: pi ink receipt worker failed: {error}");
+                }
+            }
+        }
         sink(DialogueUpdate::RoundStarted {
             sandbox_session_id: session_id,
             round_id: outcome.round_id.clone(),
@@ -959,6 +1137,13 @@ impl SandboxDialogueState {
     fn opened(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         self.inner
             .opened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn curations(&self) -> std::sync::MutexGuard<'_, HashMap<String, ActiveCuration>> {
+        self.inner
+            .curations
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -1167,6 +1352,7 @@ impl SandboxDialogueState {
         .await
     }
 
+    #[cfg(test)]
     async fn send(
         &self,
         home: Arc<Mutex<SandboxHome>>,
@@ -1174,8 +1360,57 @@ impl SandboxDialogueState {
         text: String,
         sink: Sink,
     ) -> Result<SendOutcome, String> {
-        self.send_turn(home, session_id, Submission::FreeMessage { text }, sink)
-            .await
+        self.send_focused(home, session_id, text, None, sink).await
+    }
+
+    /// [`Self::send`] with the user's focused inquiry attached as turn context.
+    async fn send_focused(
+        &self,
+        home: Arc<Mutex<SandboxHome>>,
+        session_id: String,
+        text: String,
+        inquiry_id: Option<String>,
+        sink: Sink,
+    ) -> Result<SendOutcome, String> {
+        self.send_turn(
+            home,
+            session_id,
+            Submission::FreeMessage { text, inquiry_id },
+            sink,
+        )
+        .await
+    }
+
+    /// "讲给小π听": hears one receipt in the active thread; the reply is
+    /// copied into the receipt when the round completes.
+    async fn listen_receipt(
+        &self,
+        home: Arc<Mutex<SandboxHome>>,
+        session_id: String,
+        receipt_id: String,
+        sink: Sink,
+    ) -> Result<SendOutcome, String> {
+        let workspace = {
+            let sid = session_id.clone();
+            with_home_str(&home, move |home| {
+                let view = home.live_session(&sid).map_err(|e| e.to_string())?;
+                Ok(view
+                    .workspace_root
+                    .unwrap_or_else(|| home.session_workspace(&sid)))
+            })
+            .await?
+        };
+        let recorder = crate::receipt_listen::ListenRecorder::new(workspace, receipt_id.clone());
+        let outcome = self
+            .send_turn(
+                home,
+                session_id,
+                Submission::ReceiptListen { receipt_id },
+                recorder.sink(sink),
+            )
+            .await?;
+        recorder.started(&outcome.round_id, &outcome.active_thread_id);
+        Ok(outcome)
     }
 
     async fn answer_question(
@@ -1227,7 +1462,7 @@ impl SandboxDialogueState {
                 .unwrap_or_else(|| home.session_workspace(&sid));
             let mut store = open_or_upgrade_session_store(&workspace)?
                 .ok_or_else(|| "沙箱会话副本不可用，无法忽略问题".to_owned())?;
-            let investigation_id = mathscape_mcp::investigation::sandbox_investigation_id(&sid);
+            let investigation_id = mathscape_mcp::investigation::dialogue_investigation_id(&sid);
             store
                 .cancel_pending_question(
                     &investigation_id,
@@ -1252,7 +1487,7 @@ impl SandboxDialogueState {
     ) -> Result<SendOutcome, String> {
         let backend = self.backend();
         let normalized = match submission {
-            Submission::FreeMessage { text } => {
+            Submission::FreeMessage { text, inquiry_id } => {
                 let text = text.trim().to_owned();
                 if text.is_empty() {
                     return Err("消息为空".into());
@@ -1260,7 +1495,10 @@ impl SandboxDialogueState {
                 if text.chars().count() > MAX_MESSAGE_CHARS {
                     return Err(format!("消息过长（上限 {MAX_MESSAGE_CHARS} 字符）"));
                 }
-                Submission::FreeMessage { text }
+                Submission::FreeMessage {
+                    text,
+                    inquiry_id: trim_non_empty(inquiry_id),
+                }
             }
             Submission::QuestionAnswer {
                 question_id,
@@ -1291,6 +1529,13 @@ impl SandboxDialogueState {
                 }
             }
             pi @ Submission::PiInkTurn { .. } => pi,
+            Submission::ReceiptListen { receipt_id } => {
+                let receipt_id = receipt_id.trim().to_owned();
+                if receipt_id.is_empty() {
+                    return Err("receipt_id 不能为空".into());
+                }
+                Submission::ReceiptListen { receipt_id }
+            }
         };
         {
             let mut active = self.active();
@@ -1304,6 +1549,7 @@ impl SandboxDialogueState {
         }
 
         let tools = sandbox_tool_allowlist();
+        let stored_focus = self.inquiry_focus(&session_id);
         let prepared = {
             let (session_id, tools) = (session_id.clone(), tools.clone());
             with_home_str(&home, move |home| {
@@ -1311,9 +1557,9 @@ impl SandboxDialogueState {
                 let workspace = view
                     .workspace_root
                     .unwrap_or_else(|| home.session_workspace(&session_id));
-                // One sandbox session = one investigation; the thread is metadata.
+                // One dialogue target = one investigation; the thread is metadata.
                 let investigation_id =
-                    mathscape_mcp::investigation::sandbox_investigation_id(&session_id);
+                    mathscape_mcp::investigation::dialogue_investigation_id(&session_id);
                 let mut store = open_or_upgrade_session_store(&workspace)?;
                 let mut threads = home
                     .dialogue_threads(&session_id)
@@ -1324,6 +1570,10 @@ impl SandboxDialogueState {
                 let mut extra_notes = Vec::new();
                 let mut images = Vec::new();
                 let skill = locate_skills_root().and_then(|root| load_worknet_skill(&root).ok());
+                // The question this round is about: the one sent with a free
+                // message, the receipt's own question for a listening round,
+                // else the session's focused question.
+                let mut focus = stored_focus;
 
                 let (thread, user_text) = match normalized {
                     Submission::PiInkTurn { request } => {
@@ -1344,8 +1594,24 @@ impl SandboxDialogueState {
                         images = frozen.images;
                         (threads.active_thread_id.clone(), frozen.user_text)
                     }
-                    Submission::FreeMessage { text } => {
+                    Submission::ReceiptListen { receipt_id } => {
+                        let store = store
+                            .as_ref()
+                            .ok_or_else(|| "沙箱会话副本不可用，无法讲给小π听".to_owned())?;
+                        let turn = crate::receipt_listen::prepare(
+                            store,
+                            &receipt_id,
+                            skill.as_ref().map(|pack| pack.dir.as_path()),
+                        )?;
+                        extra_notes.push(turn.note);
+                        focus = Some(turn.inquiry_id);
+                        (threads.active_thread_id.clone(), turn.user_text)
+                    }
+                    Submission::FreeMessage { text, inquiry_id } => {
                         let thread = threads.active_thread_id.clone();
+                        if inquiry_id.is_some() {
+                            focus = inquiry_id;
+                        }
                         if let Some(store_mut) = store.as_mut() {
                             let open_for_thread: Vec<PendingQuestionRecord> = store_mut
                                 .list_pending_questions(&investigation_id, true)
@@ -1435,6 +1701,17 @@ impl SandboxDialogueState {
                     }
                 };
 
+                if let (Some(id), Some(store)) = (focus.as_deref(), store.as_ref())
+                    && let Some(inquiry) = store.get_inquiry(id).map_err(|e| e.to_string())?
+                {
+                    extra_notes.push(inquiry_focus_note(&inquiry));
+                }
+                if let Some(note) = store
+                    .as_ref()
+                    .and_then(|store| curation::shelf_note(store, &investigation_id))
+                {
+                    extra_notes.push(note);
+                }
                 let later_thread = threads.threads.len() > 1;
                 let dialogue_thread = threads
                     .threads
@@ -1464,7 +1741,11 @@ impl SandboxDialogueState {
 
                 home.record_backend(&session_id, backend.as_str(), &tools)
                     .map_err(|e| e.to_string())?;
-                let checkpoint_root = home.checkpoint(&view.checkpoint_id).ok().map(|c| c.root);
+                let checkpoint_root = if session_id == mathscape_sandbox::WORKSPACE_DIALOGUE_ID {
+                    Some(workspace.clone())
+                } else {
+                    home.checkpoint(&view.checkpoint_id).ok().map(|c| c.root)
+                };
                 let scratch = home
                     .ensure_session_scratch(&session_id)
                     .map_err(|e| e.to_string())?;
@@ -1589,7 +1870,7 @@ impl SandboxDialogueState {
             let (root, rid, inv) = (
                 round_workspace,
                 round.as_str().to_owned(),
-                mathscape_mcp::investigation::sandbox_investigation_id(&session_id),
+                mathscape_mcp::investigation::dialogue_investigation_id(&session_id),
             );
             let bound = tauri::async_runtime::spawn_blocking(move || {
                 mathscape_store_sqlite::SqliteArtifactStore::open(&root.join("mathscape.sqlite3"))
@@ -1723,7 +2004,7 @@ impl SandboxDialogueState {
                     if outcome == "cancelled"
                         && let Ok(Some(mut store)) = open_or_upgrade_session_store(&ws)
                     {
-                        let inv = mathscape_mcp::investigation::sandbox_investigation_id(&sid);
+                        let inv = mathscape_mcp::investigation::dialogue_investigation_id(&sid);
                         if let Ok(open_qs) = store.list_pending_questions(&inv, true) {
                             for q in open_qs.into_iter().filter(|q| q.round_id == rid) {
                                 let _ = store.cancel_pending_question(
@@ -1753,6 +2034,9 @@ impl SandboxDialogueState {
                 }
             }
             this.release(&session_id, Some(&round));
+            // The agent may have asked for a curation round in this one.
+            this.after_round_curation(home.clone(), session_id.clone(), sink.clone())
+                .await;
             sink(DialogueUpdate::RoundFinished {
                 sandbox_session_id: session_id,
                 round_id: round.as_str().to_owned(),
@@ -1985,7 +2269,7 @@ impl SandboxDialogueState {
                     ),
                 }
             }
-            let investigation_id = mathscape_mcp::investigation::sandbox_investigation_id(&sid);
+            let investigation_id = mathscape_mcp::investigation::dialogue_investigation_id(&sid);
             match digest_workspace(&binding.workspace, &investigation_id) {
                 Ok(digest) => {
                     if let Err(error) = save_digest(&state_dir, &tid, &digest) {
@@ -2377,12 +2661,107 @@ pub async fn sandbox_send_message(
     dialogue: State<'_, SandboxDialogueState>,
     sandbox_session_id: String,
     text: String,
+    inquiry_id: Option<String>,
 ) -> Result<SendOutcome, String> {
     let sink: Sink = Arc::new(move |update| {
         let _ = app.emit(DIALOGUE_EVENT, update);
     });
     dialogue
-        .send(sandbox.home(), sandbox_session_id, text, sink)
+        .send_focused(sandbox.home(), sandbox_session_id, text, inquiry_id, sink)
+        .await
+}
+
+/// The question in the dock's focus capsule; every later round of the
+/// session (messages, `user.ask` answers, handwritten and listening turns)
+/// carries it as turn context. `None` clears it.
+#[tauri::command]
+pub fn sandbox_set_inquiry_focus(
+    dialogue: State<'_, SandboxDialogueState>,
+    sandbox_session_id: String,
+    inquiry_id: Option<String>,
+) {
+    dialogue.set_inquiry_focus(&sandbox_session_id, inquiry_id);
+}
+
+/// The session's curation requests with their items, and the workspace policy.
+#[tauri::command]
+pub async fn sandbox_curation_board(
+    sandbox: State<'_, SandboxState>,
+    sandbox_session_id: String,
+) -> Result<Value, String> {
+    let home = sandbox.home();
+    with_home_str(&home, move |home| {
+        let view = home
+            .live_session(&sandbox_session_id)
+            .map_err(|e| e.to_string())?;
+        let workspace = view
+            .workspace_root
+            .unwrap_or_else(|| home.session_workspace(&sandbox_session_id));
+        curation::board(&workspace, &sandbox_session_id)
+    })
+    .await
+}
+
+/// The user starts a curation round from a question (their approval).
+#[tauri::command]
+pub async fn sandbox_create_curation(
+    app: AppHandle,
+    sandbox: State<'_, SandboxState>,
+    dialogue: State<'_, SandboxDialogueState>,
+    sandbox_session_id: String,
+    input: mathscape_store_sqlite::NewCurationRequest,
+) -> Result<mathscape_store_sqlite::CurationRequest, String> {
+    dialogue
+        .create_curation(sandbox.home(), sandbox_session_id, input, tauri_sink(app))
+        .await
+}
+
+/// Approves (optionally with a changed scope) or declines a request.
+#[tauri::command]
+pub async fn sandbox_decide_curation(
+    app: AppHandle,
+    sandbox: State<'_, SandboxState>,
+    dialogue: State<'_, SandboxDialogueState>,
+    sandbox_session_id: String,
+    request_id: String,
+    approve: bool,
+    scope: Option<mathscape_store_sqlite::NewCurationRequest>,
+) -> Result<mathscape_store_sqlite::CurationRequest, String> {
+    dialogue
+        .decide_curation(
+            sandbox.home(),
+            sandbox_session_id,
+            request_id,
+            approve,
+            scope,
+            tauri_sink(app),
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn sandbox_cancel_curation(
+    dialogue: State<'_, SandboxDialogueState>,
+    request_id: String,
+) -> Result<bool, String> {
+    dialogue.cancel_curation(&request_id).await
+}
+
+/// "讲给小π听": hears one of the user's receipts; the reply arrives on
+/// [`DIALOGUE_EVENT`] and is copied into the receipt when the round completes.
+#[tauri::command]
+pub async fn sandbox_listen_receipt(
+    app: AppHandle,
+    sandbox: State<'_, SandboxState>,
+    dialogue: State<'_, SandboxDialogueState>,
+    sandbox_session_id: String,
+    receipt_id: String,
+) -> Result<SendOutcome, String> {
+    let sink: Sink = Arc::new(move |update| {
+        let _ = app.emit(DIALOGUE_EVENT, update);
+    });
+    dialogue
+        .listen_receipt(sandbox.home(), sandbox_session_id, receipt_id, sink)
         .await
 }
 
@@ -3036,7 +3415,7 @@ mod tests {
         let record = home.session(&fx.session_id).unwrap();
         assert_eq!(record.backend, "codex");
         assert_eq!(record.tool_allowlist, sandbox_tool_allowlist());
-        assert_eq!(record.tool_allowlist.len(), 19);
+        assert_eq!(record.tool_allowlist.len(), 21);
         let export = home.export_session(&fx.session_id, None, None).unwrap();
         assert!(export.export_dir.join(EVENTS_FILE).is_file());
         drop(home);
@@ -3492,6 +3871,469 @@ mod tests {
     }
 
     #[test]
+    fn a_focused_message_carries_the_users_inquiry_as_turn_context() {
+        use mathscape_store_sqlite::{InquiryMode, NewInquiry, SqliteArtifactStore};
+
+        let fx = fixture("inquiry-focus");
+        let state = dialogue(&fx, &["app-server"]);
+        let _ = send_and_wait(&state, &fx, "先热身一下");
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3"))
+            .unwrap()
+            .create_inquiry(
+                "mathscape:inquiry/focus",
+                &NewInquiry {
+                    text: "定理 8 的分母为什么是特征多项式？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: None,
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "2026-12-10T00:00:00Z",
+            )
+            .unwrap();
+        let (sink, updates) = channel_sink();
+        tauri::async_runtime::block_on(state.send_focused(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "从哪里开始看？".into(),
+            Some("mathscape:inquiry/focus".into()),
+            sink,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates, finished);
+        let turns = logged(&fx, "codex-home", "turn/start");
+        let last = turns.last().expect("focused turn/start").to_string();
+        assert!(last.contains("mathscape.inquiry_focus"), "{last}");
+        assert!(last.contains("mathscape:inquiry/focus"), "{last}");
+        assert!(last.contains("unblock"), "{last}");
+        // An unfocused message carries no inquiry note.
+        let _ = send_and_wait(&state, &fx, "继续");
+        let turns = logged(&fx, "codex-home", "turn/start");
+        assert!(
+            !turns
+                .last()
+                .unwrap()
+                .to_string()
+                .contains("mathscape.inquiry_focus")
+        );
+    }
+
+    #[test]
+    fn listening_to_a_receipt_sends_feynman_align_and_records_the_reply() {
+        use mathscape_store_sqlite::{
+            InquiryMode, NewInquiry, NewReceipt, ReceiptForm, ReceiptSource, SqliteArtifactStore,
+        };
+
+        let fx = fixture("receipt-listen");
+        let state = dialogue(&fx, &["app-server"]);
+        let _ = send_and_wait(&state, &fx, "先热身一下");
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let mut store = SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
+        store
+            .create_inquiry(
+                "mathscape:inquiry/q",
+                &NewInquiry {
+                    text: "形式幂级数的除法为什么不需要收敛？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: None,
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "2026-12-10T00:00:00Z",
+            )
+            .unwrap();
+        store
+            .create_inquiry_receipt(
+                "mathscape:inquiry-receipt/r",
+                &NewReceipt {
+                    inquiry_id: "mathscape:inquiry/q".into(),
+                    form: ReceiptForm::ExplainBack,
+                    body: "因为 Q(0)=1，逐系数可以解出逆元，不涉及极限。".into(),
+                    source: ReceiptSource::Typed,
+                    covers: vec![],
+                    self_assessment: None,
+                },
+                "mathscape-desktop-user",
+                "2026-12-10T00:01:00Z",
+            )
+            .unwrap();
+        drop(store);
+
+        let (sink, updates) = channel_sink();
+        let sent = tauri::async_runtime::block_on(state.listen_receipt(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "mathscape:inquiry-receipt/r".into(),
+            sink,
+        ))
+        .unwrap();
+        assert!(sent.user_entry.text.starts_with("〔讲给小π听 · 复述〕"));
+        assert!(sent.user_entry.text.contains("Q(0)=1"));
+        let seen = wait_for(&updates, finished);
+        let reply = seen
+            .iter()
+            .find_map(|update| match update {
+                DialogueUpdate::Transcript { entry, .. } if entry.role == TranscriptRole::Agent => {
+                    Some(entry.text.clone())
+                }
+                _ => None,
+            })
+            .expect("agent reply");
+        let last = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .unwrap()
+            .to_string();
+        assert!(last.contains("mathscape.receipt_listen"), "{last}");
+        assert!(last.contains("feynman_align"), "{last}");
+        assert!(last.contains("mathscape:inquiry/q"), "{last}");
+
+        let receipt = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
+            .unwrap()
+            .get_inquiry_receipt("mathscape:inquiry-receipt/r")
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.listener_feedback.len(), 1);
+        let feedback = &receipt.listener_feedback[0];
+        assert_eq!(feedback.text, reply);
+        assert_eq!(feedback.round_id, sent.round_id);
+        assert_eq!(feedback.outcome, "completed");
+        // The listener never decides understanding.
+        assert_eq!(receipt.self_assessment, None);
+
+        // A withdrawn or unknown receipt starts no round.
+        assert!(
+            tauri::async_runtime::block_on(state.listen_receipt(
+                Arc::clone(&fx.home),
+                fx.session_id.clone(),
+                "mathscape:inquiry-receipt/none".into(),
+                channel_sink().0,
+            ))
+            .is_err()
+        );
+        state.close_all();
+    }
+
+    #[test]
+    fn the_focused_question_rides_on_answers_handwritten_and_listening_turns() {
+        use mathscape_store_sqlite::{
+            CreatePendingQuestionInput, InquiryMode, NewInquiry, NewReceipt, ReceiptForm,
+            ReceiptSource, SqliteArtifactStore,
+        };
+
+        let fx = fixture("focus-everywhere");
+        let state = dialogue(&fx, &["app-server"]);
+        let (first, _) = send_and_wait(&state, &fx, "开始");
+        pi_write_note(&fx);
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let inv = mathscape_mcp::investigation::sandbox_investigation_id(&fx.session_id);
+        let mut store = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3")).unwrap();
+        for (id, text) in [
+            (
+                "mathscape:inquiry/focus",
+                "注意力里的 softmax 为什么要除以根号 d？",
+            ),
+            ("mathscape:inquiry/other", "母函数是什么？"),
+        ] {
+            store
+                .create_inquiry(
+                    id,
+                    &NewInquiry {
+                        text: text.into(),
+                        refined_text: None,
+                        mode: InquiryMode::Unblock,
+                        parent_id: None,
+                        anchors: vec![],
+                    },
+                    "mathscape-desktop-user",
+                    "2026-12-10T00:00:00Z",
+                )
+                .unwrap();
+        }
+        store
+            .create_pending_question(&CreatePendingQuestionInput {
+                question_id: "mathscape:question/q-focus".into(),
+                investigation_id: inv,
+                round_id: first.round_id.clone(),
+                origin: "mcp_user_ask".into(),
+                harness_ref: None,
+                question: "按哪一章？".into(),
+                options: Some(vec!["第一章".into()]),
+                ink_requested: false,
+                created_at: "2026-12-10T00:00:00Z".into(),
+            })
+            .unwrap();
+        store
+            .create_inquiry_receipt(
+                "mathscape:inquiry-receipt/other",
+                &NewReceipt {
+                    inquiry_id: "mathscape:inquiry/other".into(),
+                    form: ReceiptForm::ExplainBack,
+                    body: "母函数把数列编码成形式幂级数。".into(),
+                    source: ReceiptSource::Typed,
+                    covers: vec![],
+                    self_assessment: None,
+                },
+                "mathscape-desktop-user",
+                "2026-12-10T00:01:00Z",
+            )
+            .unwrap();
+        drop(store);
+        let last_turn = || {
+            logged(&fx, "codex-home", "turn/start")
+                .last()
+                .unwrap()
+                .to_string()
+        };
+        state.set_inquiry_focus(&fx.session_id, Some("mathscape:inquiry/focus".into()));
+
+        // 1. Answering a `user.ask` question.
+        let (sink, updates) = channel_sink();
+        tauri::async_runtime::block_on(state.answer_question(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "mathscape:question/q-focus".into(),
+            None,
+            Some("第一章".into()),
+            None,
+            sink,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates, finished);
+        let turn = last_turn();
+        assert!(turn.contains("mathscape.user_answer"), "{turn}");
+        assert!(turn.contains("mathscape.inquiry_focus"), "{turn}");
+        assert!(turn.contains("mathscape:inquiry/focus"), "{turn}");
+
+        // 2. A handwritten turn from the tablet.
+        let (target, updates) = pi_target(&fx, &state);
+        pi_submit(&target, pi_request("req-focus", 2, &["s2"], "continue")).unwrap();
+        let _ = wait_for(&updates, finished);
+        let turn = last_turn();
+        assert!(turn.contains("mathscape.ink_alignment"), "{turn}");
+        assert!(turn.contains("mathscape:inquiry/focus"), "{turn}");
+
+        // 3. A listening round carries the receipt's own question.
+        let (sink, updates) = channel_sink();
+        tauri::async_runtime::block_on(state.listen_receipt(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "mathscape:inquiry-receipt/other".into(),
+            sink,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates, finished);
+        let turn = last_turn();
+        assert!(turn.contains("mathscape.receipt_listen"), "{turn}");
+        assert!(turn.contains("mathscape.inquiry_focus"), "{turn}");
+        assert!(!turn.contains("mathscape:inquiry/focus"), "{turn}");
+
+        // 4. Cleared focus: a plain message carries none.
+        state.set_inquiry_focus(&fx.session_id, None);
+        let _ = send_and_wait(&state, &fx, "继续");
+        assert!(!last_turn().contains("mathscape.inquiry_focus"));
+        state.close_all();
+    }
+
+    #[test]
+    fn curation_rounds_run_in_their_own_session_with_the_approved_scope_and_grants() {
+        use mathscape_store_sqlite::{
+            CurationOrigin, CurationState, NewCurationRequest, SqliteArtifactStore,
+        };
+
+        let fx = fixture("curation");
+        let state = dialogue(&fx, &["app-server"]);
+        let _ = send_and_wait(&state, &fx, "开始");
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let db = workspace.join("mathscape.sqlite3");
+        let notes = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(notes.path())
+            .unwrap()
+            .display()
+            .to_string();
+        // 「本会话」 grants: an approved directory covers later agent requests.
+        let settings: crate::workspace_settings::WorkspaceSettings =
+            serde_json::from_value(json!({
+                "version": crate::workspace_settings::WORKSPACE_SETTINGS_VERSION,
+                "discovery_admission": "review_before_publish",
+                "discovery_timeout_seconds": 600,
+                "connect_timeout_seconds": 15,
+                "curation_grant_scope": "session",
+                "curation_max_items": 5
+            }))
+            .unwrap();
+        SqliteArtifactStore::open(&db)
+            .unwrap()
+            .save_workspace_settings(&settings)
+            .unwrap();
+        let state_of = |id: &str| {
+            SqliteArtifactStore::open(&db)
+                .unwrap()
+                .get_curation_request(id)
+                .unwrap()
+                .unwrap()
+        };
+        let wait_final = |updates: &mpsc::Receiver<DialogueUpdate>, id: &str| {
+            let id = id.to_owned();
+            wait_for(updates, |update| {
+                matches!(update, DialogueUpdate::Curation { request_id, tool: None, .. } if *request_id == id)
+                    && state_of(&id).state.is_final()
+            })
+        };
+
+        let (sink, updates) = channel_sink();
+        let started = tauri::async_runtime::block_on(state.create_curation(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            NewCurationRequest {
+                inquiry_id: None,
+                roots: vec![root.clone()],
+                urls: vec![],
+                queries: vec![],
+                network: false,
+                reason: "找 attention 的实现".into(),
+            },
+            sink,
+        ))
+        .unwrap();
+        assert_eq!(started.state, CurationState::Approved);
+        assert_eq!(started.max_items, Some(5));
+        let _ = wait_final(&updates, &started.request_id);
+        let done = state_of(&started.request_id);
+        assert_eq!(done.state, CurationState::Completed, "{done:?}");
+        assert!(done.round_ref.is_some());
+
+        // The curation thread: its own profile with the approved directory,
+        // no network, only the curation tools, and the curation context.
+        let thread = logged(&fx, "codex-home", "thread/start")
+            .into_iter()
+            .last()
+            .unwrap();
+        let config = &thread["params"]["config"];
+        assert_eq!(
+            config["permissions.mathscape-session.filesystem"][&root],
+            "read"
+        );
+        assert!(config.get("web_search").is_none());
+        let tools = config["mcp_servers.mathscape.enabled_tools"].to_string();
+        assert!(
+            tools.contains("ingest.propose") && !tools.contains("propose_changes"),
+            "{tools}"
+        );
+        let turn = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .unwrap()
+            .to_string();
+        assert!(
+            turn.contains("mathscape.curation") && turn.contains("〔取材〕"),
+            "{turn}"
+        );
+
+        // An agent request inside the granted directory starts by itself;
+        // one outside waits for the user.
+        let investigation = mathscape_mcp::investigation::sandbox_investigation_id(&fx.session_id);
+        let agent_request = |id: &str, root: &str| {
+            SqliteArtifactStore::open(&db)
+                .unwrap()
+                .create_curation_request(
+                    id,
+                    &investigation,
+                    CurationOrigin::Agent,
+                    &NewCurationRequest {
+                        roots: vec![root.to_owned()],
+                        reason: "再看一眼".into(),
+                        ..Default::default()
+                    },
+                    "agent",
+                    "t",
+                )
+                .unwrap()
+        };
+        agent_request("mathscape:curation/inside", &format!("{root}/sub"));
+        agent_request("mathscape:curation/outside", "/elsewhere");
+        let (sink, updates) = channel_sink();
+        tauri::async_runtime::block_on(state.after_round_curation(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            sink,
+        ));
+        let _ = wait_final(&updates, "mathscape:curation/inside");
+        assert_eq!(
+            state_of("mathscape:curation/inside").state,
+            CurationState::Completed
+        );
+        assert_eq!(
+            state_of("mathscape:curation/outside").state,
+            CurationState::Pending
+        );
+        let (sink, _updates) = channel_sink();
+        let declined = tauri::async_runtime::block_on(state.decide_curation(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "mathscape:curation/outside".into(),
+            false,
+            None,
+            sink,
+        ))
+        .unwrap();
+        assert_eq!(declined.state, CurationState::Declined);
+
+        // Shelved files reach ordinary rounds as `[mathscape.shelf]`.
+        {
+            use mathscape_store_sqlite::{
+                CurationItemKind, CurationMedia, NewCurationItem, ShelvedFile,
+            };
+            let mut store = SqliteArtifactStore::open(&db).unwrap();
+            let id = "mathscape:curation/shelf";
+            agent_request(id, &root);
+            store
+                .approve_curation_request(id, None, 5, 1024, "t")
+                .unwrap();
+            store
+                .set_curation_run_state(id, CurationState::Running, None, None, None, "t")
+                .unwrap();
+            let items = store
+                .replace_curation_items(
+                    id,
+                    &[NewCurationItem {
+                        kind: CurationItemKind::Url,
+                        locator: "https://example.org/blog".into(),
+                        media: CurationMedia::Web,
+                        byte_size: None,
+                        reason: "博客正文".into(),
+                        focus: None,
+                    }],
+                    "t",
+                )
+                .unwrap();
+            store
+                .set_curation_item_shelved(
+                    &items[0].item_id,
+                    &ShelvedFile {
+                        shelf_path: "shelf/abcdef12/01-blog.md".into(),
+                        media: CurationMedia::Web,
+                        byte_size: 10,
+                        sha256: "x".into(),
+                        content_type: Some("text/markdown".into()),
+                        title: Some("Weight-Space Programming".into()),
+                    },
+                    "t",
+                )
+                .unwrap();
+        }
+        let _ = send_and_wait(&state, &fx, "博客里那段怎么理解？");
+        let turn = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .unwrap()
+            .to_string();
+        assert!(turn.contains("mathscape.shelf"), "{turn}");
+        assert!(turn.contains("shelf/abcdef12/01-blog.md"), "{turn}");
+        state.close_all();
+    }
+
+    #[test]
     fn user_ask_answer_dismiss_and_auto_settle_deliver_turn_context() {
         use mathscape_store_sqlite::{CreatePendingQuestionInput, SqliteArtifactStore};
 
@@ -3645,9 +4487,13 @@ mod tests {
     /// Note in the session copy: black `s1`, red `s2`, then `s1` erased
     /// (saved head 3).
     fn pi_write_note(fx: &Fixture) {
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        pi_write_note_at(&workspace);
+    }
+
+    fn pi_write_note_at(workspace: &Path) {
         use mathscape_domain::{InkLabDocument, InkLabOperation};
         use mathscape_store_sqlite::{InkTitleMode, SqliteArtifactStore};
-        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
         let mut store = SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
         let document: InkLabDocument = serde_json::from_value(json!({
             "version": "mathscape-ink-lab-1", "document_id": PI_NOTE, "title": "推演",
@@ -3712,6 +4558,7 @@ mod tests {
             }],
             note: String::new(),
             source_device: "pad".into(),
+            save_as_receipt: false,
         }
     }
 
@@ -4163,5 +5010,157 @@ mod tests {
         )));
         assert!(state_hold.side_asks().is_empty());
         state_hold.close_all();
+    }
+
+    #[test]
+    fn workspace_native_dialogue_runs_round_and_curation_on_mother_workspace() {
+        let fx = fixture("workspace-native");
+        // Re-open SandboxHome bound to the mother workspace (FA-D1).
+        let sandbox_root = SandboxHome::workspace_root_for(&fx.checkpoint);
+        let native_home = Arc::new(Mutex::new(
+            SandboxHome::open_with_workspace(&sandbox_root, &fx.checkpoint).unwrap(),
+        ));
+        let state = dialogue(&fx, &["app-server"]);
+        let ws_id = mathscape_sandbox::WORKSPACE_DIALOGUE_ID.to_owned();
+
+        // Create an inquiry directly on the mother workspace and focus it.
+        let inquiry = crate::inquiries::create(
+            &fx.checkpoint,
+            &mathscape_store_sqlite::NewInquiry {
+                text: "主工作区里为什么不需要先开沙箱？".into(),
+                refined_text: None,
+                mode: mathscape_store_sqlite::InquiryMode::Unblock,
+                parent_id: None,
+                anchors: Vec::new(),
+            },
+        )
+        .unwrap();
+        state.set_inquiry_focus(&ws_id, Some(inquiry.inquiry_id.clone()));
+
+        let (sink, rx) = channel_sink();
+        tauri::async_runtime::block_on(state.send_focused(
+            Arc::clone(&native_home),
+            ws_id.clone(),
+            "主工作区直接问小π".into(),
+            Some(inquiry.inquiry_id.clone()),
+            sink,
+        ))
+        .unwrap();
+        wait_for(&rx, finished);
+
+        // Transcript & harness live under `<mother>/.mathscape/dialogue`, never under sandbox sessions.
+        let home = native_home.lock().unwrap();
+        assert!(home.list_sessions().unwrap().is_empty());
+        assert_eq!(home.read_transcript(&ws_id).unwrap().len(), 2);
+        assert!(
+            fx.checkpoint
+                .join(mathscape_sandbox::WORKSPACE_DIALOGUE_DIR)
+                .join(EVENTS_FILE)
+                .is_file()
+        );
+        drop(home);
+
+        // Round was bound to `workspace:main` investigation on the mother workspace store.
+        let board = curation::board(&fx.checkpoint, &ws_id).unwrap();
+        assert!(board["requests"].is_array());
+        let calls = logged(&fx, "codex-home", "turn/start");
+        let last = calls.last().unwrap().to_string();
+        assert!(last.contains("mathscape.inquiry_focus"), "{last}");
+        assert!(last.contains("主工作区直接问小π"), "{last}");
+
+        // Ephemeral Side-Ask also works cleanly on `"workspace"`.
+        let (side_sink, side_rx) = side_ask_channel_sink();
+        tauri::async_runtime::block_on(state.side_ask(
+            Arc::clone(&native_home),
+            ws_id.clone(),
+            SideAskRequest {
+                scene_id: "mathscape:scene/ws".into(),
+                scene_title: "主工作区场景".into(),
+                scene_kind: "matrix_stepper".into(),
+                focus_label: "第 1 / 1 步".into(),
+                step_context: "ctx".into(),
+                question: "主工作区临时追问".into(),
+                history: Vec::new(),
+            },
+            side_sink,
+        ))
+        .unwrap();
+        let side_updates = wait_for_side_ask_finished(&side_rx);
+        assert!(side_updates.iter().any(|u| matches!(
+            u,
+            SideAskUpdate::Finished { outcome, .. } if outcome == "completed"
+        )));
+        // Main transcript stayed at 2 lines (zero pollution).
+        assert_eq!(
+            native_home
+                .lock()
+                .unwrap()
+                .read_transcript(&ws_id)
+                .unwrap()
+                .len(),
+            2
+        );
+        state.close_all();
+    }
+
+    #[test]
+    fn pi_ink_turn_with_save_as_receipt_creates_ink_receipt_and_records_feedback() {
+        let fx = fixture("pi-ink-receipt");
+        let sandbox_root = SandboxHome::workspace_root_for(&fx.checkpoint);
+        let native_home = Arc::new(Mutex::new(
+            SandboxHome::open_with_workspace(&sandbox_root, &fx.checkpoint).unwrap(),
+        ));
+        let state = dialogue(&fx, &["app-server"]);
+        let ws_id = mathscape_sandbox::WORKSPACE_DIALOGUE_ID.to_owned();
+
+        // Write an ink note directly on the mother workspace (head 3, stroke s2 live).
+        pi_write_note_at(&fx.checkpoint);
+
+        let inquiry = crate::inquiries::create(
+            &fx.checkpoint,
+            &mathscape_store_sqlite::NewInquiry {
+                text: "正交投影为什么零干扰？".into(),
+                refined_text: None,
+                mode: mathscape_store_sqlite::InquiryMode::Perspective,
+                parent_id: None,
+                anchors: Vec::new(),
+            },
+        )
+        .unwrap();
+        state.set_inquiry_focus(&ws_id, Some(inquiry.inquiry_id.clone()));
+
+        let (sink, updates) = channel_sink();
+        let target = crate::pi_turn::PiTarget {
+            home: Arc::clone(&native_home),
+            dialogue: state.clone(),
+            sandbox_session_id: ws_id.clone(),
+            sink,
+        };
+        let mut req = pi_request("ink-rcpt-1", 3, &["s2"], "continue");
+        req.posture = "feynman_align".into();
+        req.note = "这是我对正交补的推导".into();
+        req.save_as_receipt = true;
+        let receipt = pi_submit(&target, req).unwrap();
+        assert_eq!(receipt.state, "running");
+        wait_for(&updates, finished);
+
+        // Verify an Ink InquiryReceipt was created AND Xiao-Pi's reply was recorded as listener_feedback!
+        let board = crate::inquiries::board(&fx.checkpoint).unwrap();
+        let view = board
+            .inquiries
+            .iter()
+            .find(|i| i.inquiry.inquiry_id == inquiry.inquiry_id)
+            .expect("focused inquiry");
+        assert_eq!(view.receipts.len(), 1);
+        let saved = &view.receipts[0];
+        assert_eq!(saved.form, mathscape_store_sqlite::ReceiptForm::Ink);
+        assert!(saved.body.contains("正交补"));
+        assert!(matches!(
+            saved.source,
+            mathscape_store_sqlite::ReceiptSource::InkSnapshot { .. }
+        ));
+        assert_eq!(saved.listener_feedback.len(), 1);
+        assert_eq!(saved.listener_feedback[0].outcome, "completed");
+        state.close_all();
     }
 }

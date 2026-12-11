@@ -254,7 +254,23 @@ extraCommands.set("get_desktop_snapshot", () => {
     const pdf = value.landscape_graph.nodes.find((node: { id: string }) => node.id === "r-pdf-notes");
     if (pdf) (pdf as { summary: string | null }).summary = "PDF · 解析中 第3–4页";
   }
+  // 「移出地图」: hidden materials leave the map.
+  const hiddenNow = hiddenMaterials();
+  if (hiddenNow.length) {
+    value.landscape_graph.nodes = value.landscape_graph.nodes.filter((node: { domain_id?: string | null }) => !hiddenNow.includes(node.domain_id ?? ""));
+  }
+  (value as Record<string, unknown>).hidden_materials = hiddenNow;
   return value;
+});
+const hiddenMaterials = (): string[] => JSON.parse(sessionStorage.getItem("harness.hidden") ?? "[]");
+extraCommands.set("hide_materials", (args) => {
+  const ids = args.artifactIds as string[];
+  sessionStorage.setItem("harness.hidden", JSON.stringify([...new Set([...hiddenMaterials(), ...ids])]));
+  return (extraCommands.get("get_desktop_snapshot") as (a: Record<string, unknown>) => unknown)({});
+});
+extraCommands.set("restore_hidden_materials", () => {
+  sessionStorage.removeItem("harness.hidden");
+  return (extraCommands.get("get_desktop_snapshot") as (a: Record<string, unknown>) => unknown)({});
 });
 for (const command of ["list_discovery_runs", "list_parse_jobs", "list_review_items"]) extraCommands.set(command, () => []);
 extraCommands.set("get_llm_settings_summary", () => ({ configured: false }));
@@ -622,6 +638,7 @@ const workspaceStatus = () => {
   return {
     motherWorkspaceRoot: "/w",
     currentWorkspaceRoot: inSandbox ? sandboxSession.workspace_root : "/w",
+    dialogueSessionId: inSandbox ? "sbx_demo" : "workspace",
     sandbox: inSandbox ? { sandboxSessionId: "sbx_demo", checkpointId: "ckpt_demo", workspaceRoot: sandboxSession.workspace_root } : null,
   };
 };
@@ -828,6 +845,124 @@ extraCommands.set("sandbox_activate_dialogue_thread", (args) => {
   }
   dialogueThreads.active = target;
   return sessionDialogue(args);
+});
+// "讲给小π听": one listening round; the reply is copied into the receipt
+// before `round_finished`, as Desktop does.
+// Curation (docs/proposals/inquiry-curation-v0.1.md): an in-memory board;
+// an approved round "runs" for 150 ms, then proposes two items.
+type HarnessCuration = { request: Record<string, unknown> & { request_id: string; state: string }; items: Array<Record<string, unknown> & { item_id: string; state: string }> };
+const curationBoard = {
+  requests: [] as HarnessCuration[],
+  policy: { network: "allowed", grantScope: "round", maxItems: 30, maxFileBytes: 8 * 1024 * 1024 },
+};
+const curationUpdate = (sessionId: string, requestId: string, extra: Record<string, unknown> = {}) =>
+  emitDialogue({ kind: "curation", sandbox_session_id: sessionId, request_id: requestId, ...extra });
+const runCuration = (sessionId: string, entry: HarnessCuration) => {
+  entry.request.state = "running";
+  curationUpdate(sessionId, entry.request.request_id);
+  setTimeout(() => curationUpdate(sessionId, entry.request.request_id, { tool: "shell", status: "running" }), 30);
+  setTimeout(() => {
+    const roots = entry.request.roots as string[];
+    const root = roots[0] ?? "/Users/demo/notes";
+    entry.request.state = "completed";
+    entry.request.summary = "在 `attn/` 里找到了实现和一篇笔记。";
+    entry.items = [
+      { item_id: `${entry.request.request_id}/1`, request_id: entry.request.request_id, ordinal: 0, kind: "file", locator: `${root}/attention.md`, media: "markdown", reason: "笔记里推导了缩放因子", focus: "## Scaled dot-product", state: "proposed" },
+      { item_id: `${entry.request.request_id}/2`, request_id: entry.request.request_id, ordinal: 1, kind: "file", locator: `${root}/attn.py`, media: "text", reason: "实现里的 scale = d ** -0.5", state: "proposed" },
+      { item_id: `${entry.request.request_id}/3`, request_id: entry.request.request_id, ordinal: 2, kind: "url", locator: "https://example.org/assets/benchmarks.json", media: "web", reason: "基准数据", state: "proposed" },
+    ];
+    curationUpdate(sessionId, entry.request.request_id);
+    // Desktop shelves the list by itself, with progress.
+    const id = entry.request.request_id;
+    curationUpdate(sessionId, id, { tool: "shelve", status: "0/3" });
+    setTimeout(() => {
+      Object.assign(entry.items[0], { state: "shelved", shelf_path: `shelf/${id.slice(-8)}/01-attention.md` });
+      Object.assign(entry.items[1], { state: "shelved", shelf_path: `shelf/${id.slice(-8)}/02-attn.py` });
+      Object.assign(entry.items[2], { state: "failed", error: "请求超时" });
+      curationUpdate(sessionId, id, { tool: "shelve", status: "3/3" });
+    }, 120);
+  }, 150);
+};
+extraCommands.set("sandbox_curation_board", () => structuredClone(curationBoard));
+extraCommands.set("pick_curation_directory", () => "/Users/demo/notes");
+extraCommands.set("sandbox_create_curation", (args) => {
+  sandboxCalls.push({ command: "create_curation", args });
+  const input = args.input as Record<string, unknown>;
+  const entry: HarnessCuration = {
+    request: { request_id: `mathscape:curation/${curationBoard.requests.length + 1}`, investigation_id: "sandbox:x", origin: "user", state: "approved", created_at: "t", ...input },
+    items: [],
+  };
+  curationBoard.requests.push(entry);
+  runCuration(String(args.sandboxSessionId), entry);
+  return entry.request;
+});
+extraCommands.set("sandbox_decide_curation", (args) => {
+  sandboxCalls.push({ command: "decide_curation", args });
+  const entry = curationBoard.requests.find(item => item.request.request_id === args.requestId)!;
+  if (args.approve) {
+    Object.assign(entry.request, args.scope ?? {});
+    runCuration(String(args.sandboxSessionId), entry);
+  } else {
+    entry.request.state = "declined";
+  }
+  return entry.request;
+});
+extraCommands.set("sandbox_cancel_curation", () => true);
+const curationItem = (itemId: unknown) => {
+  for (const entry of curationBoard.requests) {
+    const item = entry.items.find(candidate => candidate.item_id === itemId);
+    if (item) return item;
+  }
+  throw new Error(`未找到取材条目 ${String(itemId)}`);
+};
+extraCommands.set("sandbox_shelve_curation_items", (args) => {
+  sandboxCalls.push({ command: "shelve_curation", args });
+  for (const itemId of args.itemIds as string[]) {
+    Object.assign(curationItem(itemId), { state: "shelved", error: null, shelf_path: `shelf/retry/${String(itemId).slice(-1)}-benchmarks.json`, media: "text" });
+  }
+  return null;
+});
+extraCommands.set("sandbox_register_shelf_item", (args) => {
+  sandboxCalls.push({ command: "register_shelf", args });
+  const item = curationItem(args.itemId);
+  item.artifact_id = `mathscape:artifact/sha256/${String(args.itemId).length}`;
+  return { itemId: args.itemId, artifactId: item.artifact_id };
+});
+extraCommands.set("sandbox_remove_shelf_item", (args) => {
+  sandboxCalls.push({ command: "remove_shelf", args });
+  curationItem(args.itemId).state = "removed";
+  return null;
+});
+/** The agent called `curation.request` in its round. */
+const agentCuration = (sessionId: string, roots: string[]) => {
+  const entry: HarnessCuration = {
+    request: { request_id: `mathscape:curation/agent-${curationBoard.requests.length + 1}`, investigation_id: "sandbox:x", origin: "agent", state: "pending", roots, urls: [], queries: [], network: false, reason: "需要读你 notebook 里的 attention 实现", created_at: "t" },
+    items: [],
+  };
+  curationBoard.requests.push(entry);
+  curationUpdate(sessionId, entry.request.request_id);
+};
+extraCommands.set("sandbox_set_inquiry_focus", (args) => {
+  sandboxCalls.push({ command: "set_focus", args });
+  return null;
+});
+extraCommands.set("sandbox_listen_receipt", (args) => {
+  sandboxCalls.push({ command: "listen", args });
+  const id = String(args.sandboxSessionId);
+  const rid = `r${++dialogueThreads.rounds}`;
+  const thread = dialogueThreads.active;
+  const { receipt } = findReceipt(args.receiptId);
+  const userEntry = { ts: new Date().toISOString(), role: "user", text: `〔讲给小π听 · 复述〕\n\n${receipt.body}`, round_id: rid, thread_id: thread };
+  transcript.push(userEntry);
+  setTimeout(() => {
+    const text = "你讲对的骨架：$Q(0)=1$ 保证形式逆存在。还缺一点：为什么逐系数比较就够了？";
+    const reply = { ts: new Date().toISOString(), role: "agent", text, round_id: rid, outcome: "completed", thread_id: thread };
+    transcript.push(reply);
+    receipt.listener_feedback.push({ text, round_id: rid, thread_id: thread, outcome: "completed", machine_checks: [], at: "t4" });
+    emitDialogue({ kind: "transcript", sandbox_session_id: id, entry: reply });
+    emitDialogue({ kind: "round_finished", sandbox_session_id: id, round_id: rid });
+  }, 120);
+  return { roundId: rid, userEntry, activeThreadId: thread, pendingQuestions: activePendingQuestions(), inkSnapshots: activeInkSnapshots() };
 });
 extraCommands.set("sandbox_send_message", (args) => {
   sandboxCalls.push({ command: "send", args });
@@ -1089,7 +1224,84 @@ const multiSnapshotItem = () => {
 };
 extraCommands.set("get_change_set_investigation", (args) => {
   proposalReview.calls.push({ command: "investigation", args });
-  return args.sandboxSessionId ? `sandbox:${String(args.sandboxSessionId)}` : (sessionStorage.getItem("harness.sandbox") === "1" ? "sandbox:sbx_demo" : null);
+  const sid = args.sandboxSessionId as string | null | undefined;
+  if (sid === "workspace") return "workspace:main";
+  if (sid) return `sandbox:${String(sid)}`;
+  return sessionStorage.getItem("harness.sandbox") === "1" ? "sandbox:sbx_demo" : "workspace:main";
+});
+// Learner-layer inquiries (slice 2) and receipts (slice 3): an in-memory
+// board with one exploration record and one ink snapshot.
+type HarnessReceipt = Record<string, unknown> & { receipt_id: string; inquiry_id: string; body: string; self_assessment: string | null; listener_feedback: Array<Record<string, unknown>> };
+const inquiryBoard = {
+  inquiries: [] as Array<Record<string, unknown> & { inquiry_id: string; serving: Array<Record<string, unknown>>; receipts: HarnessReceipt[] }>,
+  explorations: [{ changeSetId: "mathscape:change-set/explore", investigationId: "sandbox:sbx_demo", title: "【表示建模】试试表示核", state: "staged", origin: "proposal", recordedAt: "t0", note: null, objects: ["unit-thm", "sem-c"] }] as Array<Record<string, unknown>>,
+  inkSnapshots: [{ snapshotId: "mathscape:ink-snapshot/s1", documentId: "doc-1", documentTitle: "第一章手稿", label: "习题 8", createdAt: "t0" }],
+};
+const findReceipt = (receiptId: unknown) => {
+  for (const inquiry of inquiryBoard.inquiries) {
+    const receipt = inquiry.receipts.find(item => item.receipt_id === receiptId);
+    if (receipt) return { inquiry, receipt };
+  }
+  throw new Error(`未找到回执 ${String(receiptId)}`);
+};
+extraCommands.set("list_inquiries", () => structuredClone(inquiryBoard));
+extraCommands.set("create_inquiry", (args) => {
+  const input = args.input as { text: string; mode: string };
+  const inquiry = { inquiry_id: `mathscape:inquiry/${inquiryBoard.inquiries.length + 1}`, text: input.text, refined_text: null, mode: input.mode,
+    status: "open", parent_id: null, anchors: [], mode_history: [{ mode: input.mode, at: "t1" }], created_by: "mathscape-desktop-user",
+    created_at: "t1", updated_at: "t1", status_history: [{ status: "open", at: "t1" }], resolution: null,
+    serving: [] as Array<Record<string, unknown>>, receipts: [] as HarnessReceipt[] };
+  inquiryBoard.inquiries.push(inquiry);
+  return inquiry;
+});
+extraCommands.set("update_inquiry", (args) => {
+  const update = args.update as Record<string, unknown> & { inquiry_id: string };
+  const inquiry = inquiryBoard.inquiries.find(item => item.inquiry_id === update.inquiry_id)!;
+  for (const key of ["mode", "status", "refined_text", "text"]) if (key in update) inquiry[key] = update[key];
+  if ("status" in update) inquiry.resolution = null;
+  return inquiry;
+});
+extraCommands.set("create_inquiry_receipt", (args) => {
+  sandboxCalls.push({ command: "create_receipt", args });
+  const input = args.input as Record<string, unknown> & { inquiry_id: string; body?: string };
+  const inquiry = inquiryBoard.inquiries.find(item => item.inquiry_id === input.inquiry_id)!;
+  const source = input.source as Record<string, unknown>;
+  const snapshot = inquiryBoard.inkSnapshots.find(item => item.snapshotId === source.snapshot_id);
+  const receipt: HarnessReceipt = {
+    receipt_id: `mathscape:inquiry-receipt/${inquiry.receipts.length + 1}`, inquiry_id: inquiry.inquiry_id, form: input.form,
+    body: String(input.body ?? "").trim(), source: snapshot ? { ...source, document_title: snapshot.documentTitle, label: snapshot.label } : source,
+    covers: input.covers ?? [], self_assessment: (input.self_assessment as string | null | undefined) ?? null, listener_feedback: [],
+    created_by: "mathscape-desktop-user", created_at: "t2", updated_at: "t2",
+  };
+  inquiry.receipts.push(receipt);
+  return receipt;
+});
+extraCommands.set("update_inquiry_receipt", (args) => {
+  const update = args.update as Record<string, unknown>;
+  const { receipt } = findReceipt(update.receipt_id);
+  if ("self_assessment" in update) receipt.self_assessment = update.self_assessment as string | null;
+  if ("covers" in update) receipt.covers = update.covers;
+  return receipt;
+});
+extraCommands.set("withdraw_inquiry_receipt", (args) => {
+  const { inquiry, receipt } = findReceipt(args.receiptId);
+  inquiry.receipts = inquiry.receipts.filter(item => item !== receipt);
+  return { ...receipt, withdrawn_at: "t9" };
+});
+extraCommands.set("resolve_inquiry", (args) => {
+  sandboxCalls.push({ command: "resolve", args });
+  const inquiry = inquiryBoard.inquiries.find(item => item.inquiry_id === args.inquiryId)!;
+  const understood = inquiry.receipts.filter(item => item.self_assessment === "understood").map(item => item.receipt_id);
+  if (understood.length === 0) throw new Error("需要自评为已理解的回执");
+  inquiry.status = "answered";
+  inquiry.resolution = { summary: args.summary ?? null, receipt_ids: understood, at: "t3" };
+  return inquiry;
+});
+extraCommands.set("attach_change_set_to_inquiry", (args) => {
+  const index = inquiryBoard.explorations.findIndex(item => item.changeSetId === args.changeSetId);
+  const [exploration] = inquiryBoard.explorations.splice(index, 1);
+  inquiryBoard.inquiries.find(item => item.inquiry_id === args.inquiryId)!.serving.push({ ...exploration, origin: "user" });
+  return {};
 });
 extraCommands.set("list_pending_change_sets", (args) => {
   const failure = sessionStorage.getItem("harness.failQueue");
@@ -1138,6 +1350,7 @@ await import("../src/main");
 const core = (): Core => (document.querySelector("#graph") as unknown as { _cyreg: { cy: Core } } | null)?._cyreg?.cy
   ?? ([...document.querySelectorAll<HTMLElement>("div")].find(div => (div as unknown as { _cyreg?: unknown })._cyreg) as unknown as { _cyreg: { cy: Core } })._cyreg.cy;
 const appHarness = {
+  agentCuration,
   documents: { a: a.document_id, b: b.document_id }, notes, links, behavior, storedDocuments: documents, noteCalls, unexpected,
   windowEvents, requestWindowClose,
   importedMarkdown, dropFiles, webSnapshot,
@@ -1168,6 +1381,8 @@ const appHarness = {
   citeArtId,
   panTo: (x: number, y: number) => { core().pan({ x, y }); },
   /** Model position (rounded), to check the scene clump moves and restores nodes. */
+  /** Right-clicks a map node (cytoscape `cxttap`). */
+  nodeContextMenu: (id: string) => { core().getElementById(id).emit("cxttap"); },
   nodePosition: (id: string) => { const node = core().getElementById(id); if (node.empty()) return null; const p = node.position(); return { x: Math.round(p.x), y: Math.round(p.y) }; },
   /** Place a node (sets up a sparse focus before a scene). */
   setNodePosition: (id: string, x: number, y: number) => { core().getElementById(id).position({ x, y }); },

@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区中帮助用户搭建可回溯的数学地图（来源锚定、多分支守卫、约定卡符号表、表示核与表示绑定、欠账与证明上下文）。用户在 Mathscape 沙箱或调查中请求阅读材料、整理对象或构建工作网时使用。
 metadata:
-  version: "0.8.4"
-  tool_schema_version: "mathscape-mcp/24"
+  version: "0.10.2"
+  tool_schema_version: "mathscape-mcp/27"
 ---
 
-# Mathscape 数学地图构建 skill v0.8.4
+# Mathscape 数学地图构建 skill v0.10.2
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -32,9 +32,13 @@ D 不是跨表示的万能边，T 不是改名，X 不能隐藏需要证明的�
 
 ## 1. 第一次收到任务时怎么开始
 
-> **手稿对齐快车道**：若本轮 `<mathscape_turn_context>` 含 `[mathscape.ink_alignment]`，这是用户从手稿圈选片段发来的对齐/审证/点拨回合。**跳过下面常规建图开场（不要先建 `worknet_run`）**，直接读 `references/ink-alignment-postures.md`，结合本轮附带的片段图、短标签与关联材料（如有）按指定姿态回应；仅在用户明确要求建图或改图时才进入 S1–S5 流程。
+> **按本轮 `<mathscape_turn_context>` 信号路由（先于常规建图开场）**：
+> - **`[mathscape.ink_alignment]`（手稿对齐快车道）**：跳过常规建图开场与 `worknet_run`，直接读 `references/ink-alignment-postures.md`，结合附带的片段图、短标签与关联材料按指定姿态回应；仅在用户明确要求建图或改图时才进入 S1–S5。
+> - **`[mathscape.receipt_listen]`（演绎回执倾听轮）**：跳过常规建图开场与 `worknet_run`，按 §4.5 与 `feynman_align` 做倾听反馈，不认证、不发起 `propose_changes` / `scene.propose`。
+> - **`[mathscape.curation]`（独立取材轮）**：跳过常规建图开场与 `worknet_run`，按 §4.6 只在批准范围内找材料并提交 `ingest.propose`，不写地图。
+> - **普通问答 / 理解探索**：先看本轮 `[mathscape.inquiry_focus]`（或调 `inquiry.list`）与 `[mathscape.shelf]`，**优先帮用户搞懂问题**（可用 `sage.probe` 验算或 `scene.propose` 交互演示），仅在确实需要把可复用结构沉淀进地图时再进入下面 S1–S5，并严格按问题主模式（`mastery / unblock / perspective`）裁剪扩图深度。
 
-先不要创建节点或边，按下面顺序做：
+当确实进入地图构建（S1–S5）时，先不要创建节点或边，按下面顺序做：
 
 1. 读 `references/reader-primer.md`，确认自己理解 EMIR、R/D/T/X、Debt、guard 和 evidence；
 2. 读 `references/reference-index.md`，把本轮会用到的规范、案例和报告写成 `reference_reads`；
@@ -142,7 +146,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 不要把文档中的计划能力当成当前 API。每轮先看本轮实际挂载的工具列表。
 
-已实现的读工具通常包括：`workspace.search`、`graph.get`、`graph.neighborhood`、`material.read`、`material.grep`、`material.locate`、`pdf.outline`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`。
+已实现的读工具通常包括：`workspace.search`、`graph.get`、`graph.neighborhood`、`material.read`、`material.grep`、`material.locate`、`pdf.outline`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`、`inquiry.list`。
 
 `artifact.stage` 是受 round 约束的文件暂存能力。它可以保存对象卡、工作网草案、Lean 文件和检查报告，但不会登记正式 Artifact、地图节点或关系。
 
@@ -322,7 +326,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
                "map_label": "特例：乙的第 n 条 ＝ 共享的第 n+1 条" } }
 ```
 
-语义与表示层的阻塞码：`kind_not_supported`、`operation_not_supported`、`invalid_arg`、`invalid_relation`、`same_as_forbidden`、`invalid_reference_kind`、`missing_required_field`、`forbidden_trust_claim`、`forbidden_alignment_status`、`forbidden_debt_status`、`forbidden_baseline_status`、`identity_field_edit`、`revision_conflict`、`inactive_or_invalid_reference`、`invalid_guard_ref`、`duplicate_guard_id`、`duplicate_branch_id`、`invalid_branch_ref`、`duplicate_local_symbol`，以及 4.1 的引用与依赖码。`relation_detail_missing`、`overlap_scope_missing`、`certificate_debt_suggested`、`dialect_scope_mismatch`、`duplicate_alignment`、`duplicate_representation_binding`、`branch_coverage_unspecified`、`theory_name_too_specific`、`label_lang_missing`、`possible_duplicate_name`、`duplicate_mathlib_decl`（warn）和 `uncontextualized`、`inferred_convention`、`mathlib_baseline_unchecked`、`multi_target_change_set`、`theory_aliases_missing`（info）是给用户看的审核项，不阻塞；用户可能在对话里引用它们（「反馈给 agent」），那时读回提案再用 `supersedes` 修订。
+语义与表示层的阻塞码：`kind_not_supported`、`operation_not_supported`、`invalid_arg`、`invalid_relation`、`same_as_forbidden`、`invalid_reference_kind`、`missing_required_field`、`forbidden_trust_claim`、`forbidden_alignment_status`、`forbidden_debt_status`、`forbidden_baseline_status`、`identity_field_edit`、`revision_conflict`、`inactive_or_invalid_reference`、`invalid_guard_ref`、`duplicate_guard_id`、`duplicate_branch_id`、`invalid_branch_ref`、`duplicate_local_symbol`，以及 4.1 的引用与依赖码。`relation_detail_missing`、`overlap_scope_missing`、`certificate_debt_suggested`、`dialect_scope_mismatch`、`duplicate_alignment`、`duplicate_representation_binding`、`branch_coverage_unspecified`、`theory_name_too_specific`、`label_lang_missing`、`possible_duplicate_name`、`duplicate_mathlib_decl`、`book_local_numbering`、`branch_conclusion_without_formula`、`target_expr_not_math`（warn）和 `uncontextualized`、`inferred_convention`、`mathlib_baseline_unchecked`、`multi_target_change_set`、`theory_aliases_missing`、`section_anchor_not_heading`、`serves_unspecified`（info）是给用户看的审核项，不阻塞；用户可能在对话里引用它们（「反馈给 agent」），那时读回提案再用 `supersedes` 修订。
 
 ### 4.3 建图动机判别、三层升格准则与 `user.ask` 追问规范（`mathscape-mcp/21`）
 
@@ -374,6 +378,40 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 - **非阻塞立即收尾（`next: "end_turn"`）**：`user.ask` 落库后立即返回 `{ "status": "ok", "question_id": "…", "state": "pending", "next": "end_turn" }`。收到后**立刻结束本轮回复**（简短提示用户在下方确认卡片中选择或补充说明）；同一轮内再次调用不同内容的 `user.ask` 或继续调用 `propose_changes` 都会被服务端以 `forbidden`（`awaiting_user`）拒绝。
 - **读取下一轮回答**：用户在沙箱卡片点击发送（或直接在输入框回复）后，下一轮 `<mathscape_turn_context>` 会附带 `mathscape.user_answer` JSON（含 `question_id`、`selected_option`、`answer_text`、`ink_snapshot_ref`）；若附了 `ink_snapshot_ref`，可用 `ink.page_image { node_id: "<ink_snapshot_ref>", page_index: 0 }` 读取手稿页图。
+
+### 4.4 提案服务于用户的问题（`serves`）与主模式（`mathscape-mcp/25`）
+
+地图是用户的学习笔记：扩图是为了回答用户自己的问题，不是为了把对象类型填满（背景见 `docs/proposals/inquiry-anchored-learning-map-v0.1.md`）。
+
+1. **先读问题**：动手提案前调用 `inquiry.list`，看用户记下的问题（原话 `text`、精确问法 `refined_text`、主模式 `mode`、状态）。问题只属于用户：不要创建、改写或关闭问题，也不要替用户宣布「已理解」。
+2. **写 `serves`**：`propose_changes` 的 `serves` 写本提案服务的 `inquiry_id` 列表；确实只是探索（例如试工具、用户没有对应问题）时写 `"exploration"`，它会留下探索记录，用户之后可以挂到问题上。不写 `serves` 也会记为探索，并给 `info: serves_unspecified`。写了不存在的问题 id 会 `unknown_inquiry`（blocked）；问题已被用户放弃会 `warn: inquiry_dropped`。
+3. **聚焦问题**：用户在输入框上方聚焦了问题时，每一轮（普通消息、`user.ask` 回答、手稿提交）的 `<mathscape_turn_context>` 都带 `[mathscape.inquiry_focus]`（问题 id、原话、精确问法、主模式、状态）；本轮的回答和提案都应服务它。
+4. **用户的问题不在列表里**：用 `user.ask` 请用户把问题用自己的话记到「我的问题」里，或确认本次按探索处理；不要把对话里的一句话自行当成问题 id。
+5. **主模式决定扩图深度**（数学理解权重最高）：
+   - `mastery`（系统掌握）：沿教材结构登记来源层，只在跨题复用时升格题型；习题与 Debt 作为核对项。
+   - `unblock`（卡壳解锁）：只建通往卡点的最短闭包——精确说法的前提、guards / exclusions 与假设 Debt；其余前置不铺开，在交接里列出「暂未展开」。
+   - `perspective`（视角拓展）：只建两端表示核、它们之间的桥（表示绑定 / 对齐）和桥上丢失的信息。
+   不要为了展示能力去建与问题无关的表示核、约定卡或分支（反例：为「试试 guards」而给定理 8 造出非齐次伪分支）。
+6. **交接时说清回答了什么**：回复里用一句话说明本提案推进了哪个问题的哪一部分、还缺什么；理解是否达成由用户自己判断。
+
+### 4.5 演绎回执与倾听（`mathscape-mcp/26`）
+
+只有用户能完整地向倾听者讲清一块理论，才算真正掌握它。用户把自己的演绎记成**回执**：复述、短文、笔记、自构例子、习题、手稿快照、Sage / Lean 代码。回执和自评只属于用户。
+
+1. **读回执来决定扩图**：`inquiry.list` 的每个问题带 `receipts`（形式 `form`、正文摘录、自评 `self_assessment`、覆盖的提案、倾听轮数）和用户标为「已理解」时的 `resolution`。用户已讲清的部分不要再铺开；自评 `partly` / `not_yet` 的回执指出的薄弱处，才是下一步该补的地方。
+2. **倾听轮**：用户点「讲给小π听」时，本轮 `<mathscape_turn_context>` 带 `[mathscape.receipt_listen]`（`posture: feynman_align`、`listener_rule`、按主模式给的 `mode_focus`、`machine_check_rule`、问题与回执元数据），回执正文在用户消息里。按 `references/ink-alignment-postures.md` 的 `feynman_align` 回应：先用他的话复述讲对的骨架，再逐点指出偏差与缺失前提，优先提问；手稿回执用 `receipt.read_with` 给的 `ink.page_image` 读不可变快照。
+3. **你是倾听者，不是认证者**：不要宣布用户「已理解 / 没理解」，不要给回执打分；是否理解只由用户自评。倾听轮里不发起 `propose_changes` / `scene.propose`，除非用户另外要求。
+4. **机器检查可选**：只有回执含可运行的 Sage / Lean 代码，或某个具体代数、数值断言值得核验、且检查能让反馈更准确时，才调用 `sage.probe` / `lean.check`。理解层面的复述和概念解释不必检查。调用了就在回复里说明检查了什么、结果如何；检查通过只是证据，不等于理解。Desktop 会把你的回复和这些检查调用记到回执上。
+
+### 4.6 取材：工作区里缺材料时（`mathscape-mcp/27`）
+
+用户的困惑常起于工作区外的材料（网上的博客、电脑里某个目录）。你自己不能扩大读取范围；范围由用户批准（见 `docs/proposals/inquiry-curation-v0.1.md`）。
+
+1. **何时请求**：回答聚焦的问题明显需要工作区里没有的材料时，调用 `curation.request`：写要读的绝对目录 `roots`、网址 `urls` 或搜索主题 `queries`（后两者要 `network: true`）、一两句理由和 `inquiry_id`。它立刻返回 `next: end_turn`，结束本轮并告诉用户你请求了什么；同时只能有一个待批准的请求。不要为了"多看看"而请求，也不要猜用户电脑上的路径——不知道就用 `user.ask` 问。
+2. **取材轮次**：用户批准后，Desktop 另开一轮取材，`<mathscape_turn_context>` 带 `[mathscape.curation]`（批准的目录、网址 / 主题、是否联网、清单上限、问题与纪律）。这一轮可以用自己的只读 shell / 文件工具在批准目录里翻找（`rg`、`cat`、`ls`），批准联网时可以检索、抓取网页；范围外的路径会被操作系统沙箱拒绝。
+3. **只交清单**：用 `ingest.propose` 提交取材清单：每项是批准目录内的文件（Markdown、PDF、代码或纯文本）或公网网址，写清为什么能回答问题，可给重点范围（标题或行号）。少而准；重复调用会替换清单。被拒的条目会带诊断（`outside_approved_roots`、`unsupported_type`、`network_not_approved` 等），按诊断修正。
+4. **不搬运、不写图**：不要把读到的内容抄进回复当作来源。取材轮次里不发提案。最后两三句话说明找了哪里、挑了什么、还缺什么。
+5. **取材区**：取材结束后，清单里的材料由 Desktop 从原路径 / 网址取回，放进工作区的 `shelf/`（网页存成可读的 Markdown，JSON / 文本 / 代码 / PDF 按原样）。之后每轮 `<mathscape_turn_context>` 带 `[mathscape.shelf]` 列出这些文件（路径、来源、理由、服务的问题）。请使用原生只读文件工具（`read` / `grep` / `glob` / `list`），在当前后端允许时也可使用只读 shell（`rg` / `cat` / `ls`），路径相对工作区根目录。取材区的文件**不是来源层材料**：不上地图，也不能作为提案证据引用；需要锚定证据时，请用户在取材卡片里把那一项「登记为来源材料」（`registered_as` 非空即已登记，可用 `material.read` 读取并引用）。
 
 如果某阶段所需能力不可用，输出应包含：
 

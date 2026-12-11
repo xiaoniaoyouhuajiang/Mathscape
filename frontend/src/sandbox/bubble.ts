@@ -27,3 +27,8 @@ function bubbleRenderer(): MarkdownIt {
 export function renderBubbleHtml(text: string, resolve?: CiteResolver): string {
   return bubbleRenderer().render(text, { resolve });
 }
+
+/** One line of text (no paragraphs) → safe HTML with inline `$…$` math. */
+export function renderInlineHtml(text: string): string {
+  return bubbleRenderer().renderInline(text);
+}

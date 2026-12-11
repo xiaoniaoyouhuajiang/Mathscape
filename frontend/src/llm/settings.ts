@@ -11,9 +11,12 @@ import {
   getLoogleResidentStatus,
   getWorkspaceSettings,
   saveWorkspaceSettings,
+  type CurationGrantScope,
+  type CurationNetworkPolicy,
   type DiscoveryAdmissionPreference,
   type WorkspaceSettings,
 } from "../workspace-settings";
+import { t } from "../i18n";
 
 const LOOGLE_RESIDENT_NOTE =
   "打开后，mathlib.search 第一次查询会启动一个常驻 Loogle（约 11–36 秒，常驻约 5.5GB 内存），之后每次查询通常不到 1 秒；空闲 15 分钟自动关闭。关闭后每次查询单独启动 Loogle（约 11 秒）。";
@@ -81,6 +84,10 @@ export class LlmSettingsController {
   private readonly loogleResident: HTMLInputElement;
   private readonly motion: HTMLSelectElement;
   private readonly loogleResidentNote: HTMLElement;
+  private readonly curationNetwork: HTMLSelectElement;
+  private readonly curationGrantScope: HTMLSelectElement;
+  private readonly curationMaxItems: HTMLInputElement;
+  private readonly curationMaxFileMib: HTMLInputElement;
   private readonly workspaceResult: HTMLElement;
   private readonly workspaceSaveButton: HTMLButtonElement;
   private readonly provider: HTMLSelectElement;
@@ -183,6 +190,33 @@ export class LlmSettingsController {
               </label>
               <small class="loogle-resident-note">${LOOGLE_RESIDENT_NOTE}</small>
             </div>
+            <fieldset class="settings-field curation-settings">
+              <legend>${t("settings.curation.heading")}</legend>
+              <label class="settings-field">
+                <span>${t("settings.curation.network")}</span>
+                <select name="curation-network">
+                  <option value="allowed">${t("settings.curation.network.allowed")}</option>
+                  <option value="off">${t("settings.curation.network.off")}</option>
+                </select>
+              </label>
+              <label class="settings-field">
+                <span>${t("settings.curation.grantScope")}</span>
+                <select name="curation-grant-scope">
+                  <option value="round">${t("settings.curation.grantScope.round")}</option>
+                  <option value="session">${t("settings.curation.grantScope.session")}</option>
+                  <option value="inquiry">${t("settings.curation.grantScope.inquiry")}</option>
+                </select>
+                <small>${t("settings.curation.grantHint")}</small>
+              </label>
+              <label class="settings-field">
+                <span>${t("settings.curation.maxItems")}</span>
+                <input name="curation-max-items" type="number" min="1" max="200" step="1" required />
+              </label>
+              <label class="settings-field">
+                <span>${t("settings.curation.maxFileMib")}</span>
+                <input name="curation-max-file-mib" type="number" min="1" max="64" step="1" required />
+              </label>
+            </fieldset>
             <div class="workspace-settings-result settings-result" aria-live="polite" hidden></div>
             <footer class="settings-actions compact-actions">
               <button class="settings-primary save-workspace-settings" type="submit">保存运行策略</button>
@@ -285,6 +319,10 @@ export class LlmSettingsController {
     this.connectTimeout = required<HTMLInputElement>(host, "input[name=connect-timeout]");
     this.loogleResident = required<HTMLInputElement>(host, "input[name=loogle-resident]");
     this.loogleResidentNote = required<HTMLElement>(host, ".loogle-resident-note");
+    this.curationNetwork = required<HTMLSelectElement>(host, "select[name=curation-network]");
+    this.curationGrantScope = required<HTMLSelectElement>(host, "select[name=curation-grant-scope]");
+    this.curationMaxItems = required<HTMLInputElement>(host, "input[name=curation-max-items]");
+    this.curationMaxFileMib = required<HTMLInputElement>(host, "input[name=curation-max-file-mib]");
     this.workspaceResult = required<HTMLElement>(host, ".workspace-settings-result");
     this.workspaceSaveButton = required<HTMLButtonElement>(host, ".save-workspace-settings");
     this.provider = required<HTMLSelectElement>(host, "select[name=provider]");
@@ -432,6 +470,10 @@ export class LlmSettingsController {
     this.discoveryTimeout.value = String(settings.discovery_timeout_seconds);
     this.connectTimeout.value = String(settings.connect_timeout_seconds);
     this.loogleResident.checked = settings.loogle_resident !== false;
+    this.curationNetwork.value = settings.curation_network ?? "allowed";
+    this.curationGrantScope.value = settings.curation_grant_scope ?? "round";
+    this.curationMaxItems.value = String(settings.curation_max_items ?? 30);
+    this.curationMaxFileMib.value = String(settings.curation_max_file_mib ?? 8);
   }
 
   private async saveWorkspacePolicy(): Promise<void> {
@@ -445,6 +487,10 @@ export class LlmSettingsController {
         discovery_timeout_seconds: this.discoveryTimeout.valueAsNumber,
         connect_timeout_seconds: this.connectTimeout.valueAsNumber,
         loogle_resident: this.loogleResident.checked,
+        curation_network: this.curationNetwork.value as CurationNetworkPolicy,
+        curation_grant_scope: this.curationGrantScope.value as CurationGrantScope,
+        curation_max_items: this.curationMaxItems.valueAsNumber,
+        curation_max_file_mib: this.curationMaxFileMib.valueAsNumber,
       });
       this.populateWorkspaceForm(settings);
       announceWorkspaceSettings(settings);

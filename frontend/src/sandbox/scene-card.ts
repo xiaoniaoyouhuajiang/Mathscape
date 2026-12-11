@@ -13,7 +13,7 @@
  */
 import katex from "katex";
 import { t, type MessageKey } from "../i18n";
-import { renderBubbleHtml } from "./bubble";
+import { renderBubbleHtml, renderInlineHtml } from "./bubble";
 import type { SageBackendKind, SageExactness } from "./sage-card";
 import {
   defaultParamValues,
@@ -1227,6 +1227,13 @@ function buildVectorSpace3dSection(
  * Renders an interactive Math Scene player (`matrix_stepper`, `vector_space_3d`,
  * or two-pane `composite`).
  */
+/** Assumptions / caveats line: each item may carry inline `$…$` math. */
+function metaValue(items: string[]): HTMLElement {
+  const value = el("span", "sandbox-scene-meta-val");
+  value.innerHTML = items.map(renderInlineHtml).join("；");
+  return value;
+}
+
 export function renderMathScenePlayer(
   scene: StoredMathScene,
   options: RenderMathSceneOptions = {},
@@ -1633,14 +1640,14 @@ export function renderMathScenePlayer(
     const aRow = el("div", "sandbox-scene-meta-line");
     aRow.append(
       el("span", "sandbox-scene-meta-key", `${t("sandbox.scene.assumptionsHeading")}：`),
-      el("span", "sandbox-scene-meta-val", spec.assumptions_shown.join("；")),
+      metaValue(spec.assumptions_shown),
     );
     footer.append(aRow);
   }
   const cRow = el("div", "sandbox-scene-meta-line is-caveat");
   cRow.append(
     el("span", "sandbox-scene-meta-key", `${t("sandbox.scene.caveatsHeading")}：`),
-    el("span", "sandbox-scene-meta-val", spec.caveats.join("；")),
+    metaValue(spec.caveats),
   );
   const idTag = el(
     "span",

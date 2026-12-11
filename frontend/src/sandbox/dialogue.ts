@@ -103,6 +103,10 @@ import {
 } from "./scene-card";
 import { createSandboxSideAskController } from "./side-ask-client";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
+import { INQUIRY_FOCUS_EVENT, InquiryDock } from "../inquiry/inline";
+import { CurationDeck } from "../curation/deck";
+import { createCuration, type CurationScope } from "../curation/api";
+import { WORKSPACE_DIALOGUE_ID, dialogueInvestigationId } from "./chrome";
 import "../review/change-sets.css";
 
 export const DIALOGUE_EVENT = "sandbox://dialogue";
@@ -193,7 +197,8 @@ type DialogueUpdate =
       ink_snapshots: SandboxInkSnapshotChoice[];
     }
   | { kind: "round_started"; sandbox_session_id: string; round_id: string; thread_id: string; source: string }
-  | { kind: "round_finished"; sandbox_session_id: string; round_id: string };
+  | { kind: "round_finished"; sandbox_session_id: string; round_id: string }
+  | { kind: "curation"; sandbox_session_id: string; request_id: string; tool?: string; status?: string };
 
 type Toast = (message: string, kind: "success" | "error") => void;
 
@@ -358,6 +363,11 @@ export class SandboxDialogueDock {
   private readonly threadSelect: HTMLSelectElement;
   private readonly newThreadButton: HTMLButtonElement;
   private readonly reviewButton: HTMLButtonElement;
+  private readonly inquiryButton: HTMLButtonElement;
+  private readonly inquiries: InquiryDock;
+  private readonly curation: CurationDeck;
+  /** Last `${session}\0${inquiry}` sent to `sandbox_set_inquiry_focus`. */
+  private sentInquiryFocus: string | null = null;
   private readonly questionDeck: HTMLElement;
   private readonly readonlyNote: HTMLElement;
   private readonly readonlyNoteText: HTMLElement;
@@ -418,7 +428,7 @@ export class SandboxDialogueDock {
 
     const header = el("header", "sandbox-dock-header");
     const heading = el("div", "sandbox-dock-heading");
-    this.title = el("strong", "", "沙箱对话");
+    this.title = el("strong", "sandbox-dock-title", "沙箱对话");
     this.status = el("span", "sandbox-dock-status", t("sandbox.backend.detecting"));
     const backendRow = el("label", "sandbox-dock-model");
     backendRow.append(el("span", "sandbox-dock-model-label", t("sandbox.backend.label")));
@@ -468,7 +478,24 @@ export class SandboxDialogueDock {
     this.reviewButton.type = "button";
     this.reviewButton.title = "审核当前对话调查的 staged / blocked 提案";
     this.reviewButton.onclick = () => void this.reviewChanges();
-    this.threadRow.append(threadLabel, this.newThreadButton, this.reviewButton);
+    this.inquiryButton = el("button", "sandbox-btn sandbox-btn-quiet sandbox-dock-inquiries", t("inquiry.panel.open"));
+    this.inquiryButton.type = "button";
+    this.inquiryButton.title = t("inquiry.panel.openTitle");
+    this.inquiryButton.onclick = () => this.inquiries.toggle();
+    this.inquiries = new InquiryDock(
+      this.inquiryButton,
+      this.toast,
+      () => this.inquiryButton.focus(),
+      (receiptId) => this.listenReceipt(receiptId),
+      (scope) => this.startCuration(scope),
+    );
+    this.curation = new CurationDeck(this.toast);
+    this.inquiries.capsule.addEventListener(INQUIRY_FOCUS_EVENT, () => {
+      if (!this.sessionId) return;
+      this.renderLog(false);
+      this.syncInquiryFocus();
+    });
+    this.threadRow.append(threadLabel, this.newThreadButton, this.reviewButton, this.inquiryButton);
     const pickers = el("div", "sandbox-dock-pickers");
     pickers.append(backendRow, this.modelRow, this.effortRow);
     this.modelHint = el("span", "sandbox-dock-model-hint");
@@ -544,7 +571,7 @@ export class SandboxDialogueDock {
     };
     readonlyActions.append(this.activateThreadButton, backToActive);
     this.readonlyNote.append(this.readonlyNoteText, readonlyActions);
-    composer.append(this.questionDeck, this.readonlyNote, this.input.element, actions);
+    composer.append(this.curation.element, this.questionDeck, this.readonlyNote, this.inquiries.capsule, this.input.element, actions);
     composer.addEventListener("submit", (event) => {
       event.preventDefault();
       void this.send();
@@ -567,7 +594,7 @@ export class SandboxDialogueDock {
     this.sideResizeHandle.title = "拖动调整侧栏宽度（←/→ 微调）";
     this.bindSideResize(this.sideResizeHandle);
 
-    this.root.append(header, body, this.resizeHandle, this.sideResizeHandle);
+    this.root.append(header, this.inquiries.panel, body, this.resizeHandle, this.sideResizeHandle);
 
     this.floatHandle = el("button", "sandbox-dock-float", "");
     this.floatHandle.append(createPiMascotSvg());
@@ -606,13 +633,19 @@ export class SandboxDialogueDock {
     this.fallbackOpen = handler;
   }
 
-  /** Bind the window's active sandbox session on startup so Xiao-Pi opens its dialogue directly. */
+  private dialogueTitle(sessionId: string): string {
+    return sessionId === WORKSPACE_DIALOGUE_ID
+      ? t("sandbox.dialogue.workspaceTitle")
+      : `沙箱对话 · ${sessionId}`;
+  }
+
+  /** Bind the window's active dialogue session on startup so Xiao-Pi opens directly. */
   bindWindowSession(sessionId: string | null): void {
     this.pinnedSessionId = sessionId;
     if (!sessionId) return;
     if (!this.sessionId) {
       this.sessionId = sessionId;
-      this.title.textContent = `沙箱对话 · ${sessionId}`;
+      this.title.textContent = this.dialogueTitle(sessionId);
       this.ensureListening();
       void invoke<SessionDialogue>("sandbox_session_dialogue", { sandboxSessionId: sessionId })
         .then((dialogue) => {
@@ -697,7 +730,7 @@ export class SandboxDialogueDock {
       this.inkSnapshots = [];
       this.questionDrafts.clear();
     }
-    this.title.textContent = `沙箱对话 · ${sessionId}`;
+    this.title.textContent = this.dialogueTitle(sessionId);
     this.applyGeometry();
     void this.refreshStatus();
     try {
@@ -1403,6 +1436,12 @@ export class SandboxDialogueDock {
         // Replay buttons unlock once the round is over.
         this.renderLog(false);
         this.renderQuestionDeck();
+        // A listening round copies its reply into the receipt.
+        this.inquiries.refresh();
+        void this.curation.refresh();
+        break;
+      case "curation":
+        this.curation.onUpdate(update);
         break;
     }
   }
@@ -1445,7 +1484,11 @@ export class SandboxDialogueDock {
     this.sending = true;
     this.syncControls();
     try {
-      const outcome = await invoke<SendOutcome>("sandbox_send_message", { sandboxSessionId: sessionId, text });
+      const outcome = await invoke<SendOutcome>("sandbox_send_message", {
+        sandboxSessionId: sessionId,
+        text,
+        inquiryId: this.inquiries.focusedInquiryId(),
+      });
       if (this.sessionId === sessionId) {
         this.activeRoundId = outcome.roundId;
         if (outcome.activeThreadId) this.activeThreadId = outcome.activeThreadId;
@@ -1467,6 +1510,71 @@ export class SandboxDialogueDock {
           /* keep what we have */
         }
       }
+    } finally {
+      this.sending = false;
+      this.renderAll();
+    }
+  }
+
+  /**
+   * Tells Desktop which question is in focus, so `user.ask` answers and
+   * handwritten turns (also from the tablet) carry it like messages do.
+   */
+  private syncInquiryFocus(): void {
+    const sessionId = this.sessionId;
+    if (!sessionId) return;
+    const inquiryId = this.inquiries.focusedInquiryId();
+    const key = `${sessionId}\u0000${inquiryId ?? ""}`;
+    if (key === this.sentInquiryFocus) return;
+    if (this.sentInquiryFocus === null && inquiryId === null) {
+      this.sentInquiryFocus = key;
+      return;
+    }
+    this.sentInquiryFocus = key;
+    void invoke("sandbox_set_inquiry_focus", { sandboxSessionId: sessionId, inquiryId }).catch(() => {
+      this.sentInquiryFocus = null;
+    });
+  }
+
+  /** 「取材」 from a question: the user's request is their approval. */
+  private async startCuration(scope: CurationScope): Promise<boolean> {
+    const sessionId = this.sessionId;
+    if (!sessionId) return false;
+    try {
+      await createCuration(sessionId, scope);
+      void this.curation.refresh();
+      this.toast(t("curation.form.started"), "success");
+      return true;
+    } catch (error) {
+      this.toast(errorMessage(error), "error");
+      return false;
+    }
+  }
+
+  /** "讲给小π听" from the inquiry panel: one listening round in the active thread. */
+  private async listenReceipt(receiptId: string): Promise<boolean> {
+    const sessionId = this.sessionId;
+    if (!sessionId || this.sending || this.switchingThread) return false;
+    if (this.activeRoundId) {
+      this.toast(t("inquiry.receipt.listenBusy"), "error");
+      return false;
+    }
+    if (this.viewThreadId !== this.activeThreadId) this.viewThreadId = this.activeThreadId;
+    this.sending = true;
+    this.syncControls();
+    try {
+      const outcome = await invoke<SendOutcome>("sandbox_listen_receipt", { sandboxSessionId: sessionId, receiptId });
+      if (this.sessionId !== sessionId) return false;
+      this.activeRoundId = outcome.roundId;
+      if (outcome.activeThreadId) this.activeThreadId = outcome.activeThreadId;
+      this.viewThreadId = this.activeThreadId;
+      if (!this.transcript.some((entry) => sameEntry(entry, outcome.userEntry))) {
+        this.transcript.push(outcome.userEntry);
+      }
+      return true;
+    } catch (error) {
+      this.toast(errorMessage(error), "error");
+      return false;
     } finally {
       this.sending = false;
       this.renderAll();
@@ -1793,13 +1901,18 @@ export class SandboxDialogueDock {
     const rows = dialogueRows(view.transcript, view.events, view.activeRoundId, undefined, this.parsingCalls);
     if (rows.length === 0) {
       const continued = this.threads.length > 1 && this.viewThreadId !== FIRST_THREAD_ID;
+      const isWorkspace = this.sessionId === WORKSPACE_DIALOGUE_ID;
       this.log.replaceChildren(
         el(
           "li",
           "sandbox-empty",
-          continued
-            ? "新对话：Agent 不会看到之前对话的内容，但沙箱副本里的状态都还在。"
-            : "还没有对话。Agent 只能读写这个沙箱的隔离副本；检查点不会被修改。",
+          isWorkspace
+            ? (continued
+              ? t("sandbox.dialogue.workspaceEmptyNew")
+              : t("sandbox.dialogue.workspaceEmpty"))
+            : (continued
+              ? "新对话：Agent 不会看到之前对话的内容，但沙箱副本里的状态都还在。"
+              : "还没有对话。Agent 只能读写这个沙箱的隔离副本；检查点不会被修改。"),
         ),
       );
       return;
@@ -1815,6 +1928,13 @@ export class SandboxDialogueDock {
         if (!row.process) {
           const item = el("li", `sandbox-line role-${entry.role}`);
           item.append(el("span", "sandbox-line-role", ROLE_LABEL[entry.role] ?? entry.role), messageBody(entry.role, entry.text, resolve));
+          if (entry.role === "user" && canKeepAsReceipt(entry.text) && this.inquiries.canSaveMessage()) {
+            const keep = el("button", "sandbox-line-action", t("inquiry.receipt.fromMessage"));
+            keep.type = "button";
+            keep.title = t("inquiry.receipt.fromMessageTitle");
+            keep.onclick = () => void this.inquiries.saveMessageReceipt(entry);
+            item.append(keep);
+          }
           return item;
         }
         return this.renderTurn(entry.role, entry.text, row.process, resolve);
@@ -2070,6 +2190,9 @@ export class SandboxDialogueDock {
     this.reviewButton.title = this.reviewButton.disabled
       ? (this.sessionId ? "本轮对话进行中，结束后才能审核提案" : "没有打开沙箱会话")
       : "审核当前对话调查的 staged / blocked 提案";
+    this.inquiryButton.disabled = !this.sessionId;
+    this.inquiries.setInvestigation(this.sessionId ? dialogueInvestigationId(this.sessionId) : null);
+    this.curation.setSession(this.sessionId);
     if (!this.modelRow.hidden) {
       this.modelSelect.disabled = running || this.sending || this.modelSelect.options.length < 2;
     }
@@ -2135,6 +2258,11 @@ function isInteractive(target: EventTarget | null): boolean {
     target.closest("button, select, option, input, textarea, a, label, [contenteditable], [data-no-drag]") !==
       null
   );
+}
+
+/** Listening and handwritten turns (〔…〕 bubbles) are not the user's own words. */
+function canKeepAsReceipt(text: string): boolean {
+  return text.trim().length > 0 && !text.trimStart().startsWith("〔");
 }
 
 function sameEntry(a: TranscriptEntry, b: TranscriptEntry): boolean {

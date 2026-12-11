@@ -664,6 +664,19 @@ function graphStyles(): StylesheetJson {
         "border-color": t.error,
       },
     },
+    // 「我的问题」 lens (inquiry-overlay.ts): objects the user's receipts cover.
+    {
+      selector: "node.has-inquiry-receipt",
+      style: {
+        "border-color": t.success,
+        "border-style": "double",
+        "border-width": 4,
+      },
+    },
+    {
+      selector: "edge.has-inquiry-receipt",
+      style: { "line-color": t.success, "target-arrow-color": t.success },
+    },
     // N2 "我的手稿" overlay (ink-overlay.ts): synthesized, never projected.
     {
       selector: "node.has-ink-notes",

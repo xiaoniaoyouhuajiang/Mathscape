@@ -1537,6 +1537,39 @@ pub fn review_items(
                 }
             }
             "SemanticEntity" => {
+                let mut body = vec![];
+                collect_texts(&p["declaration"], &mut body);
+                collect_texts(&p["problem_schema"], &mut body);
+                let hits = book_local_references(&body);
+                if !hits.is_empty() {
+                    item(
+                        "warn",
+                        "book_local_numbering",
+                        id,
+                        format!(
+                            "共享对象正文里有书内编号：{}；跨书共享对象应把被引用的数学内容自包含写出，书内编号只留在来源单元、约定卡或对齐线说明里",
+                            quoted(&hits)
+                        ),
+                    );
+                }
+                let formula_less: Vec<&str> = p["declaration"]["branches"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|b| !has_math(b["conclusion"]["text"].as_str().unwrap_or_default()))
+                    .map(|b| b["branch_id"].as_str().unwrap_or("?"))
+                    .collect();
+                if !formula_less.is_empty() {
+                    item(
+                        "warn",
+                        "branch_conclusion_without_formula",
+                        id,
+                        format!(
+                            "分支 {} 的结论里没有数学式；分支结论应是实质数学命题，若这是本定理不覆盖的情形，请只写进 exclusions",
+                            formula_less.join("、")
+                        ),
+                    );
+                }
                 if p["mathlib_baseline"]["decl"].is_string()
                     && p["mathlib_baseline"]["status"] == "unchecked"
                 {
@@ -1654,6 +1687,22 @@ pub fn review_items(
                 }
             }
             "RepresentationCore" => {
+                let mut body = vec![];
+                collect_texts(&p["carrier"], &mut body);
+                collect_texts(&p["operations"], &mut body);
+                collect_texts(&p["invariants_and_domain"], &mut body);
+                let hits = book_local_references(&body);
+                if !hits.is_empty() {
+                    item(
+                        "warn",
+                        "book_local_numbering",
+                        id,
+                        format!(
+                            "表示核正文里有书内编号：{}；共享表示应把被引用的数学内容自包含写出",
+                            quoted(&hits)
+                        ),
+                    );
+                }
                 if p["mathlib_baseline"]["decl"].is_string()
                     && p["mathlib_baseline"]["status"] == "unchecked"
                 {
@@ -1703,6 +1752,24 @@ pub fn review_items(
                 }
             }
             "RepresentationBinding" => {
+                let plain: Vec<&str> = p["symbol_map"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|m| !has_math(m["target_expr"]["text"].as_str().unwrap_or_default()))
+                    .map(|m| m["local_symbol"].as_str().unwrap_or("?"))
+                    .collect();
+                if !plain.is_empty() {
+                    item(
+                        "warn",
+                        "target_expr_not_math",
+                        id,
+                        format!(
+                            "符号 {} 的目标表达式里没有数学式；target_expr 应写成目标表示核载体中的数学表达式（如 $F \\in R[[X]]$），不要只写名词",
+                            plain.join("、")
+                        ),
+                    );
+                }
                 let pair = (p["dialect_scope"].clone(), p["representation"].clone());
                 if final_map.values().any(|other| {
                     other.object_id != id
@@ -1777,6 +1844,134 @@ pub fn review_items(
         }
     }
     out
+}
+
+/// Every string under a `text` key of `value`: the structured texts
+/// (statement, branch conclusion, guard predicate, carrier…) of a payload.
+fn collect_texts<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                match (key.as_str(), child) {
+                    ("text", Value::String(text)) => out.push(text),
+                    _ => collect_texts(child, out),
+                }
+            }
+        }
+        Value::Array(values) => values.iter().for_each(|v| collect_texts(v, out)),
+        _ => {}
+    }
+}
+
+/// Whether a structured text contains a formula (TeX delimiters).
+fn has_math(text: &str) -> bool {
+    ["$", "\\(", "\\[", "\\begin"]
+        .iter()
+        .any(|mark| text.contains(mark))
+}
+
+/// Words that, followed by a number, cite a book-internal numbered item.
+const NUMBERED_ITEM_WORDS: [&str; 22] = [
+    "关系式",
+    "关系",
+    "公式",
+    "方程",
+    "等式",
+    "式",
+    "定理",
+    "引理",
+    "命题",
+    "推论",
+    "定义",
+    "例题",
+    "例",
+    "习题",
+    "Theorem",
+    "Lemma",
+    "Proposition",
+    "Corollary",
+    "Definition",
+    "Example",
+    "Exercise",
+    "Eq.",
+];
+
+/// Book-internal numbering in self-contained texts (skill §4.2 S2 rule 3):
+/// a bare parenthesised number such as `(83)` / `（80）` that is not a
+/// function argument or superscript, and numbered items such as `定理 8`.
+/// Returns the distinct hits in order of appearance.
+fn book_local_references(texts: &[&str]) -> Vec<String> {
+    let mut hits: Vec<String> = vec![];
+    let mut push = |hit: String| {
+        if !hits.contains(&hit) {
+            hits.push(hit);
+        }
+    };
+    for text in texts {
+        let chars: Vec<char> = text.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            if matches!(chars[i], '(' | '（') {
+                let preceding = chars[..i].iter().rev().find(|c| !c.is_whitespace());
+                let argument = preceding.is_some_and(|c| {
+                    c.is_ascii_alphanumeric()
+                        || matches!(c, '_' | '^' | '\\' | '{' | '}' | ')' | ']')
+                });
+                let mut j = i + 1;
+                while j < chars.len() && chars[j] == ' ' {
+                    j += 1;
+                }
+                let digits_start = j;
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+                let digits = j - digits_start;
+                while j < chars.len() && chars[j] == ' ' {
+                    j += 1;
+                }
+                if !argument
+                    && (1..=3).contains(&digits)
+                    && j < chars.len()
+                    && matches!(chars[j], ')' | '）')
+                {
+                    push(chars[i..=j].iter().collect());
+                    i = j + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        for word in NUMBERED_ITEM_WORDS {
+            let mut rest = *text;
+            while let Some(at) = rest.find(word) {
+                let after = &rest[at + word.len()..];
+                let trimmed = after.trim_start();
+                let number: String = trimmed.chars().take_while(char::is_ascii_digit).collect();
+                // `式 (83)` is already reported as `(83)`; ASCII words must
+                // start a word so that `Theorem` does not match inside names.
+                let before = rest[..at].chars().next_back();
+                let word_start = if word.is_ascii() {
+                    before.is_none_or(|c| !c.is_ascii_alphanumeric())
+                } else {
+                    // `关系式` / `公式` / `方程式` / `等式` are reported once, by the longer word.
+                    word != "式" || !before.is_some_and(|c| matches!(c, '系' | '公' | '程' | '等'))
+                };
+                if !number.is_empty() && word_start {
+                    push(format!("{word} {number}"));
+                }
+                rest = after;
+            }
+        }
+    }
+    hits
+}
+
+fn quoted(hits: &[String]) -> String {
+    hits.iter()
+        .take(4)
+        .map(|hit| format!("「{hit}」"))
+        .collect::<Vec<_>>()
+        .join("")
 }
 
 /// Languages every shared object names itself in (contract S2.2).
@@ -2085,6 +2280,163 @@ mod name_tests {
         assert!(
             items2.iter().any(|i| i.code == "multi_target_change_set"),
             "expected multi_target_change_set for unrelated RepresentationCore: {items2:?}"
+        );
+    }
+
+    fn review_obj(id: &str, kind: &str, payload: Value) -> MapEditObject {
+        MapEditObject {
+            object_id: id.to_owned(),
+            revision: "sha256:rev".to_owned(),
+            kind: kind.to_owned(),
+            lifecycle: "active".to_owned(),
+            payload: json!({ "payload_kind": kind, "payload": payload }),
+            endpoints: vec![],
+        }
+    }
+
+    fn codes_of(items: &[ReviewItem], id: &str) -> Vec<&'static str> {
+        items
+            .iter()
+            .filter(|i| i.object_id == id)
+            .map(|i| i.code)
+            .collect()
+    }
+
+    #[test]
+    fn book_local_references_skip_function_arguments_and_superscripts() {
+        let hits = book_local_references(&[
+            "$f(x)=\\frac{b_0+\\dots}{Q(x)}$，其中 $b_j$ 由关系 (83) 确定。",
+            "数列满足关系（80）。定理 8 的分式不能直接使用。",
+            "$f(1)=0$，$a_{(2)}$，$x^{(3)}$，$(1-x)^{-1}$，$g(12)$。",
+            "公式 1 与 Theorem 2 以及 isTheorem3",
+        ]);
+        assert_eq!(
+            hits,
+            vec!["(83)", "（80）", "定理 8", "公式 1", "Theorem 2"]
+        );
+        assert!(
+            book_local_references(&["$\\sum_{k\\ge 0} a_k x^k$，对一切 $n \\ge 1$"]).is_empty()
+        );
+    }
+
+    /// Regression: sandbox change set a8cdc8 (定理 8) v2 — book formula
+    /// numbers in a shared declaration, a procedural "branch" and a symbol
+    /// mapped to a bare noun all reach the reviewer as targeted review items.
+    #[test]
+    fn theorem8_proposal_surfaces_self_containment_review_items() {
+        let bilingual = json!([
+            { "lang": "zh", "label": "线性循环数列的母函数公式" },
+            { "lang": "en", "label": "Generating function of a linear recurrent sequence" }
+        ]);
+        let final_map = BTreeMap::from([
+            (
+                "e.theorem8".to_owned(),
+                review_obj(
+                    "e.theorem8",
+                    "SemanticEntity",
+                    json!({
+                        "semantic_kind": "declaration",
+                        "home_theory": "e.theory",
+                        "preferred_labels": bilingual,
+                        "declaration": {
+                            "declaration_kind": "theorem",
+                            "guards": [
+                                { "guard_id": "homogeneous", "predicate": { "text": "递推关系没有与 $a_n$ 无关的自由项。" } },
+                                { "guard_id": "nonhomogeneous", "predicate": { "text": "递推关系还有一个不依赖 $a_n$ 的自由项。" } }
+                            ],
+                            "branches": [
+                                { "branch_id": "ordinary_rational_generating_function", "guards": ["homogeneous"],
+                                  "assumptions": [ { "text": "数列满足关系 (80)。" } ],
+                                  "conclusion": { "text": "$$f(x)=\\frac{b_0+\\dots+b_{k-1}x^{k-1}}{1-c_1x-\\dots-c_kx^k},$$ 其中 $b_0,\\dots,b_{k-1}$ 由关系 (83) 确定。" } },
+                                { "branch_id": "free_term_adjustment", "guards": ["nonhomogeneous"],
+                                  "conclusion": { "text": "定理 8 的分式不能直接使用；需先把自由项的母函数从整个方程中移出，再确定数列的母函数。" } }
+                            ]
+                        }
+                    }),
+                ),
+            ),
+            (
+                "b.representation".to_owned(),
+                review_obj(
+                    "b.representation",
+                    "RepresentationBinding",
+                    json!({
+                        "dialect_scope": "ds.section6",
+                        "representation": "r.fps",
+                        "symbol_map": [
+                            { "local_symbol": "f(x)", "target_expr": { "text": "$\\sum_{n\\ge 0}a_nx^n$" } },
+                            { "local_symbol": "1-c_1x-...-c_kx^k", "target_expr": { "text": "特征多项式" } }
+                        ]
+                    }),
+                ),
+            ),
+        ]);
+        let own = BTreeSet::from(["e.theorem8".to_owned(), "b.representation".to_owned()]);
+        let items = review_items(&final_map, &own, Some("e.theorem8"));
+        let entity = codes_of(&items, "e.theorem8");
+        assert!(entity.contains(&"book_local_numbering"), "{items:?}");
+        assert!(
+            entity.contains(&"branch_conclusion_without_formula"),
+            "{items:?}"
+        );
+        let numbering = items
+            .iter()
+            .find(|i| i.code == "book_local_numbering")
+            .unwrap();
+        for hit in ["「(80)」", "「(83)」", "「定理 8」"] {
+            assert!(numbering.message.contains(hit), "{}", numbering.message);
+        }
+        let branch = items
+            .iter()
+            .find(|i| i.code == "branch_conclusion_without_formula")
+            .unwrap();
+        assert!(branch.message.contains("free_term_adjustment"));
+        assert!(
+            !branch
+                .message
+                .contains("ordinary_rational_generating_function")
+        );
+        let binding = items
+            .iter()
+            .find(|i| i.object_id == "b.representation" && i.code == "target_expr_not_math")
+            .expect("target_expr_not_math");
+        assert!(binding.message.contains("1-c_1x-...-c_kx^k"));
+        assert!(!binding.message.contains("f(x)"));
+    }
+
+    #[test]
+    fn self_contained_objects_get_no_self_containment_items() {
+        let final_map = BTreeMap::from([(
+            "e.thm".to_owned(),
+            review_obj(
+                "e.thm",
+                "SemanticEntity",
+                json!({
+                    "semantic_kind": "declaration",
+                    "home_theory": "e.theory",
+                    "preferred_labels": [
+                        { "lang": "zh", "label": "几何和" }, { "lang": "en", "label": "Geometric sum" }
+                    ],
+                    "declaration": {
+                        "declaration_kind": "theorem",
+                        "branches": [
+                            { "branch_id": "regular", "conclusion": { "text": "$\\sum_{k<N} x^k = \\frac{1-x^N}{1-x}$" } },
+                            { "branch_id": "degenerate", "conclusion": { "text": "$\\sum_{k<N} 1^k = N$" } }
+                        ]
+                    }
+                }),
+            ),
+        )]);
+        let items = review_items(
+            &final_map,
+            &BTreeSet::from(["e.thm".to_owned()]),
+            Some("e.thm"),
+        );
+        let codes = codes_of(&items, "e.thm");
+        assert!(!codes.contains(&"book_local_numbering"), "{items:?}");
+        assert!(
+            !codes.contains(&"branch_conclusion_without_formula"),
+            "{items:?}"
         );
     }
 }

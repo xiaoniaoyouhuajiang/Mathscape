@@ -4,11 +4,13 @@
 
 mod ask;
 mod canonical;
+mod curation;
 mod ensure;
 mod errata;
 mod graph;
 mod grep;
 mod ink;
+mod inquiry;
 mod lean;
 mod locate;
 mod material;
@@ -69,6 +71,9 @@ pub const SAGE_DOCS: &str = "sage.docs";
 pub const SAGE_PROBE: &str = "sage.probe";
 pub const SCENE_PROPOSE: &str = "scene.propose";
 pub const SCENE_GET: &str = "scene.get";
+pub const INQUIRY_LIST: &str = "inquiry.list";
+pub const CURATION_REQUEST: &str = "curation.request";
+pub const INGEST_PROPOSE: &str = "ingest.propose";
 
 /// Version of the `tools/list` table (names, descriptions, input schemas)
 /// that the bundled `mathscape-worknet` skill is written against; the skill
@@ -115,7 +120,10 @@ pub const SCENE_GET: &str = "scene.get";
 /// `/24`: Extends `scene.propose` (Proposal 1 Slice 2b) with `vector_space_3d`
 /// (controlled Three.js 3D subspace/hyperplane/slider viewer) and `composite`
 /// (two-pane linked scenes, e.g. `matrix_stepper` + `vector_space_3d`).
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/24";
+/// `/25`: Learner-layer inquiries (docs/proposals/inquiry-anchored-learning-map-v0.1.md):
+/// new read-only `inquiry.list` (21 tools); `propose_changes` accepts
+/// `serves` (inquiry ids or `"exploration"`).
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/27";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -147,7 +155,7 @@ pub fn tool_table_fingerprint() -> String {
 }
 
 /// Stable `tools/list` order. New tools are appended; existing entries stay put.
-pub const TOOL_NAMES: [&str; 20] = [
+pub const TOOL_NAMES: [&str; 23] = [
     WORKSPACE_SEARCH,
     MATERIAL_READ,
     MATERIAL_GREP,
@@ -168,6 +176,9 @@ pub const TOOL_NAMES: [&str; 20] = [
     SAGE_PROBE,
     SCENE_PROPOSE,
     SCENE_GET,
+    INQUIRY_LIST,
+    CURATION_REQUEST,
+    INGEST_PROPOSE,
 ];
 
 /// MCP `annotations` for the read-only tools.
@@ -211,6 +222,7 @@ fn with_annotations(mut definition: Value) -> Value {
         Some(PROPOSE_CHANGES) => propose::propose_annotations(),
         Some(GET_CHANGE_SET) | Some(LIST_CHANGE_SETS) => propose::get_annotations(),
         Some(USER_ASK) => ask::annotations(),
+        Some(CURATION_REQUEST) | Some(INGEST_PROPOSE) => curation::annotations(),
         _ => read_only_annotations(),
     };
     if let Some(object) = definition.as_object_mut() {
@@ -242,6 +254,9 @@ pub fn tool_definitions() -> Vec<Value> {
         sage::probe_definition(),
         scene::propose_definition(),
         scene::get_definition(),
+        inquiry::definition(),
+        curation::request_definition(),
+        curation::propose_definition(),
     ]
     .into_iter()
     .map(with_annotations)
@@ -296,6 +311,9 @@ pub fn call(
         SAGE_PROBE => structured(sage::probe(workspace, arguments)),
         SCENE_PROPOSE => structured(scene::propose(workspace, arguments)),
         SCENE_GET => structured(scene::get(workspace, arguments)),
+        INQUIRY_LIST => structured(inquiry::call(workspace, arguments)),
+        CURATION_REQUEST => structured(curation::request(workspace, arguments)),
+        INGEST_PROPOSE => structured(curation::propose(workspace, arguments)),
         _ => None,
     }
 }
@@ -349,8 +367,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/24",
-        "8a825bd37aa5eaff66774c8a62f2b4bb54a1cf532b07d63cc6ee052c214af634",
+        "mathscape-mcp/27",
+        "3e58d1a051fa972c205973e71461aa9c9a2ce8d23852681a8789e2f1fb996454",
     );
 
     #[test]

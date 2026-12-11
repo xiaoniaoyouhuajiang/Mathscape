@@ -1,0 +1,564 @@
+//! Desktop commands for the user's own learning questions (learner layer,
+//! docs/proposals/inquiry-anchored-learning-map-v0.1.md §2).
+//!
+//! Inquiries are user-owned notebook state: only these Desktop commands
+//! create, rewrite or close them; agents read them with `inquiry.list` and
+//! cite them in `propose_changes.serves`. Proposals that serve no inquiry
+//! leave exploration records that the user can attach here.
+//!
+//! Demonstration receipts (§4) are the user's own: recorded, self-assessed
+//! and withdrawn only here. An inquiry is marked answered only through
+//! [`resolve`], which needs a receipt the user self-assessed `understood`.
+//!
+//! Every command may name an investigation (a live sandbox session reviewed
+//! from the dialogue dock); its workspace is then used, as for change sets.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use mathscape_store_sqlite::{
+    Inquiry, InquiryLink, InquiryLinkOrigin, InquiryMode, InquiryReceipt, InquiryStatus,
+    InquiryUpdate, NewInquiry, NewReceipt, ProposalServes, ReceiptSource, ReceiptUpdate,
+    SqliteArtifactStore,
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use tauri::State;
+
+use crate::DesktopState;
+use crate::change_sets::{blocking, workspace_for};
+use crate::sandbox::SandboxState;
+
+const ACTOR: &str = "mathscape-desktop-user";
+const TITLE_CHARS: usize = 120;
+
+fn now() -> String {
+    let duration = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("unix:{}.{:09}", duration.as_secs(), duration.subsec_nanos())
+}
+
+fn open_store(root: &Path) -> Result<SqliteArtifactStore, String> {
+    SqliteArtifactStore::open(&root.join("mathscape.sqlite3")).map_err(|error| error.to_string())
+}
+
+/// A change set as the inquiry board shows it.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedChangeSet {
+    pub change_set_id: String,
+    pub investigation_id: String,
+    /// First characters of the active version's rationale.
+    pub title: String,
+    /// Active version state (`staged`, `blocked`, `accepted`, …); `None` when unknown.
+    pub state: Option<String>,
+    pub origin: InquiryLinkOrigin,
+    pub recorded_at: String,
+    /// Map object ids the active version creates, edits or retires (staged
+    /// creations keep their ids when accepted); drives the inquiry map lens.
+    pub objects: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InquiryView {
+    #[serde(flatten)]
+    pub inquiry: Inquiry,
+    pub serving: Vec<LinkedChangeSet>,
+    /// The user's live (not withdrawn) receipts, oldest first.
+    pub receipts: Vec<InquiryReceipt>,
+}
+
+/// An ink snapshot a handwritten receipt can cite.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiptInkChoice {
+    pub snapshot_id: String,
+    pub document_id: String,
+    pub document_title: String,
+    pub label: Option<String>,
+    pub created_at: String,
+}
+
+/// An exploration record: a change set that serves no inquiry yet.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExplorationView {
+    #[serde(flatten)]
+    pub change_set: LinkedChangeSet,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InquiryBoard {
+    pub inquiries: Vec<InquiryView>,
+    pub explorations: Vec<ExplorationView>,
+    /// Newest first.
+    pub ink_snapshots: Vec<ReceiptInkChoice>,
+}
+
+/// One inquiry a change set serves, for the review page header.
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServedInquiry {
+    pub inquiry_id: String,
+    /// `None` when the id names no inquiry (the proposal is then blocked).
+    pub text: Option<String>,
+    pub refined_text: Option<String>,
+    pub mode: Option<InquiryMode>,
+    pub status: Option<InquiryStatus>,
+    /// `proposal` (declared in `serves`) or `user` (attached in Desktop).
+    pub origin: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServesView {
+    /// The proposal declares no inquiry (`"exploration"` or no `serves`).
+    pub exploration: bool,
+    pub inquiries: Vec<ServedInquiry>,
+}
+
+/// What one change set version serves: its declared `serves` plus the
+/// user's attachments.
+pub fn serves_view(
+    proposal: &serde_json::Value,
+    change_set_id: &str,
+    inquiries: &BTreeMap<String, Inquiry>,
+    links: &[InquiryLink],
+) -> ServesView {
+    let brief = |id: &str, origin: &str| {
+        let inquiry = inquiries.get(id);
+        ServedInquiry {
+            inquiry_id: id.to_owned(),
+            text: inquiry.map(|i| i.text.clone()),
+            refined_text: inquiry.and_then(|i| i.refined_text.clone()),
+            mode: inquiry.map(|i| i.mode),
+            status: inquiry.map(|i| i.status),
+            origin: origin.to_owned(),
+        }
+    };
+    let (exploration, mut served) = match ProposalServes::of_proposal(proposal) {
+        ProposalServes::Inquiries(ids) => {
+            let mut out: Vec<ServedInquiry> = vec![];
+            for id in ids {
+                if !out.iter().any(|s| s.inquiry_id == id) {
+                    out.push(brief(&id, "proposal"));
+                }
+            }
+            (false, out)
+        }
+        ProposalServes::Exploration => (true, vec![]),
+    };
+    for link in links.iter().filter(|link| {
+        link.change_set_id == change_set_id && link.origin == InquiryLinkOrigin::User
+    }) {
+        if let Some(id) = link.inquiry_id.as_deref()
+            && !served.iter().any(|s| s.inquiry_id == id)
+        {
+            served.push(brief(id, "user"));
+        }
+    }
+    ServesView {
+        exploration,
+        inquiries: served,
+    }
+}
+
+/// Object ids a proposal version touches: its staged ids and the targets of
+/// its edits and retirements.
+fn touched_objects(record: &mathscape_store_sqlite::ProposedChangeRecord) -> Vec<String> {
+    let mut ids: Vec<String> = vec![];
+    let mut push = |id: Option<&str>| {
+        if let Some(id) = id.filter(|id| !id.is_empty())
+            && !ids.iter().any(|seen| seen == id)
+        {
+            ids.push(id.to_owned());
+        }
+    };
+    if let Some(staged) = record.result["staged_ids"].as_object() {
+        for id in staged.values() {
+            push(id.as_str());
+        }
+    }
+    for slot in ["proposed_objects", "proposed_relations"] {
+        for item in record.proposal[slot].as_array().into_iter().flatten() {
+            push(item["target_id"].as_str());
+        }
+    }
+    ids
+}
+
+struct Summary {
+    title: String,
+    state: String,
+    objects: Vec<String>,
+}
+
+/// Title, state and touched objects of the active version of every change
+/// set in `links`.
+fn change_set_summaries(
+    store: &SqliteArtifactStore,
+    links: &[InquiryLink],
+) -> Result<BTreeMap<String, Summary>, String> {
+    let mut out = BTreeMap::new();
+    let mut investigations: Vec<&str> = links.iter().map(|l| l.investigation_id.as_str()).collect();
+    investigations.sort_unstable();
+    investigations.dedup();
+    for investigation in investigations {
+        let versions = store
+            .list_change_set_versions(investigation)
+            .map_err(|error| error.to_string())?;
+        for item in versions {
+            let record = item.record;
+            let newer = out
+                .get(&record.change_set_id)
+                .is_none_or(|(_, version): &(Summary, i64)| record.version > *version);
+            if newer {
+                let title: String = record.proposal["rationale"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(TITLE_CHARS)
+                    .collect();
+                let summary = Summary {
+                    title,
+                    objects: touched_objects(&record),
+                    state: record.state.clone(),
+                };
+                out.insert(record.change_set_id.clone(), (summary, record.version));
+            }
+        }
+    }
+    Ok(out
+        .into_iter()
+        .map(|(id, (summary, _))| (id, summary))
+        .collect())
+}
+
+fn ink_choices(store: &SqliteArtifactStore) -> Result<Vec<ReceiptInkChoice>, String> {
+    let mut out = vec![];
+    for doc in store
+        .list_ink_documents()
+        .map_err(|error| error.to_string())?
+    {
+        for snap in store
+            .list_ink_snapshots(&doc.document_id)
+            .map_err(|error| error.to_string())?
+        {
+            out.push(ReceiptInkChoice {
+                snapshot_id: snap.snapshot_id,
+                document_id: doc.document_id.clone(),
+                document_title: doc.title.clone(),
+                label: snap.label,
+                created_at: snap.created_at,
+            });
+        }
+    }
+    out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    Ok(out)
+}
+
+pub fn board(root: &Path) -> Result<InquiryBoard, String> {
+    let store = open_store(root)?;
+    let inquiries = store.list_inquiries().map_err(|error| error.to_string())?;
+    let mut receipts: BTreeMap<String, Vec<InquiryReceipt>> = BTreeMap::new();
+    for receipt in store
+        .list_inquiry_receipts()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|receipt| receipt.withdrawn_at.is_none())
+    {
+        receipts
+            .entry(receipt.inquiry_id.clone())
+            .or_default()
+            .push(receipt);
+    }
+    let links = store
+        .list_inquiry_links()
+        .map_err(|error| error.to_string())?;
+    let summaries = change_set_summaries(&store, &links)?;
+    let linked = |link: &InquiryLink| {
+        let summary = summaries.get(&link.change_set_id);
+        LinkedChangeSet {
+            change_set_id: link.change_set_id.clone(),
+            investigation_id: link.investigation_id.clone(),
+            title: summary.map(|s| s.title.clone()).unwrap_or_default(),
+            state: summary.map(|s| s.state.clone()),
+            origin: link.origin,
+            recorded_at: link.recorded_at.clone(),
+            objects: summary.map(|s| s.objects.clone()).unwrap_or_default(),
+        }
+    };
+    let inquiries = inquiries
+        .into_iter()
+        .map(|inquiry| {
+            let mut serving: Vec<LinkedChangeSet> = vec![];
+            for link in links
+                .iter()
+                .filter(|l| l.inquiry_id.as_deref() == Some(inquiry.inquiry_id.as_str()))
+            {
+                if !serving
+                    .iter()
+                    .any(|s| s.change_set_id == link.change_set_id)
+                {
+                    serving.push(linked(link));
+                }
+            }
+            let receipts = receipts.remove(&inquiry.inquiry_id).unwrap_or_default();
+            InquiryView {
+                inquiry,
+                serving,
+                receipts,
+            }
+        })
+        .collect();
+    let explorations = links
+        .iter()
+        .filter(|link| link.inquiry_id.is_none())
+        .filter(|link| {
+            !links.iter().any(|other| {
+                other.change_set_id == link.change_set_id && other.inquiry_id.is_some()
+            })
+        })
+        .map(|link| ExplorationView {
+            change_set: linked(link),
+            note: link.note.clone(),
+        })
+        .collect();
+    Ok(InquiryBoard {
+        inquiries,
+        explorations,
+        ink_snapshots: ink_choices(&store)?,
+    })
+}
+
+pub fn create(root: &Path, input: &NewInquiry) -> Result<Inquiry, String> {
+    let mut store = open_store(root)?;
+    let at = now();
+    let bytes = serde_json::to_vec(&(input, &at)).map_err(|error| error.to_string())?;
+    let inquiry_id = format!("mathscape:inquiry/{:x}", Sha256::digest(bytes));
+    store
+        .create_inquiry(&inquiry_id, input, ACTOR, &at)
+        .map_err(|error| error.to_string())
+}
+
+pub fn update(root: &Path, update: &InquiryUpdate) -> Result<Inquiry, String> {
+    open_store(root)?
+        .update_inquiry(update, &now())
+        .map_err(|error| error.to_string())
+}
+
+/// Records a receipt. A handwritten one gets the note title and snapshot
+/// label from the store, not from the caller.
+pub fn create_receipt(root: &Path, input: &NewReceipt) -> Result<InquiryReceipt, String> {
+    let mut store = open_store(root)?;
+    let mut input = input.clone();
+    if let ReceiptSource::InkSnapshot {
+        snapshot_id,
+        document_id,
+        document_title,
+        label,
+    } = &mut input.source
+    {
+        let snapshot = store
+            .open_ink_snapshot(snapshot_id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("ink snapshot {snapshot_id} does not exist"))?;
+        document_id.clone_from(&snapshot.document_id);
+        *label = snapshot.label;
+        *document_title = store
+            .list_ink_documents()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|doc| doc.document_id == snapshot.document_id)
+            .map(|doc| doc.title)
+            .unwrap_or_default();
+    }
+    let at = now();
+    let bytes = serde_json::to_vec(&(&input, &at)).map_err(|error| error.to_string())?;
+    let receipt_id = format!("mathscape:inquiry-receipt/{:x}", Sha256::digest(bytes));
+    store
+        .create_inquiry_receipt(&receipt_id, &input, ACTOR, &at)
+        .map_err(|error| error.to_string())
+}
+
+pub fn update_receipt(root: &Path, update: &ReceiptUpdate) -> Result<InquiryReceipt, String> {
+    open_store(root)?
+        .update_inquiry_receipt(update, &now())
+        .map_err(|error| error.to_string())
+}
+
+pub fn withdraw_receipt(root: &Path, receipt_id: &str) -> Result<InquiryReceipt, String> {
+    open_store(root)?
+        .withdraw_inquiry_receipt(receipt_id, &now())
+        .map_err(|error| error.to_string())
+}
+
+pub fn resolve(root: &Path, inquiry_id: &str, summary: Option<&str>) -> Result<Inquiry, String> {
+    open_store(root)?
+        .resolve_inquiry(inquiry_id, summary, &now())
+        .map_err(|error| error.to_string())
+}
+
+pub fn attach(root: &Path, change_set_id: &str, inquiry_id: &str) -> Result<InquiryLink, String> {
+    open_store(root)?
+        .attach_change_set_to_inquiry(change_set_id, inquiry_id, ACTOR, &now())
+        .map_err(|error| error.to_string())
+}
+
+pub fn detach(root: &Path, change_set_id: &str, inquiry_id: &str) -> Result<bool, String> {
+    open_store(root)?
+        .detach_change_set_from_inquiry(change_set_id, inquiry_id)
+        .map_err(|error| error.to_string())
+}
+
+async fn root_for(
+    investigation_id: Option<String>,
+    desktop: &DesktopState,
+    sandbox: &SandboxState,
+) -> Result<PathBuf, String> {
+    match investigation_id {
+        Some(investigation) => workspace_for(desktop, sandbox, &investigation).await,
+        None => Ok(desktop.service().workspace_root().to_path_buf()),
+    }
+}
+
+#[tauri::command]
+pub async fn list_inquiries(
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<InquiryBoard, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || board(&root)).await
+}
+
+#[tauri::command]
+pub async fn create_inquiry(
+    input: NewInquiry,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<Inquiry, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || create(&root, &input)).await
+}
+
+#[tauri::command]
+pub async fn update_inquiry(
+    update: InquiryUpdate,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<Inquiry, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || self::update(&root, &update)).await
+}
+
+#[tauri::command]
+pub async fn attach_change_set_to_inquiry(
+    change_set_id: String,
+    inquiry_id: String,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<InquiryLink, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || attach(&root, &change_set_id, &inquiry_id)).await
+}
+
+#[tauri::command]
+pub async fn detach_change_set_from_inquiry(
+    change_set_id: String,
+    inquiry_id: String,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<bool, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || detach(&root, &change_set_id, &inquiry_id)).await
+}
+
+#[tauri::command]
+pub async fn create_inquiry_receipt(
+    input: NewReceipt,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<InquiryReceipt, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || create_receipt(&root, &input)).await
+}
+
+#[tauri::command]
+pub async fn update_inquiry_receipt(
+    update: ReceiptUpdate,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<InquiryReceipt, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || update_receipt(&root, &update)).await
+}
+
+#[tauri::command]
+pub async fn withdraw_inquiry_receipt(
+    receipt_id: String,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<InquiryReceipt, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || withdraw_receipt(&root, &receipt_id)).await
+}
+
+#[tauri::command]
+pub async fn resolve_inquiry(
+    inquiry_id: String,
+    summary: Option<String>,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<Inquiry, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || resolve(&root, &inquiry_id, summary.as_deref())).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mathscape_store_sqlite::ProposedChangeRecord;
+    use serde_json::json;
+
+    #[test]
+    fn the_lens_covers_created_edited_and_retired_objects_once() {
+        let record = ProposedChangeRecord {
+            change_set_id: "cs".into(),
+            version: 1,
+            investigation_id: "sandbox:s".into(),
+            round_id: "r".into(),
+            generation: "r".into(),
+            request_id: "q".into(),
+            request_fingerprint: "sha256:x".into(),
+            proposal: json!({
+                "proposed_objects": [
+                    {"local_ref": "u1", "op": "create"},
+                    {"local_ref": "e1", "op": "update", "target_id": "obj-old"}
+                ],
+                "proposed_relations": [{"local_ref": "r1", "op": "retire", "target_id": "rel-old"}]
+            }),
+            result: json!({ "staged_ids": { "u1": "obj-new", "e1": "obj-old" } }),
+            state: "staged".into(),
+            base_commit: None,
+            created_at: "t".into(),
+            proposed_by: "agent:codex".into(),
+        };
+        let mut objects = touched_objects(&record);
+        objects.sort();
+        assert_eq!(objects, vec!["obj-new", "obj-old", "rel-old"]);
+    }
+}

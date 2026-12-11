@@ -182,6 +182,64 @@ pub struct IncidenceGraph {
 }
 
 impl IncidenceGraph {
+    /// The graph without the entity nodes standing for `domain_ids` (by
+    /// domain id or a folded alias), the relation vertices attached to them,
+    /// and every edge touching a removed node. Used for 「移出地图」.
+    pub fn without_entities(&self, domain_ids: &std::collections::BTreeSet<String>) -> Self {
+        if domain_ids.is_empty() {
+            return self.clone();
+        }
+        let hidden = |node: &IncidenceNode| {
+            node.element_kind == IncidenceNodeKind::Entity
+                && (node
+                    .domain_id
+                    .as_ref()
+                    .is_some_and(|id| domain_ids.contains(id.as_str()))
+                    || (!node.aliased_artifact_ids.is_empty()
+                        && node
+                            .aliased_artifact_ids
+                            .iter()
+                            .all(|id| domain_ids.contains(id.as_str()))))
+        };
+        let mut removed: std::collections::BTreeSet<&RenderElementId> = self
+            .nodes
+            .iter()
+            .filter(|node| hidden(node))
+            .map(|node| &node.id)
+            .collect();
+        let relations: std::collections::BTreeSet<&RenderElementId> = self
+            .nodes
+            .iter()
+            .filter(|node| node.element_kind == IncidenceNodeKind::Relation)
+            .map(|node| &node.id)
+            .collect();
+        for edge in &self.edges {
+            for (relation, other) in [(&edge.source, &edge.target), (&edge.target, &edge.source)] {
+                if relations.contains(relation) && removed.contains(other) {
+                    removed.insert(relation);
+                }
+            }
+        }
+        let removed: std::collections::BTreeSet<RenderElementId> =
+            removed.into_iter().cloned().collect();
+        Self {
+            schema_version: self.schema_version.clone(),
+            lens: self.lens,
+            nodes: self
+                .nodes
+                .iter()
+                .filter(|node| !removed.contains(&node.id))
+                .cloned()
+                .collect(),
+            edges: self
+                .edges
+                .iter()
+                .filter(|edge| !removed.contains(&edge.source) && !removed.contains(&edge.target))
+                .cloned()
+                .collect(),
+        }
+    }
+
     pub fn project(projection: &GraphProjection) -> Self {
         let mut nodes = Vec::with_capacity(
             projection.groups().len() + projection.nodes().len() + projection.relations().len(),

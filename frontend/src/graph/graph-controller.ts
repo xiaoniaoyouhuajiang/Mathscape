@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { THEME_CHANGED } from "../shell/theme-manager";
 import type { Core, EdgeSingular, NodeSingular } from "cytoscape";
 import type { DesktopSnapshot } from "../artifact/types";
@@ -7,6 +8,7 @@ import {
   showContextMenu,
   type ContextMenuItem,
 } from "./context-menu";
+import { applyInquiryReceiptMarks } from "./inquiry-overlay";
 import { applyStagedOverlay } from "./staged-overlay";
 import {
   applyFocusScope,
@@ -110,6 +112,10 @@ export interface GraphControllerDelegate {
   getSnapshot: () => DesktopSnapshot | undefined;
   /** N2: a synthesized "我的手稿" node was clicked. */
   onOpenInkNote?: (documentId: string) => void;
+  /** 「移出地图」 for a material node (its id plus folded aliases). */
+  onHideMaterial?: (artifactIds: string[], label: string) => void;
+  /** Puts every material taken off the map back. */
+  onRestoreMaterials?: () => void;
 }
 
 export class GraphController {
@@ -138,6 +144,8 @@ export class GraphController {
   private showInkNotes = false;
   private inkOverlayResult: InkOverlayResult = { drawn: 0, hidden: 0 };
   private errataReviewOverlay: Record<string, number> = {};
+  /** Objects covered by the user's receipts while the inquiry lens is on. */
+  private inquiryReceiptMarks: ReadonlySet<string> = new Set();
   private inkToggleLabel: HTMLElement | undefined;
   /** Order-invariant base positions computed by deterministic `cose` on the full active landscape. */
   private basePositions = new Map<string, MapPoint>();
@@ -331,6 +339,22 @@ export class GraphController {
     this.customFocusScope =
       nodeIds === null ? null : { nodeIds, relationIds: relationIds ?? null };
     this.applyEffectiveFocusAndSelection();
+  }
+
+  /** 「我的问题」 lens: receipt-covered objects get a mark (empty set clears). */
+  setInquiryReceiptMarks(domainIds: ReadonlySet<string>): void {
+    this.inquiryReceiptMarks = domainIds;
+    if (this.graphCore) applyInquiryReceiptMarks(this.graphCore, domainIds);
+  }
+
+  /** Fits the view to the elements in the current focus scope. */
+  fitFocus(): void {
+    this.fitInFocusElements();
+  }
+
+  /** Whether a root-node focus (the focus bar) is active. */
+  hasRootFocus(): boolean {
+    return this.focusRootId !== null;
   }
 
   centerDomainObject(domainId: string): void {
@@ -778,6 +802,7 @@ export class GraphController {
     this.focusScope = posture.inScopeNodeIds;
     this.focusRelationScope = posture.inScopeRelationIds;
     applyStagedOverlay(this.graphCore, this.delegate.getSnapshot()?.investigation);
+    applyInquiryReceiptMarks(this.graphCore, this.inquiryReceiptMarks);
     this.inkOverlayResult = applyInkOverlay(this.graphCore, this.inkOverlay, this.showInkNotes);
     applyErrataReviewOverlay(this.graphCore, this.errataReviewOverlay);
     this.applyEffectiveFocusAndSelection();
@@ -976,6 +1001,13 @@ export class GraphController {
       if (this.focusRootId !== null) {
         items.push({ label: "返回全图", onSelect: () => this.exitFocus() });
       }
+      const hidden = this.delegate.getSnapshot()?.hidden_materials?.length ?? 0;
+      if (hidden > 0 && this.delegate.onRestoreMaterials) {
+        items.push({
+          label: t("map.restoreMaterials", { count: hidden }),
+          onSelect: () => this.delegate.onRestoreMaterials?.(),
+        });
+      }
       showContextMenu(event.originalEvent.clientX, event.originalEvent.clientY, items);
     });
   }
@@ -992,6 +1024,13 @@ export class GraphController {
         label: "在研读透镜中展开此材料",
         onSelect: () => this.enterStudyPosture(matMatch?.artifact_id ?? targetMatId),
       });
+      if (this.delegate.onHideMaterial) {
+        const ids = [targetMatId, ...(node.aliased_artifact_ids ?? [])];
+        items.push({
+          label: t("map.hideMaterial"),
+          onSelect: () => this.delegate.onHideMaterial?.(ids, node.label),
+        });
+      }
     }
     if (node?.domain_kind === "SourceSemanticUnit" && node.domain_id !== null) {
       items.push({

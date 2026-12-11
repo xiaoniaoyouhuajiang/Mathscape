@@ -1,0 +1,98 @@
+/**
+ * Claim-by-claim review model: splits a semantic object into the claims a
+ * reader can check against the source one by one (assumptions, statement,
+ * guards, branch conclusions, exclusions, conventions…), each with the spans
+ * it cites itself. A learner need not understand the mathematics yet, only
+ * whether a claim and its quoted source say the same thing. Pure; no DOM.
+ */
+import { t } from "../i18n";
+import type { ProposalAnchor } from "../review/proposal-model";
+
+type Json = Record<string, unknown>;
+const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
+const obj = (value: unknown): Json | null =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : null;
+const arr = (value: unknown): Json[] =>
+  Array.isArray(value) ? value.filter((v): v is Json => v !== null && typeof v === "object") : [];
+
+export interface SemanticClaim {
+  /** Where the claim sits in the object, e.g. "Branch · rational · Conclusion". */
+  label: string;
+  /** Full claim text (markdown + TeX), never truncated. */
+  text: string;
+  /** Spans the claim cites (without `$new:`). */
+  evidenceRefs: string[];
+  /** Backend anchors found for `evidenceRefs`, in the same order. */
+  anchors: ProposalAnchor[];
+}
+
+function spanRefs(...sources: unknown[]): string[] {
+  for (const source of sources) {
+    const refs = (Array.isArray(obj(source)?.evidence_spans) ? (obj(source)!.evidence_spans as unknown[]) : [])
+      .map(str)
+      .filter((ref): ref is string => !!ref)
+      .map(ref => ref.replace(/^\$new:/, ""));
+    if (refs.length > 0) return [...new Set(refs)];
+  }
+  return [];
+}
+
+/** Every checkable claim of a semantic object (effective payload after an edit). */
+export function semanticClaims(kind: string, body: Json, anchors: ProposalAnchor[] = []): SemanticClaim[] {
+  const byRef = new Map<string, ProposalAnchor>();
+  for (const anchor of anchors) {
+    byRef.set(anchor.span_ref, anchor);
+    if (anchor.span_id && !byRef.has(anchor.span_id)) byRef.set(anchor.span_id, anchor);
+  }
+  const claims: SemanticClaim[] = [];
+  const push = (label: string, text: string | null, ...evidenceSources: unknown[]) => {
+    if (!text || !text.trim()) return;
+    const evidenceRefs = spanRefs(...evidenceSources);
+    claims.push({ label, text, evidenceRefs, anchors: evidenceRefs.flatMap(ref => byRef.get(ref) ?? []) });
+  };
+  const structured = (label: string, value: unknown, ...fallback: unknown[]) =>
+    push(label, str(obj(value)?.text), value, ...fallback);
+  const assumptions = (prefix: string, list: unknown, ...fallback: unknown[]) => {
+    for (const item of arr(list)) structured(`${prefix}${t("semantic.claim.assumption")}`, item, ...fallback);
+  };
+
+  if (kind === "semantic_entity") {
+    for (const [section, isSchema] of [[obj(body.declaration), false], [obj(body.problem_schema), true]] as const) {
+      if (!section) continue;
+      assumptions("", section.assumptions);
+      structured(t("semantic.claim.statement"), section.statement);
+      structured(t("semantic.claim.definiens"), section.definiens);
+      structured(t("semantic.claim.task"), section.task);
+      for (const guard of arr(section.guards)) {
+        structured(t("semantic.claim.guard", { name: str(guard.label) ?? str(guard.guard_id) ?? "?" }), guard.predicate, guard);
+      }
+      for (const branch of arr(section.branches)) {
+        const name = t("semantic.claim.branch", { name: str(branch.label) ?? str(branch.branch_id) ?? "?" });
+        assumptions(`${name} · `, branch.assumptions, branch);
+        structured(`${name} · ${t("semantic.claim.conclusion")}`, branch.conclusion, branch);
+        if (isSchema) structured(`${name} · ${t("semantic.claim.task")}`, branch.task, branch);
+      }
+      for (const exclusion of arr(section.exclusions)) {
+        const reason = str(exclusion.reason);
+        const text = str(obj(exclusion.case)?.text);
+        push(
+          `${t("semantic.claim.exclusion")}${str(exclusion.kind) ? ` · ${str(exclusion.kind)}` : ""}`,
+          text && reason ? `${text}\n\n${t("semantic.claim.reason", { reason })}` : text,
+          exclusion.case,
+          exclusion,
+        );
+      }
+    }
+  } else if (kind === "debt") {
+    push(t("semantic.claim.obligation"), str(body.obligation), body);
+  } else if (kind === "dialect_scope") {
+    for (const convention of arr(body.conventions)) {
+      push(t("semantic.claim.convention", { key: str(convention.key) ?? "?" }), str(convention.text), convention);
+    }
+    for (const symbol of arr(body.local_symbols)) {
+      const meaning = str(symbol.meaning);
+      push(t("semantic.claim.symbol", { symbol: str(symbol.symbol) ?? "?" }), meaning ? `${str(symbol.symbol) ?? ""}: ${meaning}` : null, symbol);
+    }
+  }
+  return claims;
+}

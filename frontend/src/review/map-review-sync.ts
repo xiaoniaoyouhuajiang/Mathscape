@@ -46,6 +46,21 @@ export function computeProposalMapScope(
     for (const id of collectTouchedDomainIds(member)) touchedDomains.add(id);
   }
 
+  const label = activeGroup.length > 1
+    ? `地图联动审核：依赖组（${activeGroup.length} 份提案）· 当前「${titleOf(activeItem)}」`
+    : `地图联动审核：「${titleOf(activeItem)}」v${activeItem.version}`;
+  return { ...computeDomainMapScope(graph, touchedDomains), description: label };
+}
+
+/**
+ * The map subgraph of a set of domain objects (map ids, including staged
+ * ones): the objects themselves plus their 1-hop relation context. Shared by
+ * map-linked review and the 「我的问题」 map lens.
+ */
+export function computeDomainMapScope(
+  graph: IncidenceGraph,
+  touchedDomains: ReadonlySet<string>,
+): { nodeIds: string[]; relationIds: string[] } {
   const nodeById = new Map<string, IncidenceNode>(graph.nodes.map((n) => [n.id, n]));
   const primaryEntities = new Set<string>();
   const primaryRelations = new Set<string>();
@@ -95,14 +110,9 @@ export function computeProposalMapScope(
     }
   }
 
-  const label = activeGroup.length > 1
-    ? `地图联动审核：依赖组（${activeGroup.length} 份提案）· 当前「${titleOf(activeItem)}」`
-    : `地图联动审核：「${titleOf(activeItem)}」v${activeItem.version}`;
-
   return {
     nodeIds: [...inScopeNodes],
     relationIds: [...inScopeRelations],
-    description: label,
   };
 }
 

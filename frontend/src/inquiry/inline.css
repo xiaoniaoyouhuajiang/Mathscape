@@ -1,0 +1,677 @@
+/* 「我的问题」 inline in the dialogue dock: warm-paper panel under the
+ * toolbar and a focus capsule above the composer. Heights animate through
+ * grid rows (0fr → 1fr) so the content below follows smoothly. */
+.inquiry-inline,
+.inquiry-focus-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    opacity 180ms ease;
+}
+
+.inquiry-inline.is-open,
+.inquiry-focus-slot.is-visible {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.inquiry-inline-inner,
+.inquiry-focus-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* May shrink when the dock is short: the content scrolls inside instead of
+ * pushing the dock header out of view. */
+.inquiry-inline {
+  flex: 0 1 auto;
+  min-height: 0;
+  border-bottom: 1px solid transparent;
+  background: var(--ms-panel);
+}
+
+.inquiry-inline.is-open {
+  border-bottom-color: var(--ms-border);
+}
+
+.inquiry-inline-inner {
+  display: flex;
+  flex-direction: column;
+}
+
+.inquiry-inline-content {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(56vh, 520px);
+  overflow-y: auto;
+  padding: 12px 16px 14px;
+}
+
+.inquiry-inline-form,
+.inquiry-inline-list,
+.inquiry-inline-explorations {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inquiry-inline-heading {
+  color: var(--ms-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.inquiry-inline-text {
+  min-height: 56px;
+  padding: 8px 12px;
+  line-height: 1.5;
+  resize: none;
+  font-size: 12.5px;
+}
+
+.inquiry-inline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.inquiry-inline-spacer {
+  flex: 1 1 auto;
+}
+
+.inquiry-inline-label {
+  min-width: 3.5em;
+  color: var(--ms-text-muted);
+  font-size: 11px;
+}
+
+.inquiry-inline-hint {
+  margin: 0;
+  color: var(--ms-text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.inquiry-inline-refined {
+  flex: 1 1 200px;
+  min-height: 30px;
+}
+
+/* Pill segmented control. */
+.inquiry-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--ms-border);
+  border-radius: 999px;
+  background: var(--ms-panel-deep);
+}
+
+.inquiry-pill {
+  min-height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  color: var(--ms-text-muted);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11.5px;
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.inquiry-pill:hover {
+  color: var(--ms-text-secondary);
+}
+
+.inquiry-pill.is-selected {
+  color: var(--ms-text);
+  background: var(--ms-panel-raised);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%), inset 0 0 0 1px var(--ms-control-border);
+  font-weight: 600;
+}
+
+.inquiry-pill:focus-visible,
+.inquiry-row-main:focus-visible,
+.inquiry-row-more:focus-visible,
+.inquiry-focus-main:focus-visible,
+.inquiry-focus-clear:focus-visible,
+.inquiry-inline-disclosure:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}
+
+/* Question rows. */
+.inquiry-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  border: 1px solid var(--ms-border);
+  border-radius: 10px;
+  background: var(--ms-panel-raised);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.inquiry-row:hover {
+  border-color: var(--ms-control-border);
+}
+
+.inquiry-row.is-focused {
+  border-color: color-mix(in srgb, var(--ms-accent) 60%, var(--ms-control-border));
+  background: color-mix(in srgb, var(--ms-selected) 40%, var(--ms-panel-raised));
+}
+
+.inquiry-row.status-dormant,
+.inquiry-row.status-dropped {
+  opacity: 0.62;
+}
+
+.inquiry-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 8px 4px 8px 12px;
+  border: 0;
+  border-radius: 10px 0 0 10px;
+  color: var(--ms-text);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.inquiry-row-text {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.inquiry-row-meta {
+  color: var(--ms-text-muted);
+  font-size: 11px;
+}
+
+.inquiry-row-more {
+  align-self: start;
+  margin: 6px 6px 0 0;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  color: var(--ms-text-muted);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.inquiry-row-more:hover,
+.inquiry-row-more[aria-expanded="true"] {
+  color: var(--ms-text);
+  background: var(--ms-control);
+}
+
+.inquiry-row-details {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 12px 10px;
+  border-top: 1px dashed var(--ms-border);
+}
+
+.inquiry-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--ms-text-secondary);
+  background: var(--ms-control);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.inquiry-mode-chip.mode-mastery { background: color-mix(in srgb, var(--ms-success) 26%, var(--ms-control)); }
+.inquiry-mode-chip.mode-unblock { background: color-mix(in srgb, var(--ms-star-gold) 28%, var(--ms-control)); }
+.inquiry-mode-chip.mode-perspective { background: color-mix(in srgb, var(--ms-candidate) 30%, var(--ms-control)); }
+
+.inquiry-serving {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ms-text-secondary);
+  font-size: 11.5px;
+  display: grid;
+  gap: 3px;
+}
+
+.inquiry-inline-disclosure {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  color: var(--ms-text-secondary);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.inquiry-inline-disclosure::before {
+  content: "▸ ";
+}
+
+.inquiry-inline-disclosure[aria-expanded="true"]::before {
+  content: "▾ ";
+}
+
+.inquiry-exploration {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border: 1px dashed var(--ms-control-border);
+  border-radius: 10px;
+}
+
+.inquiry-exploration .inquiry-row-text {
+  flex: 1 1 auto;
+}
+
+/* Demonstration receipts (details of a question). */
+.inquiry-receipts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ms-border);
+}
+
+.inquiry-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px 12px;
+  border: 1px solid var(--ms-border);
+  border-left: 3px solid var(--ms-control-border);
+  border-radius: 8px;
+  background: var(--ms-panel-deep);
+}
+
+.inquiry-receipt.assess-understood { border-left-color: color-mix(in srgb, var(--ms-success) 70%, var(--ms-control-border)); }
+.inquiry-receipt.assess-partly { border-left-color: color-mix(in srgb, var(--ms-star-gold) 70%, var(--ms-control-border)); }
+.inquiry-receipt.assess-not_yet { border-left-color: color-mix(in srgb, var(--ms-candidate) 60%, var(--ms-control-border)); }
+
+.inquiry-receipt-head,
+.inquiry-receipt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.inquiry-receipt-form {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--ms-text-secondary);
+  background: var(--ms-control);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.inquiry-receipt-withdraw {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ms-text-muted);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+
+.inquiry-receipt-withdraw:hover,
+.inquiry-receipt-withdraw.is-confirming {
+  color: var(--ms-error);
+  background: var(--ms-control);
+}
+
+.inquiry-receipt-ink {
+  margin: 0;
+  color: var(--ms-text-secondary);
+  font-size: 12px;
+}
+
+.inquiry-receipt-body-view {
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 12.5px;
+}
+
+.inquiry-receipt-body-view.is-code pre {
+  margin: 0;
+}
+
+.inquiry-receipt-covers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.inquiry-cover-chip {
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 10px;
+  border: 1px dashed var(--ms-control-border);
+  border-radius: 999px;
+  color: var(--ms-text-muted);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inquiry-cover-chip.is-on {
+  border-style: solid;
+  color: var(--ms-text);
+  background: var(--ms-panel-raised);
+}
+
+.inquiry-receipt-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ms-panel-raised);
+}
+
+.inquiry-feedback-item + .inquiry-feedback-item {
+  padding-top: 8px;
+  border-top: 1px dashed var(--ms-border);
+}
+
+.inquiry-feedback-item .markdown-body {
+  font-size: 12.5px;
+}
+
+.inquiry-feedback-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 6px;
+}
+
+.inquiry-check-chip {
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--ms-text-secondary);
+  background: var(--ms-control);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10.5px;
+}
+
+.inquiry-receipt-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 10px;
+  background: var(--ms-panel-raised);
+}
+
+.inquiry-receipt-body {
+  min-height: 34px;
+  padding: 8px 12px;
+  line-height: 1.5;
+  resize: vertical;
+  font-size: 12.5px;
+}
+
+.inquiry-receipt-body.is-code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.inquiry-receipt-new {
+  align-self: flex-start;
+}
+
+.inquiry-ink-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.inquiry-ink-choices .inquiry-pill {
+  border: 1px solid var(--ms-border);
+}
+
+.inquiry-resolve {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.inquiry-resolve.is-answered {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ms-success) 14%, var(--ms-panel-raised));
+}
+
+.inquiry-resolve-done {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.inquiry-resolve-summary {
+  color: var(--ms-text-secondary);
+  font-size: 12px;
+}
+
+.inquiry-resolve-summary-input {
+  flex: 1 1 220px;
+  min-height: 30px;
+}
+
+.inquiry-cover-chip:focus-visible,
+.inquiry-receipt-withdraw:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}
+
+/* "存为回执" on the user's own dialogue messages. */
+.sandbox-line.role-user {
+  position: relative;
+}
+
+.sandbox-line-action {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--ms-border);
+  border-radius: 999px;
+  color: var(--ms-text-muted);
+  background: var(--ms-panel-raised);
+  cursor: pointer;
+  font: inherit;
+  font-size: 10.5px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.sandbox-line:hover .sandbox-line-action,
+.sandbox-line-action:focus-visible {
+  opacity: 1;
+}
+
+.sandbox-line-action:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}
+
+/* Focus capsule above the composer. */
+.inquiry-focus-capsule {
+  display: flex;
+  align-items: stretch;
+  max-width: 100%;
+  margin-bottom: 2px;
+  border: 1px solid color-mix(in srgb, var(--ms-accent) 55%, var(--ms-control-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ms-selected) 36%, var(--ms-panel-raised));
+}
+
+.inquiry-focus-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 4px 4px 4px 12px;
+  border: 0;
+  border-radius: 999px 0 0 999px;
+  color: var(--ms-text);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+
+.inquiry-focus-eyebrow {
+  flex: none;
+  color: var(--ms-text-muted);
+  font-size: 10.5px;
+}
+
+.inquiry-focus-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inquiry-focus-lens {
+  flex: none;
+  align-self: center;
+  margin: 0 2px;
+  padding: 1px 9px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 999px;
+  color: var(--ms-text-muted);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10.5px;
+}
+
+.inquiry-focus-lens:hover {
+  color: var(--ms-text);
+  background: var(--ms-control);
+}
+
+.inquiry-focus-lens.is-on,
+.inquiry-lens-toggle.is-on {
+  border-color: color-mix(in srgb, var(--ms-accent) 60%, var(--ms-control-border));
+  color: var(--ms-text);
+  background: var(--ms-selected);
+}
+
+.inquiry-lens-toggle {
+  align-self: flex-start;
+}
+
+.inquiry-focus-lens:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}
+
+/* Map side of the lens: shares the focus bar's look, sits where it does. */
+.inquiry-lens-bar {
+  border-color: color-mix(in srgb, var(--ms-accent) 50%, var(--ms-control-border));
+}
+
+.inquiry-lens-bar strong {
+  max-width: 28em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  display: inline-block;
+}
+
+.inquiry-focus-clear {
+  flex: none;
+  width: 28px;
+  border: 0;
+  border-radius: 0 999px 999px 0;
+  color: var(--ms-text-muted);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+}
+
+.inquiry-focus-clear:hover {
+  color: var(--ms-text);
+  background: var(--ms-control);
+}
+
+.inquiry-focus-capsule.is-pulsing {
+  animation: inquiry-focus-pulse 640ms ease-out 1;
+}
+
+@keyframes inquiry-focus-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ms-accent) 55%, transparent); }
+  100% { box-shadow: 0 0 0 8px transparent; }
+}
+
+.sandbox-dock-inquiries.is-active {
+  border-color: var(--ms-control-border);
+  color: var(--ms-text);
+  background: var(--ms-panel-raised);
+}
+
+/* `html.reduce-motion` mirrors prefers-reduced-motion unless the 减少动效
+ * setting overrides it (core/motion.ts). */
+html.reduce-motion .inquiry-inline,
+html.reduce-motion .inquiry-focus-slot,
+html.reduce-motion .inquiry-pill,
+html.reduce-motion .inquiry-row,
+html.reduce-motion .sandbox-line-action {
+  transition: none;
+}
+
+html.reduce-motion .inquiry-focus-capsule.is-pulsing {
+  animation: none;
+}
+
+/* While the panel is open, the log and composer keep their room; the panel
+ * gives way and scrolls inside. */
+.inquiry-inline.is-open + .sandbox-dock-body {
+  min-height: 300px;
+}

@@ -209,3 +209,7 @@
 .study-neighbor-chip:hover { border-color: var(--ms-accent); background: var(--ms-selected); color: var(--ms-accent); }
 .study-neighbor-rel { color: var(--ms-text-secondary); }
 .study-briefing-debt { font-size: 11px; color: var(--ms-warning); line-height: 1.4; }
+
+.semantic-claim-evidence { display: grid; gap: 8px; }
+.semantic-claim-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; align-items: start; padding-top: 8px; border-top: 1px solid var(--ms-control-border); }
+.semantic-claim-text, .semantic-claim-source { display: grid; gap: 4px; min-width: 0; }

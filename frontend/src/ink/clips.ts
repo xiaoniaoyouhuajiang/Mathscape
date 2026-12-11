@@ -55,6 +55,7 @@ export interface PiSubmissionDraft {
   clips: InkClip[];
   user_note: string;
   submitted_at: string;
+  save_as_receipt?: boolean;
 }
 
 /** Wire body shared by WSS `submit_pi_turn` and Tauri `submit_pi_ink_turn`. */
@@ -65,6 +66,7 @@ export interface PiTurnPayload {
   thread_mode: PiThreadMode;
   clips: { page_id: string; stroke_ids: string[]; label?: string }[];
   note: string;
+  save_as_receipt?: boolean;
 }
 
 /** Server states of one submission; `unknown` = the PC never accepted it. */
@@ -91,6 +93,7 @@ export function piTurnPayload(draft: PiSubmissionDraft, documentId: string | und
         : { page_id: clip.page_id, stroke_ids: [...clip.stroke_ids] };
     }),
     note: draft.user_note,
+    ...(draft.save_as_receipt ? { save_as_receipt: true } : {}),
   };
 }
 

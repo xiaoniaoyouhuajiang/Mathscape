@@ -12,6 +12,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { errorMessage } from "../core/ipc";
 import { enterConfirmMessage, returnConfirmMessage } from "./format";
 
+/** Reserved dialogue session id bound directly to the regular (mother) workspace. */
+export const WORKSPACE_DIALOGUE_ID = "workspace";
+/** Canonical investigation id of the regular (mother) workspace dialogue. */
+export const WORKSPACE_INVESTIGATION_ID = "workspace:main";
+
+/** Maps a dialogue session id (`"workspace"` or a sandbox session id) to its investigation id. */
+export function dialogueInvestigationId(sessionId: string): string {
+  return sessionId === WORKSPACE_DIALOGUE_ID ? WORKSPACE_INVESTIGATION_ID : `sandbox:${sessionId}`;
+}
+
 export interface InWindowSandbox {
   sandboxSessionId: string;
   checkpointId: string;
@@ -21,6 +31,7 @@ export interface InWindowSandbox {
 export interface WorkspaceStatus {
   motherWorkspaceRoot: string;
   currentWorkspaceRoot: string;
+  dialogueSessionId?: string;
   sandbox: InWindowSandbox | null;
 }
 

@@ -15,6 +15,32 @@ const MIN_DISCOVERY_TIMEOUT_SECONDS: u64 = 30;
 const MAX_DISCOVERY_TIMEOUT_SECONDS: u64 = 1800;
 const MIN_CONNECT_TIMEOUT_SECONDS: u64 = 5;
 const MAX_CONNECT_TIMEOUT_SECONDS: u64 = 60;
+pub const DEFAULT_CURATION_MAX_ITEMS: u32 = 30;
+pub const DEFAULT_CURATION_MAX_FILE_MIB: u32 = 8;
+const MAX_CURATION_MAX_ITEMS: u32 = 200;
+const MAX_CURATION_MAX_FILE_MIB: u32 = 64;
+
+/// Whether curation rounds may use the network (docs/proposals/inquiry-curation-v0.1.md §1).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CurationNetworkPolicy {
+    Off,
+    #[default]
+    Allowed,
+}
+
+/// How long an approved curation directory grant lasts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CurationGrantScope {
+    /// Only the approved curation round.
+    #[default]
+    Round,
+    /// Until the app quits or leaves this workspace session.
+    Session,
+    /// As long as the question it served stays open.
+    Inquiry,
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -35,10 +61,27 @@ pub struct WorkspaceSettings {
     /// 「Loogle 常驻模式」. Older saved settings have no field: on.
     #[serde(default = "default_true")]
     loogle_resident: bool,
+    /// Curation (older saved settings have none: the defaults).
+    #[serde(default)]
+    curation_network: CurationNetworkPolicy,
+    #[serde(default)]
+    curation_grant_scope: CurationGrantScope,
+    #[serde(default = "default_curation_max_items")]
+    curation_max_items: u32,
+    #[serde(default = "default_curation_max_file_mib")]
+    curation_max_file_mib: u32,
 }
 
 const fn default_true() -> bool {
     true
+}
+
+const fn default_curation_max_items() -> u32 {
+    DEFAULT_CURATION_MAX_ITEMS
+}
+
+const fn default_curation_max_file_mib() -> u32 {
+    DEFAULT_CURATION_MAX_FILE_MIB
 }
 
 impl Default for WorkspaceSettings {
@@ -49,6 +92,10 @@ impl Default for WorkspaceSettings {
             discovery_timeout_seconds: DEFAULT_DISCOVERY_TIMEOUT_SECONDS,
             connect_timeout_seconds: DEFAULT_CONNECT_TIMEOUT_SECONDS,
             loogle_resident: true,
+            curation_network: CurationNetworkPolicy::Allowed,
+            curation_grant_scope: CurationGrantScope::Round,
+            curation_max_items: DEFAULT_CURATION_MAX_ITEMS,
+            curation_max_file_mib: DEFAULT_CURATION_MAX_FILE_MIB,
         }
     }
 }
@@ -75,7 +122,33 @@ impl WorkspaceSettings {
                 "connect timeout must be between {MIN_CONNECT_TIMEOUT_SECONDS} and {MAX_CONNECT_TIMEOUT_SECONDS} seconds"
             )));
         }
+        if !(1..=MAX_CURATION_MAX_ITEMS).contains(&self.curation_max_items) {
+            return Err(WorkspaceSettingsError::Invalid(format!(
+                "curation list size must be between 1 and {MAX_CURATION_MAX_ITEMS}"
+            )));
+        }
+        if !(1..=MAX_CURATION_MAX_FILE_MIB).contains(&self.curation_max_file_mib) {
+            return Err(WorkspaceSettingsError::Invalid(format!(
+                "curation file size limit must be between 1 and {MAX_CURATION_MAX_FILE_MIB} MiB"
+            )));
+        }
         Ok(())
+    }
+
+    pub const fn curation_network(&self) -> CurationNetworkPolicy {
+        self.curation_network
+    }
+
+    pub const fn curation_grant_scope(&self) -> CurationGrantScope {
+        self.curation_grant_scope
+    }
+
+    pub const fn curation_max_items(&self) -> u32 {
+        self.curation_max_items
+    }
+
+    pub const fn curation_max_file_bytes(&self) -> u64 {
+        self.curation_max_file_mib as u64 * 1024 * 1024
     }
 
     pub const fn discovery_admission(&self) -> DiscoveryAdmissionPreference {
@@ -114,6 +187,14 @@ pub struct SaveWorkspaceSettingsRequest {
     connect_timeout_seconds: u64,
     #[serde(default = "default_true")]
     loogle_resident: bool,
+    #[serde(default)]
+    curation_network: CurationNetworkPolicy,
+    #[serde(default)]
+    curation_grant_scope: CurationGrantScope,
+    #[serde(default = "default_curation_max_items")]
+    curation_max_items: u32,
+    #[serde(default = "default_curation_max_file_mib")]
+    curation_max_file_mib: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -151,6 +232,10 @@ impl DesktopService {
             discovery_timeout_seconds: request.discovery_timeout_seconds,
             connect_timeout_seconds: request.connect_timeout_seconds,
             loogle_resident: request.loogle_resident,
+            curation_network: request.curation_network,
+            curation_grant_scope: request.curation_grant_scope,
+            curation_max_items: request.curation_max_items,
+            curation_max_file_mib: request.curation_max_file_mib,
         };
         settings.validate()?;
         let mut store = SqliteArtifactStore::open(&self.workspace_root.join("mathscape.sqlite3"))?;

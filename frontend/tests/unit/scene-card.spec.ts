@@ -473,6 +473,25 @@ describe("scene-card interactive player, predict gate, and XSS safety", () => {
     expect(findByClass(compCard, "sandbox-scene-composite-pane").length).toBe(2);
   });
 
+  it("renders inline LaTeX in the assumptions and caveats footer", () => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+    const card = renderMathScenePlayer({
+      ...SAMPLE_SCENE,
+      spec: {
+        ...SAMPLE_MATRIX_SPEC,
+        assumptions_shown: ["$u$ 是单位向量", "在 $\\mathbb Q(\\sqrt3)$ 上精确计算"],
+        caveats: ["$\\alpha=6$ 的端点含 $\\sqrt3$"],
+      },
+    }) as unknown as FakeEl;
+    const values = findByClass(card, "sandbox-scene-meta-val");
+    expect(values).toHaveLength(2);
+    for (const value of values) {
+      expect(value.innerHTML).toContain("katex");
+      expect(value.innerHTML).not.toContain("$");
+    }
+    expect(values[0].innerHTML).toContain("；");
+  });
+
   it("keeps untrusted strings out of innerHTML while rendering KaTeX safely", () => {
     (globalThis as { document?: unknown }).document = createFakeDocument();
     const hostile: StoredMathScene = {

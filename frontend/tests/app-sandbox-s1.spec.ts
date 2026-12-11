@@ -1164,6 +1164,258 @@ test.describe("S1 sandbox shell", () => {
     await expect(win.locator("img")).toHaveCount(0);
   });
 
+  test("My questions: inline panel records a question, focuses it above the composer and sends it with the message", async ({ page }) => {
+    await page.locator("#sandbox-button").click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
+    await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    const toggle = dock.getByRole("button", { name: "我的问题" });
+    const panel = dock.locator(".inquiry-inline");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
+    await expect(panel).toHaveClass(/is-open/);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    // Inline, not a modal: no dialog overlay is opened.
+    await expect(page.locator(".settings-overlay.inquiry-overlay")).toHaveCount(0);
+    const text = panel.locator(".inquiry-inline-text");
+    await expect(text).toBeFocused();
+    // Esc collapses and returns focus to the toolbar button.
+    await page.keyboard.press("Escape");
+    await expect(panel).not.toHaveClass(/is-open/);
+    await expect(toggle).toBeFocused();
+
+    await toggle.click();
+    // Only the selected mode is explained.
+    const hint = panel.locator(".inquiry-mode-hint");
+    await expect(hint).toContainText("卡壳解锁");
+    await expect(hint).not.toContainText("系统掌握");
+    await panel.getByRole("radio", { name: "视角拓展" }).click();
+    await expect(hint).toContainText("视角拓展");
+    await expect(hint).not.toContainText("卡壳解锁");
+    await text.fill("定理 8 的分母为什么是特征多项式？");
+    await text.press("Enter");
+    await expect(panel).not.toHaveClass(/is-open/);
+    const capsule = dock.locator(".inquiry-focus-capsule");
+    await expect(capsule).toContainText("定理 8 的分母为什么是特征多项式？");
+    await expect(capsule).toContainText("视角拓展");
+    await page.screenshot({ path: "../.test-runs/inquiry-focus-capsule.png" });
+    // Desktop learns the focus too, so answers and handwritten turns carry it.
+    await expect.poll(() => page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "set_focus").map((c) => c.args.inquiryId).at(-1)))
+      .toBe("mathscape:inquiry/1");
+
+    // The message carries the focused inquiry.
+    await dock.getByRole("textbox", { name: "向沙箱里的 Agent 提问" }).fill("从哪里开始看？");
+    await dock.getByRole("button", { name: "发送" }).click();
+    await expect.poll(() => page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "send").map((c) => c.args.inquiryId)))
+      .toEqual(["mathscape:inquiry/1"]);
+
+    // Exploration records attach to the focused question; clearing the focus removes the capsule.
+    await capsule.locator(".inquiry-focus-main").click();
+    await expect(panel).toHaveClass(/is-open/);
+    await panel.getByRole("button", { name: /探索记录（1）/ }).click();
+    await page.screenshot({ path: "../.test-runs/inquiry-inline-panel.png" });
+    await panel.getByRole("button", { name: "挂到聚焦问题" }).click();
+    await expect(panel.locator(".inquiry-exploration")).toHaveCount(0);
+    await expect(panel.locator(".inquiry-row")).toContainText("1 份提案");
+
+    // Map lens: only what was built for this question stays in focus on the map.
+    await panel.locator(".inquiry-row-more").click();
+    await panel.getByRole("button", { name: "在地图上查看" }).click();
+    const lensBar = page.locator(".inquiry-lens-bar");
+    await expect(lensBar).toBeVisible();
+    await expect(lensBar).toContainText("定理 8 的分母为什么是特征多项式？");
+    // The harness sandbox map has the unit but not the semantic object.
+    await expect(lensBar).toContainText("1/2 个对象在当前地图上");
+    await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-unit-thm"))).not.toContain("is-out-of-focus");
+    await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-pdf-notes"))).toContain("is-out-of-focus");
+    await expect(capsule.getByRole("button", { name: "地图" })).toHaveAttribute("aria-pressed", "true");
+    await page.screenshot({ path: "../.test-runs/inquiry-map-lens.png" });
+    await lensBar.getByRole("button", { name: "退出透镜" }).click();
+    await expect(lensBar).toBeHidden();
+    await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-pdf-notes"))).not.toContain("is-out-of-focus");
+    await expect(capsule.getByRole("button", { name: "地图" })).toHaveAttribute("aria-pressed", "false");
+    await expect(panel.getByRole("button", { name: "在地图上查看" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await capsule.getByRole("button", { name: "取消聚焦" }).click();
+    await expect(dock.locator(".inquiry-focus-capsule")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "set_focus").map((c) => c.args.inquiryId).at(-1)))
+      .toBeNull();
+  });
+
+  test("Receipts: keep a message, tell 小π, self-assess and mark the question understood", async ({ page }) => {
+    await page.locator("#sandbox-button").click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
+    await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    const panel = dock.locator(".inquiry-inline");
+    const toggle = dock.getByRole("button", { name: "我的问题" });
+    await toggle.click();
+    await panel.locator(".inquiry-inline-text").fill("形式幂级数的除法为什么不需要收敛？");
+    await panel.locator(".inquiry-inline-text").press("Enter");
+    await expect(dock.locator(".inquiry-focus-capsule")).toBeVisible();
+
+    // The user's own message can be kept as a receipt of the focused question.
+    await dock.getByRole("textbox", { name: "向沙箱里的 Agent 提问" }).fill("因为 $Q(0)=1$，可以逐系数解出逆元，不涉及极限。");
+    await dock.getByRole("button", { name: "发送" }).click();
+    const userLine = dock.locator(".sandbox-line.role-user").last();
+    await expect(userLine).toContainText("逐系数");
+    await userLine.hover();
+    await userLine.getByRole("button", { name: "存为回执" }).click();
+    await expect(page.locator("#toast")).toContainText("的回执");
+
+    await toggle.click();
+    await expect(panel).toHaveClass(/is-open/);
+    const receipt = panel.locator(".inquiry-receipt").first();
+    await expect(receipt).toContainText("复述");
+    await expect(receipt).toContainText("来自对话消息");
+    await expect(receipt.locator(".katex").first()).toBeVisible();
+    // No understood receipt yet: marking understood is refused.
+    await expect(panel.getByRole("button", { name: "标为已理解" })).toBeDisabled();
+
+    // Tell 小π: a listening round in the dialogue; its reply comes back to the receipt.
+    await receipt.getByRole("button", { name: "讲给小π听" }).click();
+    await expect(panel).not.toHaveClass(/is-open/);
+    await expect.poll(() => page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "listen").map((c) => c.args.receiptId)))
+      .toEqual(["mathscape:inquiry-receipt/1"]);
+    await expect(dock.locator(".sandbox-line.role-user").last()).toContainText("〔讲给小π听 · 复述〕");
+    // Listening bubbles are not offered as receipts.
+    await expect(dock.locator(".sandbox-line.role-user").last().getByRole("button", { name: "存为回执" })).toHaveCount(0);
+    await expect(dock.locator(".sandbox-line.role-agent").last()).toContainText("你讲对的骨架");
+
+    await toggle.click();
+    const feedbackToggle = receipt.getByRole("button", { name: "小π的倾听反馈（1）" });
+    await expect(feedbackToggle).toBeVisible();
+    await feedbackToggle.click();
+    await expect(receipt.locator(".inquiry-receipt-feedback")).toContainText("还缺一点");
+
+    // The user, not 小π, decides: self-assess, then mark understood with a summary.
+    await receipt.getByRole("radio", { name: "已理解" }).click();
+    await expect(receipt).toHaveClass(/assess-understood/);
+    await panel.getByRole("button", { name: "标为已理解" }).click();
+    const summary = panel.locator(".inquiry-resolve-summary-input");
+    await expect(summary).toBeFocused();
+    await summary.fill("Q(0)=1 时形式逆存在");
+    await summary.press("Enter");
+    await expect(panel.locator(".inquiry-resolve")).toContainText("你已把这个问题标为已理解");
+    await expect(panel.locator(".inquiry-resolve")).toContainText("Q(0)=1 时形式逆存在");
+    await expect(panel.locator(".inquiry-row")).toContainText("已理解");
+
+    // A code receipt keeps its indentation; a handwritten one cites a snapshot.
+    await panel.getByRole("button", { name: "＋ 记一条回执" }).click();
+    await panel.getByRole("radio", { name: "代码" }).click();
+    await panel.getByRole("radio", { name: "Lean" }).click();
+    await panel.locator(".inquiry-receipt-body").fill("theorem t : (1 : ℕ) = 1 := by\n  rfl");
+    await panel.getByRole("button", { name: "保存回执" }).click();
+    await expect(panel.locator(".inquiry-receipt.group-code")).toContainText("rfl");
+    await panel.getByRole("button", { name: "＋ 记一条回执" }).click();
+    await panel.getByRole("radio", { name: "手稿" }).first().click();
+    await panel.getByRole("radio", { name: "第一章手稿 · 习题 8" }).click();
+    await panel.getByRole("button", { name: "保存回执" }).click();
+    await expect(panel.locator(".inquiry-receipt.group-ink")).toContainText("手稿快照：第一章手稿 · 习题 8");
+    await expect.poll(() => page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "create_receipt").map((c) => (c.args.input as { form: string }).form)))
+      .toEqual(["explain_back", "lean", "ink"]);
+    await page.screenshot({ path: "../.test-runs/inquiry-receipts.png" });
+
+    // Reopening keeps the receipts.
+    await panel.getByRole("button", { name: "重新打开" }).click();
+    await expect(panel.getByRole("button", { name: "标为已理解" })).toBeEnabled();
+    await expect(panel.locator(".inquiry-receipt")).toHaveCount(3);
+  });
+
+  test("Curation: start from a question, pick from the list and import; the agent's request waits for approval", async ({ page }) => {
+    await page.locator("#sandbox-button").click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
+    await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    const panel = dock.locator(".inquiry-inline");
+    const toggle = dock.getByRole("button", { name: "我的问题" });
+    await toggle.click();
+    await panel.locator(".inquiry-inline-text").fill("注意力为什么除以根号 d？");
+    await panel.locator(".inquiry-inline-text").press("Enter");
+    await toggle.click();
+    await panel.locator(".inquiry-row-more").click();
+
+    // The user's request is their approval: pick a directory and start.
+    await panel.getByRole("button", { name: "取材", exact: true }).click();
+    const form = panel.locator(".inquiry-curation-form");
+    await expect(form.getByRole("textbox", { name: "一句话说明要找什么" })).toHaveValue("注意力为什么除以根号 d？");
+    await form.getByRole("button", { name: "开始取材" }).click();
+    await expect(page.locator("#toast")).toContainText("至少选一个目录");
+    await form.getByRole("button", { name: "＋ 选择目录" }).click();
+    await expect(form.locator(".curation-root")).toContainText("/Users/demo/notes");
+    await form.getByRole("button", { name: "开始取材" }).click();
+    await expect(form).toHaveCount(0);
+    const created = await page.evaluate(() => window.appHarness.sandboxCalls.find((c) => c.command === "create_curation")?.args.input as Record<string, unknown>);
+    expect(created).toMatchObject({ roots: ["/Users/demo/notes"], network: false, inquiry_id: "mathscape:inquiry/1" });
+
+    await page.keyboard.press("Escape");
+    await expect(panel).not.toHaveClass(/is-open/);
+    const card = dock.locator(".curation-card").first();
+    await expect(card).toContainText("取材 · 你发起");
+    await expect(card).toContainText("取材完成");
+    await expect(card.locator(".curation-summary code")).toHaveText("attn/");
+    // The list lands on the shelf by itself: files the agent reads, not map material.
+    await expect(card).toContainText("取材区（2）");
+    await expect(card.locator(".curation-item.state-shelved")).toHaveCount(2);
+    await expect(card.locator(".curation-item").first()).toContainText("/01-attention.md");
+    const failed = card.locator(".curation-item.state-failed");
+    await expect(failed).toContainText("未能放入取材区：请求超时");
+    await failed.getByRole("button", { name: "重试" }).click();
+    await expect(card).toContainText("取材区（3）");
+    // Registering as source material is explicit, per item.
+    await card.locator(".curation-item").first().getByRole("button", { name: "登记为来源材料" }).click();
+    await expect(card.locator(".curation-item").first()).toContainText("已登记为来源材料");
+    await expect(page.locator("#toast")).toContainText("已登记为来源材料");
+    await card.locator(".curation-item").nth(1).getByRole("button", { name: "从取材区移除" }).click();
+    await expect(card).toContainText("已从取材区移除 1 项");
+    await expect(card.locator(".curation-item")).toHaveCount(2);
+    const calls = await page.evaluate(() => window.appHarness.sandboxCalls.map((c) => c.command));
+    expect(calls).toEqual(expect.arrayContaining(["shelve_curation", "register_shelf", "remove_shelf"]));
+    await page.screenshot({ path: "../.test-runs/curation-list.png" });
+    // Dismissed cards stay in the history and can be reopened.
+    await card.getByRole("button", { name: "收起" }).click();
+    await expect(dock.locator(".curation-card")).toHaveCount(0);
+    await dock.getByRole("button", { name: "取材记录（1）" }).click();
+    await dock.locator(".curation-history-row").getByRole("button", { name: "展开" }).click();
+    await expect(dock.locator(".curation-card")).toHaveCount(1);
+    await dock.locator(".curation-card").getByRole("button", { name: "收起" }).click();
+
+    // The agent's request: the user narrows the scope, then approves.
+    await page.evaluate(() => window.appHarness.agentCuration("sbx_demo", ["/Users/demo/notes", "/Users/demo"]));
+    const request = dock.locator(".curation-card.state-pending");
+    await expect(request).toContainText("取材请求 · 来自小π");
+    await expect(request).toContainText("等你批准");
+    await request.locator(".curation-root").filter({ hasText: /^\/Users\/demo×$/ }).getByRole("button", { name: "移除这个目录" }).click();
+    await expect(request.locator(".curation-root")).toHaveCount(1);
+    await page.screenshot({ path: "../.test-runs/curation-request.png" });
+    await request.getByRole("button", { name: "批准并开始" }).click();
+    const decided = await page.evaluate(() => window.appHarness.sandboxCalls.find((c) => c.command === "decide_curation")?.args);
+    expect(decided).toMatchObject({ approve: true, scope: { roots: ["/Users/demo/notes"] } });
+    await expect(dock.locator(".curation-card").first()).toContainText("取材完成");
+  });
+
+  test("Materials can be taken off the map and put back", async ({ page }) => {
+    await expect.poll(() => page.evaluate(() => window.appHarness.labels()["r-md-1"])).toBeTruthy();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.evaluate(() => window.appHarness.nodeContextMenu("r-md-1"));
+    await page.locator(".graph-context-menu button", { hasText: "移出地图" }).click();
+    await expect(page.locator("#toast")).toContainText("已移出地图");
+    await expect.poll(() => page.evaluate(() => window.appHarness.labels()["r-md-1"])).toBeUndefined();
+    // Only material nodes offer it (cited materials are refused by Desktop).
+    await page.evaluate(() => window.appHarness.nodeContextMenu("r-unit-thm"));
+    await expect(page.locator(".graph-context-menu button", { hasText: "移出地图" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    // Put back from the map's own menu.
+    const box = await page.locator("#graph").boundingBox();
+    await page.mouse.click(box!.x + 12, box!.y + box!.height - 12, { button: "right" });
+    await page.locator(".graph-context-menu button", { hasText: "恢复移出地图的材料（1）" }).click();
+    await expect(page.locator("#toast")).toContainText("已恢复 1 份材料");
+    await expect.poll(() => page.evaluate(() => window.appHarness.labels()["r-md-1"])).toBeTruthy();
+  });
+
   test("user.ask Question Card: renders options + ink snapshot + note, submits structured answer, and supports dismiss", async ({ page }) => {
     const dock = await sandboxDock(page, {
       delayMs: 20,
@@ -1238,6 +1490,63 @@ test.describe("S1 sandbox shell", () => {
       window.appHarness.sandboxCalls.filter((c) => c.command === "dismiss_question").map((c) => c.args),
     );
     expect(dismissCalls).toHaveLength(1);
+  });
+
+  test("workspace-native Xiao-Pi works directly on the mother workspace without entering a sandbox", async ({ page }) => {
+    await expect(page.locator(".sandbox-banner")).toHaveCount(0);
+    await expect(page.locator(".shell")).not.toHaveClass(/is-sandbox/);
+
+    const floatHandle = page.getByRole("button", { name: "展开沙箱对话" });
+    await expect(floatHandle).toBeVisible();
+    await floatHandle.click();
+
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    await expect(dock).toBeVisible();
+    await expect(dock.locator(".sandbox-dock-title")).toHaveText("小π · 当前工作区");
+    await expect(dock.locator(".sandbox-empty")).toContainText("本工作区的材料与地图");
+
+    // Send a round directly in the mother workspace.
+    await dock.locator(".sandbox-dock-input").fill("解释定理 3.2");
+    await dock.getByRole("button", { name: "发送" }).click();
+    await expect(dock.locator(".sandbox-line.role-user")).toHaveText(/解释定理 3\.2/);
+    await expect(dock.locator(".sandbox-line.role-agent .sandbox-line-text")).toHaveText(/定理 3\.2/);
+
+    const sendCalls = await page.evaluate(() =>
+      window.appHarness.sandboxCalls.filter((c) => c.command === "send").map((c) => c.args),
+    );
+    expect(sendCalls[0]?.sandboxSessionId).toBe("workspace");
+
+    // Create an inquiry and trigger curation directly from the mother workspace dialogue.
+    const inquiryToggle = dock.getByRole("button", { name: "我的问题" });
+    await inquiryToggle.click();
+    const panel = dock.locator(".inquiry-inline");
+    await expect(panel).toHaveClass(/is-open/);
+    await panel.locator(".inquiry-inline-text").fill("为什么紧性保证极值存在？");
+    await panel.locator(".inquiry-inline-text").press("Enter");
+    // Adding a question focuses it and collapses the inline panel; reopen to expand details & start curation.
+    await inquiryToggle.click();
+    await expect(panel.locator(".inquiry-row")).toContainText("为什么紧性保证极值存在？");
+    await panel.locator(".inquiry-row-more").click();
+    await panel.getByRole("button", { name: "取材", exact: true }).click();
+    const form = panel.locator(".inquiry-curation-form");
+    await form.getByRole("button", { name: "＋ 选择目录" }).click();
+    await form.getByRole("button", { name: "开始取材" }).click();
+    await page.keyboard.press("Escape");
+    await expect(panel).not.toHaveClass(/is-open/);
+    await expect(dock.locator(".curation-card")).toBeVisible();
+    await expect(dock.locator(".curation-item")).toHaveCount(3);
+    const curationCalls = await page.evaluate(() =>
+      window.appHarness.sandboxCalls.filter((c) => c.command === "create_curation").map((c) => c.args),
+    );
+    expect(curationCalls[0]?.sandboxSessionId).toBe("workspace");
+
+    // Open proposal review directly against workspace:main without entering a sandbox.
+    await dock.getByRole("button", { name: "审核变更" }).click();
+    await expect(page.locator(".review-workspace")).toBeVisible();
+    const invCalls = await page.evaluate(() =>
+      window.appHarness.proposalReview.calls.filter((c) => c.command === "investigation").map((c) => c.args),
+    );
+    expect(invCalls.at(-1)).toEqual({ sandboxSessionId: "workspace" });
   });
 
 });

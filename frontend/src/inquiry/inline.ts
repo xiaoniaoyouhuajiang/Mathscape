@@ -1,0 +1,905 @@
+/**
+ * 「我的问题」 inline in the dialogue dock (learner layer,
+ * docs/proposals/inquiry-anchored-learning-map-v0.1.md §2).
+ *
+ * - `panel` sits right under the dock toolbar and expands / collapses with a
+ *   height transition (~220 ms; instant under 减少动效), pushing the log down.
+ * - `capsule` sits right above the composer: the focused question (summary +
+ *   main mode). Clicking it reopens the panel to switch; × clears the focus.
+ *   The dialogue sends the focused inquiry id with every message, so the
+ *   Agent gets it as turn context.
+ * - Keyboard: Esc collapses (focus returns to the toolbar button), Enter in
+ *   the text box records the question (Shift+Enter: new line).
+ *
+ * - Receipts (details of a question): the user's own demonstrations. Body
+ *   and source are frozen once saved; the user self-assesses them, tells
+ *   小π (a `feynman_align` listening round in the dialogue, whose reply is
+ *   copied back here) and marks the question understood only with an
+ *   understood receipt.
+ *
+ * Only the user writes inquiries and receipts; agents read them with
+ * `inquiry.list`.
+ */
+import { textElement } from "../core/dom";
+import { eventBus } from "../core/events";
+import { errorMessage } from "../core/ipc";
+import { t } from "../i18n";
+import { renderBubbleHtml } from "../sandbox/bubble";
+import { lines, pickCurationDirectory, type CurationScope } from "../curation/api";
+import {
+  INQUIRY_MODES, SELF_ASSESSMENTS, SETTABLE_STATUSES, attachChangeSet, createInquiry, createReceipt,
+  listInquiries, resolveInquiry, updateInquiry, updateReceipt, withdrawReceipt,
+  type InquiryBoard, type InquiryMode, type InquiryReceipt, type InquiryStatus, type InquiryView,
+  type ReceiptForm, type SelfAssessment,
+} from "./api";
+import {
+  GROUP_FORMS, RECEIPT_GROUPS, assessmentLabel, canResolve, formLabel, groupLabel, groupOf, isCodeForm,
+  lensObjects, modeHint, modeLabel, modeRequirement, questionText, receiptCoveredObjects, receiptMarkdown, receiptSummary, statusLabel,
+  type ReceiptGroup,
+} from "./model";
+import "./inline.css";
+
+type Toast = (message: string, kind: "success" | "error") => void;
+/** Starts a listening round for a receipt in the dialogue; false when refused. */
+type Listen = (receiptId: string) => Promise<boolean>;
+/** Starts a curation round the user asked for; false when refused. */
+type Curate = (scope: CurationScope) => Promise<boolean>;
+
+interface CurationDraft {
+  inquiryId: string;
+  roots: string[];
+  urls: string;
+  queries: string;
+  network: boolean;
+  reason: string;
+}
+
+/** A transcript line the user may keep as a receipt. */
+export interface MessageForReceipt {
+  text: string;
+  ts: string;
+  thread_id?: string | null;
+}
+
+interface ReceiptDraft {
+  inquiryId: string;
+  group: ReceiptGroup;
+  form: ReceiptForm;
+  body: string;
+  snapshotId: string | null;
+}
+
+const FOCUS_KEY = "mathscape:inquiry-focus:";
+/** Fired on `capsule` whenever the focused question (or its board) changes. */
+export const INQUIRY_FOCUS_EVENT = "inquiry-focus-change";
+const SUMMARY_CHARS = 42;
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") => textElement(tag, className, text);
+
+function button(label: string, className: string, onClick: () => void): HTMLButtonElement {
+  const node = el("button", className, label);
+  node.type = "button";
+  node.onclick = onClick;
+  return node;
+}
+
+/** Pill segmented control (no native select). */
+function segmented<T extends string>(
+  values: T[], current: T | null, label: (value: T) => string, onPick: (value: T) => void, ariaLabel: string,
+): HTMLElement {
+  const group = el("div", "inquiry-segmented");
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-label", ariaLabel);
+  const pills = values.map(value => {
+    const pill = button(label(value), "inquiry-pill", () => pick(value));
+    pill.setAttribute("role", "radio");
+    pill.dataset.value = value;
+    return pill;
+  });
+  const pick = (value: T) => {
+    for (const pill of pills) {
+      const on = pill.dataset.value === value;
+      pill.classList.toggle("is-selected", on);
+      pill.setAttribute("aria-checked", String(on));
+      pill.tabIndex = on ? 0 : -1;
+    }
+    onPick(value);
+  };
+  group.addEventListener("keydown", event => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    const index = Math.max(0, pills.findIndex(pill => pill.classList.contains("is-selected")));
+    const next = pills[(index + (event.key === "ArrowRight" ? 1 : pills.length - 1)) % pills.length];
+    event.preventDefault();
+    next.click();
+    next.focus();
+  });
+  for (const pill of pills) {
+    const on = pill.dataset.value === current;
+    pill.classList.toggle("is-selected", on);
+    pill.setAttribute("aria-checked", String(on));
+    pill.tabIndex = on ? 0 : -1;
+  }
+  if (!pills.some(pill => pill.tabIndex === 0) && pills[0]) pills[0].tabIndex = 0;
+  group.append(...pills);
+  return group;
+}
+
+const summary = (text: string) => (text.length > SUMMARY_CHARS ? `${text.slice(0, SUMMARY_CHARS)}…` : text);
+
+export class InquiryDock {
+  /** Collapsible region; mount it between the dock header and body. */
+  readonly panel = el("section", "inquiry-inline");
+  /** Focus capsule; mount it right above the composer input. */
+  readonly capsule = el("div", "inquiry-focus-slot");
+  private readonly inner = el("div", "inquiry-inline-inner");
+  private investigationId: string | null = null;
+  private board: InquiryBoard | null = null;
+  private focused: string | null = null;
+  private mode: InquiryMode = "unblock";
+  private expandedId: string | null = null;
+  private showExplorations = false;
+  private busy = false;
+  private draft: ReceiptDraft | null = null;
+  private readonly openFeedback = new Set<string>();
+  private pendingWithdraw: string | null = null;
+  private resolving: { inquiryId: string; summary: string } | null = null;
+  /** The question whose map lens is on. */
+  private lensId: string | null = null;
+  private curationDraft: CurationDraft | null = null;
+  private readonly onDocumentKeydown = (event: KeyboardEvent): void => {
+    if (!this.isOpen || event.key !== "Escape" || event.defaultPrevented) return;
+    if (document.querySelector(".pi-lab-overlay, [role='dialog'][aria-modal='true']")) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (
+      active &&
+      active !== document.body &&
+      !this.panel.contains(active) &&
+      active !== this.toggleButton &&
+      (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    this.collapse(true);
+  };
+
+  constructor(
+    private readonly toggleButton: HTMLButtonElement,
+    private readonly toast: Toast,
+    private readonly returnFocus: () => void,
+    private readonly listen: Listen,
+    private readonly curate: Curate,
+  ) {
+    this.panel.id = "sandbox-inquiry-panel";
+    this.panel.tabIndex = -1;
+    this.panel.setAttribute("aria-label", t("inquiry.panel.title"));
+    this.panel.append(this.inner);
+    this.setOpen(false);
+    this.toggleButton.setAttribute("aria-controls", this.panel.id);
+    this.panel.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.collapse(true);
+      }
+    });
+    this.renderCapsule(false);
+    eventBus.on("inquiry-map-lens-closed", () => {
+      if (this.lensId === null) return;
+      this.lensId = null;
+      this.renderCapsule(false);
+      if (this.isOpen) this.render();
+    });
+  }
+
+  get isOpen(): boolean {
+    return this.panel.classList.contains("is-open");
+  }
+
+  /** The inquiry the next message is about, if the user focused one. */
+  focusedInquiryId(): string | null {
+    return this.focused;
+  }
+
+  /** Whether a dialogue message can be kept as a receipt (a question is focused). */
+  canSaveMessage(): boolean {
+    return this.focusedView() !== null;
+  }
+
+  /** Keeps one of the user's own dialogue messages as a receipt of the focused question. */
+  async saveMessageReceipt(message: MessageForReceipt): Promise<void> {
+    const focused = this.focusedView();
+    if (!focused || !this.investigationId) return;
+    let saved: InquiryReceipt | null = null;
+    const ok = await this.run(async () => {
+      saved = await createReceipt({
+        inquiry_id: focused.inquiry_id,
+        form: "explain_back",
+        body: message.text,
+        source: { kind: "message", thread_id: message.thread_id || "d1", ts: message.ts },
+      }, this.investigationId);
+    });
+    if (!ok || !saved) return;
+    this.expandedId = focused.inquiry_id;
+    if (this.isOpen) this.render();
+    this.toast(t("inquiry.receipt.saved", { question: summary(questionText(focused)) }), "success");
+  }
+
+  /** Re-reads the board (a listening round may have added feedback). */
+  refresh(): void {
+    if (this.investigationId && this.board) void this.reload();
+  }
+
+  /** Binds the dock's sandbox session; restores that session's focus. */
+  setInvestigation(investigationId: string | null): void {
+    if (investigationId === this.investigationId) return;
+    this.investigationId = investigationId;
+    this.board = null;
+    this.draft = null;
+    this.curationDraft = null;
+    this.setLens(null);
+    this.resolving = null;
+    this.focused = investigationId ? localStorage.getItem(FOCUS_KEY + investigationId) : null;
+    this.collapse(false);
+    this.renderCapsule(false);
+    if (investigationId) void this.reload();
+  }
+
+  toggle(): void {
+    if (this.isOpen) this.collapse(true);
+    else void this.expand();
+  }
+
+  async expand(): Promise<void> {
+    if (!this.investigationId) return;
+    this.setOpen(true);
+    this.render();
+    await this.reload();
+    this.inner.querySelector<HTMLTextAreaElement>(".inquiry-inline-text")?.focus();
+  }
+
+  collapse(returnFocus: boolean): void {
+    if (!this.isOpen) return;
+    this.setOpen(false);
+    if (returnFocus) this.returnFocus();
+  }
+
+  private setOpen(open: boolean): void {
+    this.panel.classList.toggle("is-open", open);
+    this.panel.toggleAttribute("inert", !open);
+    this.panel.setAttribute("aria-hidden", String(!open));
+    this.toggleButton.setAttribute("aria-expanded", String(open));
+    this.toggleButton.classList.toggle("is-active", open);
+    document.removeEventListener("keydown", this.onDocumentKeydown);
+    if (open) document.addEventListener("keydown", this.onDocumentKeydown);
+  }
+
+  private async reload(): Promise<void> {
+    const investigation = this.investigationId;
+    try {
+      const board = await listInquiries(investigation);
+      if (investigation !== this.investigationId) return;
+      this.board = board;
+    } catch (error) {
+      this.toast(errorMessage(error), "error");
+      return;
+    }
+    if (this.focused && !this.board.inquiries.some(item => item.inquiry_id === this.focused)) this.setFocus(null, false);
+    // Keep an open lens in step with new proposals and receipts.
+    if (this.lensId) this.setLens(this.board.inquiries.find(item => item.inquiry_id === this.lensId) ?? null, true);
+    this.render();
+    this.renderCapsule(false);
+  }
+
+  private async run(work: () => Promise<unknown>): Promise<boolean> {
+    if (this.busy) return false;
+    this.busy = true;
+    try {
+      await work();
+      await this.reload();
+      return true;
+    } catch (error) {
+      this.toast(errorMessage(error), "error");
+      return false;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private setFocus(inquiryId: string | null, pulse: boolean): void {
+    this.focused = inquiryId;
+    if (this.investigationId) {
+      if (inquiryId) localStorage.setItem(FOCUS_KEY + this.investigationId, inquiryId);
+      else localStorage.removeItem(FOCUS_KEY + this.investigationId);
+    }
+    this.renderCapsule(pulse);
+    if (this.isOpen) this.render();
+  }
+
+  /**
+   * Turns the map lens on for `view` (off for `null`). `quiet` refreshes an
+   * open lens without the empty-question hint.
+   */
+  private setLens(view: InquiryView | null, quiet = false): void {
+    const objects = view ? lensObjects(view) : [];
+    if (!view || objects.length === 0) {
+      if (view && !quiet) this.toast(t("inquiry.lens.empty"), "error");
+      if (this.lensId === null) return;
+      this.lensId = null;
+      eventBus.emit("inquiry-map-lens", { active: false, domainIds: [], receiptDomainIds: [] });
+    } else {
+      this.lensId = view.inquiry_id;
+      eventBus.emit("inquiry-map-lens", {
+        active: true,
+        question: summary(questionText(view)),
+        domainIds: objects,
+        receiptDomainIds: receiptCoveredObjects(view),
+      });
+    }
+    this.renderCapsule(false);
+    if (this.isOpen) this.render();
+  }
+
+  private toggleLens(view: InquiryView): void {
+    this.setLens(this.lensId === view.inquiry_id ? null : view);
+  }
+
+  private focusedView(): InquiryView | null {
+    return this.board?.inquiries.find(item => item.inquiry_id === this.focused) ?? null;
+  }
+
+  private renderCapsule(pulse: boolean): void {
+    // The dialogue offers "存为回执" on messages only while a question is focused.
+    this.capsule.dispatchEvent(new CustomEvent(INQUIRY_FOCUS_EVENT));
+    const view = this.focusedView();
+    this.capsule.classList.toggle("is-visible", view !== null);
+    if (!view) {
+      this.capsule.replaceChildren();
+      return;
+    }
+    const capsule = el("div", "inquiry-focus-capsule");
+    capsule.setAttribute("role", "group");
+    capsule.setAttribute("aria-label", t("inquiry.focus.label"));
+    const main = button("", "inquiry-focus-main", () => void this.expand());
+    main.title = t("inquiry.focus.switch");
+    main.append(
+      el("span", "inquiry-focus-eyebrow", t("inquiry.focus.eyebrow")),
+      el("span", "inquiry-focus-text", summary(questionText(view))),
+      el("span", `inquiry-mode-chip mode-${view.mode}`, modeLabel(view.mode)),
+    );
+    const lensOn = this.lensId === view.inquiry_id;
+    const lens = button(t("inquiry.lens.capsule"), `inquiry-focus-lens${lensOn ? " is-on" : ""}`, () => this.toggleLens(view));
+    lens.setAttribute("aria-pressed", String(lensOn));
+    lens.title = lensOn ? t("inquiry.lens.hide") : t("inquiry.lens.showTitle");
+    const clear = button("×", "inquiry-focus-clear", () => this.setFocus(null, false));
+    clear.setAttribute("aria-label", t("inquiry.focus.clear"));
+    clear.title = t("inquiry.focus.clear");
+    capsule.append(main, lens, clear);
+    this.capsule.replaceChildren(el("div", "inquiry-focus-inner"));
+    this.capsule.firstElementChild!.append(capsule);
+    if (pulse) {
+      capsule.classList.add("is-pulsing");
+      capsule.addEventListener("animationend", () => capsule.classList.remove("is-pulsing"), { once: true });
+    }
+  }
+
+  private render(): void {
+    const hadFocus = this.panel.contains(document.activeElement);
+    const board = this.board;
+    const content = el("div", "inquiry-inline-content");
+    content.append(this.newForm());
+    if (board) {
+      content.append(this.questionList(board));
+      if (board.explorations.length > 0) content.append(this.explorationList(board));
+    }
+    this.inner.replaceChildren(content);
+    if (hadFocus && this.isOpen && !this.panel.contains(document.activeElement)) {
+      this.panel.focus({ preventScroll: true });
+    }
+  }
+
+  private newForm(): HTMLElement {
+    const form = el("div", "inquiry-inline-form");
+    const text = el("textarea", "sandbox-input inquiry-inline-text");
+    text.rows = 2;
+    text.placeholder = t("inquiry.new.placeholder");
+    text.setAttribute("aria-label", t("inquiry.new.heading"));
+    const submit = async () => {
+      const value = text.value.trim();
+      if (!value || !this.investigationId) return;
+      let created: string | null = null;
+      const ok = await this.run(async () => {
+        created = (await createInquiry({ text: value, mode: this.mode }, this.investigationId)).inquiry_id;
+      });
+      if (!ok || !created) return;
+      text.value = "";
+      this.collapse(true);
+      this.setFocus(created, true);
+    };
+    text.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        void submit();
+      }
+    });
+    const hint = el("p", "inquiry-inline-hint inquiry-mode-hint", modeHint(this.mode));
+    hint.id = "inquiry-mode-hint";
+    hint.setAttribute("aria-live", "polite");
+    const modes = segmented<InquiryMode>(INQUIRY_MODES, this.mode, modeLabel, value => {
+      this.mode = value;
+      hint.textContent = modeHint(value);
+    }, t("inquiry.field.mode"));
+    modes.setAttribute("aria-describedby", hint.id);
+    const row = el("div", "inquiry-inline-row");
+    row.append(
+      modes,
+      el("span", "inquiry-inline-spacer"),
+      button(t("inquiry.new.add"), "sandbox-btn sandbox-btn-primary", () => void submit()),
+    );
+    form.append(el("div", "inquiry-inline-heading", t("inquiry.new.heading")), text, row, hint);
+    return form;
+  }
+
+  private questionList(board: InquiryBoard): HTMLElement {
+    const section = el("div", "inquiry-inline-list");
+    if (board.inquiries.length === 0) {
+      section.append(el("p", "inquiry-inline-hint", t("inquiry.list.empty")));
+      return section;
+    }
+    section.append(el("div", "inquiry-inline-heading", t("inquiry.list.heading", { count: board.inquiries.length })));
+    for (const inquiry of [...board.inquiries].reverse()) section.append(this.questionRow(inquiry));
+    return section;
+  }
+
+  private questionRow(inquiry: InquiryView): HTMLElement {
+    const row = el("div", `inquiry-row status-${inquiry.status}`);
+    row.dataset.inquiryId = inquiry.inquiry_id;
+    const focused = inquiry.inquiry_id === this.focused;
+    row.classList.toggle("is-focused", focused);
+    const main = button("", "inquiry-row-main", () => {
+      this.setFocus(focused ? null : inquiry.inquiry_id, !focused);
+      if (!focused) this.collapse(true);
+    });
+    main.title = focused ? t("inquiry.focus.clear") : t("inquiry.focus.pick");
+    main.setAttribute("aria-pressed", String(focused));
+    main.append(
+      el("span", "inquiry-row-text", questionText(inquiry)),
+      el("span", `inquiry-mode-chip mode-${inquiry.mode}`, modeLabel(inquiry.mode)),
+      el("span", "inquiry-row-meta", `${statusLabel(inquiry.status)} · ${t("inquiry.field.servingShort", { count: inquiry.serving.length })}`),
+    );
+    const open = this.expandedId === inquiry.inquiry_id;
+    const more = button("⋯", "inquiry-row-more", () => {
+      this.expandedId = open ? null : inquiry.inquiry_id;
+      this.render();
+    });
+    more.setAttribute("aria-expanded", String(open));
+    more.setAttribute("aria-label", t("inquiry.action.details"));
+    row.append(main, more);
+    if (open) row.append(this.questionDetails(inquiry));
+    return row;
+  }
+
+  private questionDetails(inquiry: InquiryView): HTMLElement {
+    const details = el("div", "inquiry-row-details");
+    if (inquiry.refined_text && inquiry.refined_text !== inquiry.text) {
+      details.append(el("p", "inquiry-inline-hint", t("inquiry.field.original", { text: inquiry.text })));
+    }
+    const statuses: InquiryStatus[] = SETTABLE_STATUSES.includes(inquiry.status) ? SETTABLE_STATUSES : [inquiry.status, ...SETTABLE_STATUSES];
+    details.append(
+      this.labelled(t("inquiry.field.mode"), segmented<InquiryMode>(INQUIRY_MODES, inquiry.mode, modeLabel,
+        value => { if (value !== inquiry.mode) void this.run(() => updateInquiry({ inquiry_id: inquiry.inquiry_id, mode: value }, this.investigationId)); },
+        t("inquiry.field.mode"))),
+      this.labelled(t("inquiry.field.status"), segmented<InquiryStatus>(statuses, inquiry.status, statusLabel,
+        value => { if (value !== inquiry.status) void this.run(() => updateInquiry({ inquiry_id: inquiry.inquiry_id, status: value }, this.investigationId)); },
+        t("inquiry.field.status"))),
+    );
+    const refined = el("input", "sandbox-input inquiry-inline-refined");
+    refined.value = inquiry.refined_text ?? "";
+    refined.placeholder = t("inquiry.action.refinePrompt");
+    refined.setAttribute("aria-label", t("inquiry.action.refine"));
+    const save = () => {
+      const next = refined.value.trim() || null;
+      if (next === (inquiry.refined_text ?? null)) return;
+      void this.run(() => updateInquiry({ inquiry_id: inquiry.inquiry_id, refined_text: next }, this.investigationId));
+    };
+    refined.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); save(); }
+    });
+    details.append(this.labelled(t("inquiry.action.refine"), refined, button(t("inquiry.action.save"), "sandbox-btn sandbox-btn-quiet", save)));
+    if (inquiry.mode_history.length > 1) {
+      details.append(el("p", "inquiry-inline-hint", t("inquiry.field.modeHistory", { modes: inquiry.mode_history.map(change => modeLabel(change.mode)).join(" → ") })));
+    }
+    if (inquiry.serving.length > 0) {
+      const list = el("ul", "inquiry-serving");
+      for (const changeSet of inquiry.serving) {
+        list.append(el("li", "", `${changeSet.title || changeSet.changeSetId}${changeSet.state ? ` · ${changeSet.state}` : ""}`));
+      }
+      details.append(list);
+    }
+    const lensOn = this.lensId === inquiry.inquiry_id;
+    const lens = button(lensOn ? t("inquiry.lens.hide") : t("inquiry.lens.show"),
+      `sandbox-btn sandbox-btn-quiet inquiry-lens-toggle${lensOn ? " is-on" : ""}`, () => this.toggleLens(inquiry));
+    lens.setAttribute("aria-pressed", String(lensOn));
+    lens.title = t("inquiry.lens.showTitle");
+    const curating = this.curationDraft?.inquiryId === inquiry.inquiry_id;
+    const curate = button(t("curation.form.open"), `sandbox-btn sandbox-btn-quiet inquiry-curate-toggle${curating ? " is-on" : ""}`, () => {
+      this.curationDraft = curating ? null : {
+        inquiryId: inquiry.inquiry_id, roots: [], urls: "", queries: "", network: false, reason: questionText(inquiry),
+      };
+      this.render();
+    });
+    curate.title = t("curation.form.openTitle");
+    curate.setAttribute("aria-expanded", String(curating));
+    const tools = el("div", "inquiry-inline-row");
+    tools.append(lens, curate);
+    details.append(tools);
+    if (curating && this.curationDraft) details.append(this.curationForm(this.curationDraft));
+    details.append(this.receiptSection(inquiry), this.resolveSection(inquiry));
+    return details;
+  }
+
+  private curationForm(draft: CurationDraft): HTMLElement {
+    const form = el("div", "inquiry-receipt-draft inquiry-curation-form");
+    form.append(el("div", "inquiry-inline-heading", t("curation.form.heading")));
+    const roots = el("ul", "curation-roots");
+    roots.setAttribute("aria-label", t("curation.scope.roots"));
+    for (const root of draft.roots) {
+      const row = el("li", "curation-root");
+      row.append(el("code", "", root));
+      const remove = button("×", "curation-root-remove", () => {
+        draft.roots = draft.roots.filter(item => item !== root);
+        this.render();
+      });
+      remove.setAttribute("aria-label", t("curation.scope.removeRoot"));
+      row.append(remove);
+      roots.append(row);
+    }
+    const add = button(t("curation.scope.addRoot"), "sandbox-btn sandbox-btn-quiet inquiry-curation-pick", () => void (async () => {
+      try {
+        const picked = await pickCurationDirectory();
+        if (picked && !draft.roots.includes(picked)) draft.roots.push(picked);
+        this.render();
+      } catch (error) {
+        this.toast(errorMessage(error), "error");
+      }
+    })());
+    form.append(this.labelled(t("curation.scope.roots"), roots, add));
+    const textarea = (value: string, placeholder: string, onInput: (value: string) => void) => {
+      const node = el("textarea", "sandbox-input inquiry-receipt-body");
+      node.rows = 2;
+      node.value = value;
+      node.placeholder = placeholder;
+      node.setAttribute("aria-label", placeholder);
+      node.addEventListener("input", () => onInput(node.value));
+      return node;
+    };
+    const network = el("label", "curation-network");
+    const check = el("input");
+    check.type = "checkbox";
+    check.checked = draft.network;
+    check.onchange = () => { draft.network = check.checked; };
+    network.append(check, el("span", "", t("curation.scope.network")));
+    form.append(
+      textarea(draft.urls, t("curation.form.urlsPlaceholder"), value => {
+        draft.urls = value;
+        if (value.trim() && !draft.network) { draft.network = true; check.checked = true; }
+      }),
+      textarea(draft.queries, t("curation.form.queriesPlaceholder"), value => {
+        draft.queries = value;
+        if (value.trim() && !draft.network) { draft.network = true; check.checked = true; }
+      }),
+      network,
+    );
+    const reason = el("input", "sandbox-input inquiry-inline-refined");
+    reason.value = draft.reason;
+    reason.placeholder = t("curation.form.reasonPlaceholder");
+    reason.setAttribute("aria-label", t("curation.form.reasonPlaceholder"));
+    reason.addEventListener("input", () => { draft.reason = reason.value; });
+    form.append(reason);
+    const start = async () => {
+      const scope: CurationScope = {
+        inquiry_id: draft.inquiryId,
+        roots: draft.roots,
+        urls: lines(draft.urls),
+        queries: lines(draft.queries),
+        network: draft.network,
+        reason: draft.reason.trim(),
+      };
+      if (!scope.roots.length && !scope.urls.length && !scope.queries.length) {
+        this.toast(t("curation.form.needScope"), "error");
+        return;
+      }
+      if (await this.curate(scope)) {
+        this.curationDraft = null;
+        this.render();
+      }
+    };
+    const footer = el("div", "inquiry-inline-row");
+    footer.append(
+      el("span", "inquiry-inline-spacer"),
+      button(t("inquiry.receipt.cancel"), "sandbox-btn sandbox-btn-quiet", () => { this.curationDraft = null; this.render(); }),
+      button(t("curation.form.start"), "sandbox-btn sandbox-btn-primary inquiry-curation-start", () => void start()),
+    );
+    form.append(footer);
+    return form;
+  }
+
+  private receiptSection(inquiry: InquiryView): HTMLElement {
+    const section = el("div", "inquiry-receipts");
+    section.append(
+      el("div", "inquiry-inline-heading", t("inquiry.receipt.heading", { count: inquiry.receipts.length })),
+      el("p", "inquiry-inline-hint", `${modeRequirement(inquiry.mode)} ${t("inquiry.receipt.requirementNote")}`),
+    );
+    if (inquiry.receipts.length === 0) section.append(el("p", "inquiry-inline-hint", t("inquiry.receipt.intro")));
+    for (const receipt of [...inquiry.receipts].reverse()) section.append(this.receiptCard(inquiry, receipt));
+    if (this.draft?.inquiryId === inquiry.inquiry_id) {
+      section.append(this.receiptForm(this.draft));
+    } else {
+      section.append(button(t("inquiry.receipt.new"), "sandbox-btn sandbox-btn-quiet inquiry-receipt-new", () => {
+        this.draft = { inquiryId: inquiry.inquiry_id, group: "explanation", form: "explain_back", body: "", snapshotId: null };
+        this.render();
+        this.inner.querySelector<HTMLTextAreaElement>(".inquiry-receipt-body")?.focus();
+      }));
+    }
+    return section;
+  }
+
+  private receiptCard(inquiry: InquiryView, receipt: InquiryReceipt): HTMLElement {
+    const card = el("article", `inquiry-receipt group-${groupOf(receipt.form)} assess-${receipt.self_assessment ?? "none"}`);
+    card.dataset.receiptId = receipt.receipt_id;
+    const head = el("div", "inquiry-receipt-head");
+    head.append(el("span", "inquiry-receipt-form", formLabel(receipt.form)));
+    if (receipt.source.kind === "message") head.append(el("span", "inquiry-row-meta", t("inquiry.receipt.source.message")));
+    head.append(el("span", "inquiry-inline-spacer"));
+    const confirming = this.pendingWithdraw === receipt.receipt_id;
+    const withdraw = button(confirming ? t("inquiry.receipt.withdrawConfirmShort") : t("inquiry.receipt.withdraw"),
+      `inquiry-receipt-withdraw${confirming ? " is-confirming" : ""}`, () => {
+        if (!confirming) {
+          this.pendingWithdraw = receipt.receipt_id;
+          this.render();
+          return;
+        }
+        this.pendingWithdraw = null;
+        void this.run(() => withdrawReceipt(receipt.receipt_id, this.investigationId));
+      });
+    if (confirming) withdraw.title = t("inquiry.receipt.withdrawConfirm");
+    head.append(withdraw);
+    card.append(head);
+
+    if (receipt.source.kind === "ink_snapshot") {
+      card.append(el("p", "inquiry-receipt-ink", t("inquiry.receipt.source.ink", { name: receiptSummary(receipt) })));
+    }
+    if (receipt.body.trim()) {
+      const body = el("div", `inquiry-receipt-body-view sandbox-line-text markdown-body${isCodeForm(receipt.form) ? " is-code" : ""}`);
+      body.innerHTML = renderBubbleHtml(receiptMarkdown(receipt));
+      card.append(body);
+    }
+
+    card.append(this.labelled(t("inquiry.receipt.field.assessment"),
+      segmented<SelfAssessment>(SELF_ASSESSMENTS, receipt.self_assessment ?? null, assessmentLabel, value => {
+        if (value !== receipt.self_assessment) {
+          void this.run(() => updateReceipt({ receipt_id: receipt.receipt_id, self_assessment: value }, this.investigationId));
+        }
+      }, t("inquiry.receipt.field.assessment"))));
+
+    if (inquiry.serving.length > 0) {
+      const chips = el("div", "inquiry-receipt-covers");
+      for (const changeSet of inquiry.serving) {
+        const on = receipt.covers.includes(changeSet.changeSetId);
+        const chip = button(summary(changeSet.title || changeSet.changeSetId), `inquiry-cover-chip${on ? " is-on" : ""}`, () => {
+          const covers = on ? receipt.covers.filter(id => id !== changeSet.changeSetId) : [...receipt.covers, changeSet.changeSetId];
+          void this.run(() => updateReceipt({ receipt_id: receipt.receipt_id, covers }, this.investigationId));
+        });
+        chip.setAttribute("aria-pressed", String(on));
+        chip.title = changeSet.title || changeSet.changeSetId;
+        chips.append(chip);
+      }
+      card.append(this.labelled(t("inquiry.receipt.field.covers"), chips));
+    }
+
+    const actions = el("div", "inquiry-receipt-actions");
+    const listen = button(t("inquiry.receipt.listen"), "sandbox-btn sandbox-btn-primary inquiry-receipt-listen", () => {
+      void this.listen(receipt.receipt_id).then(started => { if (started) this.collapse(false); });
+    });
+    listen.title = t("inquiry.receipt.listenTitle");
+    actions.append(listen);
+    const rounds = receipt.listener_feedback.length;
+    if (rounds === 0) {
+      actions.append(el("span", "inquiry-row-meta", t("inquiry.receipt.feedbackNone")));
+    } else {
+      const open = this.openFeedback.has(receipt.receipt_id);
+      const toggle = button(t("inquiry.receipt.feedback", { count: rounds }), "inquiry-inline-disclosure", () => {
+        if (open) this.openFeedback.delete(receipt.receipt_id);
+        else this.openFeedback.add(receipt.receipt_id);
+        this.render();
+      });
+      toggle.setAttribute("aria-expanded", String(open));
+      actions.append(toggle);
+    }
+    card.append(actions);
+    if (rounds > 0 && this.openFeedback.has(receipt.receipt_id)) card.append(this.feedbackList(receipt));
+    return card;
+  }
+
+  private feedbackList(receipt: InquiryReceipt): HTMLElement {
+    const list = el("div", "inquiry-receipt-feedback");
+    for (const feedback of [...receipt.listener_feedback].reverse()) {
+      const item = el("div", "inquiry-feedback-item");
+      const text = el("div", "sandbox-line-text markdown-body");
+      text.innerHTML = renderBubbleHtml(feedback.text);
+      item.append(text);
+      if (feedback.machine_checks.length > 0) {
+        const checks = el("div", "inquiry-feedback-checks");
+        checks.append(el("span", "inquiry-row-meta", t("inquiry.receipt.checks")));
+        for (const check of feedback.machine_checks) {
+          const chip = el("span", `inquiry-check-chip status-${check.status}`, `${check.tool} · ${check.status}`);
+          chip.title = check.args_summary;
+          checks.append(chip);
+        }
+        item.append(checks);
+      }
+      list.append(item);
+    }
+    return list;
+  }
+
+  private receiptForm(draft: ReceiptDraft): HTMLElement {
+    const form = el("div", "inquiry-receipt-draft");
+    form.append(el("div", "inquiry-inline-heading", t("inquiry.receipt.newHeading")));
+    form.append(this.labelled(t("inquiry.receipt.field.group"), segmented<ReceiptGroup>(RECEIPT_GROUPS, draft.group, groupLabel, value => {
+      if (value === draft.group) return;
+      draft.group = value;
+      draft.form = GROUP_FORMS[value][0];
+      this.render();
+    }, t("inquiry.receipt.field.group"))));
+    const forms = GROUP_FORMS[draft.group];
+    if (forms.length > 1) {
+      form.append(this.labelled(t("inquiry.receipt.field.form"), segmented<ReceiptForm>(forms, draft.form, formLabel, value => {
+        draft.form = value;
+        this.render();
+      }, t("inquiry.receipt.field.form"))));
+    }
+    const save = async () => {
+      const body = draft.body.trim();
+      const ink = draft.group === "ink";
+      if (ink ? !draft.snapshotId : !body) return;
+      const snapshot = ink ? this.board?.inkSnapshots.find(item => item.snapshotId === draft.snapshotId) : undefined;
+      const ok = await this.run(() => createReceipt({
+        inquiry_id: draft.inquiryId,
+        form: draft.form,
+        body: isCodeForm(draft.form) ? draft.body : body,
+        source: snapshot ? { kind: "ink_snapshot", snapshot_id: snapshot.snapshotId, document_id: snapshot.documentId } : { kind: "typed" },
+      }, this.investigationId));
+      if (!ok) return;
+      this.draft = null;
+      this.render();
+    };
+    if (draft.group === "ink") {
+      const snapshots = this.board?.inkSnapshots ?? [];
+      if (snapshots.length === 0) {
+        form.append(el("p", "inquiry-inline-hint", t("inquiry.receipt.inkEmpty")));
+      } else {
+        form.append(el("p", "inquiry-inline-hint", t("inquiry.receipt.inkPick")));
+        const list = el("div", "inquiry-ink-choices");
+        list.setAttribute("role", "radiogroup");
+        list.setAttribute("aria-label", t("inquiry.receipt.inkPick"));
+        for (const snapshot of snapshots) {
+          const on = snapshot.snapshotId === draft.snapshotId;
+          const name = [snapshot.documentTitle, snapshot.label].filter(part => part && part.trim()).join(" · ") || snapshot.snapshotId;
+          const pill = button(name, `inquiry-pill${on ? " is-selected" : ""}`, () => {
+            draft.snapshotId = snapshot.snapshotId;
+            this.render();
+          });
+          pill.setAttribute("role", "radio");
+          pill.setAttribute("aria-checked", String(on));
+          list.append(pill);
+        }
+        form.append(list);
+      }
+    }
+    const text = el("textarea", `sandbox-input inquiry-receipt-body${isCodeForm(draft.form) ? " is-code" : ""}`);
+    text.rows = draft.group === "ink" ? 1 : 4;
+    text.value = draft.body;
+    text.spellcheck = !isCodeForm(draft.form);
+    text.placeholder = t(draft.group === "ink"
+      ? "inquiry.receipt.placeholder.caption"
+      : draft.group === "code" ? "inquiry.receipt.placeholder.code"
+        : draft.group === "example" ? "inquiry.receipt.placeholder.example" : "inquiry.receipt.placeholder.explanation");
+    text.setAttribute("aria-label", t("inquiry.receipt.newHeading"));
+    text.addEventListener("input", () => { draft.body = text.value; });
+    text.addEventListener("keydown", event => {
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) {
+        event.preventDefault();
+        void save();
+      }
+    });
+    form.append(text, el("p", "inquiry-inline-hint", t("inquiry.receipt.frozenHint")));
+    const footer = el("div", "inquiry-inline-row");
+    footer.append(
+      el("span", "inquiry-inline-spacer"),
+      button(t("inquiry.receipt.cancel"), "sandbox-btn sandbox-btn-quiet", () => { this.draft = null; this.render(); }),
+      button(t("inquiry.receipt.save"), "sandbox-btn sandbox-btn-primary inquiry-receipt-save", () => void save()),
+    );
+    form.append(footer);
+    return form;
+  }
+
+  private resolveSection(inquiry: InquiryView): HTMLElement {
+    const section = el("div", "inquiry-resolve");
+    if (inquiry.status === "answered") {
+      section.classList.add("is-answered");
+      section.append(el("span", "inquiry-resolve-done", t("inquiry.resolve.done")));
+      const summaryText = inquiry.resolution?.summary;
+      if (summaryText) section.append(el("span", "inquiry-resolve-summary", t("inquiry.resolve.summary", { summary: summaryText })));
+      section.append(el("span", "inquiry-inline-spacer"));
+      const reopen = button(t("inquiry.resolve.reopen"), "sandbox-btn sandbox-btn-quiet", () =>
+        void this.run(() => updateInquiry({ inquiry_id: inquiry.inquiry_id, status: "open" }, this.investigationId)));
+      reopen.title = t("inquiry.resolve.reopenTitle");
+      section.append(reopen);
+      return section;
+    }
+    const resolvable = canResolve(inquiry);
+    if (this.resolving?.inquiryId === inquiry.inquiry_id) {
+      const state = this.resolving;
+      const input = el("input", "sandbox-input inquiry-resolve-summary-input");
+      input.value = state.summary;
+      input.placeholder = t("inquiry.resolve.summaryPlaceholder");
+      input.setAttribute("aria-label", t("inquiry.resolve.summaryPlaceholder"));
+      input.addEventListener("input", () => { state.summary = input.value; });
+      const confirm = async () => {
+        const ok = await this.run(() => resolveInquiry(inquiry.inquiry_id, state.summary.trim() || null, this.investigationId));
+        if (ok) {
+          this.resolving = null;
+          this.render();
+        }
+      };
+      input.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); void confirm(); }
+      });
+      section.append(input,
+        button(t("inquiry.receipt.cancel"), "sandbox-btn sandbox-btn-quiet", () => { this.resolving = null; this.render(); }),
+        button(t("inquiry.resolve.confirm"), "sandbox-btn sandbox-btn-primary inquiry-resolve-confirm", () => void confirm()));
+      return section;
+    }
+    const action = button(t("inquiry.resolve.action"), "sandbox-btn sandbox-btn-quiet inquiry-resolve-action", () => {
+      this.resolving = { inquiryId: inquiry.inquiry_id, summary: "" };
+      this.render();
+      this.inner.querySelector<HTMLInputElement>(".inquiry-resolve-summary-input")?.focus();
+    });
+    action.disabled = !resolvable;
+    if (!resolvable) action.title = t("inquiry.resolve.needReceipt");
+    section.append(action);
+    if (!resolvable) section.append(el("span", "inquiry-inline-hint", t("inquiry.resolve.needReceipt")));
+    return section;
+  }
+
+  private labelled(label: string, ...controls: HTMLElement[]): HTMLElement {
+    const row = el("div", "inquiry-inline-row");
+    row.append(el("span", "inquiry-inline-label", label), ...controls);
+    return row;
+  }
+
+  private explorationList(board: InquiryBoard): HTMLElement {
+    const section = el("div", "inquiry-inline-explorations");
+    const head = button(t("inquiry.explorations.heading", { count: board.explorations.length }), "inquiry-inline-disclosure",
+      () => { this.showExplorations = !this.showExplorations; this.render(); });
+    head.setAttribute("aria-expanded", String(this.showExplorations));
+    section.append(head);
+    if (!this.showExplorations) return section;
+    const focused = this.focusedView();
+    section.append(el("p", "inquiry-inline-hint", focused ? t("inquiry.explorations.hintFocused") : t("inquiry.explorations.hintNoFocus")));
+    for (const exploration of board.explorations) {
+      const row = el("div", "inquiry-exploration");
+      row.dataset.changeSetId = exploration.changeSetId;
+      row.append(el("span", "inquiry-row-text", exploration.title || exploration.note || exploration.changeSetId));
+      const attach = button(t("inquiry.action.attachFocused"), "sandbox-btn sandbox-btn-quiet", () => {
+        if (focused) void this.run(() => attachChangeSet(exploration.changeSetId, focused.inquiry_id, this.investigationId));
+      });
+      attach.disabled = !focused;
+      row.append(attach);
+      section.append(row);
+    }
+    return section;
+  }
+}

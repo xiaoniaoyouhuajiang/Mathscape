@@ -85,7 +85,7 @@ pub(crate) fn open_for_workspace(
     legacy: Option<PathBuf>,
 ) -> Result<SandboxState, mathscape_sandbox::SandboxError> {
     let (root, overridden) = sandbox_root(mother);
-    let home = SandboxHome::open(root)?;
+    let home = SandboxHome::open_with_workspace(root, mother)?;
     if !overridden
         && let Some(legacy) = legacy.filter(|legacy| legacy.is_dir() && legacy != home.root())
     {
@@ -130,20 +130,29 @@ pub struct InWindowSandbox {
     pub workspace_root: PathBuf,
 }
 
-/// What the top bar needs: are we in a sandbox, and where is home.
+/// What the top bar needs: are we in a sandbox, where is home, and which
+/// dialogue target Xiao-Pi should open (`"workspace"` on the mother workspace,
+/// or `sandbox_session_id` inside a sandbox).
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceStatus {
     pub mother_workspace_root: PathBuf,
     pub current_workspace_root: PathBuf,
+    pub dialogue_session_id: String,
     pub sandbox: Option<InWindowSandbox>,
 }
 
 fn workspace_status(desktop: &DesktopState) -> WorkspaceStatus {
+    let sandbox = desktop.in_window_sandbox();
+    let dialogue_session_id = sandbox
+        .as_ref()
+        .map(|s| s.sandbox_session_id.clone())
+        .unwrap_or_else(|| mathscape_sandbox::WORKSPACE_DIALOGUE_ID.to_owned());
     WorkspaceStatus {
         mother_workspace_root: desktop.mother_root().to_path_buf(),
         current_workspace_root: desktop.service().workspace_root().to_path_buf(),
-        sandbox: desktop.in_window_sandbox(),
+        dialogue_session_id,
+        sandbox,
     }
 }
 
@@ -386,18 +395,31 @@ pub async fn sandbox_enter_session(
     Ok(workspace_status(&desktop))
 }
 
-/// Rebinds this window to the workspace it was launched with.
+/// Rebinds this window to the workspace it was launched with and restores
+/// workspace-native Xiao-Pi targeting (`"workspace"`).
 #[tauri::command]
 pub async fn sandbox_return_to_mother(
+    app: tauri::AppHandle,
+    sandbox: State<'_, SandboxState>,
     desktop: State<'_, DesktopState>,
     dialogue: State<'_, SandboxDialogueState>,
 ) -> Result<WorkspaceStatus, String> {
-    dialogue.close_other_harness_sessions(None).await;
+    dialogue
+        .close_other_harness_sessions(Some(mathscape_sandbox::WORKSPACE_DIALOGUE_ID))
+        .await;
     if desktop.in_window_sandbox().is_some() {
         desktop
             .switch_to(desktop.mother_root().to_path_buf(), None)
             .await?;
     }
+    desktop
+        .service()
+        .set_pi_target(Some(crate::pi_turn::PiTarget {
+            home: sandbox.home(),
+            dialogue: dialogue.inner().clone(),
+            sandbox_session_id: mathscape_sandbox::WORKSPACE_DIALOGUE_ID.to_owned(),
+            sink: crate::sandbox_dialogue::tauri_sink(app),
+        }));
     Ok(workspace_status(&desktop))
 }
 

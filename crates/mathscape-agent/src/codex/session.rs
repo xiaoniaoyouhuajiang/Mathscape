@@ -541,7 +541,14 @@ fn thread_base_params(spec: &SessionSpec, mcp_program: &Path, round_file: &Path)
             // forward only the Marker lookup variables (no secrets) and allow
             // the synchronous ensure wait plus margin.
             "mcp_servers.mathscape.env_vars": forwarded_env_vars(&spec.harness),
-            "mcp_servers.mathscape.tool_timeout_sec": MCP_TOOL_TIMEOUT_SEC
+            "mcp_servers.mathscape.tool_timeout_sec": MCP_TOOL_TIMEOUT_SEC,
+            // The workspace is the project root: Codex must not walk up to a
+            // surrounding git repository and load its AGENTS.md. Those files
+            // are someone else's instructions, and under the session profile
+            // they are unreadable, which fails `thread/start` (Codex 0.166:
+            // "failed to load AGENTS.md instructions … Operation not
+            // permitted").
+            "project_root_markers": []
         }
     });
     if spec.harness.uses_permission_profile() {
@@ -550,6 +557,11 @@ fn thread_base_params(spec: &SessionSpec, mcp_program: &Path, round_file: &Path)
         let grants = session_filesystem_permissions(&workspace, &spec.harness);
         params["config"]["default_permissions"] = json!(SESSION_PERMISSION_PROFILE);
         params["config"][format!("permissions.{SESSION_PERMISSION_PROFILE}.filesystem")] = grants;
+        if spec.harness.network {
+            params["config"][format!("permissions.{SESSION_PERMISSION_PROFILE}.network.enabled")] =
+                json!(true);
+            params["config"]["web_search"] = json!("live");
+        }
     } else {
         params["sandbox"] = json!("read-only");
     }
@@ -703,8 +715,13 @@ fn developer_instructions(tools_allow: &[String], harness: &HarnessContext) -> S
     );
     if let Some(scratch) = &harness.scratch_dir {
         text.push_str(&format!(
-            " Your own file and shell tools may write only under {}; every other path is read-only and the network is off. Files there are drafts, not map changes: map changes go through mathscape proposals that the user accepts.",
-            absolute_path(scratch).display()
+            " Your own file and shell tools may write only under {}; every other path is read-only and the network is {}. Files there are drafts, not map changes: map changes go through mathscape proposals that the user accepts.",
+            absolute_path(scratch).display(),
+            if harness.network {
+                "on for this approved curation round"
+            } else {
+                "off"
+            }
         ));
     }
     if let Some(extra) = harness
@@ -1066,6 +1083,7 @@ mod tests {
                 fixture_path(&["lean", "profiles"]).display().to_string(),
             )],
             instructions: Some("Skill index: mathscape-worknet v0.6".into()),
+            network: false,
         };
         let mut spec = spec(true);
         spec.harness = request.harness.clone();
@@ -1075,6 +1093,27 @@ mod tests {
         assert!(params.get("sandbox").is_none());
         let config = &params["config"];
         assert_eq!(config["default_permissions"], SESSION_PERMISSION_PROFILE);
+        assert_eq!(config["project_root_markers"], json!([]));
+        // Network stays off unless an approved curation round asks for it.
+        assert!(config.get("web_search").is_none());
+        assert!(
+            config
+                .get("permissions.mathscape-session.network.enabled")
+                .is_none()
+        );
+        let mut networked = spec.clone();
+        networked.harness.network = true;
+        let on = thread_start_message(3, &networked, Path::new("mathscape"), &round_file(), None);
+        assert_eq!(
+            on["params"]["config"]["permissions.mathscape-session.network.enabled"],
+            true
+        );
+        assert_eq!(on["params"]["config"]["web_search"], "live");
+        assert!(
+            on["params"]["developerInstructions"]
+                .as_str()
+                .is_some_and(|text| text.contains("network is on"))
+        );
         let grants = &config["permissions.mathscape-session.filesystem"];
         assert_eq!(grants[":minimal"], "read");
         assert_eq!(grants[resolved(&spec.workspace)], "read");
@@ -1131,7 +1170,7 @@ mod tests {
         assert!(instructions.contains("fixed read-only tool list"));
         assert!(!instructions.contains("Call only these"));
         let tools = &message["params"]["config"]["mcp_servers.mathscape.enabled_tools"];
-        assert_eq!(tools.as_array().map(Vec::len), Some(15));
+        assert_eq!(tools.as_array().map(Vec::len), Some(16));
         assert!(
             tools
                 .as_array()

@@ -146,7 +146,7 @@ fn creates_and_reopens_the_versioned_artifact_schema() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 32);
     assert_eq!(
         connection
             .query_row(
@@ -402,7 +402,7 @@ fn refuses_to_downgrade_an_unknown_future_schema() {
         SqliteArtifactStore::prepare(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 99,
-            supported: 28
+            supported: 32
         })
     ));
     cleanup(&directory);
@@ -423,7 +423,7 @@ fn upgrades_an_existing_artifact_pool_database_through_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 32);
     assert_eq!(
         connection
             .query_row(
@@ -472,7 +472,7 @@ fn upgrades_an_llm_profile_database_to_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 32);
     assert_eq!(
         connection
             .query_row(
@@ -519,7 +519,7 @@ fn upgrades_workspace_settings_database_to_discovery_runs() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        28
+        32
     );
     assert_eq!(
         connection
@@ -573,7 +573,7 @@ fn repairs_a_v5_discovery_schema_missing_result_fingerprint() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        28
+        32
     );
     let has_result_fingerprint = connection
         .prepare("PRAGMA table_info(discovery_runs)")
@@ -1159,7 +1159,7 @@ fn upgrading_to_v10_preserves_discovery_runs_and_their_children() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        28
+        32
     );
     let violations = connection
         .prepare("PRAGMA foreign_key_check")
@@ -1421,7 +1421,7 @@ fn pending_questions_migrates_from_v26_and_enforces_round_and_answer_invariants(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 26,
-            supported: 28
+            supported: 32
         })
     ));
 
@@ -1544,7 +1544,7 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 27,
-            supported: 28
+            supported: 32
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1623,5 +1623,739 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
             .is_err()
     );
     drop(connection);
+    cleanup(&directory);
+}
+
+#[test]
+fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_records() {
+    use mathscape_store_sqlite::{
+        InquiryAnchor, InquiryLinkOrigin, InquiryMode, InquiryStatus, InquiryUpdate, NewInquiry,
+        ProposedChangeRecord,
+    };
+
+    let directory = test_directory("inquiries-v29");
+    let database = directory.join("catalog.sqlite3");
+    drop(SqliteArtifactStore::prepare(&database).unwrap());
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE inquiry_receipts;
+             DROP TABLE inquiry_links;
+             DROP TABLE inquiries;
+             DELETE FROM schema_migrations WHERE version IN (29, 30);
+             PRAGMA user_version = 28;",
+        )
+        .unwrap();
+    drop(connection);
+    assert!(matches!(
+        SqliteArtifactStore::open(&database),
+        Err(SqliteStoreError::UnsupportedSchemaVersion {
+            actual: 28,
+            supported: 32
+        })
+    ));
+    let mut store = SqliteArtifactStore::prepare(&database).unwrap();
+    assert!(store.list_inquiries().unwrap().is_empty());
+
+    let question = store
+        .create_inquiry(
+            "mathscape:inquiry/q1",
+            &NewInquiry {
+                text: "  定理 8 的分母为什么是特征多项式？ ".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![InquiryAnchor::MapObject {
+                    object_id: "mathscape:source-unit/t8".into(),
+                }],
+            },
+            "mathscape-desktop-user",
+            "2026-12-09T10:00:00Z",
+        )
+        .unwrap();
+    assert_eq!(question.text, "定理 8 的分母为什么是特征多项式？");
+    assert_eq!(question.status, InquiryStatus::Open);
+    assert_eq!(question.mode_history.len(), 1);
+
+    // Mode switches are kept; "answered" needs a resolve with receipts; no cycles.
+    let switched = store
+        .update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: question.inquiry_id.clone(),
+                mode: Some(InquiryMode::Mastery),
+                refined_text: Some(Some("为什么 Q·f 是次数小于 k 的多项式".into())),
+                ..Default::default()
+            },
+            "2026-12-09T10:05:00Z",
+        )
+        .unwrap();
+    assert_eq!(switched.mode, InquiryMode::Mastery);
+    assert_eq!(switched.mode_history.len(), 2);
+    assert!(matches!(
+        store.update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: question.inquiry_id.clone(),
+                status: Some(InquiryStatus::Answered),
+                ..Default::default()
+            },
+            "2026-12-09T10:06:00Z",
+        ),
+        Err(SqliteStoreError::InquiryInvariant(_))
+    ));
+    assert!(matches!(
+        store.update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: question.inquiry_id.clone(),
+                parent_id: Some(Some(question.inquiry_id.clone())),
+                ..Default::default()
+            },
+            "2026-12-09T10:06:00Z",
+        ),
+        Err(SqliteStoreError::InquiryInvariant(_))
+    ));
+
+    let record =
+        |change_set_id: &str, version: i64, serves: serde_json::Value| ProposedChangeRecord {
+            change_set_id: change_set_id.into(),
+            version,
+            investigation_id: "sandbox:s".into(),
+            round_id: "r".into(),
+            generation: "r".into(),
+            request_id: format!("{change_set_id}-{version}"),
+            request_fingerprint: "sha256:x".into(),
+            proposal: json!({ "rationale": "【表示建模】试试表示核", "serves": serves }),
+            result: json!({ "proposal_fingerprint": format!("sha256:{version}") }),
+            state: "staged".into(),
+            base_commit: None,
+            created_at: format!("2026-12-09T11:0{version}:00Z"),
+            proposed_by: "agent:codex".into(),
+        };
+    store
+        .insert_proposed_change(
+            &record(
+                "cs-served",
+                1,
+                json!(["mathscape:inquiry/q1", "mathscape:inquiry/missing"]),
+            ),
+            None,
+            &[],
+        )
+        .unwrap();
+    store
+        .insert_proposed_change(&record("cs-explore", 1, json!("exploration")), None, &[])
+        .unwrap();
+    let links = store.list_inquiry_links().unwrap();
+    let served: Vec<_> = links
+        .iter()
+        .filter(|l| l.change_set_id == "cs-served")
+        .collect();
+    // The unknown inquiry id is skipped; the validator blocks such proposals.
+    assert_eq!(served.len(), 1);
+    assert_eq!(
+        served[0].inquiry_id.as_deref(),
+        Some("mathscape:inquiry/q1")
+    );
+    let exploration: Vec<_> = links
+        .iter()
+        .filter(|l| l.change_set_id == "cs-explore")
+        .collect();
+    assert_eq!(exploration.len(), 1);
+    assert_eq!(exploration[0].inquiry_id, None);
+    assert_eq!(
+        exploration[0].note.as_deref(),
+        Some("【表示建模】试试表示核")
+    );
+
+    // A new version replaces the proposal links; user attachments stay.
+    store
+        .attach_change_set_to_inquiry(
+            "cs-explore",
+            "mathscape:inquiry/q1",
+            "mathscape-desktop-user",
+            "2026-12-09T12:00:00Z",
+        )
+        .unwrap();
+    store
+        .insert_proposed_change(&record("cs-explore", 2, json!(null)), Some(1), &[])
+        .unwrap();
+    let explore: Vec<_> = store
+        .list_inquiry_links()
+        .unwrap()
+        .into_iter()
+        .filter(|l| l.change_set_id == "cs-explore")
+        .map(|l| (l.inquiry_id, l.origin))
+        .collect();
+    assert_eq!(
+        explore,
+        vec![
+            (None, InquiryLinkOrigin::Proposal),
+            (
+                Some("mathscape:inquiry/q1".to_owned()),
+                InquiryLinkOrigin::User
+            ),
+        ]
+    );
+    assert!(
+        store
+            .detach_change_set_from_inquiry("cs-explore", "mathscape:inquiry/q1")
+            .unwrap()
+    );
+    assert!(matches!(
+        store.attach_change_set_to_inquiry("cs-none", "mathscape:inquiry/q1", "u", "t"),
+        Err(SqliteStoreError::InquiryInvariant(_))
+    ));
+    drop(store);
+    cleanup(&directory);
+}
+
+#[test]
+fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry() {
+    use mathscape_store_sqlite::{
+        InquiryMode, InquiryStatus, InquiryUpdate, ListenerFeedback, MachineCheck, NewInquiry,
+        NewReceipt, ProposedChangeRecord, ReceiptForm, ReceiptSource, ReceiptUpdate,
+        SelfAssessment,
+    };
+
+    let directory = test_directory("receipts-v30");
+    let database = directory.join("catalog.sqlite3");
+    drop(SqliteArtifactStore::prepare(&database).unwrap());
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE inquiry_receipts;
+             ALTER TABLE inquiries DROP COLUMN status_history_json;
+             ALTER TABLE inquiries DROP COLUMN resolution_json;
+             DELETE FROM schema_migrations WHERE version = 30;
+             PRAGMA user_version = 29;
+             INSERT INTO inquiries(inquiry_id, text, refined_text, mode, status, parent_id,
+                 anchors_json, mode_history_json, created_by, created_at, updated_at)
+             VALUES ('mathscape:inquiry/old', '旧问题', NULL, 'unblock', 'open', NULL, '[]',
+                 '[]', 'mathscape-desktop-user', 't0', 't0');",
+        )
+        .unwrap();
+    drop(connection);
+    assert!(matches!(
+        SqliteArtifactStore::open(&database),
+        Err(SqliteStoreError::UnsupportedSchemaVersion {
+            actual: 29,
+            supported: 32
+        })
+    ));
+    let mut store = SqliteArtifactStore::prepare(&database).unwrap();
+    let old = store.get_inquiry("mathscape:inquiry/old").unwrap().unwrap();
+    assert!(old.status_history.is_empty() && old.resolution.is_none());
+
+    let q = store
+        .create_inquiry(
+            "mathscape:inquiry/q",
+            &NewInquiry {
+                text: "形式幂级数的除法为什么不需要收敛？".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "t1",
+        )
+        .unwrap();
+    assert_eq!(q.status_history.len(), 1);
+    let invariant = |result: Result<_, SqliteStoreError>| {
+        assert!(
+            matches!(result, Err(SqliteStoreError::InquiryInvariant(_))),
+            "{result:?}"
+        )
+    };
+    // No receipt yet: cannot be marked answered.
+    invariant(store.resolve_inquiry(&q.inquiry_id, None, "t2").map(|_| ()));
+
+    let typed = |form, body: &str| NewReceipt {
+        inquiry_id: q.inquiry_id.clone(),
+        form,
+        body: body.into(),
+        source: ReceiptSource::Typed,
+        covers: vec![],
+        self_assessment: None,
+    };
+    invariant(
+        store
+            .create_inquiry_receipt("r-empty", &typed(ReceiptForm::Essay, "  \n "), "u", "t2")
+            .map(|_| ()),
+    );
+    invariant(
+        store
+            .create_inquiry_receipt("r-ink", &typed(ReceiptForm::Ink, "图"), "u", "t2")
+            .map(|_| ()),
+    );
+    invariant(
+        store
+            .create_inquiry_receipt(
+                "r-snap",
+                &NewReceipt {
+                    source: ReceiptSource::InkSnapshot {
+                        snapshot_id: "mathscape:ink-snapshot/none".into(),
+                        document_id: "doc".into(),
+                        document_title: String::new(),
+                        label: None,
+                    },
+                    ..typed(ReceiptForm::Ink, "")
+                },
+                "u",
+                "t2",
+            )
+            .map(|_| ()),
+    );
+    invariant(
+        store
+            .create_inquiry_receipt(
+                "r-cover",
+                &NewReceipt {
+                    covers: vec!["cs-none".into()],
+                    ..typed(ReceiptForm::ExplainBack, "Q(0)=1 所以可逆")
+                },
+                "u",
+                "t2",
+            )
+            .map(|_| ()),
+    );
+
+    store
+        .insert_proposed_change(
+            &ProposedChangeRecord {
+                change_set_id: "cs-1".into(),
+                version: 1,
+                investigation_id: "sandbox:s".into(),
+                round_id: "r".into(),
+                generation: "r".into(),
+                request_id: "cs-1-1".into(),
+                request_fingerprint: "sha256:x".into(),
+                proposal: json!({ "rationale": "形式幂级数", "serves": [q.inquiry_id] }),
+                result: json!({ "proposal_fingerprint": "sha256:1" }),
+                state: "staged".into(),
+                base_commit: None,
+                created_at: "t2".into(),
+                proposed_by: "agent:codex".into(),
+            },
+            None,
+            &[],
+        )
+        .unwrap();
+    let code = "def f(x):\n    return 1/(1-x)\n\n";
+    let receipt = store
+        .create_inquiry_receipt(
+            "r-1",
+            &NewReceipt {
+                covers: vec!["cs-1".into(), "cs-1".into()],
+                ..typed(ReceiptForm::Sage, code)
+            },
+            "mathscape-desktop-user",
+            "t3",
+        )
+        .unwrap();
+    // Indentation is kept, trailing blank lines dropped, covers deduplicated.
+    assert_eq!(receipt.body, "def f(x):\n    return 1/(1-x)");
+    assert_eq!(receipt.covers, vec!["cs-1".to_owned()]);
+    invariant(store.resolve_inquiry(&q.inquiry_id, None, "t4").map(|_| ()));
+
+    // Listener feedback: one entry per round, a repeated round replaces.
+    let feedback = |round: &str, text: &str| ListenerFeedback {
+        text: text.into(),
+        round_id: round.into(),
+        thread_id: Some("d1".into()),
+        outcome: "completed".into(),
+        machine_checks: vec![MachineCheck {
+            tool: "sage.probe".into(),
+            args_summary: "1/(1-x)".into(),
+            status: "ok".into(),
+        }],
+        at: "t5".into(),
+    };
+    store
+        .append_receipt_feedback("r-1", &feedback("round-1", "初稿"))
+        .unwrap();
+    store
+        .append_receipt_feedback("r-1", &feedback("round-1", "骨架是对的"))
+        .unwrap();
+    let after = store
+        .append_receipt_feedback("r-1", &feedback("round-2", "缺 Q(0)=1"))
+        .unwrap();
+    assert_eq!(
+        after
+            .listener_feedback
+            .iter()
+            .map(|f| f.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["骨架是对的", "缺 Q(0)=1"]
+    );
+
+    store
+        .update_inquiry_receipt(
+            &ReceiptUpdate {
+                receipt_id: "r-1".into(),
+                self_assessment: Some(Some(SelfAssessment::Understood)),
+                covers: None,
+            },
+            "t6",
+        )
+        .unwrap();
+    let answered = store
+        .resolve_inquiry(&q.inquiry_id, Some("  Q(0)=1 时形式逆存在 "), "t7")
+        .unwrap();
+    assert_eq!(answered.status, InquiryStatus::Answered);
+    let resolution = answered.resolution.clone().unwrap();
+    assert_eq!(resolution.receipt_ids, vec!["r-1".to_owned()]);
+    assert_eq!(resolution.summary.as_deref(), Some("Q(0)=1 时形式逆存在"));
+    assert_eq!(
+        answered.status_history.last().unwrap().status,
+        InquiryStatus::Answered
+    );
+
+    // The last understood receipt of an answered inquiry stays until reopened.
+    invariant(store.withdraw_inquiry_receipt("r-1", "t8").map(|_| ()));
+    invariant(
+        store
+            .update_inquiry_receipt(
+                &ReceiptUpdate {
+                    receipt_id: "r-1".into(),
+                    self_assessment: Some(Some(SelfAssessment::Partly)),
+                    covers: None,
+                },
+                "t8",
+            )
+            .map(|_| ()),
+    );
+    let reopened = store
+        .update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: q.inquiry_id.clone(),
+                status: Some(InquiryStatus::Open),
+                ..Default::default()
+            },
+            "t9",
+        )
+        .unwrap();
+    assert!(reopened.resolution.is_none());
+    assert_eq!(
+        reopened
+            .status_history
+            .iter()
+            .map(|c| c.status)
+            .collect::<Vec<_>>(),
+        vec![
+            InquiryStatus::Open,
+            InquiryStatus::Answered,
+            InquiryStatus::Open
+        ]
+    );
+    assert_eq!(
+        reopened.status_history[1].summary.as_deref(),
+        Some("Q(0)=1 时形式逆存在")
+    );
+    let withdrawn = store.withdraw_inquiry_receipt("r-1", "t10").unwrap();
+    assert_eq!(withdrawn.withdrawn_at.as_deref(), Some("t10"));
+    assert_eq!(store.list_inquiry_receipts().unwrap().len(), 1);
+    invariant(
+        store
+            .resolve_inquiry(&q.inquiry_id, None, "t11")
+            .map(|_| ()),
+    );
+    drop(store);
+    cleanup(&directory);
+}
+
+#[test]
+fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
+    use mathscape_store_sqlite::{
+        CurationGrant, CurationItemKind, CurationItemState, CurationMedia, CurationOrigin,
+        CurationState, InquiryMode, InquiryStatus, InquiryUpdate, NewCurationItem,
+        NewCurationRequest, NewInquiry, curation_media_for_path,
+    };
+
+    let directory = test_directory("curation-v31");
+    let database = directory.join("catalog.sqlite3");
+    drop(SqliteArtifactStore::prepare(&database).unwrap());
+    let connection = Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE curation_items;
+             DROP TABLE curation_requests;
+             DROP TABLE curation_grants;
+             DROP TABLE hidden_materials;
+             DELETE FROM schema_migrations WHERE version IN (31, 32);
+             PRAGMA user_version = 30;",
+        )
+        .unwrap();
+    drop(connection);
+    assert!(matches!(
+        SqliteArtifactStore::open(&database),
+        Err(SqliteStoreError::UnsupportedSchemaVersion {
+            actual: 30,
+            supported: 32
+        })
+    ));
+    let mut store = SqliteArtifactStore::prepare(&database).unwrap();
+    let inv = "sandbox:s";
+    assert!(store.list_curation_requests(inv).unwrap().is_empty());
+    store
+        .create_inquiry(
+            "mathscape:inquiry/attn",
+            &NewInquiry {
+                text: "注意力为什么除以根号 d？".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "t0",
+        )
+        .unwrap();
+    let invariant = |result: Result<(), SqliteStoreError>| {
+        assert!(
+            matches!(result, Err(SqliteStoreError::CurationInvariant(_))),
+            "{result:?}"
+        )
+    };
+    let request = |roots: &[&str], urls: &[&str], network: bool| NewCurationRequest {
+        inquiry_id: Some("mathscape:inquiry/attn".into()),
+        roots: roots.iter().map(|r| (*r).to_owned()).collect(),
+        urls: urls.iter().map(|u| (*u).to_owned()).collect(),
+        queries: vec![],
+        network,
+        reason: "找到 notebook 里 scaled dot-product 的实现".into(),
+    };
+    let create = |store: &mut SqliteArtifactStore, id: &str, input: &NewCurationRequest| {
+        store
+            .create_curation_request(id, inv, CurationOrigin::Agent, input, "agent:codex", "t1")
+            .map(|_| ())
+    };
+    invariant(create(&mut store, "c-empty", &request(&[], &[], false)));
+    invariant(create(
+        &mut store,
+        "c-rel",
+        &request(&["notes"], &[], false),
+    ));
+    invariant(create(&mut store, "c-root", &request(&["/"], &[], false)));
+    invariant(create(
+        &mut store,
+        "c-up",
+        &request(&["/a/../etc"], &[], false),
+    ));
+    invariant(create(
+        &mut store,
+        "c-net",
+        &request(&[], &["https://example.org/post"], false),
+    ));
+    invariant(create(
+        &mut store,
+        "c-private",
+        &request(&[], &["http://192.168.1.2/x"], true),
+    ));
+    create(
+        &mut store,
+        "c-1",
+        &request(&["/work/attn/", "/work/attn"], &[], false),
+    )
+    .unwrap();
+    let pending = store.get_curation_request("c-1").unwrap().unwrap();
+    assert_eq!(pending.state, CurationState::Pending);
+    assert_eq!(pending.roots, vec!["/work/attn".to_owned()]);
+
+    // Items only while running, inside the request's limits.
+    invariant(store.replace_curation_items("c-1", &[], "t2").map(|_| ()));
+    let mut widened = request(&["/work/attn"], &["https://example.org/post"], true);
+    widened.reason = "x".into();
+    let approved = store
+        .approve_curation_request("c-1", Some(&widened), 2, 1024, "t2")
+        .unwrap();
+    assert_eq!(approved.state, CurationState::Approved);
+    assert!(approved.network);
+    assert_eq!(approved.max_items, Some(2));
+    assert_eq!(
+        approved.reason,
+        "找到 notebook 里 scaled dot-product 的实现"
+    );
+    invariant(store.decline_curation_request("c-1", "t3").map(|_| ()));
+    store
+        .set_curation_run_state(
+            "c-1",
+            CurationState::Running,
+            Some("round-9"),
+            None,
+            None,
+            "t3",
+        )
+        .unwrap();
+    let item = |locator: &str, kind| NewCurationItem {
+        kind,
+        locator: locator.into(),
+        media: if kind == CurationItemKind::Url {
+            CurationMedia::Web
+        } else {
+            CurationMedia::Text
+        },
+        byte_size: Some(10),
+        reason: "实现在这里".into(),
+        focus: Some(" 第 10–40 行 ".into()),
+    };
+    invariant(
+        store
+            .replace_curation_items(
+                "c-1",
+                &[
+                    item("/work/attn/a.py", CurationItemKind::File),
+                    item("/work/attn/b.py", CurationItemKind::File),
+                    item("https://example.org/post", CurationItemKind::Url),
+                ],
+                "t4",
+            )
+            .map(|_| ()),
+    );
+    let items = store
+        .replace_curation_items(
+            "c-1",
+            &[
+                item("/work/attn/a.py", CurationItemKind::File),
+                item("https://example.org/post", CurationItemKind::Url),
+            ],
+            "t4",
+        )
+        .unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].focus.as_deref(), Some("第 10–40 行"));
+    let shelved = mathscape_store_sqlite::ShelvedFile {
+        shelf_path: "shelf/attn/a.py".into(),
+        media: CurationMedia::Text,
+        byte_size: 10,
+        sha256: "ab".into(),
+        content_type: Some("text/x-python".into()),
+        title: None,
+    };
+    store
+        .set_curation_item_shelved(&items[0].item_id, &shelved, "t5")
+        .unwrap();
+    invariant(store.set_curation_item_shelved(&items[0].item_id, &shelved, "t5"));
+    // A new list keeps shelved items and replaces the proposed ones.
+    let items = store
+        .replace_curation_items(
+            "c-1",
+            &[item("/work/attn/c.py", CurationItemKind::File)],
+            "t6",
+        )
+        .unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|i| (i.locator.as_str(), i.state))
+            .collect::<Vec<_>>(),
+        vec![
+            ("/work/attn/a.py", CurationItemState::Shelved),
+            ("/work/attn/c.py", CurationItemState::Proposed),
+        ]
+    );
+    // Registering is explicit and once; removing takes it off the shelf.
+    store
+        .set_curation_item_registered(&items[0].item_id, "mathscape:artifact/sha256/a", "t6")
+        .unwrap();
+    invariant(store.set_curation_item_registered(&items[0].item_id, "x", "t6"));
+    let shelf = store.list_curation_shelf(inv).unwrap();
+    assert_eq!(shelf.len(), 1);
+    assert_eq!(
+        shelf[0].inquiry_id.as_deref(),
+        Some("mathscape:inquiry/attn")
+    );
+    assert_eq!(
+        shelf[0].item.artifact_id.as_deref(),
+        Some("mathscape:artifact/sha256/a")
+    );
+    store
+        .set_curation_item_failed(&items[1].item_id, "404", "t6")
+        .unwrap();
+    store
+        .set_curation_item_removed(&items[1].item_id, "t6")
+        .unwrap();
+    invariant(store.set_curation_item_removed(&items[1].item_id, "t6"));
+    assert_eq!(
+        store
+            .get_curation_item(&items[1].item_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        CurationItemState::Removed
+    );
+    // 「移出地图」 is reversible bookkeeping.
+    store
+        .hide_material("mathscape:artifact/sha256/a", "u", "t6")
+        .unwrap();
+    store
+        .hide_material("mathscape:artifact/sha256/a", "u", "t7")
+        .unwrap();
+    assert_eq!(store.hidden_materials().unwrap().len(), 1);
+    assert!(
+        store
+            .unhide_material("mathscape:artifact/sha256/a")
+            .unwrap()
+    );
+    assert!(store.hidden_materials().unwrap().is_empty());
+    store
+        .set_curation_run_state(
+            "c-1",
+            CurationState::Completed,
+            None,
+            Some("挑了 2 个文件"),
+            None,
+            "t7",
+        )
+        .unwrap();
+    invariant(store.set_curation_run_state("c-1", CurationState::Running, None, None, None, "t8"));
+    assert_eq!(
+        store
+            .get_curation_request("c-1")
+            .unwrap()
+            .unwrap()
+            .summary
+            .as_deref(),
+        Some("挑了 2 个文件")
+    );
+
+    // Grants of a question end when it is no longer open.
+    store
+        .add_curation_grant(&CurationGrant {
+            grant_id: "g-1".into(),
+            investigation_id: inv.into(),
+            inquiry_id: "mathscape:inquiry/attn".into(),
+            root: "/work/attn/".into(),
+            network: false,
+            granted_at: "t9".into(),
+        })
+        .unwrap();
+    let grants = store.list_curation_grants(inv).unwrap();
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].root, "/work/attn");
+    store
+        .update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: "mathscape:inquiry/attn".into(),
+                status: Some(InquiryStatus::Dormant),
+                ..Default::default()
+            },
+            "t10",
+        )
+        .unwrap();
+    assert!(store.list_curation_grants(inv).unwrap().is_empty());
+
+    assert_eq!(
+        curation_media_for_path(std::path::Path::new("/a/b.IPYNB")),
+        Some(CurationMedia::Text)
+    );
+    assert_eq!(
+        curation_media_for_path(std::path::Path::new("/a/b.pdf")),
+        Some(CurationMedia::Pdf)
+    );
+    assert_eq!(
+        curation_media_for_path(std::path::Path::new("/a/b.exe")),
+        None
+    );
+    drop(store);
     cleanup(&directory);
 }

@@ -360,6 +360,10 @@ P2 §4.2.3 锁定“任意 `retire` ❌ Agent 不可提议退役”。用户 202
 | 共享对象的 `preferred_labels` 缺少 `zh` 或 `en`（`lang` 只认这两个值，`zh-CN`、`en-US` 等不算） | 审核项（共享对象一律中英双名，不随材料语言） | `warn: label_lang_missing` |
 | theory / concept 的某个名称或别名，折叠全角、大小写、空格和标点后与另一个活动的同类对象相同 | 审核项（提醒可能重复，列出已有对象 id；是否同一个由用户判断） | `warn: possible_duplicate_name` |
 | concept / declaration 的 `mathlib_baseline.decl` 与另一个活动的同类对象相同 | 审核项（同上） | `warn: duplicate_mathlib_decl` |
+| 共享对象（declaration / problem_schema 的结构化文本）或表示核（carrier / operations / invariants_and_domain）里出现书内编号：裸括号编号 `(83)` / `（80）`（不含函数参数与上标），或「定理 8」「式 3」「Theorem 2」 | 审核项（列出命中的编号；跨书共享对象应自包含写出被引用的数学内容）[2026-12-09] | `warn: book_local_numbering` |
+| declaration 的某个 `branches[].conclusion` 里没有数学式（无 `$` / `\(` / `\[` / `\begin`） | 审核项（分支结论应是实质数学命题；不覆盖的情形只写进 `exclusions`）[2026-12-09] | `warn: branch_conclusion_without_formula` |
+| 表示绑定 `symbol_map[].target_expr` 里没有数学式 | 审核项（target_expr 应是目标载体中的数学表达式，不要只写名词）[2026-12-09] | `warn: target_expr_not_math` |
+| 本提案新建的 `section` 来源单元，其本提案新建的原文片段都不是 Markdown 标题 | 审核项（可能截取正文句子充当章节锚点）[2026-12-09] | `info: section_anchor_not_heading` |
 | 共享 declaration 未写 `sequence_index_origin` 之类约定，而文本涉及下标 | 不检测（服务端不解析数学） | — |
 | 关系选得对不对、映射对不对、对不上的部分有没有写全 | **用户审核 + Debt**，服务端不检查 | — |
 

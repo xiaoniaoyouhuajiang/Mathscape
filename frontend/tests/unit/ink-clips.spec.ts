@@ -5,6 +5,7 @@ import {
   extractStrokeColors,
   InkClipTrayStore,
   MAX_INK_CLIPS,
+  piTurnPayload,
 } from "../../src/ink/clips";
 import type { InkStroke } from "../../src/ink/model";
 
@@ -248,5 +249,34 @@ describe("ink clips model and tray store", () => {
     expect(reloaded.clearSent()).toBe(1);
     expect(reloaded.sentCount()).toBe(0);
     expect(reloaded.count()).toBe(MAX_INK_CLIPS - 1);
+  });
+
+  it("serializes save_as_receipt in piTurnPayload only when explicitly enabled", () => {
+    const clip = buildInkClip({
+      documentId: "doc-1",
+      documentTitle: "Notes",
+      pageId: "page-1",
+      pageIndex: 1,
+      capturedHeadSeq: 7,
+      strokes: [makeStroke("s-1", "#193a66", [[0, 0], [20, 20]])],
+      label: "推导步骤",
+      thumbnailDataUrl: "",
+    })!;
+
+    const baseDraft = {
+      posture: "feynman_align" as const,
+      thread_mode: "continue" as const,
+      source_device: "desktop" as const,
+      clips: [clip],
+      user_note: "请听我讲这一步",
+      submitted_at: "2026-12-11T00:00:00Z",
+    };
+
+    const plain = piTurnPayload(baseDraft, "doc-1", "req-plain");
+    expect("save_as_receipt" in plain).toBe(false);
+
+    const asReceipt = piTurnPayload({ ...baseDraft, save_as_receipt: true }, "doc-1", "req-receipt");
+    expect(asReceipt.save_as_receipt).toBe(true);
+    expect(asReceipt.clips).toEqual([{ page_id: "page-1", stroke_ids: ["s-1"], label: "推导步骤" }]);
   });
 });

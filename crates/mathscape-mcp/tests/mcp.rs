@@ -535,7 +535,10 @@ fn tools_list_order_and_text_are_fixed() {
             "sage.docs",
             "sage.probe",
             "scene.propose",
-            "scene.get"
+            "scene.get",
+            "inquiry.list",
+            "curation.request",
+            "ingest.propose"
         ]
     );
     for tool in tools {
@@ -555,7 +558,11 @@ fn tools_list_order_and_text_are_fixed() {
             );
         } else if matches!(
             tool["name"].as_str(),
-            Some("artifact.stage") | Some("propose_changes") | Some("user.ask")
+            Some("artifact.stage")
+                | Some("propose_changes")
+                | Some("user.ask")
+                | Some("curation.request")
+                | Some("ingest.propose")
         ) {
             assert_eq!(
                 tool["annotations"],
@@ -1122,6 +1129,68 @@ fn source_relation_retire_stages_from_either_array_and_stays_relation_only() {
     );
     assert_eq!(stale["status"], "blocked", "{stale}");
     assert_eq!(map_object_count(&f.root), initial_objects);
+}
+
+/// Regression: sandbox change set a8cdc8 anchored its section unit on a body
+/// sentence because the heading lived in another snapshot.
+#[test]
+fn section_unit_anchored_on_body_text_gets_review_item() {
+    let f = fixture();
+    let body = "# 引理 Lemma\n\nEvery bounded monotone sequence converges.\n";
+    let heading_end = "# 引理 Lemma".len() as u64;
+    let sentence = "Every bounded monotone sequence converges.";
+    let sentence_start = body.find(sentence).unwrap() as u64;
+    let propose = |request_id: &str, start: u64, end: u64, quote: &str| {
+        call(
+            &f.server,
+            "propose_changes",
+            json!({
+                "request_id": request_id,
+                "rationale": "【来源锚定】章节锚点",
+                "proposed_objects": [
+                    {"local_ref": "s1", "kind": "source_span", "op": "create", "payload": {
+                        "artifact_id": f.markdown.clone(),
+                        "md_byte_range": {"start": start, "end": end},
+                        "granularity": "inline",
+                        "quote": quote
+                    }},
+                    {"local_ref": "u1", "kind": "source_unit", "op": "create", "payload": {
+                        "kind": "section", "display_title": "引理", "parent": null,
+                        "source_spans": ["$new:s1"], "completeness": "complete"
+                    }}
+                ]
+            }),
+        )
+    };
+    let codes = |result: &Value| -> Vec<String> {
+        result["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "section_anchor_not_heading")
+            .map(|d| {
+                format!(
+                    "{}:{}",
+                    d["level"].as_str().unwrap(),
+                    d["local_ref"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let (heading, is_error) = propose("section-heading", 0, heading_end, "# 引理 Lemma");
+    assert!(!is_error, "{heading}");
+    assert_eq!(heading["status"], "staged", "{heading}");
+    assert!(codes(&heading).is_empty(), "{heading}");
+
+    let (sentence_anchor, is_error) = propose(
+        "section-sentence",
+        sentence_start,
+        sentence_start + sentence.len() as u64,
+        sentence,
+    );
+    assert!(!is_error, "{sentence_anchor}");
+    assert_eq!(sentence_anchor["status"], "staged", "{sentence_anchor}");
+    assert_eq!(codes(&sentence_anchor), vec!["info:u1".to_owned()]);
 }
 
 #[test]
@@ -3773,4 +3842,265 @@ fn stage2_generating_functions_fixture_stages_searches_and_bridges_representatio
         codes(&warn_branch).contains(&"branch_coverage_unspecified".to_owned()),
         "{warn_branch}"
     );
+}
+
+#[test]
+fn proposals_serve_user_inquiries_or_leave_exploration_records() {
+    use mathscape_store_sqlite::{InquiryMode, NewInquiry};
+
+    let f = fixture();
+    let server = McpServer::new(
+        McpWorkspace::open(&f.root)
+            .unwrap()
+            .with_round(Some("round-inq".into()))
+            .with_investigation(Some("sandbox:inquiry".into())),
+    );
+    let (empty, is_error) = call(&server, "inquiry.list", json!({}));
+    assert!(!is_error, "{empty}");
+    assert_eq!(empty["total"], 0);
+
+    let inquiry_id = "mathscape:inquiry/lemma";
+    SqliteArtifactStore::open(&f.root.join("mathscape.sqlite3"))
+        .unwrap()
+        .create_inquiry(
+            inquiry_id,
+            &NewInquiry {
+                text: "单调有界为什么一定收敛？".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "2026-12-09T10:00:00Z",
+        )
+        .unwrap();
+
+    let span = seed_source_span(&f.root, &f.markdown);
+    let propose = |request_id: &str, serves: Option<Value>| {
+        let mut args = json!({
+            "request_id": request_id,
+            "rationale": "【来源锚定】登记引理",
+            "proposed_objects": [{"local_ref": "u1", "kind": "source_unit", "op": "create", "payload": {
+                "kind": "statement", "display_title": "引理", "parent": null,
+                "source_spans": [span.clone()], "completeness": "complete"
+            }}]
+        });
+        if let Some(serves) = serves {
+            args["serves"] = serves;
+        }
+        call(&server, "propose_changes", args)
+    };
+    let codes = |result: &Value| -> Vec<String> {
+        result["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["code"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let (served, is_error) = propose("serves-inquiry", Some(json!([inquiry_id])));
+    assert!(!is_error, "{served}");
+    assert_eq!(served["status"], "staged", "{served}");
+    assert_eq!(served["serves"], json!([inquiry_id]));
+    assert!(!codes(&served).contains(&"serves_unspecified".to_owned()));
+
+    let (unknown, is_error) = propose("serves-unknown", Some(json!(["mathscape:inquiry/nope"])));
+    assert!(!is_error, "{unknown}");
+    assert_eq!(unknown["status"], "blocked", "{unknown}");
+    assert!(codes(&unknown).contains(&"unknown_inquiry".to_owned()));
+
+    let (unspecified, is_error) = propose("serves-missing", None);
+    assert!(!is_error, "{unspecified}");
+    assert_eq!(unspecified["status"], "staged", "{unspecified}");
+    assert_eq!(unspecified["serves"], "exploration");
+    assert!(codes(&unspecified).contains(&"serves_unspecified".to_owned()));
+
+    let (_, is_error) = call(
+        &server,
+        "propose_changes",
+        json!({"request_id": "serves-bad", "rationale": "x", "serves": "everything"}),
+    );
+    assert!(is_error, "serves must be ids or \"exploration\"");
+
+    let (listed, is_error) = call(&server, "inquiry.list", json!({}));
+    assert!(!is_error, "{listed}");
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["inquiries"][0]["mode"], "unblock");
+    assert_eq!(
+        listed["inquiries"][0]["serving_change_sets"],
+        json!([served["change_set_id"]])
+    );
+    assert_eq!(listed["unattached_explorations"], 1);
+    assert_eq!(listed["inquiries"][0]["receipts"], json!([]));
+
+    // The user's receipts and self-assessment are listed, read-only.
+    {
+        use mathscape_store_sqlite::{NewReceipt, ReceiptForm, ReceiptSource, SelfAssessment};
+        let mut store = SqliteArtifactStore::open(&f.root.join("mathscape.sqlite3")).unwrap();
+        for (id, assessment) in [
+            ("r-live", SelfAssessment::Partly),
+            ("r-gone", SelfAssessment::NotYet),
+        ] {
+            store
+                .create_inquiry_receipt(
+                    id,
+                    &NewReceipt {
+                        inquiry_id: inquiry_id.into(),
+                        form: ReceiptForm::ExplainBack,
+                        body: "上确界存在，数列被它从下方逼近。".repeat(60),
+                        source: ReceiptSource::Typed,
+                        covers: vec![served["change_set_id"].as_str().unwrap().into()],
+                        self_assessment: Some(assessment),
+                    },
+                    "mathscape-desktop-user",
+                    "2026-12-10T10:00:00Z",
+                )
+                .unwrap();
+        }
+        store
+            .withdraw_inquiry_receipt("r-gone", "2026-12-10T10:01:00Z")
+            .unwrap();
+    }
+    let (listed, is_error) = call(&server, "inquiry.list", json!({}));
+    assert!(!is_error, "{listed}");
+    let receipts = listed["inquiries"][0]["receipts"].as_array().unwrap();
+    assert_eq!(receipts.len(), 1, "withdrawn receipts are not listed");
+    assert_eq!(receipts[0]["receipt_id"], "r-live");
+    assert_eq!(receipts[0]["form"], "explain_back");
+    assert_eq!(receipts[0]["self_assessment"], "partly");
+    assert_eq!(receipts[0]["body_truncated"], true);
+    assert_eq!(
+        receipts[0]["covers_change_sets"],
+        json!([served["change_set_id"]])
+    );
+}
+
+#[test]
+fn curation_requests_wait_for_the_user_and_rounds_stay_inside_the_approved_scope() {
+    use mathscape_store_sqlite::{CurationState, InquiryMode, NewInquiry};
+
+    let f = fixture();
+    let server = McpServer::new(
+        McpWorkspace::open(&f.root)
+            .unwrap()
+            .with_round(Some("round-cur".into()))
+            .with_investigation(Some("sandbox:cur".into())),
+    );
+    SqliteArtifactStore::open(&f.root.join("mathscape.sqlite3"))
+        .unwrap()
+        .create_inquiry(
+            "mathscape:inquiry/attn",
+            &NewInquiry {
+                text: "注意力为什么除以根号 d？".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "t0",
+        )
+        .unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let granted = tempfile::tempdir().unwrap();
+    std::fs::write(granted.path().join("attn.py"), "scale = d ** -0.5\n").unwrap();
+    std::fs::write(granted.path().join("notes.md"), "# Notes\n").unwrap();
+    std::fs::write(granted.path().join("tool.exe"), "MZ").unwrap();
+    std::fs::write(outside.path().join("secret.py"), "x = 1\n").unwrap();
+    let root = granted.path().display().to_string();
+
+    // Without a curation round, ingest.propose is refused.
+    let (refused, is_error) = call(&server, "ingest.propose", json!({ "items": [] }));
+    assert!(is_error, "{refused}");
+    assert_eq!(
+        refused["error"]["details"]["reason"],
+        "not_a_curation_round"
+    );
+
+    let (asked, is_error) = call(
+        &server,
+        "curation.request",
+        json!({
+            "reason": "读用户 notebook 里的 attention 实现",
+            "inquiry_id": "mathscape:inquiry/attn",
+            "roots": [root],
+        }),
+    );
+    assert!(!is_error, "{asked}");
+    assert_eq!(asked["state"], "pending");
+    assert_eq!(asked["next"], "end_turn");
+    let request_id = asked["request_id"].as_str().unwrap().to_owned();
+    let (again, is_error) = call(
+        &server,
+        "curation.request",
+        json!({ "reason": "再要一次", "roots": ["/tmp"] }),
+    );
+    assert!(is_error, "{again}");
+    assert_eq!(again["error"]["details"]["reason"], "awaiting_user");
+    let (no_net, is_error) = call(
+        &server,
+        "curation.request",
+        json!({ "reason": "x", "urls": ["https://example.org"] }),
+    );
+    assert!(is_error, "URLs need network: {no_net}");
+
+    // The user approves; Desktop starts the round bound to the request.
+    {
+        let mut store = SqliteArtifactStore::open(&f.root.join("mathscape.sqlite3")).unwrap();
+        store
+            .approve_curation_request(&request_id, None, 3, 1024, "t1")
+            .unwrap();
+        store
+            .set_curation_run_state(&request_id, CurationState::Running, None, None, None, "t2")
+            .unwrap();
+    }
+    let round = McpServer::new(
+        McpWorkspace::open(&f.root)
+            .unwrap()
+            .with_investigation(Some("sandbox:cur".into()))
+            .with_curation_request(Some(request_id.clone())),
+    );
+    let (nested, is_error) = call(
+        &round,
+        "curation.request",
+        json!({ "reason": "x", "roots": [root] }),
+    );
+    assert!(is_error, "{nested}");
+    let file = |name: &str| granted.path().join(name).display().to_string();
+    let (listed, is_error) = call(
+        &round,
+        "ingest.propose",
+        json!({ "items": [
+            { "kind": "file", "path": file("attn.py"), "reason": "缩放因子在这里", "focus": "第 1 行" },
+            { "kind": "file", "path": file("notes.md"), "reason": "用户的笔记" },
+            { "kind": "file", "path": file("tool.exe"), "reason": "x" },
+            { "kind": "file", "path": outside.path().join("secret.py").display().to_string(), "reason": "x" },
+            { "kind": "file", "path": format!("{root}/../secret.py"), "reason": "x" },
+            { "kind": "url", "url": "https://example.org", "reason": "x" },
+            { "kind": "file", "path": file("attn.py"), "reason": "again" }
+        ] }),
+    );
+    assert!(!is_error, "{listed}");
+    let codes: Vec<&str> = listed["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        vec![
+            "unsupported_type",
+            "outside_approved_roots",
+            "path_not_found",
+            "network_not_approved",
+            "duplicate"
+        ]
+    );
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["media"], "text");
+    assert_eq!(items[1]["media"], "markdown");
 }

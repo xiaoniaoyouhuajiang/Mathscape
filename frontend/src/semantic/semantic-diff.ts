@@ -11,6 +11,7 @@ import type { markdownRenderer } from "../reader/markdown";
 import type { PendingChangeSet, ProposalAnchor, ProposedObject } from "../review/proposal-model";
 
 export type MarkdownRenderer = ReturnType<typeof markdownRenderer>;
+import { semanticClaims } from "./claims";
 import {
   alignmentPlainLabel,
   alignmentStatusLabel,
@@ -852,6 +853,41 @@ function resolveAnyRefTitle(item: PendingChangeSet, rawRef: string | null): stri
 }
 
 /**
+ * Claim-by-claim comparison: each claim (assumption, statement, guard, branch
+ * conclusion, exclusion, convention) next to the source it cites itself.
+ */
+function renderClaimEvidence(md: MarkdownRenderer, item: PendingChangeSet, kind: string, payload: Json): HTMLElement | null {
+  const claims = semanticClaims(kind, payload, item.anchors ?? []);
+  if (claims.length === 0) return null;
+  const section = textElement("section", "semantic-card semantic-claim-evidence", "");
+  section.append(
+    textElement("h4", "", t("semantic.claim.heading", { count: claims.length })),
+    textElement("p", "semantic-muted", t("semantic.claim.hint")),
+  );
+  for (const claim of claims) {
+    const row = textElement("div", "semantic-claim-row", "");
+    const left = textElement("div", "semantic-claim-text", "");
+    left.append(textElement("small", "semantic-pane-eyebrow", claim.label), renderMathNode(md, claim.text, "semantic-markdown"));
+    const right = textElement("div", "semantic-claim-source", "");
+    if (claim.anchors.length > 0) {
+      for (const anchor of claim.anchors) {
+        const quote = textElement("blockquote", "semantic-source-quote", "");
+        const meta = [t(anchor.verified ? "semantic.claim.verified" : "semantic.claim.unverified"), anchor.page ? t("semantic.claim.page", { page: anchor.page.page_number }) : null]
+          .filter(Boolean)
+          .join(" · ");
+        quote.append(textElement("small", "semantic-quote-meta", meta), renderMathNode(md, anchor.excerpt, "semantic-markdown"));
+        right.append(quote);
+      }
+    } else {
+      right.append(textElement("p", "semantic-muted", t(claim.evidenceRefs.length > 0 ? "semantic.claim.anchorMissing" : "semantic.claim.noEvidence")));
+    }
+    row.append(left, right);
+    section.append(row);
+  }
+  return section;
+}
+
+/**
  * 为审核工作区右侧 `.review-preview` 渲染一个语义卡片的完整精读对比面板：
  * - `Alignment`：左栏「来源原文摘录 + 约定语境」↔ 右栏「共享数学对象完整陈述」+ 下方四张对齐映射表；
  * - `SemanticEntity` / `Debt` / `DialectScope`：完整数学排版卡片；
@@ -1097,6 +1133,8 @@ export function renderSemanticComparisonPanel(
       renderSemanticEntityCardBody(md, p, resolveTitle),
     );
     panel.append(card);
+    const claims = object.op === "retire" ? null : renderClaimEvidence(md, item, object.kind, p);
+    if (claims) panel.append(claims);
     return panel;
   }
 
@@ -1114,6 +1152,8 @@ export function renderSemanticComparisonPanel(
       card.append(kvRow("偿还依据", paidBy.map((r) => `${resolveTitle(str(r.ref))}${str(r.note) ? `（${str(r.note)}）` : ""}`).join("；")));
     }
     panel.append(card);
+    const claims = object.op === "retire" ? null : renderClaimEvidence(md, item, object.kind, p);
+    if (claims) panel.append(claims);
     return panel;
   }
 
@@ -1139,6 +1179,8 @@ export function renderSemanticComparisonPanel(
       card.append(renderLocalSymbolsCard(md, symbols));
     }
     panel.append(card);
+    const claims = object.op === "retire" ? null : renderClaimEvidence(md, item, object.kind, p);
+    if (claims) panel.append(claims);
     return panel;
   }
 

@@ -31,7 +31,7 @@ pub(crate) const SANDBOX_APPROVAL_POLICY: &str = "on-request";
 /// whitelist them without depending on `mathscape-mcp`. All are read-only
 /// except that `material.read` may run a bounded Marker ensure that adds an
 /// immutable parse-cache snapshot (never rewrites or deletes data).
-pub(crate) const MATHSCAPE_READ_ONLY_TOOLS: [&str; 15] = [
+pub(crate) const MATHSCAPE_READ_ONLY_TOOLS: [&str; 16] = [
     "workspace.search",
     "material.read",
     "material.grep",
@@ -47,6 +47,7 @@ pub(crate) const MATHSCAPE_READ_ONLY_TOOLS: [&str; 15] = [
     "sage.probe",
     "scene.propose",
     "scene.get",
+    "inquiry.list",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -573,7 +574,8 @@ mod tests {
     #[test]
     fn empty_allow_list_still_whitelists_the_read_only_catalog() {
         let tools = enabled_tools(&[]);
-        assert_eq!(tools.len(), 15);
+        assert_eq!(tools.len(), 16);
+        assert!(tools.iter().any(|tool| tool == "inquiry.list"));
         assert!(tools.iter().any(|tool| tool == "material.locate"));
         assert!(tools.iter().any(|tool| tool == "workspace.search"));
         assert!(tools.iter().any(|tool| tool == "pdf.page_image"));

@@ -4,6 +4,7 @@ mod canonical_reader;
 mod change_set_anchors;
 mod change_sets;
 mod content;
+mod curation_import;
 mod discovery;
 mod discovery_view;
 mod external_link;
@@ -11,6 +12,7 @@ mod ink;
 mod ink_lan;
 mod ink_link;
 mod ink_problem_card;
+mod inquiries;
 pub use ink_link::{
     CreateInkNoteFromContextRequest, InkLinkTargetRequest, InkMarkdownLinks,
     InkMarkdownTargetRequest, LinkInkNoteRequest,
@@ -28,6 +30,7 @@ mod markdown_errata;
 mod markdown_patch;
 mod material_import;
 mod pi_turn;
+mod receipt_listen;
 mod registration;
 mod resident_log;
 mod sandbox;
@@ -276,7 +279,13 @@ impl DesktopService {
             LandscapeProjectionInput::from_snapshot(&landscape)
                 .with_display_lang(self.display_lang),
         )?;
-        let landscape_graph = IncidenceGraph::project(&landscape_projection);
+        let hidden = store.hidden_materials()?;
+        let landscape_graph =
+            IncidenceGraph::project(&landscape_projection).without_entities(&hidden);
+        let materials = materials
+            .into_iter()
+            .filter(|material| !hidden.contains(material.artifact_id()))
+            .collect();
 
         Ok(DesktopSnapshot {
             workspace_id,
@@ -289,7 +298,51 @@ impl DesktopService {
             materials,
             landscape_graph,
             investigation,
+            hidden_materials: hidden.into_iter().collect(),
         })
+    }
+
+    /// 「移出地图」: takes materials off the map and the material list. The
+    /// artifact bytes stay. A material that map objects still cite (source
+    /// units, spans, evidence) cannot be taken off.
+    pub fn hide_materials(&self, artifact_ids: &[String]) -> Result<DesktopSnapshot, String> {
+        let store = SqliteArtifactStore::open(&self.workspace_root.join("mathscape.sqlite3"))
+            .map_err(|e| e.to_string())?;
+        let objects = store
+            .map_edit_snapshot()
+            .map_err(|e| e.to_string())?
+            .objects;
+        for artifact_id in artifact_ids {
+            let citing = objects
+                .iter()
+                .filter(|object| object.lifecycle == "active")
+                .filter(|object| object.payload.to_string().contains(artifact_id.as_str()))
+                .count();
+            if citing > 0 {
+                return Err(format!(
+                    "这份材料还被地图上的 {citing} 个对象引用（内容单元、来源范围或证据），不能移出地图。"
+                ));
+            }
+        }
+        let at = mathscape_sandbox::now_rfc3339();
+        for artifact_id in artifact_ids {
+            store
+                .hide_material(artifact_id, "mathscape-desktop-user", &at)
+                .map_err(|e| e.to_string())?;
+        }
+        self.snapshot().map_err(|e| e.to_string())
+    }
+
+    /// Puts every material taken off the map back.
+    pub fn restore_hidden_materials(&self) -> Result<DesktopSnapshot, String> {
+        let store = SqliteArtifactStore::open(&self.workspace_root.join("mathscape.sqlite3"))
+            .map_err(|e| e.to_string())?;
+        for artifact_id in store.hidden_materials().map_err(|e| e.to_string())? {
+            store
+                .unhide_material(&artifact_id)
+                .map_err(|e| e.to_string())?;
+        }
+        self.snapshot().map_err(|e| e.to_string())
     }
 
     pub fn import_pdf(
@@ -593,6 +646,9 @@ pub struct DesktopSnapshot {
     /// are staged (「未审批」) and which accepted objects have competing
     /// staged replacements.
     investigation: Option<InvestigationSnapshot>,
+    /// Materials the user took off the map (「移出地图」); the map and the
+    /// material list leave them out.
+    hidden_materials: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -957,6 +1013,13 @@ struct WorkspaceSlot {
 impl DesktopState {
     fn new(service: DesktopService) -> Self {
         let mother_root = service.workspace_root().to_path_buf();
+        let service = if service.investigation_id().is_some() {
+            service
+        } else {
+            service.with_investigation(Some(
+                mathscape_mcp::investigation::WORKSPACE_INVESTIGATION_ID.to_owned(),
+            ))
+        };
         Self {
             slot: Arc::new(std::sync::RwLock::new(WorkspaceSlot {
                 service,
@@ -1025,9 +1088,18 @@ impl DesktopState {
                 .slot
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let investigation = sandbox.as_ref().map(|current| {
-                mathscape_mcp::investigation::sandbox_investigation_id(&current.sandbox_session_id)
-            });
+            let investigation = Some(
+                sandbox
+                    .as_ref()
+                    .map(|current| {
+                        mathscape_mcp::investigation::sandbox_investigation_id(
+                            &current.sandbox_session_id,
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        mathscape_mcp::investigation::WORKSPACE_INVESTIGATION_ID.to_owned()
+                    }),
+            );
             let next_bound = next.clone().with_investigation(investigation);
             slot.service = next_bound;
             slot.sandbox = sandbox;
@@ -1067,6 +1139,27 @@ async fn get_desktop_snapshot(state: State<'_, DesktopState>) -> Result<DesktopS
         .await
         .map_err(|error| format!("catalog read worker failed: {error}"))?
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn hide_materials(
+    state: State<'_, DesktopState>,
+    artifact_ids: Vec<String>,
+) -> Result<DesktopSnapshot, String> {
+    let service = state.service();
+    tauri::async_runtime::spawn_blocking(move || service.hide_materials(&artifact_ids))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn restore_hidden_materials(
+    state: State<'_, DesktopState>,
+) -> Result<DesktopSnapshot, String> {
+    let service = state.service();
+    tauri::async_runtime::spawn_blocking(move || service.restore_hidden_materials())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1140,13 +1233,27 @@ pub fn run() {
             if let Err(error) = loogle_host::start(log_dir.as_deref(), loogle_resident) {
                 eprintln!("mathscape: {error}");
             }
-            app.manage(DesktopState::new(service));
-            app.manage(sandbox_dialogue::SandboxDialogueState::from_environment(
+            let desktop_state = DesktopState::new(service);
+            let dialogue_state = sandbox_dialogue::SandboxDialogueState::from_environment(
                 resident_log::log_file(log_dir.as_deref()),
                 app.path().app_data_dir()?,
-            ));
+            );
             let legacy_sandbox = sandbox::legacy_sandbox_root(app.handle());
-            app.manage(sandbox::open_for_workspace(&mother, legacy_sandbox)?);
+            let sandbox_state = sandbox::open_for_workspace(&mother, legacy_sandbox)?;
+            // FA-D1: bind workspace-native Xiao-Pi immediately at startup so
+            // both Desktop ink and iPad InkPad can submit to Xiao-Pi without
+            // opening a Sandbox first.
+            desktop_state
+                .service()
+                .set_pi_target(Some(pi_turn::PiTarget {
+                    home: sandbox_state.home(),
+                    dialogue: dialogue_state.clone(),
+                    sandbox_session_id: mathscape_sandbox::WORKSPACE_DIALOGUE_ID.to_owned(),
+                    sink: sandbox_dialogue::tauri_sink(app.handle().clone()),
+                }));
+            app.manage(desktop_state);
+            app.manage(dialogue_state);
+            app.manage(sandbox_state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1167,6 +1274,15 @@ pub fn run() {
             change_sets::plan_change_set_batch,
             change_sets::accept_change_set_batch,
             change_sets::discard_change_set_batch,
+            inquiries::list_inquiries,
+            inquiries::create_inquiry,
+            inquiries::update_inquiry,
+            inquiries::attach_change_set_to_inquiry,
+            inquiries::detach_change_set_from_inquiry,
+            inquiries::create_inquiry_receipt,
+            inquiries::update_inquiry_receipt,
+            inquiries::withdraw_inquiry_receipt,
+            inquiries::resolve_inquiry,
             backlink::get_source_backlink,
             llm_settings::get_llm_settings,
             llm_settings::set_default_llm_profile,
@@ -1218,6 +1334,8 @@ pub fn run() {
             external_link::open_external_link,
             get_desktop_snapshot,
             choose_and_import_pdf,
+            hide_materials,
+            restore_hidden_materials,
             material_import::choose_and_import_markdown,
             material_import::import_markdown_files,
             material_import::scaffold_markdown_outline,
@@ -1290,6 +1408,16 @@ pub fn run() {
             sandbox_dialogue::sandbox_new_dialogue_thread,
             sandbox_dialogue::sandbox_activate_dialogue_thread,
             sandbox_dialogue::sandbox_send_message,
+            sandbox_dialogue::sandbox_listen_receipt,
+            sandbox_dialogue::sandbox_set_inquiry_focus,
+            sandbox_dialogue::sandbox_curation_board,
+            sandbox_dialogue::sandbox_create_curation,
+            sandbox_dialogue::sandbox_decide_curation,
+            sandbox_dialogue::sandbox_cancel_curation,
+            curation_import::sandbox_shelve_curation_items,
+            curation_import::sandbox_register_shelf_item,
+            curation_import::sandbox_remove_shelf_item,
+            curation_import::pick_curation_directory,
             sandbox_dialogue::submit_pi_ink_turn,
             sandbox_dialogue::sandbox_answer_question,
             sandbox_dialogue::sandbox_dismiss_question,

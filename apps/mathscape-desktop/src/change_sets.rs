@@ -23,7 +23,8 @@ use mathscape_domain::{
     UserChangeRequest,
 };
 use mathscape_mcp::investigation::{
-    record_operations, sandbox_investigation_id, staged_change_sets,
+    WORKSPACE_INVESTIGATION_ID, dialogue_investigation_id, record_operations,
+    sandbox_investigation_id, staged_change_sets,
 };
 use mathscape_orchestrator::change_set_plan::{
     ChangeSetKey, StagedChangeSet, combined_operations, ordered_selection,
@@ -105,6 +106,9 @@ pub struct PendingChangeSetView {
     /// Outstanding (`open` / `claimed_paid`) debts attached to `retire` targets
     /// that will automatically become `obsolete` upon acceptance.
     pub retire_cascades: BTreeMap<String, Vec<String>>,
+    /// The user's inquiries this version serves (declared `serves` plus the
+    /// user's attachments), or an exploration.
+    pub serves: crate::inquiries::ServesView,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -226,11 +230,14 @@ fn key_view((change_set_id, version): ChangeSetKey) -> DependencyView {
 /// Resolves the workspace of `investigation_id` and verifies it belongs to
 /// this window: the bound workspace's own investigation, or a live sandbox
 /// session (the dialogue dock may review a session the window is not in).
-async fn workspace_for(
+pub(crate) async fn workspace_for(
     desktop: &DesktopState,
     sandbox: &SandboxState,
     investigation_id: &str,
 ) -> Result<PathBuf, String> {
+    if investigation_id == WORKSPACE_INVESTIGATION_ID {
+        return Ok(desktop.mother_root().to_path_buf());
+    }
     let service = desktop.service();
     let own = service
         .investigation_id()
@@ -299,7 +306,7 @@ fn investigation_foreign() -> String {
     "investigation_not_in_workspace: 调查不属于当前工作区".into()
 }
 
-async fn blocking<T, F>(work: F) -> Result<T, String>
+pub(crate) async fn blocking<T, F>(work: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, String> + Send + 'static,
@@ -399,6 +406,7 @@ fn view(
         target_object_title,
         base_objects,
         retire_cascades,
+        serves: Default::default(),
         change_set_id: item.record.change_set_id.clone(),
         version: item.record.version,
         state: item.record.state.clone(),
@@ -799,10 +807,28 @@ pub fn list_queue(
     let head = store
         .map_edit_snapshot()
         .map_err(|error| error.to_string())?;
+    let inquiries: BTreeMap<String, mathscape_store_sqlite::Inquiry> = store
+        .list_inquiries()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .map(|inquiry| (inquiry.inquiry_id.clone(), inquiry))
+        .collect();
+    let links = store
+        .list_inquiry_links()
+        .map_err(|error| error.to_string())?;
     let mut anchors = AnchorContext::new(root, &store, &head, &versions, lang);
     let items = items
         .iter()
-        .map(|item| view(item, &versions, &mut anchors))
+        .map(|item| {
+            let mut view = view(item, &versions, &mut anchors);
+            view.serves = crate::inquiries::serves_view(
+                &item.record.proposal,
+                &item.record.change_set_id,
+                &inquiries,
+                &links,
+            );
+            view
+        })
         .collect();
     Ok(ChangeSetQueue {
         investigation_id: investigation_id.to_owned(),
@@ -1048,8 +1074,9 @@ pub fn discard(
     })
 }
 
-/// The investigation of a sandbox session, or of this window when
-/// `sandbox_session_id` is omitted (`None` on the mother workspace).
+/// The investigation of a dialogue target (`"workspace"` or a sandbox session),
+/// or of this window when `sandbox_session_id` is omitted (`"workspace:main"` on
+/// the mother workspace).
 #[tauri::command]
 pub async fn get_change_set_investigation(
     sandbox_session_id: Option<String>,
@@ -1059,7 +1086,7 @@ pub async fn get_change_set_investigation(
     let Some(session_id) = sandbox_session_id else {
         return Ok(desktop.service().investigation_id().map(str::to_owned));
     };
-    let investigation = sandbox_investigation_id(&session_id);
+    let investigation = dialogue_investigation_id(&session_id);
     workspace_for(&desktop, &sandbox, &investigation).await?;
     Ok(Some(investigation))
 }
@@ -1452,12 +1479,15 @@ mod tests {
         value["staged_ids"][local].as_str().unwrap().to_owned()
     }
 
+    /// Diagnostic codes, without the `serves_unspecified` note every test
+    /// proposal that serves no inquiry carries.
     fn codes(value: &Value) -> Vec<String> {
         value["diagnostics"]
             .as_array()
             .unwrap()
             .iter()
             .map(|item| item["code"].as_str().unwrap().to_owned())
+            .filter(|code| code != "serves_unspecified")
             .collect()
     }
 
@@ -3480,5 +3510,89 @@ mod tests {
         accept(&fx, vec![sel(&staged_retire_rb)]).unwrap();
         let cascaded_debt = semantic_payload(&fx, &debt_id);
         assert_eq!(cascaded_debt["payload"]["status"], "obsolete");
+    }
+
+    /// Slice 2 of the inquiry proposal: the review queue tells which question a
+    /// change set serves; an exploration can be attached to a question later.
+    #[test]
+    fn queue_and_board_show_served_inquiries_and_exploration_records() {
+        use mathscape_store_sqlite::{InquiryMode, NewInquiry};
+
+        let fx = fixture();
+        let inquiry = crate::inquiries::create(
+            &fx.root,
+            &NewInquiry {
+                text: "定理 A 和定理 B 有什么关系？".into(),
+                refined_text: None,
+                mode: InquiryMode::Mastery,
+                parent_id: None,
+                anchors: vec![],
+            },
+        )
+        .unwrap();
+        let served = propose(
+            &fx,
+            json!({
+                "request_id": "served", "rationale": "【来源锚定】登记定理 A",
+                "serves": [inquiry.inquiry_id],
+                "proposed_objects": [
+                    span(&fx, "s", "第一段内容。", "inline"),
+                    unit("u", "定理 A", Value::Null, json!(["$new:s"]))
+                ]
+            }),
+        );
+        let explored = unit_proposal(&fx, "explored", "定理 B", "第二段内容。", Value::Null);
+        let explored_id = explored["change_set_id"].as_str().unwrap().to_owned();
+
+        let queue = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let by_id = |id: &Value| {
+            queue
+                .items
+                .iter()
+                .find(|item| item.change_set_id == id.as_str().unwrap())
+                .unwrap()
+                .serves
+                .clone()
+        };
+        let serves = by_id(&served["change_set_id"]);
+        assert!(!serves.exploration);
+        assert_eq!(serves.inquiries.len(), 1);
+        assert_eq!(
+            serves.inquiries[0].text.as_deref(),
+            Some("定理 A 和定理 B 有什么关系？")
+        );
+        assert_eq!(serves.inquiries[0].origin, "proposal");
+        assert!(by_id(&explored["change_set_id"]).exploration);
+
+        let board = crate::inquiries::board(&fx.root).unwrap();
+        assert_eq!(board.inquiries[0].serving.len(), 1);
+        assert_eq!(board.explorations.len(), 1);
+        assert_eq!(board.explorations[0].change_set.change_set_id, explored_id);
+        assert_eq!(board.explorations[0].change_set.title, "登记 定理 B");
+        assert_eq!(
+            board.explorations[0].change_set.state.as_deref(),
+            Some("staged")
+        );
+
+        crate::inquiries::attach(&fx.root, &explored_id, &inquiry.inquiry_id).unwrap();
+        let board = crate::inquiries::board(&fx.root).unwrap();
+        assert!(board.explorations.is_empty());
+        assert_eq!(board.inquiries[0].serving.len(), 2);
+        let queue = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let attached = queue
+            .items
+            .iter()
+            .find(|item| item.change_set_id == explored_id)
+            .unwrap();
+        assert!(attached.serves.exploration);
+        assert_eq!(attached.serves.inquiries[0].origin, "user");
+        assert!(crate::inquiries::detach(&fx.root, &explored_id, &inquiry.inquiry_id).unwrap());
+        assert_eq!(
+            crate::inquiries::board(&fx.root)
+                .unwrap()
+                .explorations
+                .len(),
+            1
+        );
     }
 }

@@ -66,6 +66,15 @@ export interface MathscapeEventMap {
   };
   /** 已入图单元的勘误复核状态更新（标记已复核 / 交沙盒复核）；刷新地图微标与详情卡。 */
   "errata-reviews-changed": { unitId?: string } | void;
+  /** 「我的问题」地图透镜：按问题高亮为它建的对象（含 1 跳上下文），并标出回执覆盖的对象。 */
+  "inquiry-map-lens": {
+    active: boolean;
+    question?: string;
+    domainIds: string[];
+    receiptDomainIds: string[];
+  };
+  /** 透镜在地图一侧被关闭（地图上的「退出透镜」）。 */
+  "inquiry-map-lens-closed": void;
   /** 审核工作区处于地图联动分屏模式时，驱动主地图高亮提案涉及的子图与 1 跳上下文。 */
   "review-map-scope": {
     active: boolean;

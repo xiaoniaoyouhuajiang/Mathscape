@@ -13,13 +13,24 @@ export interface WorkspaceSettings {
   connect_timeout_seconds: number;
   /** 「Loogle 常驻模式」；旧版本保存的设置没有这个字段，按打开处理。 */
   loogle_resident?: boolean;
+  curation_network?: CurationNetworkPolicy;
+  curation_grant_scope?: CurationGrantScope;
+  curation_max_items?: number;
+  curation_max_file_mib?: number;
 }
+
+export type CurationNetworkPolicy = "off" | "allowed";
+export type CurationGrantScope = "round" | "session" | "inquiry";
 
 export interface SaveWorkspaceSettingsRequest {
   discovery_admission: DiscoveryAdmissionPreference;
   discovery_timeout_seconds: number;
   connect_timeout_seconds: number;
   loogle_resident: boolean;
+  curation_network?: CurationNetworkPolicy;
+  curation_grant_scope?: CurationGrantScope;
+  curation_max_items?: number;
+  curation_max_file_mib?: number;
 }
 
 /** Desktop 侧常驻 Loogle 的可用性（不是进程状态）。 */

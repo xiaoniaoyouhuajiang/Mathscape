@@ -33,6 +33,9 @@ pub struct McpWorkspace {
     /// reads the current round token from this file on every call.
     round_file: Option<PathBuf>,
     investigation: Option<String>,
+    /// `MATHSCAPE_CURATION_REQUEST`: set only in a curation round; the one
+    /// request `ingest.propose` may write items for.
+    curation_request: Option<String>,
     capability_runner: Box<dyn CommandRunner>,
     ensure_policy: EnsurePolicy,
     lean_profile_store: Option<LeanProfileStore>,
@@ -51,6 +54,9 @@ impl McpWorkspace {
             round: None,
             round_file: None,
             investigation: std::env::var("MATHSCAPE_INVESTIGATION_ID")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
+            curation_request: std::env::var("MATHSCAPE_CURATION_REQUEST")
                 .ok()
                 .filter(|value| !value.trim().is_empty()),
             capability_runner: Box::new(SystemCommandRunner::default()),
@@ -149,6 +155,17 @@ impl McpWorkspace {
 
     pub fn investigation(&self) -> Option<&str> {
         self.investigation.as_deref()
+    }
+
+    /// Binds this process to one approved curation request (tests; Desktop
+    /// passes `MATHSCAPE_CURATION_REQUEST`).
+    pub fn with_curation_request(mut self, request_id: Option<String>) -> Self {
+        self.curation_request = request_id.filter(|value| !value.trim().is_empty());
+        self
+    }
+
+    pub fn curation_request(&self) -> Option<&str> {
+        self.curation_request.as_deref()
     }
 
     pub(crate) fn capability_runner(&self) -> &dyn CommandRunner {

@@ -791,6 +791,11 @@ fn foreign_claim(pdf: &str, id: &str, from: u32, to: u32) -> CanonicalEnsureClai
     }
 }
 
+/// How long the other owner of the Marker slot keeps it in the queueing
+/// tests. Long enough for the read to reach the slot first even when the
+/// whole suite runs in parallel.
+const RELEASE_AFTER_MS: u64 = 2_500;
+
 fn claim_foreign(h: &Harness, pdf: &str, id: &str, pages: (u32, u32), lease_ms: i64) {
     let limits = CanonicalEnsureLimits {
         max_running: 1,
@@ -814,12 +819,15 @@ fn a_read_queues_behind_a_live_lease_on_the_same_pdf_then_parses_in_the_same_cal
     let h = harness();
     claim_foreign(&h, &h.pdf, "held", (7, 8), 600_000);
     // The other owner finishes (without covering pages 1–1) after a moment.
+    // The moment must outlast the read's own start-up (Marker probe, index
+    // load), which takes several hundred ms when the suite runs in parallel;
+    // otherwise the lease is already gone and the read never queues.
     let database = ArtifactPool::open(&h.root)
         .unwrap()
         .workspace()
         .database_path();
     let releaser = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(700));
+        std::thread::sleep(Duration::from_millis(RELEASE_AFTER_MS));
         SqliteArtifactStore::open(&database)
             .unwrap()
             .finish_canonical_ensure(
@@ -892,7 +900,9 @@ fn artifact_promotion_waits_for_another_catalog_writer() {
 fn a_dead_owner_lease_expires_and_a_read_on_another_pdf_takes_the_slot() {
     let h = harness();
     // Another process claimed the only Marker slot and died (no heartbeat).
-    claim_foreign(&h, &h.pdf, "dead", (7, 8), 600);
+    // Its lease must still be live when the read first tries the slot, so it
+    // outlasts the read's start-up under a loaded parallel run.
+    claim_foreign(&h, &h.pdf, "dead", (7, 8), RELEASE_AFTER_MS as i64);
     let server = h.server(test_policy());
     let result = read(&server, &h.other_pdf, 1, 1);
     assert_eq!(result["status"], "ok", "{result}");

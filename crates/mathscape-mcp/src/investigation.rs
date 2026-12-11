@@ -22,10 +22,27 @@ use mathscape_store_sqlite::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
+/// Stable dialogue target id for the mother (regular) workspace (FA-D1).
+pub const WORKSPACE_DIALOGUE_ID: &str = "workspace";
+
+/// Stable investigation id for the mother (regular) workspace's native Xiao-Pi
+/// dialogue. Proposals staged here stay strictly `staged` until accepted.
+pub const WORKSPACE_INVESTIGATION_ID: &str = "workspace:main";
+
 /// Investigation id of a sandbox session. One sandbox session is one
 /// investigation; dialogue threads are only provenance metadata.
 pub fn sandbox_investigation_id(sandbox_session_id: &str) -> String {
     format!("sandbox:{sandbox_session_id}")
+}
+
+/// Investigation id of any dialogue target: `"workspace"` maps to
+/// [`WORKSPACE_INVESTIGATION_ID`], and sandbox sessions map to `sandbox:{id}`.
+pub fn dialogue_investigation_id(dialogue_id: &str) -> String {
+    if dialogue_id == WORKSPACE_DIALOGUE_ID {
+        WORKSPACE_INVESTIGATION_ID.to_owned()
+    } else {
+        sandbox_investigation_id(dialogue_id)
+    }
 }
 
 /// Compiled operations stored on a version at propose time.

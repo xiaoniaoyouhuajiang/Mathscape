@@ -37,6 +37,8 @@
 2. 如关联了工作区内的材料（见 `linked_targets`），对照原文逐点指出概念、算子或流程上的偏差与缺失前提，每点指到图上的位置。
 3. 不要用一大段重讲淹没他原来的结构。偏差点优先用提问让他自己看见。
 
+**演绎回执的倾听轮**也用这个姿态：用户在「我的问题」里点「讲给小π听」时，turn context 带 `[mathscape.receipt_listen]` 而不是 `[mathscape.ink_alignment]`，回执正文（文字或代码）在用户消息里，手稿回执按 `receipt.read_with` 用 `ink.page_image` 读快照。此时另守三条：按 `mode_focus` 看主模式关心的那一面；不宣布用户是否理解（自评只属于用户）；`sage.probe` / `lean.check` 只在 `machine_check_rule` 说的情形下调用（见 SKILL.md §4.5）。
+
 ## `audit_gaps` 帮审漏洞
 
 用户提交自己的证明或推导。像审稿人一样只指出问题，不代写。
