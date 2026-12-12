@@ -231,8 +231,8 @@ flowchart LR
 | **SP-D2** | Slice 2 的前端动画原语顺序：先做「T2b 矩阵步进 + T2a 轻 3D」还是先做「T7 证明影片 + T1 参数板」？ | 视近期主攻主题二选一：若继续攻克高代/ML 论文，**先做矩阵步进 + 轻 3D**；若回归纯数分教材，先做 T7 + T1 |
 | **SP-D3** | `sage.probe` 是否允许 Agent 在普通对话里静默自检（不占用主正文版面，仅在折叠探针徽章中展示回执）？ | **推荐默认折叠徽章展示**，用户点击可展开源码、LaTeX 结果与验证回执 ID，兼顾透明与界面清爽 |
 | **SP-D4** | 出版级 Typst 导出是否纳入同一工作线，还是作为独立的阅读笔记导出提案？ | 建议**留在 Slice 3**，前期专注打通 `sage.probe` 与交互式 Scene Player 闭环 |
-| **SP-D5** | `sketch.propose`（受控沙箱交互图解）是否作为阶段 1 补充 PR 与 Skill/姿态修复一并落地（在阶段 2 细粒度审核之前）？ | 建议**先在阶段 2 前落地轻量版**（`iframe sandbox="allow-scripts"` + 零网络 CSP + 本地主题注入 + 持久化回放），与 `scene.propose` 形成工程桥接与数学内核的分工闭环 |
-| **SP-D6** | `sketch.propose` 的单文件体量上限与是否内联离线 KaTeX？ | 建议单文件上限 **`48 KiB`**（防冗长生成与卡顿），通过静态沙箱宿主按需注入本地 KaTeX 样式/字体（零外网依赖） |
+| **SP-D5** | `sketch.propose`（受控沙箱交互图解）是否作为阶段 1 补充 PR 与 Skill/姿态修复一并落地（在阶段 2 细粒度审核之前）？ | **已拍板并实现**（方案 A：原生 HTML/SVG/Canvas + 内置轻量 Sketch Kit + 离线 KaTeX MathML 桥接 + 零网络 CSP + 持久化回放 + 问题档案索引） |
+| **SP-D6** | `sketch.propose` 的单文件体量上限与是否内联离线 KaTeX？ | **已拍板并实现**：单文件上限 **`48 KiB`**；宿主自动注入 `--ms-*` 主题与 Sketch Kit 样式、通过受限 `postMessage` 提供离线 KaTeX MathML 渲染桥接（零外网），Schema 预留 `libs` 扩展槽位 |
 
 ---
 

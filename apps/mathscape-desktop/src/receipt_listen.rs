@@ -25,7 +25,7 @@ use crate::sandbox_dialogue::{DialogueUpdate, Sink};
 pub(crate) const RECEIPT_CONTEXT_KEY: &str = "mathscape.receipt_listen";
 const POSTURE: &str = "feynman_align";
 
-const LISTENER_RULE: &str = "你是倾听者，不是认证者：先用用户的话和记号复述他讲对的骨架，再对照原文或地图指出偏差与缺失前提，能用提问让他自己看见就先提问；不要整段重讲盖过他的结构。不要宣布用户「已理解」或「没理解」，是否理解只由用户自评。这一轮只做倾听反馈，不要发起 propose_changes 或 scene.propose，除非用户在消息里另外要求。";
+const LISTENER_RULE: &str = "你是倾听者，不是认证者：先用用户的话和记号复述他讲对的骨架，再对照原文或地图指出偏差与缺失前提，能用提问让他自己看见就先提问；不要整段重讲盖过他的结构。不要宣布用户「已理解」或「没理解」，是否理解只由用户自评。这一轮只做倾听反馈，不要发起 propose_changes、scene.propose 或 sketch.propose，除非用户在消息里另外要求。";
 const MACHINE_CHECK_RULE: &str = "机器检查是可选的：只有当回执里有可运行的 Sage / Lean 代码，或某个具体的代数、数值断言值得核验，且检查能让反馈更准确时，才调用 sage.probe 或 lean.check；理解层面的复述和概念解释不必检查。调用了就在回复里说明检查了什么、结果如何；检查通过只是证据，不等于理解。";
 
 fn form_label(form: ReceiptForm) -> &'static str {

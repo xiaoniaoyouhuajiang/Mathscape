@@ -1296,6 +1296,14 @@ const findReceipt = (receiptId: unknown) => {
   }
   throw new Error(`未找到回执 ${String(receiptId)}`);
 };
+const storedSketches = new Map<string, Record<string, unknown>>();
+extraCommands.set("read_math_sketch", (args) => {
+  sandboxCalls.push({ command: "read_math_sketch", args });
+  const id = String(args.sketchId ?? "");
+  const found = storedSketches.get(id);
+  if (!found) throw new Error(`sketch not found: ${id}`);
+  return structuredClone(found);
+});
 extraCommands.set("list_inquiries", () => {
   const snapshot = structuredClone(inquiryBoard);
   for (const inquiry of snapshot.inquiries as Array<Record<string, unknown>>) {
@@ -1316,6 +1324,20 @@ extraCommands.set("list_inquiries", () => {
       ...(dossier ? { dossier } : {}),
       items,
     };
+    const sketches: Array<Record<string, unknown>> = [];
+    for (const sketch of storedSketches.values()) {
+      const spec = sketch.spec as Record<string, unknown> | undefined;
+      if (spec?.inquiry_id === id) {
+        sketches.push({
+          sketchId: sketch.sketch_id,
+          title: spec.title,
+          summary: spec.summary,
+          createdAt: sketch.created_at,
+          ...(spec.sage_receipt_ref ? { sageReceiptRef: spec.sage_receipt_ref } : {}),
+        });
+      }
+    }
+    inquiry.sketches = sketches;
   }
   return snapshot;
 });
@@ -1425,6 +1447,9 @@ const core = (): Core => (document.querySelector("#graph") as unknown as { _cyre
   ?? ([...document.querySelectorAll<HTMLElement>("div")].find(div => (div as unknown as { _cyreg?: unknown })._cyreg) as unknown as { _cyreg: { cy: Core } })._cyreg.cy;
 const appHarness = {
   agentCuration,
+  registerSketch: (sketch: Record<string, unknown>) => {
+    storedSketches.set(String(sketch.sketch_id), structuredClone(sketch));
+  },
   documents: { a: a.document_id, b: b.document_id }, notes, links, behavior, storedDocuments: documents, noteCalls, unexpected,
   windowEvents, requestWindowClose,
   importedMarkdown, dropFiles, webSnapshot,

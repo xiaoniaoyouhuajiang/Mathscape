@@ -538,7 +538,9 @@ fn tools_list_order_and_text_are_fixed() {
             "scene.get",
             "inquiry.list",
             "curation.request",
-            "ingest.propose"
+            "ingest.propose",
+            "sketch.propose",
+            "sketch.get"
         ]
     );
     for tool in tools {

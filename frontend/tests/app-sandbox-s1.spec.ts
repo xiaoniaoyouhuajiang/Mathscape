@@ -1655,4 +1655,219 @@ test.describe("S1 sandbox shell", () => {
     await expect(reader).toContainText("Scaled Dot-Product");
   });
 
+  test("sketch.propose renders isolated Astra interactive explainer with offline KaTeX, live theme sync, Pi-Lab expand, and inquiry archive replay", async ({ page }) => {
+    const sketchId = `mathscape:sketch/${"7".repeat(64)}`;
+    const astraSketch = {
+      schema_version: "math_sketch_artifact v0",
+      sketch_id: sketchId,
+      spec: {
+        title: "MLP 二分图连线 ↔ $W_{\\text{down}}$ 矩阵列 ↔ 残差流 $h_{16}$",
+        summary: "选择 MLP 神经元 $j$ 并拖动激活标量 $a_j$，同步高亮红线束、第 $j$ 列 $w_j$ 与残差写入项。",
+        html: `<style>
+  .col-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-family: ui-monospace, monospace; font-size: 12px; }
+  .col-box { border: 1px solid var(--ms-border); border-radius: 7px; padding: 6px; text-align: center; background: var(--ms-panel-deep); transition: all 140ms ease; }
+  .col-box.is-hot { border-color: var(--ms-star-gold); background: var(--ms-current-bg); color: var(--ms-text); font-weight: 700; }
+  .vec-val { font-size: 11px; color: var(--ms-text-muted); margin-top: 4px; }
+</style>
+<div id="timeline"></div>
+<div class="ms-controls">
+  <span class="ms-pill">选择神经元 j</span>
+  <button type="button" class="ms-btn is-active" data-j="0">神经元 #1 (w₁)</button>
+  <button type="button" class="ms-btn" data-j="1">神经元 #2 (w₂)</button>
+  <button type="button" class="ms-btn" data-j="2">神经元 #3 (w₃)</button>
+  <label class="ms-control">
+    <span>a_j</span>
+    <input id="aj" class="ms-slider" type="range" min="-2" max="2" step="0.5" value="1.5" />
+    <span id="aj-val" class="ms-readout">1.5</span>
+  </label>
+</div>
+<div class="ms-grid-2">
+  <div class="ms-card">
+    <h5 class="ms-card-title"><span>全连接二分图视角</span><span class="ms-pill">红线束 = w_j</span></h5>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" width="100%">
+      <g id="edges"></g>
+      <circle cx="38" cy="24" r="10" fill="var(--ms-control)" stroke="var(--ms-accent)" stroke-width="1.5" id="n0" />
+      <circle cx="38" cy="60" r="10" fill="var(--ms-control)" stroke="var(--ms-accent)" stroke-width="1.5" id="n1" />
+      <circle cx="38" cy="96" r="10" fill="var(--ms-control)" stroke="var(--ms-accent)" stroke-width="1.5" id="n2" />
+      <text x="38" y="28" text-anchor="middle" font-size="10">1</text>
+      <text x="38" y="64" text-anchor="middle" font-size="10">2</text>
+      <text x="38" y="100" text-anchor="middle" font-size="10">3</text>
+      <rect x="178" y="16" width="44" height="88" rx="7" fill="var(--ms-panel-deep)" stroke="var(--ms-border)" />
+      <text x="200" y="56" text-anchor="middle" font-size="11">h₁₆</text>
+      <text x="200" y="73" text-anchor="middle" font-size="10" id="h-dim">R³</text>
+    </svg>
+    <div data-tex="h_{16}^{\\text{mlp}} = \\sum_{j=1}^{3} a_j w_j"></div>
+  </div>
+  <div class="ms-card">
+    <h5 class="ms-card-title"><span>W_down 矩阵列 & 执行代码</span><span id="dyn-tex" data-tex="a_1 w_1"></span></h5>
+    <div class="col-grid" id="cols"></div>
+    <div id="bars"></div>
+    <pre class="ms-code"><code class="ms-code-line" data-step="0">dh = h_loop - h_norm          # [d]</code><code class="ms-code-line" data-step="1">proj = u @ W_down             # [n_mlp], u · w_j</code><code class="ms-code-line" data-step="2">s = delta_a * proj            # [n_mlp], 写入打分</code></pre>
+    <div id="residual-out" class="ms-readout">Δh = [1.5, 0.75, -0.75]</div>
+  </div>
+</div>
+<script>
+const W = [[1.0, 0.5, -0.5], [-0.4, 1.2, 0.2], [0.2, -0.6, 1.0]];
+const scores = [0.42, 0.93, 0.18];
+let active = 0;
+let stepIdx = 0;
+const slider = document.getElementById("aj");
+const valEl = document.getElementById("aj-val");
+const edgesG = document.getElementById("edges");
+const colsEl = document.getElementById("cols");
+const barsEl = document.getElementById("bars");
+const outEl = document.getElementById("residual-out");
+const dynTex = document.getElementById("dyn-tex");
+const btns = Array.from(document.querySelectorAll("button[data-j]"));
+const codeLines = Array.from(document.querySelectorAll(".ms-code-line"));
+
+function render() {
+  const a = Number(slider.value);
+  valEl.textContent = a.toFixed(1);
+  btns.forEach((b, i) => b.classList.toggle("is-active", i === active));
+  codeLines.forEach((line, i) => line.classList.toggle("is-active", i === stepIdx));
+  const ys = [24, 60, 96];
+  const targets = [32, 60, 88];
+  let svg = "";
+  for (let j = 0; j < 3; j++) {
+    const hot = j === active;
+    for (let r = 0; r < 3; r++) {
+      svg += '<line class="' + (hot ? 'ms-flow' : '') + '" x1="48" y1="' + ys[j] + '" x2="178" y2="' + targets[r] + '" stroke="' +
+        (hot ? 'var(--ms-star-gold)' : 'var(--ms-border)') + '" stroke-width="' + (hot ? '2.4' : '1') + '" opacity="' + (hot ? '0.95' : '0.45') + '" />';
+    }
+    const circ = document.getElementById("n" + j);
+    if (circ) {
+      circ.setAttribute("fill", hot ? "var(--ms-selected)" : "var(--ms-control)");
+      circ.setAttribute("class", hot ? "ms-pulse" : "");
+    }
+  }
+  edgesG.innerHTML = svg;
+  colsEl.innerHTML = W.map((col, j) =>
+    '<div class="col-box' + (j === active ? ' is-hot' : '') + '"><div>w_' + (j + 1) + '</div><div class="vec-val">[' + col.join(", ") + ']ᵀ</div></div>'
+  ).join("");
+  barsEl.innerHTML = scores.map((s, j) =>
+    '<div class="ms-bar-row"><span>j=' + (j + 1) + '</span><div class="ms-bar"><div class="ms-bar-fill ' + (j === active ? 'is-gold' : '') + '" style="width:' + Math.round(s * 100) + '%"></div></div><span class="ms-pill">' + s.toFixed(2) + '</span></div>'
+  ).join("");
+  const scaled = W[active].map((v) => (v * a).toFixed(2));
+  outEl.textContent = "a_" + (active + 1) + " w_" + (active + 1) + " = [" + scaled.join(", ") + "]ᵀ";
+  if (window.ms && window.ms.tex) {
+    window.ms.tex(dynTex, "a_" + (active + 1) + " = " + a.toFixed(1) + ",\\; s_" + (active + 1) + " = a_" + (active + 1) + " w_" + (active + 1));
+  }
+}
+btns.forEach((b) => b.addEventListener("click", () => { active = Number(b.dataset.j); render(); }));
+slider.addEventListener("input", render);
+window.ms.stepper({
+  mount: "#timeline",
+  steps: [
+    { title: "1. 残差方向 u", caption: "循环样本减去正常样本得到 Δh" },
+    { title: "2. 矩阵列投影", caption: "二分图第 j 束红线对应 W_down 第 j 列" },
+    { title: "3. 锁定峰值神经元", caption: "乘以 Δa_j 后 j=2 写入分数最高" }
+  ],
+  onStep(idx) { stepIdx = idx; if (idx === 2) active = 1; render(); }
+});
+</script>`,
+        epistemic_status: "illustration",
+        caveats: ["本图解为 3 维微型网络示意，用于建立二分图连线与矩阵列向量 w_j 的空间同构直觉，非形式证明。"],
+        illustrates: ["mathscape:semantic/mlp-down-proj"],
+        inquiry_id: "mathscape:inquiry/1",
+        libs: ["katex"],
+      },
+      diagnostics: [],
+      sage_receipt_provenance: null,
+      created_at: "2026-12-12T00:00:00Z",
+    };
+
+    const dock = await sandboxDock(page, {
+      delayMs: 15,
+      gapMs: 40,
+      script: [
+        {
+          id: "sk-1",
+          tool: "sketch.propose",
+          args: { title: astraSketch.spec.title, inquiry_id: "mathscape:inquiry/1" },
+          callAt: 10,
+          resultAt: 30,
+          result: {
+            structuredContent: {
+              status: "ok",
+              sketch_id: sketchId,
+              diagnostics: [],
+              sketch: astraSketch,
+            },
+          },
+        },
+      ],
+      reply: "先用这张交互图解把二分图出边束和矩阵列向量对齐，然后我们再进矩阵公式。",
+    });
+
+    await page.evaluate((s) => {
+      document.documentElement.setAttribute("data-theme", "parchment");
+      (window as unknown as { appHarness: { registerSketch: (sk: unknown) => void } }).appHarness.registerSketch(s);
+    }, astraSketch);
+
+    // Create mathscape:inquiry/1 so the anchored sketch appears in its archive after the turn.
+    await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+    await dock.locator(".inquiry-inline-text").fill("Astra 博客里二分图连线和 W_down 矩阵列怎么对应？");
+    await dock.locator(".inquiry-inline-text").press("Enter");
+    await expect(dock.locator(".sandbox-dock-body")).toBeVisible();
+
+    await dock.locator(".sandbox-dock-input").fill("帮我直观解释二分图连线怎么对应 W_down 的矩阵列？");
+    await dock.getByRole("button", { name: "发送" }).click();
+    await expect(dock.locator(".sandbox-turn-status").last()).toContainText("已完成");
+
+    // 1. Sketch card renders inside strict sandbox="allow-scripts" iframe with epistemic badge.
+    const card = dock.locator(".sandbox-sketch-card").first();
+    await expect(card).toBeVisible();
+    await expect(card.locator(".sandbox-sketch-epistemic")).toContainText("非形式证明");
+    const iframe = card.locator("iframe.sandbox-sketch-frame");
+    await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
+    await expect(iframe).toHaveAttribute("referrerpolicy", "no-referrer");
+
+    // 2. Inside the real sandboxed iframe: offline KaTeX MathML, stepper timeline, code highlight, flow edges, and non-collapsed score bars all work!
+    const frame = card.frameLocator("iframe.sandbox-sketch-frame");
+    await expect(frame.locator("math").first()).toBeVisible();
+    await expect(frame.locator(".ms-timeline")).toContainText("1 / 3");
+    await expect(frame.locator(".ms-code-line.is-active")).toContainText("dh = h_loop - h_norm");
+    await expect(frame.locator("line.ms-flow")).toHaveCount(3);
+    const barBox = await frame.locator(".ms-bar").first().boundingBox();
+    expect(barBox && barBox.width).toBeGreaterThanOrEqual(50);
+
+    // Step forward through the timeline -> code line & active peak neuron sync together!
+    await frame.locator(".ms-timeline").getByRole("button", { name: "›" }).click();
+    await expect(frame.locator(".ms-code-line.is-active")).toContainText("proj = u @ W_down");
+    await frame.locator(".ms-timeline").getByRole("button", { name: "›" }).click();
+    await expect(frame.locator(".ms-timeline")).toContainText("3 / 3");
+    await expect(frame.locator(".ms-code-line.is-active")).toContainText("s = delta_a * proj");
+    await expect(frame.locator("#residual-out")).toContainText("a_2 w_2 = [-0.60, 1.80, 0.30]ᵀ");
+
+    await page.screenshot({ path: "../.test-runs/sketch-astra-parchment.png" });
+
+    // 3. Expand in Pi-Lab modal and test live theme sync to Obsidian!
+    await card.getByRole("button", { name: "实验台放大" }).click();
+    const lab = page.locator(".pi-lab-dialog.is-sketch");
+    await expect(lab).toBeVisible();
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "obsidian"));
+    await expect.poll(async () => {
+      return await lab.frameLocator("iframe.sandbox-sketch-frame").locator("html").getAttribute("data-theme");
+    }).toBe("obsidian");
+    await page.screenshot({ path: "../.test-runs/sketch-astra-lab-obsidian.png" });
+    await page.keyboard.press("Escape");
+    await expect(lab).toHaveCount(0);
+
+    // 4. Inquiry archive replay: 「我的问题」 lists the anchored sketch and reopens it via read_math_sketch.
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "parchment"));
+    await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+    const row = dock.locator(".inquiry-row").first();
+    await row.locator(".inquiry-row-more").click();
+    const sketchesBox = row.locator(".inquiry-sketches");
+    await expect(sketchesBox).toBeVisible();
+    await expect(sketchesBox).toContainText("交互图解（1）");
+    await sketchesBox.getByRole("button", { name: "展开查看" }).click();
+    await expect(page.locator(".pi-lab-dialog.is-sketch")).toBeVisible();
+    const called = await page.evaluate(() =>
+      window.appHarness.sandboxCalls.some((c) => c.command === "read_math_sketch"),
+    );
+    expect(called).toBe(true);
+  });
+
 });

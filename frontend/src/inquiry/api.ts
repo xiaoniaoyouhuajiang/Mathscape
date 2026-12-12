@@ -5,6 +5,7 @@
  */
 import { safeInvoke } from "../core/ipc";
 import type { CurationDossier, CurationItem } from "../curation/api";
+import type { StoredMathSketch } from "../sandbox/sketch-card";
 
 export type InquiryMode = "mastery" | "unblock" | "perspective";
 export type InquiryStatus = "open" | "narrowed" | "answered" | "dormant" | "dropped";
@@ -122,10 +123,19 @@ export interface InquiryMaterialsView {
   items: CurationItem[];
 }
 
+export interface InquirySketchSummary {
+  sketchId: string;
+  title: string;
+  summary: string;
+  createdAt: string;
+  sageReceiptRef?: string | null;
+}
+
 export type InquiryView = Inquiry & {
   serving: LinkedChangeSet[];
   receipts: InquiryReceipt[];
   materials?: InquiryMaterialsView;
+  sketches?: InquirySketchSummary[];
 };
 export type ExplorationView = LinkedChangeSet & { note: string | null };
 
@@ -185,3 +195,5 @@ export const withdrawReceipt = (receiptId: string, investigationId: string | nul
   safeInvoke<InquiryReceipt>("withdraw_inquiry_receipt", { receiptId, investigationId });
 export const resolveInquiry = (inquiryId: string, summary: string | null, investigationId: string | null) =>
   safeInvoke<Inquiry>("resolve_inquiry", { inquiryId, summary, investigationId });
+export const readMathSketch = (sketchId: string, investigationId: string | null) =>
+  safeInvoke<StoredMathSketch>("read_math_sketch", { sketchId, investigationId });

@@ -430,6 +430,7 @@ pub(crate) fn sandbox_tool_allowlist() -> Vec<String> {
 pub(crate) fn side_ask_tool_allowlist() -> Vec<String> {
     [
         mathscape_mcp::tools::SCENE_GET,
+        mathscape_mcp::tools::SKETCH_GET,
         mathscape_mcp::tools::SAGE_PROBE,
         mathscape_mcp::tools::SAGE_DOCS,
         mathscape_mcp::tools::INQUIRY_LIST,
@@ -3416,7 +3417,7 @@ mod tests {
         let record = home.session(&fx.session_id).unwrap();
         assert_eq!(record.backend, "codex");
         assert_eq!(record.tool_allowlist, sandbox_tool_allowlist());
-        assert_eq!(record.tool_allowlist.len(), 21);
+        assert_eq!(record.tool_allowlist.len(), 23);
         let export = home.export_session(&fx.session_id, None, None).unwrap();
         assert!(export.export_dir.join(EVENTS_FILE).is_file());
         drop(home);

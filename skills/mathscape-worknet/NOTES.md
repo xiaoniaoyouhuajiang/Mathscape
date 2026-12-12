@@ -82,3 +82,9 @@
 ## 仓库版变更（v0.10.3）
 
 - 对齐 [以问题为锚的资料工作台与理解档案 v0.2](../../docs/proposals/inquiry-curation-v0.2.md)（Slice E + F）：`ingest.propose` 新增可选结构化 `dossier`（`premise_note`、`sections`、`gaps`、`follow_up_questions`），由 Desktop 确定性渲染问题导览 `INDEX.md`；`SKILL.md` §4.6 补充「区分引子页 vs 一手正文（arXiv 优先正文、仓库优先汇总）」「按主模式控制取材节奏」及「普通对话先读聚焦问题的 `INDEX.md`」纪律。工具表未变（`mathscape-mcp/27`）。
+
+## 仓库版变更（v0.10.4）
+
+- 对齐 `mathscape-mcp/28` 与 [提案一 §9](../../docs/proposals/sage-probe-and-interactive-scene-v0.1.md)：
+  - 新增 `sketch.propose` 与 `sketch.get` 及 `references/sketch-explainer-guide.md`，用于在零权限断网沙箱中桥接开放域工程架构、数据流与空间同构（内置 Sketch Kit 主题、信号流动/脉冲动效、不坍缩水平柱条、代码行联动高亮、`window.ms.stepper` 可播放时间轴与离线 KaTeX 桥接，≤ 48 KiB，固定 `illustration` + 必填 `caveats`），与 `sage.probe`、`scene.propose` 构成三层互补分工；
+  - 修订 `references/ink-alignment-postures.md`：在 `stuck_diagnose` 中区分纯数学证明卡壳与 `unblock` 工程/代码映射卡壳（允许给出带 shape 注释的最小骨架代码与数值对照），并在手稿对齐纪律中显式接通 `sage.probe` / `sketch.propose` / `scene.propose` 的触发时机。

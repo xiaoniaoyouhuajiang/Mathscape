@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use mathscape_scene::{MathSketchStore, StoredMathSketch};
 use mathscape_store_sqlite::{
     CurationDossier, CurationItem, CurationItemState, Inquiry, InquiryLink, InquiryLinkOrigin,
     InquiryMode, InquiryReceipt, InquiryStatus, InquiryUpdate, NewInquiry, NewReceipt,
@@ -73,6 +74,18 @@ pub struct InquiryMaterialsView {
     pub items: Vec<CurationItem>,
 }
 
+/// Lightweight summary of a persisted interactive sketch anchored to an inquiry.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InquirySketchSummary {
+    pub sketch_id: String,
+    pub title: String,
+    pub summary: String,
+    pub created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sage_receipt_ref: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InquiryView {
@@ -83,6 +96,9 @@ pub struct InquiryView {
     pub receipts: Vec<InquiryReceipt>,
     /// Shelved curation files & structured dossier anchored to this question.
     pub materials: InquiryMaterialsView,
+    /// Persisted interactive sketches (`sketch.propose`) anchored to this question.
+    #[serde(default)]
+    pub sketches: Vec<InquirySketchSummary>,
 }
 
 /// An ink snapshot a handwritten receipt can cite.
@@ -343,6 +359,7 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
             }
         }
     }
+    let sketch_store = MathSketchStore::for_workspace(root);
     let inquiries = inquiries
         .into_iter()
         .map(|inquiry| {
@@ -362,11 +379,24 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
             let materials = materials_by_inquiry
                 .remove(&inquiry.inquiry_id)
                 .unwrap_or_default();
+            let sketches = sketch_store
+                .list_for_inquiry(&inquiry.inquiry_id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|item| InquirySketchSummary {
+                    sketch_id: item.sketch_id,
+                    title: item.spec.title,
+                    summary: item.spec.summary,
+                    created_at: item.created_at,
+                    sage_receipt_ref: item.spec.sage_receipt_ref,
+                })
+                .collect();
             InquiryView {
                 inquiry,
                 serving,
                 receipts,
                 materials,
+                sketches,
             }
         })
         .collect();
@@ -570,6 +600,12 @@ pub async fn withdraw_inquiry_receipt(
     blocking(move || withdraw_receipt(&root, &receipt_id)).await
 }
 
+pub fn read_sketch(root: &Path, sketch_id: &str) -> Result<StoredMathSketch, String> {
+    MathSketchStore::for_workspace(root)
+        .load(sketch_id.trim())
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub async fn resolve_inquiry(
     inquiry_id: String,
@@ -580,6 +616,17 @@ pub async fn resolve_inquiry(
 ) -> Result<Inquiry, String> {
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
     blocking(move || resolve(&root, &inquiry_id, summary.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn read_math_sketch(
+    sketch_id: String,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<StoredMathSketch, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || read_sketch(&root, &sketch_id)).await
 }
 
 #[cfg(test)]
@@ -759,6 +806,24 @@ mod tests {
             .unwrap();
         drop(store);
 
+        let sketch_outcome = mathscape_scene::parse_and_validate_sketch(
+            json!({
+                "title": "MLP 二分图与矩阵列对应",
+                "summary": "交互查看神经元的输出列向量写入残差流。",
+                "html": "<div class=\"ms-card\">ok</div>",
+                "caveats": ["仅用于建立结构直觉示意。"],
+                "inquiry_id": inquiry.inquiry_id
+            }),
+            None,
+        );
+        let stored_sketch = MathSketchStore::for_workspace(&dir)
+            .store_validated(
+                sketch_outcome.spec.unwrap(),
+                sketch_outcome.diagnostics,
+                sketch_outcome.sage_receipt_provenance,
+            )
+            .unwrap();
+
         let result = board(&dir).unwrap();
         let view = result
             .inquiries
@@ -781,6 +846,10 @@ mod tests {
             view.materials.items[0].shelf_path.as_deref(),
             Some("shelf/inq-a1b2c3d4/web/example.org/blog.md")
         );
+        assert_eq!(view.sketches.len(), 1);
+        assert_eq!(view.sketches[0].sketch_id, stored_sketch.sketch_id);
+        let loaded = read_sketch(&dir, &stored_sketch.sketch_id).unwrap();
+        assert_eq!(loaded.sketch_id, stored_sketch.sketch_id);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

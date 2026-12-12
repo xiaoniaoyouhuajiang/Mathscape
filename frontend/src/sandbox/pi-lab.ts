@@ -12,6 +12,10 @@ import {
   type MathSceneSideAskController,
   type StoredMathScene,
 } from "./scene-card";
+import {
+  renderSketchCard,
+  type StoredMathSketch,
+} from "./sketch-card";
 
 let activeOverlay: HTMLElement | null = null;
 let keyListener: ((event: KeyboardEvent) => void) | null = null;
@@ -31,10 +35,14 @@ export interface OpenPiLabOptions {
   sideAsk?: MathSceneSideAskController;
 }
 
-export function openPiLab(
-  scene: StoredMathScene,
-  initialStepIndex = 0,
-  options: OpenPiLabOptions = {},
+export interface OpenPiLabSketchOptions {
+  onRequestFix?: (sketch: StoredMathSketch, errorMessage: string) => void;
+}
+
+function mountPiLabOverlay(
+  title: string,
+  dialogClass: string,
+  content: HTMLElement,
 ): void {
   closePiLab();
 
@@ -42,10 +50,10 @@ export function openPiLab(
   overlay.className = "pi-lab-overlay";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
-  overlay.setAttribute("aria-label", t("sandbox.scene.labTitle"));
+  overlay.setAttribute("aria-label", title);
 
   const dialog = document.createElement("div");
-  dialog.className = `pi-lab-dialog${scene.spec.kind === "composite" ? " is-composite" : ""}`;
+  dialog.className = dialogClass;
 
   const topbar = document.createElement("div");
   topbar.className = "pi-lab-topbar";
@@ -56,7 +64,7 @@ export function openPiLab(
   mascotWrap.className = "pi-lab-mascot";
   mascotWrap.append(createPiMascotSvg());
   const brandTitle = document.createElement("strong");
-  brandTitle.textContent = t("sandbox.scene.labTitle");
+  brandTitle.textContent = title;
   brand.append(mascotWrap, brandTitle);
 
   const closeBtn = document.createElement("button");
@@ -71,12 +79,7 @@ export function openPiLab(
 
   const body = document.createElement("div");
   body.className = "pi-lab-body";
-  const player = renderMathScenePlayer(scene, {
-    mode: "lab",
-    initialStepIndex,
-    sideAsk: options.sideAsk,
-  });
-  body.append(player);
+  body.append(content);
 
   dialog.append(topbar, body);
   overlay.append(dialog);
@@ -95,5 +98,42 @@ export function openPiLab(
 
   document.body.append(overlay);
   activeOverlay = overlay;
-  player.focus();
+  content.focus();
+}
+
+export function openPiLab(
+  scene: StoredMathScene,
+  initialStepIndex = 0,
+  options: OpenPiLabOptions = {},
+): void {
+  const player = renderMathScenePlayer(scene, {
+    mode: "lab",
+    initialStepIndex,
+    sideAsk: options.sideAsk,
+  });
+  mountPiLabOverlay(
+    t("sandbox.scene.labTitle"),
+    `pi-lab-dialog${scene.spec.kind === "composite" ? " is-composite" : ""}`,
+    player,
+  );
+}
+
+export function openPiLabSketch(
+  sketch: StoredMathSketch,
+  options: OpenPiLabSketchOptions = {},
+): void {
+  const card = renderSketchCard(sketch, {
+    mode: "lab",
+    onRequestFix: options.onRequestFix
+      ? (target, err) => {
+          closePiLab();
+          options.onRequestFix?.(target, err);
+        }
+      : undefined,
+  });
+  mountPiLabOverlay(
+    t("sandbox.sketch.labTitle"),
+    "pi-lab-dialog is-sketch",
+    card,
+  );
 }

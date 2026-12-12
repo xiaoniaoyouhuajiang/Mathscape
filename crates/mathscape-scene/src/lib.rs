@@ -5,6 +5,7 @@
 
 mod error;
 mod ir;
+pub mod sketch;
 mod store;
 mod validate;
 
@@ -17,6 +18,13 @@ pub use ir::{
     SceneBody, SceneDiagnostic, SceneDiagnosticSeverity, SceneEpistemicStatus, SceneParameter,
     ScenePrediction, SpacePlane3d, SpacePoint3d, SpaceVector3d, StepCallout, StoredMathScene,
     VectorParamTerm, VectorReadout3d, VectorSpace3dBody,
+};
+pub use sketch::{
+    ALLOWED_SKETCH_LIBS, DEFAULT_SKETCHES_REL_DIR, LARGE_SKETCH_WARN_BYTES, MAX_SKETCH_CAVEATS,
+    MAX_SKETCH_HTML_BYTES, MAX_SKETCH_ILLUSTRATES, MAX_SKETCH_LIBS, MAX_SKETCH_SUMMARY_CHARS,
+    MAX_SKETCH_TITLE_CHARS, MathSketchStore, SKETCH_ARTIFACT_SCHEMA, SKETCH_ID_PREFIX,
+    SketchEpistemicStatus, SketchSpec, SketchValidationOutcome, StoredMathSketch,
+    compute_sketch_id, parse_and_validate_sketch, validate_sketch,
 };
 pub use store::{MathSceneStore, compute_scene_id};
 pub use validate::{

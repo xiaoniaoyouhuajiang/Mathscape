@@ -812,3 +812,52 @@ html.reduce-motion .inquiry-focus-capsule.is-pulsing {
   font-weight: 500;
   color: var(--ms-text);
 }
+
+.inquiry-sketches {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ms-border);
+}
+
+.inquiry-sketches-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inquiry-sketch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--ms-star-gold) 36%, var(--ms-border));
+  border-radius: 8px;
+  background: var(--ms-panel-raised);
+}
+
+.inquiry-sketch-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.inquiry-sketch-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-text);
+  overflow-wrap: anywhere;
+}
+
+.inquiry-sketch-summary {
+  font-size: 11px;
+  color: var(--ms-text-muted);
+  overflow-wrap: anywhere;
+}

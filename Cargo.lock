@@ -3424,6 +3424,7 @@ dependencies = [
  "mathscape-query",
  "mathscape-resident",
  "mathscape-sandbox",
+ "mathscape-scene",
  "mathscape-store-sqlite",
  "mathscape-tool-lean",
  "mathscape-tool-marker",

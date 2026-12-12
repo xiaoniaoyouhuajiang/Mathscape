@@ -21,5 +21,5 @@
 | [ink-notebook-integration-v1.md](ink-notebook-integration-v1.md) | 手稿融入数学笔记本 | 开发提案草案 | 2026-10-27 |
 | [markdown-patch-v1.md](markdown-patch-v1.md) | 内容发现中的 Markdown 校对 | 未标注 | 2026-10-07 |
 | [markdown-pdf-backlink-v1.md](markdown-pdf-backlink-v1.md) | Markdown 到 PDF 精确回链 | 未标注 | 2026-10-07 |
-| [sage-probe-and-interactive-scene-v0.1.md](sage-probe-and-interactive-scene-v0.1.md) | SageMath 计算探针与声明式交互数学场景 | Slice 1 & 2a/2b 已合入主干；§9 增补工程交互图解 `sketch.propose` 与姿态引导修复（阶段 1 补充 PR 候选） | 2026-12-11 |
+| [sage-probe-and-interactive-scene-v0.1.md](sage-probe-and-interactive-scene-v0.1.md) | SageMath 计算探针与声明式交互数学场景 | Slice 1 & 2a/2b 已合入主干；§9 工程交互图解 `sketch.propose`（方案 A）与姿态引导修复已实现待回归 | 2026-12-12 |
 | [user-map-update-v1.md](user-map-update-v1.md) | 用户侧地图更新 | 未标注 | 2026-09-23 |

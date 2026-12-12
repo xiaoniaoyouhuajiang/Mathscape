@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区中帮助用户搭建可回溯的数学地图（来源锚定、多分支守卫、约定卡符号表、表示核与表示绑定、欠账与证明上下文）。用户在 Mathscape 沙箱或调查中请求阅读材料、整理对象或构建工作网时使用。
 metadata:
-  version: "0.10.3"
-  tool_schema_version: "mathscape-mcp/27"
+  version: "0.10.4"
+  tool_schema_version: "mathscape-mcp/28"
 ---
 
-# Mathscape 数学地图构建 skill v0.10.3
+# Mathscape 数学地图构建 skill v0.10.4
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -34,9 +34,9 @@ D 不是跨表示的万能边，T 不是改名，X 不能隐藏需要证明的�
 
 > **按本轮 `<mathscape_turn_context>` 信号路由（先于常规建图开场）**：
 > - **`[mathscape.ink_alignment]`（手稿对齐快车道）**：跳过常规建图开场与 `worknet_run`，直接读 `references/ink-alignment-postures.md`，结合附带的片段图、短标签与关联材料按指定姿态回应；仅在用户明确要求建图或改图时才进入 S1–S5。
-> - **`[mathscape.receipt_listen]`（演绎回执倾听轮）**：跳过常规建图开场与 `worknet_run`，按 §4.5 与 `feynman_align` 做倾听反馈，不认证、不发起 `propose_changes` / `scene.propose`。
+> - **`[mathscape.receipt_listen]`（演绎回执倾听轮）**：跳过常规建图开场与 `worknet_run`，按 §4.5 与 `feynman_align` 做倾听反馈，不认证、不发起 `propose_changes` / `scene.propose` / `sketch.propose`。
 > - **`[mathscape.curation]`（独立取材轮）**：跳过常规建图开场与 `worknet_run`，按 §4.6 只在批准范围内找材料并提交 `ingest.propose`，不写地图。
-> - **普通问答 / 理解探索**：先看本轮 `[mathscape.inquiry_focus]`（或调 `inquiry.list`）与 `[mathscape.shelf]`，**优先帮用户搞懂问题**（可用 `sage.probe` 验算或 `scene.propose` 交互演示），仅在确实需要把可复用结构沉淀进地图时再进入下面 S1–S5，并严格按问题主模式（`mastery / unblock / perspective`）裁剪扩图深度。
+> - **普通问答 / 理解探索**：先看本轮 `[mathscape.inquiry_focus]`（或调 `inquiry.list`）与 `[mathscape.shelf]`，**优先帮用户搞懂问题**（可用 `sage.probe` 验算、`sketch.propose` 桥接工程结构/空间同构，或 `scene.propose` 演示核心数学变换），仅在确实需要把可复用结构沉淀进地图时再进入下面 S1–S5，并严格按问题主模式（`mastery / unblock / perspective`）裁剪扩图深度。
 
 当确实进入地图构建（S1–S5）时，先不要创建节点或边，按下面顺序做：
 
@@ -59,7 +59,8 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
   → graph.neighborhood（默认即启用 preset: "heuristic" 跨书启发邻域：0 步长附着文件溯源/约定卡/挂账，1 步长走书内证明与跨书语义桥 aligns/binds_representation/uses_entity/of_concept/paid_by，并在非种子 Theory 书架与外部材料封面上自动止步防爆炸；推荐 depth: 2 触发跨书联想；若仅看单书结构可传 preset: "structural"，仅看抽象语义网可传 preset: "semantic_only"）
   → material.read / material.grep
   → ink.page_image 或 pdf.page_image（需要看版式或手稿时）
-  → sage.docs → sage.probe（需要秒级符号验算、反例见证或跨域公式快检时；见 references/sage-probe-guide.md）
+  → sage.docs → sage.probe（需要秒级符号验算、反例见证或微型数值对照时；见 references/sage-probe-guide.md）
+  → sketch.propose / sketch.get（需要开放域工程结构、数据流或多表征空间同构交互图解时；见 references/sketch-explainer-guide.md）
   → scene.propose / scene.get（需要声明式交互矩阵步进、轻 3D 子空间投影或双栏复合场景时；见 references/math-scene-guide.md）
 ```
 
@@ -146,7 +147,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 不要把文档中的计划能力当成当前 API。每轮先看本轮实际挂载的工具列表。
 
-已实现的读工具通常包括：`workspace.search`、`graph.get`、`graph.neighborhood`、`material.read`、`material.grep`、`material.locate`、`pdf.outline`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`、`inquiry.list`。
+已实现的读工具通常包括：`workspace.search`、`graph.get`、`graph.neighborhood`、`material.read`、`material.grep`、`material.locate`、`pdf.outline`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`、`sketch.propose`、`sketch.get`、`inquiry.list`。
 
 `artifact.stage` 是受 round 约束的文件暂存能力。它可以保存对象卡、工作网草案、Lean 文件和检查报告，但不会登记正式 Artifact、地图节点或关系。
 
@@ -400,7 +401,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 1. **读回执来决定扩图**：`inquiry.list` 的每个问题带 `receipts`（形式 `form`、正文摘录、自评 `self_assessment`、覆盖的提案、倾听轮数）和用户标为「已理解」时的 `resolution`。用户已讲清的部分不要再铺开；自评 `partly` / `not_yet` 的回执指出的薄弱处，才是下一步该补的地方。
 2. **倾听轮**：用户点「讲给小π听」时，本轮 `<mathscape_turn_context>` 带 `[mathscape.receipt_listen]`（`posture: feynman_align`、`listener_rule`、按主模式给的 `mode_focus`、`machine_check_rule`、问题与回执元数据），回执正文在用户消息里。按 `references/ink-alignment-postures.md` 的 `feynman_align` 回应：先用他的话复述讲对的骨架，再逐点指出偏差与缺失前提，优先提问；手稿回执用 `receipt.read_with` 给的 `ink.page_image` 读不可变快照。
-3. **你是倾听者，不是认证者**：不要宣布用户「已理解 / 没理解」，不要给回执打分；是否理解只由用户自评。倾听轮里不发起 `propose_changes` / `scene.propose`，除非用户另外要求。
+3. **你是倾听者，不是认证者**：不要宣布用户「已理解 / 没理解」，不要给回执打分；是否理解只由用户自评。倾听轮里不发起 `propose_changes` / `scene.propose` / `sketch.propose`，除非用户另外要求。
 4. **机器检查可选**：只有回执含可运行的 Sage / Lean 代码，或某个具体代数、数值断言值得核验、且检查能让反馈更准确时，才调用 `sage.probe` / `lean.check`。理解层面的复述和概念解释不必检查。调用了就在回复里说明检查了什么、结果如何；检查通过只是证据，不等于理解。Desktop 会把你的回复和这些检查调用记到回执上。
 
 ### 4.6 取材：工作区里缺材料时（`mathscape-mcp/27`）
