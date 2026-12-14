@@ -30,6 +30,11 @@ import {
   isSceneGetTool,
   isSceneProposeTool,
 } from "./scene-card";
+import {
+  extractSketchTitleFromInput,
+  isSketchGetTool,
+  isSketchProposeTool,
+} from "./sketch-card";
 
 export type StepKind =
   | "search"
@@ -241,6 +246,15 @@ function titleFor(tool: string, args: string, rawType: string, payload?: Record<
   }
   if (isSceneGetTool(tool)) {
     return t("sandbox.scene.getStepTitle");
+  }
+  if (isSketchProposeTool(tool)) {
+    const title = extractSketchTitleFromInput(payload ?? {}, args);
+    return title
+      ? t("sandbox.sketch.proposeStepWithTitle", { title: clip(title, 30) })
+      : t("sandbox.sketch.proposeStepTitle");
+  }
+  if (isSketchGetTool(tool)) {
+    return t("sandbox.sketch.getStepTitle");
   }
   return tool || "工具";
 }

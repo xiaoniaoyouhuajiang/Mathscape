@@ -94,13 +94,20 @@ import {
   parseSageProbeReceipt,
   renderSageReceiptCard,
 } from "./sage-card";
-import { closePiLab, openPiLab } from "./pi-lab";
+import { closePiLab, openPiLab, openPiLabSketch } from "./pi-lab";
 import {
   isSceneGetTool,
   isSceneProposeTool,
   parseStoredMathScene,
   renderMathScenePlayer,
 } from "./scene-card";
+import {
+  isSketchGetTool,
+  isSketchProposeTool,
+  parseStoredMathSketch,
+  renderSketchCard,
+  type StoredMathSketch,
+} from "./sketch-card";
 import { createSandboxSideAskController } from "./side-ask-client";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
 import { INQUIRY_FOCUS_EVENT, InquiryDock } from "../inquiry/inline";
@@ -2133,6 +2140,8 @@ export class SandboxDialogueDock {
     if (sageDeck) item.append(sageDeck);
     const sceneDeck = this.renderSceneDeck(process);
     if (sceneDeck) item.append(sceneDeck);
+    const sketchDeck = this.renderSketchDeck(process);
+    if (sketchDeck) item.append(sketchDeck);
     if (text !== null) item.append(messageBody(role, text, resolve));
     else if (pending) item.append(el("div", "sandbox-line-pending", pending));
     return item;
@@ -2160,6 +2169,42 @@ export class SandboxDialogueDock {
     }
     if (cards.length === 0) return null;
     const deck = el("div", "sandbox-scene-deck");
+    deck.append(...cards);
+    return deck;
+  }
+
+  /** Controlled sandboxed interactive sketch explainers (`sketch.propose` / `sketch.get`, Proposal 1 §9). */
+  private renderSketchDeck(process: TurnView): HTMLElement | null {
+    const cards: HTMLElement[] = [];
+    const seen = new Set<string>();
+    const onRequestFix = (sketch: StoredMathSketch, errorMessage: string) => {
+      const prompt = t("sandbox.sketch.fixPrompt", {
+        title: sketch.spec.title,
+        id: sketch.sketch_id,
+        error: errorMessage,
+      });
+      this.setTab("dialogue");
+      const current = this.input.value.trimEnd();
+      this.input.value = current ? `${current}\n\n${prompt}` : prompt;
+      this.input.focus();
+    };
+    for (const step of process.steps) {
+      if (step.toolName && !isSketchProposeTool(step.toolName) && !isSketchGetTool(step.toolName)) {
+        continue;
+      }
+      const sketch = parseStoredMathSketch(step.rawOutput);
+      if (!sketch || seen.has(sketch.sketch_id)) continue;
+      seen.add(sketch.sketch_id);
+      cards.push(
+        renderSketchCard(sketch, {
+          mode: "inline",
+          onOpenLab: (target) => openPiLabSketch(target, { onRequestFix }),
+          onRequestFix,
+        }),
+      );
+    }
+    if (cards.length === 0) return null;
+    const deck = el("div", "sandbox-sketch-deck");
     deck.append(...cards);
     return deck;
   }

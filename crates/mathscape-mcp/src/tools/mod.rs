@@ -21,6 +21,7 @@ mod read;
 mod sage;
 mod scene;
 mod search;
+mod sketch;
 mod stage;
 
 use mathscape_agent::{ToolError, ToolErrorCode};
@@ -74,6 +75,8 @@ pub const SCENE_GET: &str = "scene.get";
 pub const INQUIRY_LIST: &str = "inquiry.list";
 pub const CURATION_REQUEST: &str = "curation.request";
 pub const INGEST_PROPOSE: &str = "ingest.propose";
+pub const SKETCH_PROPOSE: &str = "sketch.propose";
+pub const SKETCH_GET: &str = "sketch.get";
 
 /// Version of the `tools/list` table (names, descriptions, input schemas)
 /// that the bundled `mathscape-worknet` skill is written against; the skill
@@ -123,7 +126,11 @@ pub const INGEST_PROPOSE: &str = "ingest.propose";
 /// `/25`: Learner-layer inquiries (docs/proposals/inquiry-anchored-learning-map-v0.1.md):
 /// new read-only `inquiry.list` (21 tools); `propose_changes` accepts
 /// `serves` (inquiry ids or `"exploration"`).
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/27";
+/// `/26`: Demonstration receipts & listening rounds (`inquiry.list` includes receipts).
+/// `/27`: Inquiry curation & dossier (`curation.request` + `ingest.propose`, 23 tools).
+/// `/28`: Controlled sandboxed interactive sketch explainers (`sketch.propose` +
+/// `sketch.get`, 25 tools; Proposal 1 §9).
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/28";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -155,7 +162,7 @@ pub fn tool_table_fingerprint() -> String {
 }
 
 /// Stable `tools/list` order. New tools are appended; existing entries stay put.
-pub const TOOL_NAMES: [&str; 23] = [
+pub const TOOL_NAMES: [&str; 25] = [
     WORKSPACE_SEARCH,
     MATERIAL_READ,
     MATERIAL_GREP,
@@ -179,6 +186,8 @@ pub const TOOL_NAMES: [&str; 23] = [
     INQUIRY_LIST,
     CURATION_REQUEST,
     INGEST_PROPOSE,
+    SKETCH_PROPOSE,
+    SKETCH_GET,
 ];
 
 /// MCP `annotations` for the read-only tools.
@@ -257,6 +266,8 @@ pub fn tool_definitions() -> Vec<Value> {
         inquiry::definition(),
         curation::request_definition(),
         curation::propose_definition(),
+        sketch::propose_definition(),
+        sketch::get_definition(),
     ]
     .into_iter()
     .map(with_annotations)
@@ -314,6 +325,8 @@ pub fn call(
         INQUIRY_LIST => structured(inquiry::call(workspace, arguments)),
         CURATION_REQUEST => structured(curation::request(workspace, arguments)),
         INGEST_PROPOSE => structured(curation::propose(workspace, arguments)),
+        SKETCH_PROPOSE => structured(sketch::propose(workspace, arguments)),
+        SKETCH_GET => structured(sketch::get(workspace, arguments)),
         _ => None,
     }
 }
@@ -367,8 +380,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/27",
-        "3e58d1a051fa972c205973e71461aa9c9a2ce8d23852681a8789e2f1fb996454",
+        "mathscape-mcp/28",
+        "14cc453309f652788277c08e9ce2d6ccfc9aff69791e96fc998fe1acfbb269c3",
     );
 
     #[test]

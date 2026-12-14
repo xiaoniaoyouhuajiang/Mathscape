@@ -31,6 +31,7 @@ mathscape-pdf.workspace = true
 mathscape-query.workspace = true
 mathscape-resident.workspace = true
 mathscape-sandbox.workspace = true
+mathscape-scene.workspace = true
 mathscape-store-sqlite.workspace = true
 mathscape-tool-marker.workspace = true
 mathscape-tool-lean.workspace = true

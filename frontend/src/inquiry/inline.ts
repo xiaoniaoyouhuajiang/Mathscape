@@ -25,13 +25,14 @@ import { eventBus } from "../core/events";
 import { errorMessage } from "../core/ipc";
 import { t, type MessageKey } from "../i18n";
 import { renderBubbleHtml } from "../sandbox/bubble";
+import { openPiLabSketch } from "../sandbox/pi-lab";
 import {
   extractUrlsFromText, lines, pickCurationDirectory, registerShelfItem, shortLocator,
   type CurationItem, type CurationScope,
 } from "../curation/api";
 import {
   INQUIRY_MODES, SELF_ASSESSMENTS, SETTABLE_STATUSES, attachChangeSet, createInquiry, createReceipt,
-  listInquiries, resolveInquiry, updateInquiry, updateReceipt, withdrawReceipt,
+  listInquiries, readMathSketch, resolveInquiry, updateInquiry, updateReceipt, withdrawReceipt,
   type InquiryBoard, type InquiryMode, type InquiryReceipt, type InquiryStatus, type InquiryView,
   type ReceiptForm, type SelfAssessment,
 } from "./api";
@@ -586,8 +587,44 @@ export class InquiryDock {
     if (curating && this.curationDraft) details.append(this.curationForm(this.curationDraft));
     const materials = this.materialsSection(inquiry);
     if (materials) details.append(materials);
+    const sketches = this.sketchesSection(inquiry);
+    if (sketches) details.append(sketches);
     details.append(this.receiptSection(inquiry), this.resolveSection(inquiry));
     return details;
+  }
+
+  /**
+   * Persisted interactive sketches (`sketch.propose`) anchored to this inquiry.
+   * Available for replay even after the inquiry is resolved (`answered`).
+   */
+  private sketchesSection(inquiry: InquiryView): HTMLElement | null {
+    const sketches = inquiry.sketches ?? [];
+    if (sketches.length === 0) return null;
+
+    const section = el("div", "inquiry-sketches");
+    section.append(
+      el("div", "inquiry-inline-heading", t("inquiry.sketches.heading", { count: sketches.length })),
+    );
+    const list = el("ul", "inquiry-sketches-list");
+    for (const sketch of sketches) {
+      const row = el("li", "inquiry-sketch-row");
+      const info = el("div", "inquiry-sketch-info");
+      info.append(el("span", "inquiry-sketch-title", sketch.title));
+      if (sketch.summary) {
+        info.append(el("span", "inquiry-sketch-summary", sketch.summary));
+      }
+      const openBtn = button(t("inquiry.sketches.open"), "sandbox-btn sandbox-btn-quiet", () => {
+        void readMathSketch(sketch.sketchId, this.investigationId)
+          .then((loaded) => openPiLabSketch(loaded))
+          .catch((err) => {
+            this.toast?.(t("inquiry.sketches.loadError", { error: errorMessage(err) }), "error");
+          });
+      });
+      row.append(info, openBtn);
+      list.append(row);
+    }
+    section.append(list);
+    return section;
   }
 
   /**

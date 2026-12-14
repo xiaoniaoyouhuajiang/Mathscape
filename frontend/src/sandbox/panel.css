@@ -3164,3 +3164,145 @@ button.sandbox-cite:focus-visible {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Controlled sandboxed interactive sketch explainer cards (`sketch.propose`, Proposal 1 §9). */
+.sandbox-sketch-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.sandbox-sketch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--ms-star-gold) 44%, var(--ms-control-border));
+  border-radius: 10px;
+  background: var(--ms-panel-raised);
+  color: var(--ms-text);
+  outline: none;
+}
+
+.sandbox-sketch-card:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ms-accent) 45%, transparent);
+}
+
+.sandbox-sketch-card.is-lab {
+  border: 0;
+  padding: 14px 16px;
+  background: transparent;
+}
+
+.sandbox-sketch-epistemic {
+  border-color: color-mix(in srgb, var(--ms-star-gold) 50%, var(--ms-control-border));
+  background: var(--ms-current-bg);
+}
+
+.sandbox-sketch-toggle-btn {
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ms-control-border);
+  background: var(--ms-control);
+  color: var(--ms-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sandbox-sketch-toggle-btn:hover {
+  border-color: var(--ms-accent);
+  color: var(--ms-text);
+}
+
+.sandbox-sketch-stage {
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  background: var(--ms-panel-deep);
+  overflow: hidden;
+}
+
+.sandbox-sketch-stage[hidden] {
+  display: none;
+}
+
+.sandbox-sketch-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.sandbox-sketch-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--ms-error-border);
+  background: var(--ms-error-bg);
+  color: var(--ms-error);
+  font-size: 11.5px;
+}
+
+.sandbox-sketch-error[hidden] {
+  display: none;
+}
+
+.sandbox-sketch-error-text {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sandbox-sketch-fix-btn {
+  flex: 0 0 auto;
+  padding: 2px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--ms-error-border);
+  background: var(--ms-panel-raised);
+  color: var(--ms-text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sandbox-sketch-fix-btn:hover {
+  border-color: var(--ms-accent);
+}
+
+.sandbox-sketch-footer {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.sandbox-sketch-caveats {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--ms-text-muted);
+}
+
+.sandbox-sketch-caveats-summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--ms-text-secondary);
+}
+
+.sandbox-sketch-caveats-list {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pi-lab-dialog.is-sketch {
+  width: min(1040px, 94vw);
+}
