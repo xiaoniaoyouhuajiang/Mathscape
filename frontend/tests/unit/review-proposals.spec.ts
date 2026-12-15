@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  debtLabel, debtView, defaultSelection, dependencyGroups, deselect, discardImpact, discardPreview, impactSummary, keyOf,
-  proposalDiscoveryOutcome, proposalOverview, proposalReviewProjection, select, selectionRefs, targetDiagnosticGroups,
-  type PendingChangeSet, type ProposalAnchor,
+  debtLabel, debtView, defaultAtomSelection, defaultSelection, dependencyGroups, deselect, deselectAtom,
+  discardImpact, discardPreview, impactSummary, isLowRiskChangeSet, keyOf, proposalDiscoveryOutcome,
+  proposalOverview, proposalReviewProjection, rejectAtomClosure, reviewAtomsOf, select, selectAtom,
+  selectionRefs, targetDiagnosticGroups, type PendingChangeSet, type ProposalAnchor,
 } from "../../src/review/proposal-model";
 
 function anchor(spanRef: string, artifact: string, start: number, end: number, extra: Partial<ProposalAnchor> = {}): ProposalAnchor {
@@ -354,6 +355,66 @@ describe("proposal overview across snapshots", () => {
     expect(overview.semanticNodes).toBe(1);
     expect(overview.relationList.find((r) => r.ref === "rb_1")?.source.title).toBe("《星港》§2.1 约定");
     expect(overview.relationList.find((r) => r.ref === "rb_1")?.target.title).toContain("形式幂级数表示核");
+  });
+});
+
+describe("Slice 4 fine-grained review atoms & D16/D17/D19 rules", () => {
+  function mixedProposal(): PendingChangeSet {
+    const proposal = item("M4");
+    proposal.proposal.proposed_objects = [
+      { local_ref: "s1", kind: "source_span", op: "create", payload: { artifact_id: "md-1", md_byte_range: { start: 0, end: 10 }, granularity: "inline", quote: "引理" } },
+      { local_ref: "u1", kind: "source_unit", op: "create", payload: { kind: "statement", display_title: "引理 1", parent: null, source_spans: ["$new:s1"] } },
+      { local_ref: "u2", kind: "source_unit", op: "create", payload: { kind: "proof", display_title: "证明", parent: "$new:u1", source_spans: ["$new:s1"] } },
+      { local_ref: "e1", kind: "semantic_entity", op: "create", payload: { semantic_kind: "concept", plain_label: "正交投影" } },
+      { local_ref: "a1", kind: "alignment", op: "create", payload: { source: "$new:u1", target: "$new:e1", relation: "expresses", evidence_spans: ["$new:s1"] } },
+    ];
+    proposal.proposal.proposed_relations = [
+      { local_ref: "r1", kind: "source_relation", op: "create", relation: "proves", source: "$new:u2", target: "$new:u1", evidence_spans: ["$new:s1"] },
+    ];
+    proposal.result.diagnostics = [
+      { level: "warn", code: "head_integrity", message: "unrelated", local_ref: null, target_id: "mathscape:source-unit/old" },
+      { level: "warn", code: "mathlib_baseline_unchecked", message: "unchecked", local_ref: "e1", target_id: null },
+    ];
+    return proposal;
+  }
+
+  it("derives atoms excluding source_span and applies D19 default low-risk selection", () => {
+    const atoms = reviewAtomsOf(mixedProposal());
+    expect(atoms.map(a => a.localRef)).toEqual(["u1", "u2", "e1", "a1", "r1"]);
+    expect([...defaultAtomSelection(atoms)]).toEqual(["u1", "u2", "r1"]);
+    const byRef = new Map(atoms.map(a => [a.localRef, a]));
+    expect(byRef.get("u1")?.attachedSpans).toEqual(["s1"]);
+    expect(byRef.get("a1")?.dependsOn).toEqual(["e1", "u1"]);
+    expect(byRef.get("e1")?.warningCodes).toEqual(["mathlib_baseline_unchecked"]);
+  });
+
+  it("propagates selection dependencies and deselection / D17 reject dependents", () => {
+    const atoms = reviewAtomsOf(mixedProposal());
+    // Selecting a1 pulls in u1 and e1.
+    expect([...selectAtom(atoms, new Set(), "a1")].sort()).toEqual(["a1", "e1", "u1"]);
+    // Unchecking u1 cascades to u2, r1, a1 while keeping independent e1.
+    const all = new Set(atoms.map(a => a.localRef));
+    expect([...deselectAtom(atoms, all, "u1")]).toEqual(["e1"]);
+    // D17 reject closure of u1 rejects u2, a1, r1 together.
+    const closure = rejectAtomClosure(atoms, ["u1"]);
+    expect(closure.roots).toEqual(["u1"]);
+    expect(closure.cascaded).toEqual(["u2", "a1", "r1"]);
+    expect(closure.all).toEqual(["u1", "u2", "a1", "r1"]);
+  });
+
+  it("D19 batch defaultSelection leaves semantic/warning proposals and their dependents unchecked", () => {
+    const low = item("LOW");
+    low.proposal.proposed_objects = [
+      { local_ref: "u", kind: "source_unit", op: "create", payload: { kind: "statement", display_title: "定理", parent: null, source_spans: [] } },
+    ];
+    const sem = mixedProposal();
+    const depOnSem = item("DEP", ["M4"]);
+    depOnSem.proposal.proposed_objects = [
+      { local_ref: "u", kind: "source_unit", op: "create", payload: { kind: "statement", display_title: "后续", parent: null, source_spans: [] } },
+    ];
+    expect(isLowRiskChangeSet(low)).toBe(true);
+    expect(isLowRiskChangeSet(sem)).toBe(false);
+    expect([...defaultSelection([low, sem, depOnSem])]).toEqual(["LOW@1"]);
   });
 });
 

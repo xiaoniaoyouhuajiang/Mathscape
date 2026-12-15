@@ -1,6 +1,6 @@
 # 以问题为锚的学习地图：问题对象、学习模式、演绎回执与细粒度审核 v0.1
 
-状态：讨论定稿的提案草案（2026-12-09）。切片 1（审核页逐条对照 + 自包含审核项）与切片 2（问题对象、`serves`、探索记录）已实现，其余切片未实现。本文承接 [Phase2 写契约](../phase2-write-contract.md)、[语义写契约](../semantic-write-contract.md) 与 [手稿费曼演绎提案](ink-feynman-alignment-and-external-ingest-v0.1.md)；EMIR / RDTX 上位规范见 `docs/rdtx/`。
+状态：讨论定稿的提案草案（2026-12-09）。切片 1–4（逐条对照与自包含审核项、问题对象与 `serves`、演绎回执、审核原子与条目级接受/拒绝及系统拆分）已实现，切片 5–6 未实现。本文承接 [Phase2 写契约](../phase2-write-contract.md)、[语义写契约](../semantic-write-contract.md) 与 [手稿费曼演绎提案](ink-feynman-alignment-and-external-ingest-v0.1.md)；EMIR / RDTX 上位规范见 `docs/rdtx/`。
 
 ---
 
@@ -189,7 +189,7 @@ Receipt {
 | 1 | 逐条对照面板 + 四类自包含审核项（§6.1–§6.2） | 已实现（2026-12-09） |
 | 2 | Inquiry 侧车表 + Desktop 编辑 + `propose_changes.serves` + 审核页标题 + skill 规则（主模式决定扩图深度）+ 探索记录 | 已实现（2026-12-09，见 §7.1） |
 | 3 | 演绎回执（§4）：Desktop 录入、Agent 倾听反馈（复用 `feynman_align`）、用户自评 | 已实现（2026-12-10，见 §7.2） |
-| 4 | 审核原子 + 条目级接受 / 拒绝 + 系统拆分（§6.3 第 1 项） | 待做 |
+| 4 | 审核原子 + 条目级接受 / 拒绝 + 系统拆分（§6.3 第 1 项） | 已实现（2026-12-14，见 §7.4） |
 | 5 | 用户修改暂存条目 + `review_delta`（§6.3 第 2、3 项） | 待做 |
 | 6 | 惰性前沿 + 唤醒探针（`user.ask` 的 `purpose: probe`）+ assumed_known（§5） | 待做 |
 
@@ -219,7 +219,14 @@ Receipt {
 - 地图透镜：问题详情的「在地图上查看」或聚焦胶囊上的「地图」，让地图只突出服务该问题的提案所建、所改、所退役的对象（暂存对象沿用其 id）与问题锚定的地图对象，加 1 跳关系上下文；回执覆盖的提案对象加双线边框。地图上方的透镜条显示问题、在图对象数与回执覆盖数，可退出。纯视图层，复用审核联动的聚焦范围计算（`computeDomainMapScope`），不写地图。
 - "读过的对象"（Agent 在问题聚焦轮次里查阅过的对象）暂不纳入透镜。
 
-## 8. 决定记录（用户 2026-12-09）
+### 7.4 切片 4 实现记录（2026-12-14）
+
+- 领域编排（`crates/mathscape-orchestrator/src/review_atoms.rs`）：纯函数从提案版本派生 `ReviewAtom`（每个非 `source_span` 对象与关系各为一条审核原子，附带版本内 `depends_on`、`attached_spans`、归属到该条目或其附带 span 的 `warning_codes`、`low_risk` 与按 D19 计算的 `default_selected`）；`select_closure` / `reject_closure`（D17）计算双向与拒绝闭包；`plan_partial_accept` / `plan_partial_reject` 提取子集编译操作并生成 `v + 1`（`proposed_by = "system:split"`），在部分接受时自动把剩余条目中指向已接受条目及已接受 span 的 `$new:<ref>` 改写为对应稳定 ID，同时过滤跨提案依赖、诊断与债务。
+- 存储事务（`crates/mathscape-store-sqlite/src/proposals.rs`）：新增 `accept_change_set_items` 与 `reject_change_set_items`，在单个 `BEGIN IMMEDIATE` 事务内完成地图补丁写入、原版本 `accepted`/`discarded` 状态与结构化条目决定落盘、插入 `v + 1` 并推进 `active_version`，以及按 D16 R5 例外重指向下游待审提案的 `change_set_dependencies`（指向已接受对象的保留在已接受的 `v`，指向剩余对象的无痛改指 `v + 1` 而不会误标 `blocked`；部分拒绝时，仅依赖幸存对象的下游提案自动改指 `v + 1`，依赖被拒绝对象的下游提案按 `cascade_external` 连带丢弃或转为 `blocked`）。无需新增数据库迁移，`inquiry_links` 因挂在 `change_set_id` 上自动跨拆分保留。
+- Desktop 命令（`apps/mathscape-desktop/src/change_sets.rs`）：队列视图新增 `atoms` 字段（历史版本附带 `proposedBy` / `decision`）；新增 `plan_change_set_items` / `accept_change_set_items` / `reject_change_set_items` 三个 Tauri 命令。所选子集不引用未审批上游提案时可直接接受，引用到未审批上游时显式报 `missing_upstream` 并拒绝静默代用户接受上游提案。
+- 前端审核页与批量审核（`frontend/src/review/`）：`proposal-model.ts` 新增客户端对称派生与闭环选择函数，并按 D19 更新 `BatchReview` 默认勾选策略（含语义层/表示层或警告的提案默认不勾选并标提示）；`workspace.ts` 在总览（来源单元、节点关系、语义层卡片）、单元页与关系页同步提供逐条勾选、依赖联动、「仅选低风险 / 全选 / 清空」、实时子集影响预览与拆分提示，以及 D17 条目级拒绝确认（预览本版本连带拒绝条目、下游受影响提案与可选拒绝理由），部分接受或拒绝后平滑留在拆分出的 `v + 1`。
+
+## 8. 决定记录（用户 2026-12-09 / 2026-12-14）
 
 | # | 事项 | 决定 |
 |---|---|---|
@@ -238,10 +245,11 @@ Receipt {
 | D13 | 倾听方式 | 复用 `feynman_align`，用户主动点「讲给小π听」才发起；回复由 Desktop 复制进回执 |
 | D14 | 机器检查 | 可选；理解层面的阐述不必检查，结果只算证据 |
 | D15 | 已理解的门槛 | 至少一条自评「已理解」的回执；默认要求只作提示；总结选填；可重新打开并保留历史 |
+| D16 | 部分接受后剩余条目的处理（2026-12-14） | 系统自动把剩余条目拆分为同一 `change_set_id` 的 `v + 1`（`proposed_by = "system:split"`），保留 `local_ref` 与稳定 ID，改写指向已接受条目的 `$new:` 引用；适用 R5 例外，下游暂存提案自动重指向而不转为 `blocked` |
+| D17 | 拒绝条目时本 version 内依赖者的处理（2026-12-14） | 预览本版本内传递依赖者并默认一并拒绝（可附带拒绝理由），不留悬空片段；跨提案下游按是否连带丢弃处理 |
+| D18 | "尊重用户修改"的约束强度（2026-12-14，切片 5 生效） | 服务端软警告（`warn: overrides_user_amendment`）+ skill 纪律（推翻用户修改前须 `user.ask`） |
+| D19 | 批量/单提案默认勾选策略（2026-12-14） | 仅默认勾选无 `warn` 诊断的低风险来源层条目（`source_unit` / `source_relation`，不含 `retire`）；语义层、表示层及携带 `warn` 的条目默认不勾选，由用户显式审阅确认 |
 
 ## 9. 待决
 
-1. 部分接受后剩余条目的模型：系统拆分版本（推荐），还是条目状态表。
-2. 拒绝条目时本 version 内依赖者的默认处理：一并拒绝，还是保留下来交给 Agent 修。
-3. "尊重用户修改"是加服务端提示（例如 `warn: overrides_user_amendment`），还是只写进 skill。
-4. 批量审核对话框是否只默认勾选"机械"层条目。
+切片 4–5 开工前的 4 项待决已于 2026-12-14 拍板并记入 §8（D16–D19）。剩余探索项（切片 6 唤醒探针与惰性前沿的具体交互细节）留待切片 5 回归后决定。

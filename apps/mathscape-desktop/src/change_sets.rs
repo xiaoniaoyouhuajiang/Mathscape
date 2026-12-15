@@ -31,8 +31,14 @@ use mathscape_orchestrator::change_set_plan::{
     staged_dependency_closure,
 };
 use mathscape_orchestrator::map_edit::plan_map_change_over_head;
+use mathscape_orchestrator::review_atoms::{
+    PartialAcceptPlan, ReviewAtom, SYSTEM_SPLIT_ACTOR, SplitVersionSpec, derive_review_atoms,
+    plan_partial_accept, plan_partial_reject,
+};
 use mathscape_store_sqlite::{
-    ChangeSetAcceptance, ChangeSetSelectionRef, PendingChangeSet, SqliteArtifactStore,
+    ChangeSetAcceptance, ChangeSetDependency, ChangeSetSelectionRef, PartialAcceptRequest,
+    PartialRejectRequest, PendingChangeSet, ProposedChangeRecord, SplitSuccessor,
+    SqliteArtifactStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -109,6 +115,9 @@ pub struct PendingChangeSetView {
     /// The user's inquiries this version serves (declared `serves` plus the
     /// user's attachments), or an exploration.
     pub serves: crate::inquiries::ServesView,
+    /// Independently reviewable items derived deterministically from this version
+    /// (excluding `source_span`, which rides along with its referencing atoms).
+    pub atoms: Vec<ReviewAtom>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -117,8 +126,11 @@ pub struct HistoryVersionView {
     pub version: i64,
     pub state: String,
     pub created_at: String,
+    pub proposed_by: String,
     pub diagnostics: Value,
     pub proposal: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -182,6 +194,48 @@ pub struct BatchReceipt {
 pub struct DiscardReceipt {
     pub discarded: Vec<DependencyView>,
     pub blocked: Vec<DependencyView>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemPlan {
+    pub investigation_id: String,
+    pub change_set_id: String,
+    pub version: i64,
+    pub proposal_fingerprint: String,
+    pub base_commit: Option<String>,
+    /// Selected atom `local_ref`s closed over intra-version dependencies.
+    pub selected_refs: Vec<String>,
+    /// Unselected atom `local_ref`s that will split into `v + 1`.
+    pub remaining_refs: Vec<String>,
+    pub will_split: bool,
+    /// Upstream staged change sets actually referenced by `selected_refs` that
+    /// have not been accepted yet (never silently committed).
+    pub missing_upstream: Vec<DependencyView>,
+    pub impact: ImpactPlan,
+    pub plan_fingerprint: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemAcceptReceipt {
+    pub commit_id: String,
+    pub change_set_id: String,
+    pub version: i64,
+    pub accepted_refs: Vec<String>,
+    pub split_version: Option<i64>,
+    pub receipt: CommitReceipt,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemRejectReceipt {
+    pub change_set_id: String,
+    pub version: i64,
+    pub rejected_refs: Vec<String>,
+    pub split_version: Option<i64>,
+    pub discarded_dependents: Vec<DependencyView>,
+    pub blocked_dependents: Vec<DependencyView>,
 }
 
 fn now() -> Result<Timestamp, String> {
@@ -331,6 +385,7 @@ fn view(
             version: other.record.version,
             state: other.record.state.clone(),
             created_at: other.record.created_at.clone(),
+            proposed_by: other.record.proposed_by.clone(),
             diagnostics: other
                 .record
                 .result
@@ -338,6 +393,7 @@ fn view(
                 .cloned()
                 .unwrap_or_else(|| Value::Array(vec![])),
             proposal: other.record.proposal.clone(),
+            decision: other.record.result.get("decision").cloned(),
         })
         .collect();
     history.sort_by_key(|item| std::cmp::Reverse(item.version));
@@ -399,6 +455,7 @@ fn view(
         })
         .collect();
     let target_object_title = resolve_target_object_title(item, &target_titles, anchors.lang());
+    let atoms = derive_review_atoms(&item.record.proposal, &item.record.result);
     PendingChangeSetView {
         anchors: anchors.anchors(item),
         history,
@@ -407,6 +464,7 @@ fn view(
         base_objects,
         retire_cascades,
         serves: Default::default(),
+        atoms,
         change_set_id: item.record.change_set_id.clone(),
         version: item.record.version,
         state: item.record.state.clone(),
@@ -1074,6 +1132,375 @@ pub fn discard(
     })
 }
 
+fn find_staged_version<'a>(
+    versions: &'a [PendingChangeSet],
+    selection: &ChangeSetSelection,
+) -> Result<&'a PendingChangeSet, String> {
+    let Some(item) = versions.iter().find(|item| {
+        item.record.change_set_id == selection.change_set_id
+            && item.record.version == selection.version
+    }) else {
+        return Err("proposal_not_found: 提案不存在或不属于当前调查".into());
+    };
+    if item.record.state != "staged" {
+        return Err(format!(
+            "proposal_not_staged: {}@{} 当前为 {}，不能按条目操作",
+            item.record.change_set_id, item.record.version, item.record.state
+        ));
+    }
+    if item.record.proposal_fingerprint() != selection.proposal_fingerprint {
+        return Err("proposal_fingerprint_conflict: 提案已更新，请重新预览".into());
+    }
+    Ok(item)
+}
+
+fn dependency_tuples(item: &PendingChangeSet) -> Vec<(String, i64, Vec<String>)> {
+    item.dependencies
+        .iter()
+        .map(|dep| {
+            (
+                dep.depends_on_change_set_id.clone(),
+                dep.depends_on_version,
+                dep.referenced_ids.clone(),
+            )
+        })
+        .collect()
+}
+
+fn split_successor_from_spec(
+    parent: &ProposedChangeRecord,
+    spec: SplitVersionSpec,
+    created_at: &str,
+    base_commit: Option<String>,
+) -> SplitSuccessor {
+    let dependencies = spec
+        .retained_dependencies
+        .into_iter()
+        .map(|(dep_cs, dep_ver, ref_ids)| ChangeSetDependency {
+            dependent_change_set_id: spec.change_set_id.clone(),
+            dependent_version: spec.version,
+            depends_on_change_set_id: dep_cs,
+            depends_on_version: dep_ver,
+            investigation_id: parent.investigation_id.clone(),
+            referenced_ids: ref_ids,
+        })
+        .collect();
+    SplitSuccessor {
+        record: ProposedChangeRecord {
+            change_set_id: spec.change_set_id,
+            version: spec.version,
+            investigation_id: parent.investigation_id.clone(),
+            round_id: parent.round_id.clone(),
+            generation: parent.generation.clone(),
+            request_id: spec.request_id,
+            request_fingerprint: spec.request_fingerprint,
+            proposal: spec.proposal,
+            result: spec.result,
+            state: "staged".into(),
+            base_commit,
+            created_at: created_at.to_owned(),
+            proposed_by: SYSTEM_SPLIT_ACTOR.into(),
+        },
+        dependencies,
+        remaining_refs: spec.remaining_refs,
+        remaining_object_ids: spec.remaining_object_ids,
+    }
+}
+
+fn item_accept_request(
+    selection: &ChangeSetSelection,
+    partial: &PartialAcceptPlan,
+    base_commit: Option<String>,
+) -> Result<UserChangeRequest, String> {
+    let reason = if partial.remainder.is_some() {
+        format!("部分接受提案中的 {} 个条目", partial.accepted_refs.len())
+    } else {
+        "接受提案全部条目".into()
+    };
+    Ok(UserChangeRequest {
+        request_id: stable_id(
+            "change-set-item-accept",
+            &(selection, &partial.accepted_refs, &base_commit),
+        )?,
+        base_commit,
+        reason,
+        operations: partial.operations.clone(),
+    })
+}
+
+fn required_upstream_deps(
+    item: &PendingChangeSet,
+    partial: &PartialAcceptPlan,
+) -> Vec<DependencyView> {
+    item.dependencies
+        .iter()
+        .filter_map(|dep| {
+            let needed: Vec<String> = dep
+                .referenced_ids
+                .iter()
+                .filter(|id| partial.referenced_external_ids.contains(id.as_str()))
+                .cloned()
+                .collect();
+            (!needed.is_empty()).then(|| DependencyView {
+                change_set_id: dep.depends_on_change_set_id.clone(),
+                version: dep.depends_on_version,
+                referenced_ids: needed,
+            })
+        })
+        .collect()
+}
+
+fn missing_upstream_deps(
+    versions: &[PendingChangeSet],
+    required: &[DependencyView],
+) -> Vec<DependencyView> {
+    required
+        .iter()
+        .filter(|dep| {
+            let accepted = versions.iter().any(|candidate| {
+                candidate.record.change_set_id == dep.change_set_id
+                    && candidate.record.version == dep.version
+                    && candidate.record.state == "accepted"
+            });
+            !accepted
+        })
+        .cloned()
+        .collect()
+}
+
+/// Read-only plan for accepting a selected subset of atoms in one staged version.
+pub fn plan_items(
+    root: &Path,
+    investigation_id: &str,
+    selection: ChangeSetSelection,
+    selected_refs: Vec<String>,
+) -> Result<ItemPlan, String> {
+    let store = open_store(root)?;
+    let versions = store
+        .list_change_set_versions(investigation_id)
+        .map_err(|error| error.to_string())?;
+    let item = find_staged_version(&versions, &selection)?;
+    let compiled = record_operations(&item.record);
+    let existing_deps = dependency_tuples(item);
+    let partial = plan_partial_accept(
+        &item.record.change_set_id,
+        item.record.version,
+        &item.record.proposal,
+        &item.record.result,
+        &compiled,
+        &existing_deps,
+        &selected_refs,
+    )
+    .map_err(|error| error.to_string())?;
+
+    let required = required_upstream_deps(item, &partial);
+    let missing_upstream = missing_upstream_deps(&versions, &required);
+    let snapshot = store
+        .map_edit_snapshot()
+        .map_err(|error| error.to_string())?;
+
+    let request = if missing_upstream.is_empty() {
+        item_accept_request(&selection, &partial, snapshot.base_commit.clone())?
+    } else {
+        // Preview impact against head + upstream closure so the user still sees
+        // what the selected subset would change, while `missing_upstream` blocks
+        // direct acceptance until the upstream proposal is reviewed.
+        let sets = staged_change_sets(&versions);
+        let upstream_keys: Vec<ChangeSetKey> = missing_upstream
+            .iter()
+            .map(|dep| (dep.change_set_id.clone(), dep.version))
+            .collect();
+        let preview_ops = match staged_dependency_closure(&sets, &upstream_keys) {
+            Ok(mut closure) => {
+                for dep_key in &upstream_keys {
+                    if let Some(dep_set) = sets.iter().find(|s| s.key() == *dep_key)
+                        && !closure.iter().any(|s| s.key() == *dep_key)
+                    {
+                        closure.push(dep_set);
+                    }
+                }
+                combined_operations(closure, &partial.operations)
+            }
+            Err(_) => partial.operations.clone(),
+        };
+        UserChangeRequest {
+            request_id: stable_id(
+                "change-set-item-preview",
+                &(&selection, &partial.accepted_refs, &snapshot.base_commit),
+            )?,
+            base_commit: snapshot.base_commit.clone(),
+            reason: "条目影响预览".into(),
+            operations: preview_ops,
+        }
+    };
+
+    let impact = plan_map_change_over_head(&snapshot, &request, &actor()?).impact;
+    let remaining_refs = partial
+        .remainder
+        .as_ref()
+        .map(|rem| rem.remaining_refs.clone())
+        .unwrap_or_default();
+    let will_split = partial.remainder.is_some();
+
+    Ok(ItemPlan {
+        investigation_id: investigation_id.to_owned(),
+        change_set_id: selection.change_set_id,
+        version: selection.version,
+        proposal_fingerprint: selection.proposal_fingerprint,
+        base_commit: snapshot.base_commit,
+        selected_refs: partial.accepted_refs,
+        remaining_refs,
+        will_split,
+        missing_upstream,
+        plan_fingerprint: impact.plan_fingerprint.clone(),
+        impact,
+    })
+}
+
+/// Accepts a selected subset (or all) of atoms in one staged version atomically,
+/// splitting any remaining atoms into `v + 1` (`proposed_by = "system:split"`) per D16.
+pub fn accept_items(
+    root: &Path,
+    investigation_id: &str,
+    selection: ChangeSetSelection,
+    selected_refs: Vec<String>,
+    base_commit: Option<String>,
+    plan_fingerprint: String,
+) -> Result<ItemAcceptReceipt, String> {
+    let mut store = open_store(root)?;
+    let versions = store
+        .list_change_set_versions(investigation_id)
+        .map_err(|error| error.to_string())?;
+    let item = find_staged_version(&versions, &selection)?;
+    let compiled = record_operations(&item.record);
+    let existing_deps = dependency_tuples(item);
+    let partial = plan_partial_accept(
+        &item.record.change_set_id,
+        item.record.version,
+        &item.record.proposal,
+        &item.record.result,
+        &compiled,
+        &existing_deps,
+        &selected_refs,
+    )
+    .map_err(|error| error.to_string())?;
+
+    let required = required_upstream_deps(item, &partial);
+    let request = item_accept_request(&selection, &partial, base_commit)?;
+    let decided = decided_at();
+    let actor = actor()?;
+    let split_version = partial.remainder.as_ref().map(|rem| rem.version);
+    let split_successor = partial
+        .remainder
+        .map(|spec| split_successor_from_spec(&item.record, spec, &decided, None));
+
+    let acceptance = PartialAcceptRequest {
+        investigation_id: investigation_id.to_owned(),
+        selection: selection.store_ref(),
+        accepted_refs: partial.accepted_refs.clone(),
+        accepted_object_ids: partial.accepted_object_ids,
+        required_upstream: required
+            .into_iter()
+            .map(|dep| (dep.change_set_id, dep.version))
+            .collect(),
+        request: request.clone(),
+        expected_plan: plan_fingerprint,
+        actor: actor.clone(),
+        time: now()?,
+        decided_at: decided,
+        split_successor,
+    };
+
+    let receipt = store
+        .accept_change_set_items(&acceptance, move |snapshot| {
+            let planned = plan_map_change_over_head(snapshot, &request, &actor);
+            (planned.impact, planned.patch)
+        })
+        .map_err(|error| error.to_string())?;
+
+    Ok(ItemAcceptReceipt {
+        commit_id: receipt.commit_id.clone(),
+        change_set_id: selection.change_set_id,
+        version: selection.version,
+        accepted_refs: partial.accepted_refs,
+        split_version,
+        receipt,
+    })
+}
+
+/// Rejects a selected subset (or all) of atoms in one staged version, closing
+/// over transitive intra-version dependents per D17 and splitting surviving
+/// atoms into `v + 1` (`proposed_by = "system:split"`).
+pub fn reject_items(
+    root: &Path,
+    investigation_id: &str,
+    selection: ChangeSetSelection,
+    rejected_refs: Vec<String>,
+    reason: Option<String>,
+    cascade_external: bool,
+) -> Result<ItemRejectReceipt, String> {
+    let mut store = open_store(root)?;
+    let versions = store
+        .list_change_set_versions(investigation_id)
+        .map_err(|error| error.to_string())?;
+    let item = find_staged_version(&versions, &selection)?;
+    let compiled = record_operations(&item.record);
+    let existing_deps = dependency_tuples(item);
+    let partial = plan_partial_reject(
+        &item.record.change_set_id,
+        item.record.version,
+        &item.record.proposal,
+        &item.record.result,
+        &compiled,
+        &existing_deps,
+        &rejected_refs,
+    )
+    .map_err(|error| error.to_string())?;
+
+    let decided = decided_at();
+    let split_successor = partial.remainder.map(|spec| {
+        split_successor_from_spec(
+            &item.record,
+            spec,
+            &decided,
+            item.record.base_commit.clone(),
+        )
+    });
+
+    let rejection = PartialRejectRequest {
+        investigation_id: investigation_id.to_owned(),
+        selection: selection.store_ref(),
+        rejected_refs: partial.rejected_refs,
+        rejected_object_ids: partial.rejected_object_ids,
+        cascade_external,
+        decided_by: ACTOR.to_owned(),
+        reason,
+        decided_at: decided,
+        split_successor,
+    };
+
+    let outcome = store
+        .reject_change_set_items(&rejection)
+        .map_err(|error| error.to_string())?;
+
+    Ok(ItemRejectReceipt {
+        change_set_id: selection.change_set_id,
+        version: selection.version,
+        rejected_refs: outcome.rejected_refs,
+        split_version: outcome.split_version,
+        discarded_dependents: outcome
+            .discarded_dependents
+            .into_iter()
+            .map(key_view)
+            .collect(),
+        blocked_dependents: outcome
+            .blocked_dependents
+            .into_iter()
+            .map(key_view)
+            .collect(),
+    })
+}
+
 /// The investigation of a dialogue target (`"workspace"` or a sandbox session),
 /// or of this window when `sandbox_session_id` is omitted (`"workspace:main"` on
 /// the mother workspace).
@@ -1175,6 +1602,66 @@ pub async fn discard_change_set_batch(
 ) -> Result<DiscardReceipt, String> {
     let root = workspace_for(&desktop, &sandbox, &investigation_id).await?;
     blocking(move || discard(&root, &investigation_id, selections, cascade, reason)).await
+}
+
+#[tauri::command]
+pub async fn plan_change_set_items(
+    investigation_id: String,
+    selection: ChangeSetSelection,
+    selected_refs: Vec<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<ItemPlan, String> {
+    let root = workspace_for(&desktop, &sandbox, &investigation_id).await?;
+    blocking(move || plan_items(&root, &investigation_id, selection, selected_refs)).await
+}
+
+#[tauri::command]
+pub async fn accept_change_set_items(
+    investigation_id: String,
+    selection: ChangeSetSelection,
+    selected_refs: Vec<String>,
+    base_commit: Option<String>,
+    plan_fingerprint: String,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<ItemAcceptReceipt, String> {
+    let root = workspace_for(&desktop, &sandbox, &investigation_id).await?;
+    blocking(move || {
+        accept_items(
+            &root,
+            &investigation_id,
+            selection,
+            selected_refs,
+            base_commit,
+            plan_fingerprint,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn reject_change_set_items(
+    investigation_id: String,
+    selection: ChangeSetSelection,
+    rejected_refs: Vec<String>,
+    reason: Option<String>,
+    cascade_external: bool,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<ItemRejectReceipt, String> {
+    let root = workspace_for(&desktop, &sandbox, &investigation_id).await?;
+    blocking(move || {
+        reject_items(
+            &root,
+            &investigation_id,
+            selection,
+            rejected_refs,
+            reason,
+            cascade_external,
+        )
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -3594,5 +4081,441 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// Slice 4 (D16 & D19): item-level partial accept writes only selected items,
+    /// splits remaining items into `v + 1` (`proposed_by = "system:split"`) with
+    /// `$new:` refs rewritten to accepted IDs, preserves inquiry links, and
+    /// re-targets downstream staged proposals without blocking them (R5 exception).
+    #[test]
+    fn slice4_partial_accept_splits_remainder_rewrites_refs_and_preserves_downstream_r5() {
+        use mathscape_store_sqlite::{InquiryMode, NewInquiry};
+
+        let fx = fixture();
+        let inquiry = crate::inquiries::create(
+            &fx.root,
+            &NewInquiry {
+                text: "定理 A 对应的核心概念是什么？".into(),
+                refined_text: None,
+                mode: InquiryMode::Mastery,
+                parent_id: None,
+                anchors: vec![],
+            },
+        )
+        .unwrap();
+        let a = propose(
+            &fx,
+            json!({
+                "request_id": "slice4-a",
+                "rationale": "登记定理 A、定理 B 及语义概念与对齐",
+                "target_object": "$new:u1",
+                "serves": [inquiry.inquiry_id],
+                "proposed_objects": [
+                    span(&fx, "s1", "第一段内容。", "inline"),
+                    span(&fx, "s2", "第二段内容。", "inline"),
+                    unit("u1", "定理 A", Value::Null, json!(["$new:s1"])),
+                    unit("u2", "定理 A 的注记", json!("$new:u1"), json!(["$new:s2"])),
+                    {
+                        "local_ref": "th1",
+                        "kind": "semantic_entity",
+                        "op": "create",
+                        "payload": {
+                            "semantic_kind": "theory",
+                            "preferred_labels": [{ "lang": "zh", "label": "基础代数" }, { "lang": "en", "label": "Basic Algebra" }],
+                            "aliases": ["Algebra"],
+                            "plain_label": "基础代数",
+                            "description": "测试理论货架"
+                        }
+                    },
+                    {
+                        "local_ref": "e1",
+                        "kind": "semantic_entity",
+                        "op": "create",
+                        "payload": {
+                            "semantic_kind": "concept",
+                            "home_theory": "$new:th1",
+                            "preferred_labels": [{ "lang": "zh", "label": "核心概念 A" }, { "lang": "en", "label": "Core Concept A" }],
+                            "aliases": ["Concept A"],
+                            "plain_label": "核心概念 A",
+                            "description": "对应定理 A 的核心概念"
+                        }
+                    },
+                    {
+                        "local_ref": "a1",
+                        "kind": "alignment",
+                        "op": "create",
+                        "payload": {
+                            "source": "$new:u1",
+                            "target": "$new:e1",
+                            "relation": "expresses",
+                            "source_context": { "kind": "uncontextualized", "binding": "uncontextualized", "reason": "单段测试" },
+                            "evidence_spans": ["$new:s1"],
+                            "status": "partially_aligned"
+                        }
+                    }
+                ]
+            }),
+        );
+        assert_eq!(a["status"], "staged", "{a}");
+        let a_cs = a["change_set_id"].as_str().unwrap().to_owned();
+        let u1_id = a["staged_ids"]["u1"].as_str().unwrap().to_owned();
+        let th1_id = a["staged_ids"]["th1"].as_str().unwrap().to_owned();
+        let e1_id = a["staged_ids"]["e1"].as_str().unwrap().to_owned();
+
+        // Downstream proposal B references BOTH `u1` (will be accepted in v1) and `e1` (will split to v2).
+        let b = propose(
+            &fx,
+            json!({
+                "request_id": "slice4-b",
+                "rationale": "依赖 A 的后续关系与概念",
+                "proposed_objects": [
+                    span(&fx, "sb", "第二段内容。", "inline"),
+                    unit("ub", "定理 B", Value::Null, json!(["$new:sb"])),
+                    {
+                        "local_ref": "eb",
+                        "kind": "semantic_entity",
+                        "op": "create",
+                        "payload": {
+                            "semantic_kind": "concept",
+                            "home_theory": th1_id,
+                            "preferred_labels": [{ "lang": "zh", "label": "衍生概念 B" }, { "lang": "en", "label": "Derived Concept B" }],
+                            "aliases": ["Concept B"],
+                            "plain_label": "衍生概念 B",
+                            "description": "建立在核心概念 A 之上的衍生概念"
+                        }
+                    },
+                    {
+                        "local_ref": "ab",
+                        "kind": "alignment",
+                        "op": "create",
+                        "payload": {
+                            "source": "$new:ub",
+                            "target": e1_id,
+                            "relation": "expresses",
+                            "source_context": { "kind": "uncontextualized", "binding": "uncontextualized", "reason": "单段测试" },
+                            "evidence_spans": ["$new:sb"],
+                            "status": "partially_aligned"
+                        }
+                    }
+                ],
+                "proposed_relations": [
+                    {
+                        "local_ref": "rb",
+                        "kind": "source_relation",
+                        "op": "create",
+                        "relation": "cites",
+                        "source": "$new:ub",
+                        "target": u1_id,
+                        "evidence_spans": ["$new:sb"]
+                    }
+                ]
+            }),
+        );
+        assert_eq!(b["status"], "staged", "{b}");
+        let b_cs = b["change_set_id"].as_str().unwrap().to_owned();
+
+        // Check D19 review atoms from queue: u1 & u2 default-selected; e1 & a1 unchecked.
+        let queue = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let a_view = queue
+            .items
+            .iter()
+            .find(|item| item.change_set_id == a_cs)
+            .unwrap();
+        let atom_map: BTreeMap<&str, _> = a_view
+            .atoms
+            .iter()
+            .map(|atom| (atom.local_ref.as_str(), atom))
+            .collect();
+        assert_eq!(atom_map.len(), 5); // s1, s2 are attached spans, not standalone atoms
+        assert!(atom_map["u1"].default_selected);
+        assert!(atom_map["u2"].default_selected);
+        assert!(!atom_map["th1"].default_selected);
+        assert!(!atom_map["e1"].default_selected);
+        assert!(!atom_map["a1"].default_selected);
+
+        // Partial accept: accept only `u1` (leaves u2, th1, e1, a1 in v2).
+        let a_sel = sel(&a);
+        let plan = plan_items(&fx.root, INV, a_sel.clone(), vec!["u1".into()]).unwrap();
+        assert_eq!(plan.selected_refs, vec!["u1"]);
+        assert_eq!(plan.remaining_refs, vec!["u2", "th1", "e1", "a1"]);
+        assert!(plan.will_split);
+        assert!(plan.missing_upstream.is_empty());
+        assert_eq!(
+            plan.impact.status,
+            mathscape_domain::ImpactPlanStatus::Ready
+        );
+
+        let receipt = accept_items(
+            &fx.root,
+            INV,
+            a_sel,
+            vec!["u1".into()],
+            plan.base_commit,
+            plan.plan_fingerprint,
+        )
+        .unwrap();
+        assert_eq!(receipt.accepted_refs, vec!["u1"]);
+        assert_eq!(receipt.split_version, Some(2));
+
+        // Only u1 + s1 entered the accepted head; u2, e1, a1 are NOT in head yet.
+        let head = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        assert!(head.objects.iter().any(|o| o.object_id == u1_id));
+        assert!(!head.objects.iter().any(|o| o.object_id == e1_id));
+
+        // Queue now shows A v2 (`proposed_by = "system:split"`) AND B v1 STILL `staged` (R5 exception)!
+        let queue2 = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let a_v2 = queue2
+            .items
+            .iter()
+            .find(|item| item.change_set_id == a_cs)
+            .expect("A v2 must remain pending");
+        assert_eq!(a_v2.version, 2);
+        assert_eq!(a_v2.state, "staged");
+        assert_eq!(a_v2.proposed_by, "system:split");
+        assert_eq!(a_v2.history.len(), 1);
+        assert_eq!(a_v2.history[0].version, 1);
+        assert_eq!(a_v2.history[0].state, "accepted");
+        // Inquiry link survived across split.
+        assert_eq!(a_v2.serves.inquiries.len(), 1);
+        // Remaining atoms have `$new:u1` rewritten to accepted `u1_id`.
+        let u2_obj = a_v2.proposal["proposed_objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["local_ref"] == "u2")
+            .unwrap();
+        assert_eq!(u2_obj["payload"]["parent"], u1_id);
+
+        // Downstream B stayed `staged` and re-targeted `e1` onto A@2!
+        let b_view = queue2
+            .items
+            .iter()
+            .find(|item| item.change_set_id == b_cs)
+            .expect("B must stay pending");
+        assert_eq!(b_view.state, "staged");
+        assert!(b_view.dependencies.iter().any(|dep| {
+            dep.change_set_id == a_cs
+                && dep.version == 2
+                && dep.referenced_ids.contains(&e1_id)
+                && dep.referenced_ids.contains(&th1_id)
+        }));
+
+        // MCP `list_change_sets` sees A@2 cleanly as active staged version.
+        let (listed, is_err) = call_as(
+            &fx,
+            "r-check",
+            Some(INV),
+            "list_change_sets",
+            json!({ "pending_only": true }),
+        );
+        assert!(!is_err, "{listed}");
+        let listed_a = listed["change_sets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["change_set_id"] == a_cs)
+            .unwrap();
+        assert_eq!(listed_a["active"]["version"], 2);
+        assert_eq!(listed_a["active"]["state"], "staged");
+
+        // Now accept the remainder of A@2, and then accept B@1 — both commit cleanly!
+        let a_v2_sel = ChangeSetSelection {
+            change_set_id: a_v2.change_set_id.clone(),
+            version: a_v2.version,
+            proposal_fingerprint: a_v2.proposal_fingerprint.clone(),
+        };
+        let plan2 = plan_items(
+            &fx.root,
+            INV,
+            a_v2_sel.clone(),
+            vec!["u2".into(), "a1".into()],
+        )
+        .unwrap();
+        assert_eq!(plan2.selected_refs, vec!["u2", "th1", "e1", "a1"]);
+        assert!(!plan2.will_split);
+        let receipt2 = accept_items(
+            &fx.root,
+            INV,
+            a_v2_sel,
+            vec!["u2".into(), "a1".into()],
+            plan2.base_commit,
+            plan2.plan_fingerprint,
+        )
+        .unwrap();
+        assert_eq!(receipt2.split_version, None);
+
+        // Downstream B@1 can now be accepted cleanly without any re-submission!
+        accept(&fx, vec![sel(&b)]).unwrap();
+        let final_head = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        assert!(final_head.objects.iter().any(|o| o.object_id == e1_id));
+    }
+
+    /// Slice 4 (D17): rejecting an item cascades transitive intra-version dependents,
+    /// splits surviving items into `v + 1`, keeps external dependents of surviving items
+    /// `staged`, and blocks or cascades external dependents of rejected items.
+    #[test]
+    fn slice4_partial_reject_cascades_intra_version_and_handles_external_dependents_d17() {
+        let fx = fixture();
+        let a = propose(
+            &fx,
+            json!({
+                "request_id": "rej-a",
+                "rationale": "三个单元",
+                "proposed_objects": [
+                    span(&fx, "s1", "第一段内容。", "inline"),
+                    span(&fx, "s2", "第二段内容。", "inline"),
+                    unit("u1", "定理 A", Value::Null, json!(["$new:s1"])),
+                    unit("u2", "定理 A 推论", json!("$new:u1"), json!(["$new:s1"])),
+                    unit("u3", "定理 B", Value::Null, json!(["$new:s2"]))
+                ]
+            }),
+        );
+        assert_eq!(a["status"], "staged", "{a}");
+        let a_cs = a["change_set_id"].as_str().unwrap().to_owned();
+        let u2_id = a["staged_ids"]["u2"].as_str().unwrap().to_owned();
+        let u3_id = a["staged_ids"]["u3"].as_str().unwrap().to_owned();
+
+        // B depends on surviving u3; C depends on u2 (which will be rejected via D17 cascade from u1).
+        let b = unit_proposal(&fx, "rej-b", "B 依赖 u3", "第二段内容。", json!(u3_id));
+        let c = unit_proposal(&fx, "rej-c", "C 依赖 u2", "第一段内容。", json!(u2_id));
+        let b_cs = b["change_set_id"].as_str().unwrap().to_owned();
+        let c_cs = c["change_set_id"].as_str().unwrap().to_owned();
+
+        // Reject u1 (cascade_external = false): u1 + u2 rejected, u3 splits to A@2;
+        // B stays `staged` re-targeted to A@2; C turns `blocked`.
+        let out = reject_items(
+            &fx.root,
+            INV,
+            sel(&a),
+            vec!["u1".into()],
+            Some("范围不准确".into()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(out.rejected_refs, vec!["u1", "u2"]);
+        assert_eq!(out.split_version, Some(2));
+        assert!(out.discarded_dependents.is_empty());
+        assert_eq!(out.blocked_dependents.len(), 1);
+        assert_eq!(out.blocked_dependents[0].change_set_id, c_cs);
+
+        let queue = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let a_v2 = queue
+            .items
+            .iter()
+            .find(|item| item.change_set_id == a_cs)
+            .unwrap();
+        assert_eq!(a_v2.version, 2);
+        assert_eq!(a_v2.state, "staged");
+        assert_eq!(a_v2.atoms.len(), 1);
+        assert_eq!(a_v2.atoms[0].local_ref, "u3");
+
+        let b_view = queue
+            .items
+            .iter()
+            .find(|item| item.change_set_id == b_cs)
+            .unwrap();
+        assert_eq!(b_view.state, "staged");
+        assert_eq!(b_view.dependencies[0].version, 2);
+
+        let c_view = queue
+            .items
+            .iter()
+            .find(|item| item.change_set_id == c_cs)
+            .unwrap();
+        assert_eq!(c_view.state, "blocked");
+
+        // Rejecting the last surviving item `u3` with cascade_external = true discards A@2 and cascades B.
+        let a_v2_sel = ChangeSetSelection {
+            change_set_id: a_v2.change_set_id.clone(),
+            version: a_v2.version,
+            proposal_fingerprint: a_v2.proposal_fingerprint.clone(),
+        };
+        let out2 = reject_items(&fx.root, INV, a_v2_sel, vec!["u3".into()], None, true).unwrap();
+        assert_eq!(out2.split_version, None);
+        assert_eq!(out2.discarded_dependents.len(), 1);
+        assert_eq!(out2.discarded_dependents[0].change_set_id, b_cs);
+    }
+
+    /// Slice 4: accepting an independent item in a proposal that also depends on
+    /// an unaccepted upstream proposal succeeds without touching the upstream;
+    /// selecting an item that DOES need the upstream reports `missing_upstream`
+    /// and refuses silent upstream acceptance.
+    #[test]
+    fn slice4_partial_accept_independent_subset_ignores_unreferenced_upstream() {
+        let fx = fixture();
+        let up = unit_proposal(&fx, "up", "上游定理 A", "第一段内容。", Value::Null);
+        let up_cs = up["change_set_id"].as_str().unwrap().to_owned();
+        let up_u = up["staged_ids"]["u"].as_str().unwrap().to_owned();
+
+        let down = propose(
+            &fx,
+            json!({
+                "request_id": "down",
+                "rationale": "独立单元 + 依赖上游的关系",
+                "proposed_objects": [
+                    span(&fx, "sb", "第二段内容。", "inline"),
+                    unit("u_indep", "独立定理 B", Value::Null, json!(["$new:sb"]))
+                ],
+                "proposed_relations": [
+                    {
+                        "local_ref": "r_dep",
+                        "kind": "source_relation",
+                        "op": "create",
+                        "relation": "cites",
+                        "source": "$new:u_indep",
+                        "target": up_u,
+                        "evidence_spans": ["$new:sb"]
+                    }
+                ]
+            }),
+        );
+        assert_eq!(down["status"], "staged", "{down}");
+
+        // Selecting `r_dep` pulls in `u_indep` AND reports `missing_upstream = [up@1]`.
+        let blocked_plan = plan_items(&fx.root, INV, sel(&down), vec!["r_dep".into()]).unwrap();
+        assert_eq!(blocked_plan.missing_upstream.len(), 1);
+        assert_eq!(blocked_plan.missing_upstream[0].change_set_id, up_cs);
+        let err = accept_items(
+            &fx.root,
+            INV,
+            sel(&down),
+            vec!["r_dep".into()],
+            blocked_plan.base_commit,
+            blocked_plan.plan_fingerprint,
+        )
+        .unwrap_err();
+        assert!(err.contains("dependency_not_accepted"), "{err}");
+
+        // Selecting ONLY `u_indep` needs no upstream -> succeeds immediately and splits `r_dep` into v2!
+        let ok_plan = plan_items(&fx.root, INV, sel(&down), vec!["u_indep".into()]).unwrap();
+        assert!(ok_plan.missing_upstream.is_empty());
+        assert!(ok_plan.will_split);
+        let receipt = accept_items(
+            &fx.root,
+            INV,
+            sel(&down),
+            vec!["u_indep".into()],
+            ok_plan.base_commit,
+            ok_plan.plan_fingerprint,
+        )
+        .unwrap();
+        assert_eq!(receipt.split_version, Some(2));
+
+        // Upstream `up@1` is still untouched (`staged`), and `down@2` still depends on `up@1`.
+        let queue = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let up_view = queue
+            .items
+            .iter()
+            .find(|i| i.change_set_id == up_cs)
+            .unwrap();
+        assert_eq!(up_view.state, "staged");
+        let down_v2 = queue
+            .items
+            .iter()
+            .find(|i| i.change_set_id == down["change_set_id"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(down_v2.version, 2);
+        assert_eq!(down_v2.dependencies.len(), 1);
+        assert_eq!(down_v2.dependencies[0].change_set_id, up_cs);
     }
 }

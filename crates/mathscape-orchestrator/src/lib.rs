@@ -12,6 +12,7 @@ pub use ink::plan_ink_evidence;
 pub mod change_set_plan;
 pub mod map_edit;
 pub mod registration;
+pub mod review_atoms;
 pub mod semantic_plan;
 pub mod semantic_view;
 mod source_facts;

@@ -17,11 +17,13 @@ import { openSourceRegistrationReview } from "../discovery/registration-workspac
 import type { IncidenceGraph } from "../graph/projection";
 import { texToPlain, truncatePlain } from "../graph/tex-plain";
 import {
-  debtView, dependencyGroups, dependentsIndex, diagnosticLabel, discardPreview, impactSummary, keyOf, proposalDebts, stateLabel,
-  targetDiagnosticGroups, titleOf, type ImpactPreview, type OverviewRelation, type PendingChangeSet, type ProposalWorkspaceMeta,
+  debtView, defaultAtomSelection, dependencyGroups, dependentsIndex, deselectAtom, diagnosticLabel, discardPreview,
+  impactSummary, keyOf, proposalDebts, rejectAtomClosure, reviewAtomsOf, selectAtom, stateLabel,
+  targetDiagnosticGroups, titleOf, type ImpactPreview, type ItemPlan, type OverviewRelation, type PendingChangeSet,
+  type ProposalWorkspaceMeta, type ReviewAtomView,
 } from "./proposal-model";
 import { computeProposalMapScope, findProposalTargetForDomainObject } from "./map-review-sync";
-import { renderDiscardConfirm } from "./proposal-discard";
+import { renderDiscardConfirm, renderItemRejectConfirm } from "./proposal-discard";
 import { feedbackButton, type FeedbackTarget } from "../semantic/feedback";
 import { proposalLevelReviewItems, refTitle, reviewItemCode, reviewItemText, semanticReviewCards, type SemanticReviewCard } from "../semantic/review-model";
 import { SEMANTIC_REVIEW_CODES } from "../semantic/labels";
@@ -183,7 +185,12 @@ export class DiscoveryReviewWorkspace {
   private graphMode = false;
   private evidenceMode = false;
   private readonly md = markdownRenderer();
+  private proposalKey: string | null = null;
+  private proposalAtoms: ReviewAtomView[] = [];
+  private proposalSelected = new Set<string>();
   private proposalPreview: ImpactPreview | string | null = null;
+  private proposalItemPlan: ItemPlan | string | null = null;
+  private proposalPlanGeneration = 0;
   private proposalBusy = false;
   private mapLinked = false;
   private mapScopeIncludeChain = true;
@@ -343,6 +350,26 @@ export class DiscoveryReviewWorkspace {
       this.selected = new Set(draft.selected.filter(ref => this.eligible.has(ref)));
       this.tab = draft.tab;
     }
+    this.proposalPreview = null;
+    this.proposalItemPlan = null;
+    this.proposalBusy = false;
+    if (meta.proposal) {
+      const nextKey = `${keyOf(meta.proposal.item)}:${meta.proposal.item.proposalFingerprint}`;
+      const atoms = reviewAtomsOf(meta.proposal.item);
+      if (nextKey !== this.proposalKey) {
+        this.proposalKey = nextKey;
+        this.proposalAtoms = atoms;
+        this.proposalSelected = meta.proposal.item.state === "staged"
+          ? defaultAtomSelection(atoms)
+          : new Set();
+      } else {
+        this.proposalAtoms = atoms;
+      }
+    } else {
+      this.proposalKey = null;
+      this.proposalAtoms = [];
+      this.proposalSelected = new Set();
+    }
     this.host.hidden = false;
     this.returnChip.hidden = true;
     this.renderHeader();
@@ -352,7 +379,6 @@ export class DiscoveryReviewWorkspace {
     this.preview.replaceChildren(el("p", "review-preview-empty", "正在读取来源 Markdown…"));
     const source = outcome.view.source;
     const proposal = meta.proposal;
-    this.proposalPreview = null; this.proposalBusy = false;
     if (proposal) {
       // The snapshot was read by the backend for this investigation (a live
       // sandbox copy when the proposal was made there) — never re-read here.
@@ -891,6 +917,8 @@ export class DiscoveryReviewWorkspace {
 
   private renderUnits(): void {
     const selectable = this.outcome!.review !== null && !this.meta.proposal;
+    const proposalSelectable = Boolean(this.meta.proposal && this.meta.proposal.item.state === "staged");
+    const atomByRef = new Map(this.proposalAtoms.map(atom => [atom.localRef, atom]));
     for (const unit of this.model!.units) {
       const item = el("article", `review-item review-unit state-${unit.acceptance ?? "none"}`);
       item.style.setProperty("--review-depth", String(this.depth(unit)));
@@ -903,6 +931,9 @@ export class DiscoveryReviewWorkspace {
         checkbox.setAttribute("aria-label", `选择来源单元 ${unit.title}`);
         checkbox.onchange = () => this.toggleUnit(unit.ref, checkbox.checked);
         heading.append(checkbox);
+      } else if (proposalSelectable) {
+        const atom = atomByRef.get(unit.ref);
+        if (atom) heading.append(this.makeProposalAtomCheckbox(atom, unit.title));
       }
       heading.append(el("strong", "", unit.title));
       const meta = [
@@ -946,12 +977,22 @@ export class DiscoveryReviewWorkspace {
       this.list.append(el("p", "review-empty", "本次运行没有来源关系。"));
       return;
     }
+    const proposalSelectable = Boolean(this.meta.proposal && this.meta.proposal.item.state === "staged");
+    const atomByRef = new Map(this.proposalAtoms.map(atom => [atom.localRef, atom]));
     for (const relation of this.model!.relations) {
       const item = el("article", `review-item review-relation${relation.change === "retire" ? " is-retired" : ""}`);
       const tags = [...new Set([this.relationEndTag(relation.source), this.relationEndTag(relation.target)].filter((tag): tag is string => tag !== null))];
       item.classList.toggle("is-cross", tags.some(tag => tag.startsWith("跨快照")));
+      const label = `${this.title(relation.source)} —${relationLabel(relation.relation)}→ ${this.title(relation.target)}`;
+      const atom = proposalSelectable ? atomByRef.get(relation.id) : undefined;
+      if (atom) {
+        const heading = el("div", "review-item-heading");
+        heading.append(this.makeProposalAtomCheckbox(atom, label), el("strong", "", label));
+        item.append(heading);
+      } else {
+        item.append(el("strong", "", label));
+      }
       item.append(
-        el("strong", "", `${this.title(relation.source)} —${relationLabel(relation.relation)}→ ${this.title(relation.target)}`),
         el("span", "review-item-meta", `${relation.evidence.length} 处证据${relation.bases.length > 0 ? ` · ${relation.bases.join("；")}` : ""}`),
         ...tags.map(tag => el("span", `review-relation-tag${tag.startsWith("跨快照") ? " is-cross-tag" : ""}`, tag)),
       );
@@ -1327,14 +1368,107 @@ export class DiscoveryReviewWorkspace {
     return box;
   }
 
+  private orderedSelectedAtoms(): string[] {
+    return this.proposalAtoms
+      .filter(atom => this.proposalSelected.has(atom.localRef))
+      .map(atom => atom.localRef);
+  }
+
+  private atomTitle(proposal: ProposalWorkspaceMeta, localRef: string): string {
+    const fromOverview = proposal.overview.title(localRef);
+    if (fromOverview && fromOverview !== localRef) return texToPlain(fromOverview).replace(/[{}]/g, "");
+    const rel = proposal.overview.relationList.find(candidate => candidate.ref === localRef);
+    if (rel) return `${rel.source.title} —${rel.label ?? relationLabel(rel.relation)}→ ${rel.target.title}`;
+    return refTitle(proposal.item, `$new:${localRef}`);
+  }
+
+  private makeProposalAtomCheckbox(atom: ReviewAtomView, title: string): HTMLInputElement {
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "review-atom-checkbox";
+    checkbox.dataset.atomRef = atom.localRef;
+    checkbox.checked = this.proposalSelected.has(atom.localRef);
+    checkbox.disabled = this.proposalBusy || this.meta.proposal?.item.state !== "staged";
+    checkbox.setAttribute("aria-label", t("review.items.checkboxAria", { title }));
+    checkbox.onclick = event => event.stopPropagation();
+    checkbox.onchange = () => this.toggleProposalAtom(atom.localRef, checkbox.checked);
+    return checkbox;
+  }
+
+  private toggleProposalAtom(localRef: string, checked: boolean): void {
+    const proposal = this.meta.proposal;
+    if (!proposal || this.proposalBusy || proposal.item.state !== "staged") return;
+    this.proposalSelected = checked
+      ? selectAtom(this.proposalAtoms, this.proposalSelected, localRef)
+      : deselectAtom(this.proposalAtoms, this.proposalSelected, localRef);
+    this.syncProposalAtomCheckboxes();
+    this.footer.querySelector(".proposal-discard-confirm")?.remove();
+    this.renderFooter();
+    void this.loadProposalPreview(proposal, this.generation);
+  }
+
+  private setProposalAtomSelection(next: Set<string>): void {
+    const proposal = this.meta.proposal;
+    if (!proposal || this.proposalBusy || proposal.item.state !== "staged") return;
+    this.proposalSelected = next;
+    this.syncProposalAtomCheckboxes();
+    this.footer.querySelector(".proposal-discard-confirm")?.remove();
+    this.renderFooter();
+    void this.loadProposalPreview(proposal, this.generation);
+  }
+
+  private syncProposalAtomCheckboxes(): void {
+    const disabled = this.proposalBusy || this.meta.proposal?.item.state !== "staged";
+    this.list.querySelectorAll<HTMLInputElement>(".review-atom-checkbox").forEach(checkbox => {
+      const ref = checkbox.dataset.atomRef!;
+      checkbox.checked = this.proposalSelected.has(ref);
+      checkbox.disabled = disabled;
+    });
+    const counter = this.list.querySelector<HTMLElement>(".review-atom-count");
+    if (counter) {
+      counter.textContent = t("review.items.toolbarLabel", {
+        selected: this.proposalSelected.size,
+        total: this.proposalAtoms.length,
+      });
+    }
+  }
+
   private async loadProposalPreview(proposal: ProposalWorkspaceMeta, generation: number): Promise<void> {
-    if (proposal.item.state !== "staged") { this.proposalPreview = "阻塞，不能接受"; this.renderFooter(); return; }
+    if (proposal.item.state !== "staged") {
+      this.proposalPreview = "阻塞，不能接受";
+      this.proposalItemPlan = null;
+      this.renderFooter();
+      return;
+    }
+    const planGen = ++this.proposalPlanGeneration;
+    const total = this.proposalAtoms.length;
+    const selectedCount = this.proposalSelected.size;
+    if (total > 0 && selectedCount === 0) {
+      this.proposalItemPlan = null;
+      this.renderFooter();
+      return;
+    }
+    if (total > 0 && selectedCount < total) {
+      this.proposalItemPlan = null;
+      this.renderFooter();
+      try {
+        const plan = await proposal.controller.planItems(proposal.item, this.orderedSelectedAtoms());
+        if (generation !== this.generation || planGen !== this.proposalPlanGeneration) return;
+        this.proposalItemPlan = plan;
+      } catch (error) {
+        if (generation !== this.generation || planGen !== this.proposalPlanGeneration) return;
+        this.proposalItemPlan = String(error);
+      }
+      this.renderFooter();
+      return;
+    }
     try {
       const preview = await proposal.controller.preview(proposal.item);
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || planGen !== this.proposalPlanGeneration) return;
       this.proposalPreview = preview;
+      this.proposalItemPlan = null;
     } catch (error) {
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || planGen !== this.proposalPlanGeneration) return;
       this.proposalPreview = String(error);
     }
     this.renderFooter();
@@ -1353,6 +1487,24 @@ export class DiscoveryReviewWorkspace {
       const box = el("div", "review-proposal-serves");
       for (const line of serves) box.append(el("p", `is-${line.kind}`, line.text));
       this.list.append(box);
+    }
+    if (item.state === "staged" && this.proposalAtoms.length > 0) {
+      const toolbar = el("div", "review-atom-toolbar");
+      toolbar.append(el("span", "review-atom-count", t("review.items.toolbarLabel", {
+        selected: this.proposalSelected.size,
+        total: this.proposalAtoms.length,
+      })));
+      const controls = el("div", "review-atom-toolbar-actions");
+      controls.append(
+        button(t("review.items.selectLowRisk"), () => this.setProposalAtomSelection(defaultAtomSelection(this.proposalAtoms))),
+        button(t("review.items.selectAll"), () => this.setProposalAtomSelection(new Set(this.proposalAtoms.map(atom => atom.localRef)))),
+        button(t("review.items.clear"), () => this.setProposalAtomSelection(new Set())),
+      );
+      toolbar.append(controls);
+      this.list.append(toolbar);
+      if (this.proposalAtoms.some(atom => !atom.defaultSelected)) {
+        this.list.append(el("p", "review-note review-atom-d19-hint", t("review.items.d19Hint")));
+      }
     }
     const summary = el("div", "review-summary");
     const stat = (value: number, label: string) => {
@@ -1381,7 +1533,9 @@ export class DiscoveryReviewWorkspace {
         `${proposal.groupCount > 1 ? `快照 ${proposal.groupIndex + 1}/${proposal.groupCount}${pageHint} · ` : ""}本快照 ${shown.units} 单元 / ${shown.relations} 关系${shown.crossRelations ? `（其中 ${shown.crossRelations} 条跨快照）` : ""}`));
     }
     this.list.append(el("p", "review-note",
-      "提案按整个 change set 接受或丢弃。接受只表示写入当前工作区地图，不提升 Trust，也不代表数学上已验证。"));
+      item.state === "staged" && this.proposalAtoms.length > 0
+        ? t("review.items.noteFineGrained")
+        : "提案按整个 change set 接受或丢弃。接受只表示写入当前工作区地图，不提升 Trust，也不代表数学上已验证。"));
     if (item.proposal.rationale) {
       this.list.append(el("p", "review-proposal-rationale", texToPlain(item.proposal.rationale).replace(/[{}]/g, "")));
     }
@@ -1413,7 +1567,13 @@ export class DiscoveryReviewWorkspace {
         const list = el("ul", "review-structure");
         for (const old of candidate.history) {
           const codes = old.diagnostics.map(diagnostic => diagnosticLabel(diagnostic.code)).filter(Boolean);
-          const li = el("li", "", `v${old.version} · ${stateLabel(old.state)} · ${old.createdAt}${codes.length ? ` · ${[...new Set(codes)].join("、")}` : ""}`);
+          const splitTo = old.decision && old.decision.partial === true && typeof old.decision.split_to_version === "number"
+            ? old.decision.split_to_version
+            : null;
+          const splitTag = splitTo !== null
+            ? ` · ${old.state === "accepted" ? t("review.items.historyPartialAccept", { version: splitTo }) : t("review.items.historyPartialReject", { version: splitTo })}`
+            : "";
+          const li = el("li", "", `v${old.version} · ${stateLabel(old.state)}${splitTag} · ${old.createdAt}${codes.length ? ` · ${[...new Set(codes)].join("、")}` : ""}`);
           const revDiff = computeSupersedesDiff(old.version, old.proposal, candidate, (r) => refTitle(candidate, r));
           if (revDiff && (revDiff.added.length || revDiff.removed.length || revDiff.modified.length)) {
             const sub = el("ul", "review-history-diff");
@@ -1444,6 +1604,7 @@ export class DiscoveryReviewWorkspace {
       }
       this.list.append(el("h4", "review-subheading", `本提案涉及 ${proposal.groupCount} 个快照`), switcher);
     }
+    this.renderProposalSourceUnits(proposal);
     this.renderProposalRelations(proposal);
     this.renderProposalSemantic(proposal);
 
@@ -1516,11 +1677,21 @@ export class DiscoveryReviewWorkspace {
     });
     this.list.append(el("h4", "review-subheading", `语义层 ${cards.length}（共享对象 / 对齐线 / 账 / 约定卡）`));
     this.list.append(el("p", "review-note", "点击任意带证据的卡片可在右侧查看原文（跨快照时自动跳转）。状态只写到候选为止；审阅对齐线、确认还清是接受之后在地图上的对象级操作，和“接受本提案”分开。"));
+    const atomByRef = new Map(this.proposalAtoms.map(atom => [atom.localRef, atom]));
+    const proposalSelectable = item.state === "staged";
     for (const card of cards) {
       const article = el("article", `review-item semantic-review-card kind-${card.kind}`);
       const { target, jumpGroup } = this.semanticCardTarget(proposal, card);
       const heading = el("div", "review-item-heading");
+      const atom = proposalSelectable ? atomByRef.get(card.localRef) : undefined;
+      if (atom) heading.append(this.makeProposalAtomCheckbox(atom, card.title));
       heading.append(el("span", "review-debt-tag", card.noun), el("strong", "", card.title));
+      if (atom && !atom.lowRisk) heading.append(el("span", "review-atom-risk-tag is-manual", t("review.items.manualReviewBadge")));
+      if (atom && atom.dependsOn.length > 0) {
+        heading.append(el("span", "review-relation-tag", t("review.items.dependsBadge", {
+          deps: atom.dependsOn.map(dep => this.atomTitle(proposal, dep)).join("、"),
+        })));
+      }
       if (card.op !== "create") heading.append(el("span", "review-relation-tag", card.op === "edit" ? "修改" : card.op === "retire" ? "退役" : card.op));
       if (card.evidenceRefs.length > 0) {
         heading.append(el("span", `review-relation-tag${jumpGroup !== null ? " is-cross-tag" : ""}`,
@@ -1564,9 +1735,56 @@ export class DiscoveryReviewWorkspace {
     }
   }
 
+  /** Source-unit atoms of the whole change set, selectable right from Overview. */
+  private renderProposalSourceUnits(proposal: ProposalWorkspaceMeta): void {
+    const { item, overview } = proposal;
+    const unitAtoms = this.proposalAtoms.filter(atom => atom.kind === "source_unit");
+    if (unitAtoms.length === 0) return;
+    const objectsByRef = new Map((item.proposal.proposed_objects ?? []).map(obj => [obj.local_ref, obj]));
+    const selectable = item.state === "staged";
+    this.list.append(el("h4", "review-subheading", t("review.items.sourceUnitsHeading", { count: unitAtoms.length })));
+    for (const atom of unitAtoms) {
+      const raw = objectsByRef.get(atom.localRef);
+      const fields = (atom.op === "edit" ? raw?.changes : raw?.payload) ?? {};
+      const title = this.atomTitle(proposal, atom.localRef);
+      const card = el("article", `review-item review-proposal-unit${atom.lowRisk ? "" : " is-manual-review"}`);
+      const heading = el("div", "review-item-heading");
+      if (selectable) heading.append(this.makeProposalAtomCheckbox(atom, title));
+      heading.append(el("strong", "", title));
+      const kind = typeof fields.kind === "string" ? unitKindLabel(fields.kind) : null;
+      if (kind) heading.append(el("span", "review-relation-tag", kind));
+      if (atom.op !== "create") heading.append(el("span", "review-relation-tag", atom.op === "edit" ? "修改" : atom.op));
+      heading.append(el("span", `review-atom-risk-tag ${atom.lowRisk ? "is-low" : "is-manual"}`,
+        atom.lowRisk ? t("review.items.lowRiskBadge") : t("review.items.manualReviewBadge")));
+      const group = overview.groupOf(atom.localRef);
+      if (group !== null && proposal.groupCount > 1 && group !== proposal.groupIndex) {
+        heading.append(button(`到快照 ${group + 1}`, () => void proposal.controller.open(keyOf(item), group, `unit:${atom.localRef}`), "review-relation-jump"));
+      }
+      card.append(heading);
+      if (atom.dependsOn.length > 0) {
+        card.append(el("span", "review-item-meta", t("review.items.dependsBadge", {
+          deps: atom.dependsOn.map(dep => this.atomTitle(proposal, dep)).join("、"),
+        })));
+      }
+      const localUnit = this.model?.unitByRef.get(atom.localRef);
+      if (localUnit) {
+        this.bindTarget(card, () => this.unitTarget(localUnit));
+      } else if (group !== null && group !== proposal.groupIndex) {
+        card.tabIndex = 0;
+        card.addEventListener("click", event => {
+          if ((event.target as HTMLElement).closest("input, button")) return;
+          void proposal.controller.open(keyOf(item), group, `unit:${atom.localRef}`);
+        });
+      }
+      this.list.append(card);
+    }
+  }
+
   /** Every relation of the change set, across snapshots, with a small graph. */
   private renderProposalRelations(proposal: ProposalWorkspaceMeta): void {
     const { item, overview } = proposal;
+    const atomByRef = new Map(this.proposalAtoms.map(atom => [atom.localRef, atom]));
+    const selectable = item.state === "staged";
     this.list.append(el("h4", "review-subheading", `节点关系 ${overview.relations}（整份提案）`));
     if (overview.relationList.length === 0) {
       this.list.append(el("p", "review-empty", "本提案没有来源关系。"));
@@ -1586,6 +1804,10 @@ export class DiscoveryReviewWorkspace {
       const end = (endpoint: OverviewRelation["source"]) => el("span", `review-relation-end origin-${endpoint.origin}`, endpoint.title || "（未命名）");
       const line = el("span", "review-relation-line");
       const relLabel = relation.label ?? relationLabel(relation.relation);
+      const atom = selectable ? atomByRef.get(relation.ref) : undefined;
+      if (atom && atom.slot === "relation") {
+        row.append(this.makeProposalAtomCheckbox(atom, `${relation.source.title} —${relLabel}→ ${relation.target.title}`));
+      }
       line.append(end(relation.source), el("span", "review-relation-kind", ` —${relLabel}→ `), end(relation.target));
       row.append(line, ...where(relation).map(tag => el("span", `review-relation-tag${tag.startsWith("跨快照") ? " is-cross-tag" : ""}`, tag)));
       if (relation.before) {
@@ -1638,20 +1860,138 @@ export class DiscoveryReviewWorkspace {
 
   private renderProposalFooter(proposal: ProposalWorkspaceMeta): void {
     const item = proposal.item;
-    const preview = this.proposalPreview;
-    const impact = preview === null ? "影响预览计算中…" : typeof preview === "string" ? preview : `影响：${impactSummary(preview.impact)}`;
-    const state = el("p", "review-selection-state", `${stateLabel(item.state)} · ${impact}`);
-    if (preview && typeof preview !== "string" && preview.plannedWith.length) state.title = `与 ${preview.plannedWith.length} 个上游提案一起规划`;
-    const accept = button("接受本提案", () => void this.decideProposal(proposal, "accept"), "review-accept");
-    accept.disabled = this.proposalBusy || item.state !== "staged" || (typeof preview !== "string" && preview !== null && preview.impact.status !== "ready");
-    const discard = button("丢弃本提案", () => this.confirmProposalDiscard(proposal), "review-danger");
-    discard.disabled = this.proposalBusy;
+    const total = this.proposalAtoms.length;
+    const selectedCount = this.proposalSelected.size;
+    const isWhole = total === 0 || selectedCount === total;
+    const isPartial = total > 0 && selectedCount > 0 && selectedCount < total;
+
+    let statusText: string;
+    let statusTitle = "";
+    let acceptReady = item.state === "staged";
+
+    if (item.state !== "staged") {
+      const preview = this.proposalPreview;
+      statusText = `${stateLabel(item.state)} · ${typeof preview === "string" ? preview : "阻塞，不能接受"}`;
+      acceptReady = false;
+    } else if (total > 0 && selectedCount === 0) {
+      statusText = t("review.items.selectNonePrompt");
+      acceptReady = false;
+    } else if (isPartial) {
+      const plan = this.proposalItemPlan;
+      if (plan === null) {
+        statusText = `${stateLabel(item.state)} · ${t("review.items.splitPreviewHint", { remaining: total - selectedCount, nextVersion: item.version + 1 })} · 影响预览计算中…`;
+      } else if (typeof plan === "string") {
+        statusText = `${stateLabel(item.state)} · ${plan}`;
+        acceptReady = false;
+      } else if (plan.missingUpstream.length > 0) {
+        const deps = plan.missingUpstream
+          .map(dep => this.proposalTitle(proposal.items, keyOf(dep)))
+          .join("、");
+        statusText = t("review.items.missingUpstream", { deps });
+        acceptReady = false;
+      } else {
+        const splitHint = t("review.items.splitPreviewHint", {
+          remaining: total - selectedCount,
+          nextVersion: item.version + 1,
+        });
+        statusText = `${stateLabel(item.state)} · 影响：${impactSummary(plan.impact)} · ${splitHint}`;
+        acceptReady = plan.impact.status === "ready";
+      }
+    } else {
+      const preview = this.proposalPreview;
+      const impact = preview === null ? "影响预览计算中…" : typeof preview === "string" ? preview : `影响：${impactSummary(preview.impact)}`;
+      statusText = `${stateLabel(item.state)} · ${impact}`;
+      if (preview && typeof preview !== "string" && preview.plannedWith.length) {
+        statusTitle = `与 ${preview.plannedWith.length} 个上游提案一起规划`;
+      }
+      if (typeof preview !== "string" && preview !== null && preview.impact.status !== "ready") acceptReady = false;
+    }
+
+    const state = el("p", "review-selection-state", statusText);
+    if (statusTitle) state.title = statusTitle;
+
+    const acceptLabel = isWhole
+      ? t("review.items.acceptWhole")
+      : isPartial
+        ? t("review.items.acceptPartial", { selected: selectedCount, total })
+        : t("review.items.acceptNone", { total });
+    const accept = button(
+      acceptLabel,
+      () => void (isPartial ? this.decideProposalItems(proposal, "accept") : this.decideProposal(proposal, "accept")),
+      "review-accept",
+    );
+    accept.disabled = this.proposalBusy || !acceptReady;
+
     const actions = el("div", "review-footer-actions");
-    actions.append(accept, discard);
+    actions.append(accept);
+    if (isPartial && item.state === "staged") {
+      const rejectSelected = button(
+        t("review.items.rejectSelected", { count: selectedCount }),
+        () => this.confirmProposalItemReject(proposal),
+        "review-danger",
+      );
+      rejectSelected.disabled = this.proposalBusy;
+      const discardWhole = button(
+        t("review.items.discardWhole"),
+        () => this.confirmProposalDiscard(proposal),
+      );
+      discardWhole.disabled = this.proposalBusy;
+      actions.append(rejectSelected, discardWhole);
+    } else {
+      const discard = button(t("review.items.discardProposal"), () => this.confirmProposalDiscard(proposal), "review-danger");
+      discard.disabled = this.proposalBusy;
+      actions.append(discard);
+    }
     const previous = this.footer.querySelector(".review-action-feedback")?.textContent ?? "";
     const feedback = el("p", "review-action-feedback", previous);
     feedback.setAttribute("role", "status");
+    const existingConfirm = this.footer.querySelector(".proposal-discard-confirm");
     this.footer.replaceChildren(state, actions, feedback);
+    if (existingConfirm) this.footer.append(existingConfirm);
+  }
+
+  private confirmProposalItemReject(proposal: ProposalWorkspaceMeta): void {
+    if (this.proposalBusy || this.proposalSelected.size === 0) return;
+    const item = proposal.item;
+    const closure = rejectAtomClosure(this.proposalAtoms, this.orderedSelectedAtoms());
+    const rejectedSet = new Set(closure.all);
+    const survivingSpans = new Set<string>();
+    for (const atom of this.proposalAtoms) {
+      if (!rejectedSet.has(atom.localRef)) {
+        for (const span of atom.attachedSpans) survivingSpans.add(span);
+      }
+    }
+    const stagedIds = item.result.staged_ids ?? {};
+    const rejectedObjectIds = new Set<string>();
+    for (const atom of this.proposalAtoms) {
+      if (!rejectedSet.has(atom.localRef)) continue;
+      if (atom.objectId) rejectedObjectIds.add(atom.objectId);
+      for (const span of atom.attachedSpans) {
+        if (!survivingSpans.has(span) && stagedIds[span]) rejectedObjectIds.add(stagedIds[span]);
+      }
+    }
+    const itemKey = keyOf(item);
+    const externalDependents = proposal.items.filter(other => {
+      if (keyOf(other) === itemKey) return false;
+      return other.dependencies.some(dep => {
+        if (keyOf(dep) !== itemKey) return false;
+        if (!dep.referencedIds || dep.referencedIds.length === 0) return true;
+        return dep.referencedIds.some(id => rejectedObjectIds.has(id));
+      });
+    });
+
+    const confirm = renderItemRejectConfirm({
+      version: item.version,
+      roots: closure.roots.map(ref => ({ ref, title: this.atomTitle(proposal, ref) })),
+      cascaded: closure.cascaded.map(ref => ({ ref, title: this.atomTitle(proposal, ref) })),
+      remainingCount: this.proposalAtoms.length - closure.all.length,
+      externalDependents,
+    }, choice => {
+      confirm.remove();
+      if (choice) void this.decideProposalItems(proposal, "reject", choice.reason, choice.cascadeExternal);
+    });
+    this.footer.querySelector(".proposal-discard-confirm")?.remove();
+    this.footer.append(confirm);
   }
 
   private confirmProposalDiscard(proposal: ProposalWorkspaceMeta): void {
@@ -1665,10 +2005,54 @@ export class DiscoveryReviewWorkspace {
     this.footer.append(confirm);
   }
 
+  private async decideProposalItems(
+    proposal: ProposalWorkspaceMeta,
+    decision: "accept" | "reject",
+    reason: string | null = null,
+    cascadeExternal = false,
+  ): Promise<void> {
+    if (this.proposalBusy || this.proposalSelected.size === 0) return;
+    const generation = this.generation;
+    this.proposalBusy = true;
+    this.syncProposalAtomCheckboxes();
+    this.renderFooter();
+    const feedback = () => this.footer.querySelector(".review-action-feedback");
+    feedback()!.textContent = decision === "accept"
+      ? t("review.items.acceptingItems")
+      : t("review.items.rejectingItems");
+    try {
+      const refs = this.orderedSelectedAtoms();
+      const outcome = decision === "accept"
+        ? await proposal.controller.acceptItems(proposal.item, refs)
+        : await proposal.controller.rejectItems(proposal.item, refs, reason, cascadeExternal);
+      if (generation !== this.generation) return;
+      this.proposalBusy = false;
+      if (outcome.remaining === 0) {
+        this.graph?.destroy(); this.graph = null;
+        this.list.replaceChildren(el("p", "review-empty", `${outcome.message}。当前调查没有待审核提案了。`));
+        this.preview.replaceChildren(el("p", "review-preview-empty", "没有待审核提案。"));
+        this.footer.replaceChildren(el("p", "review-action-feedback", outcome.message), button("关闭", () => this.close()));
+        return;
+      }
+      await proposal.controller.open(outcome.nextKey ?? keyOf(proposal.item));
+      const next = feedback();
+      if (next) next.textContent = outcome.message;
+    } catch (error) {
+      if (generation !== this.generation) return;
+      this.proposalBusy = false;
+      this.syncProposalAtomCheckboxes();
+      this.renderFooter();
+      feedback()!.textContent = decision === "accept"
+        ? `接受失败：${String(error)}`
+        : t("review.items.rejectFailed", { reason: String(error) });
+    }
+  }
+
   private async decideProposal(proposal: ProposalWorkspaceMeta, decision: "accept" | "discard", cascade = false): Promise<void> {
     if (this.proposalBusy) return;
     const generation = this.generation;
     this.proposalBusy = true;
+    this.syncProposalAtomCheckboxes();
     this.renderFooter();
     const feedback = () => this.footer.querySelector(".review-action-feedback");
     feedback()!.textContent = decision === "accept" ? "正在按当前地图重新规划并提交…" : "正在丢弃…";
@@ -1686,12 +2070,13 @@ export class DiscoveryReviewWorkspace {
         this.footer.replaceChildren(el("p", "review-action-feedback", outcome.message), button("关闭", () => this.close()));
         return;
       }
-      await proposal.controller.open(keyOf(proposal.item));
+      await proposal.controller.open(outcome.nextKey ?? keyOf(proposal.item));
       const next = feedback();
       if (next) next.textContent = outcome.message;
     } catch (error) {
       if (generation !== this.generation) return;
       this.proposalBusy = false;
+      this.syncProposalAtomCheckboxes();
       this.renderFooter();
       feedback()!.textContent = `${decision === "accept" ? "接受" : "丢弃"}失败：${String(error)}`;
     }
