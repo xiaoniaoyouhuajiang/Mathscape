@@ -115,6 +115,60 @@ pub struct DiscardOutcome {
     pub blocked: Vec<(String, i64)>,
 }
 
+/// Content-preserving `v + 1` successor produced by a deterministic system split
+/// (`proposed_by = "system:split"`) after partial accept or partial reject (D16).
+#[derive(Clone, Debug)]
+pub struct SplitSuccessor {
+    pub record: ProposedChangeRecord,
+    pub dependencies: Vec<ChangeSetDependency>,
+    pub remaining_refs: Vec<String>,
+    pub remaining_object_ids: BTreeSet<String>,
+}
+
+/// Everything a transactional item-level (partial or full) acceptance needs.
+#[derive(Clone, Debug)]
+pub struct PartialAcceptRequest {
+    pub investigation_id: String,
+    pub selection: ChangeSetSelectionRef,
+    pub accepted_refs: Vec<String>,
+    pub accepted_object_ids: BTreeSet<String>,
+    /// Upstream `(change_set_id, version)` dependencies actually referenced by
+    /// the accepted subset; each must already be `accepted`.
+    pub required_upstream: Vec<(String, i64)>,
+    pub request: UserChangeRequest,
+    pub expected_plan: String,
+    pub actor: ActorRef,
+    pub time: Timestamp,
+    pub decided_at: String,
+    /// `None` when accepting all atoms; `Some` when splitting remaining atoms into `v + 1`.
+    pub split_successor: Option<SplitSuccessor>,
+}
+
+/// Everything a transactional item-level rejection needs (D17).
+#[derive(Clone, Debug)]
+pub struct PartialRejectRequest {
+    pub investigation_id: String,
+    pub selection: ChangeSetSelectionRef,
+    pub rejected_refs: Vec<String>,
+    pub rejected_object_ids: BTreeSet<String>,
+    /// When another staged change set references a rejected object ID:
+    /// `true` cascades discard to those external dependents; `false` marks them `blocked`.
+    pub cascade_external: bool,
+    pub decided_by: String,
+    pub reason: Option<String>,
+    pub decided_at: String,
+    /// `None` when rejecting all atoms (full discard); `Some` when splitting surviving atoms into `v + 1`.
+    pub split_successor: Option<SplitSuccessor>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PartialRejectOutcome {
+    pub rejected_refs: Vec<String>,
+    pub split_version: Option<i64>,
+    pub discarded_dependents: Vec<(String, i64)>,
+    pub blocked_dependents: Vec<(String, i64)>,
+}
+
 fn conflict(message: impl Into<String>) -> SqliteStoreError {
     SqliteStoreError::ChangeSetConflict(message.into())
 }
@@ -665,6 +719,319 @@ impl SqliteArtifactStore {
         tx.commit()?;
         Ok(outcome)
     }
+
+    /// Accepts a validated subset (or all) of review atoms in one `staged` version
+    /// within a single `BEGIN IMMEDIATE` transaction (D16).
+    ///
+    /// When `split_successor` is `Some`, marks `v` as `accepted` (with partial
+    /// decision metadata), inserts `v + 1` (`proposed_by = "system:split"`) as the
+    /// active `staged` version of the same `change_set_id`, and re-targets pending
+    /// downstream dependencies without blocking them (R5 split exception).
+    pub fn accept_change_set_items<F>(
+        &mut self,
+        acceptance: &PartialAcceptRequest,
+        plan: F,
+    ) -> Result<CommitReceipt, SqliteStoreError>
+    where
+        F: FnOnce(&MapEditSnapshot) -> (ImpactPlan, Option<MapPatch<MapEditPayload>>),
+    {
+        if acceptance.accepted_refs.is_empty() {
+            return Err(conflict("empty_selection: 至少选择一个条目"));
+        }
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let request = &acceptance.request;
+        let request_json = serde_json::to_string(request)?;
+        let replay: Option<(String, String, String)> = tx
+            .query_row(
+                "SELECT request_json, plan_fingerprint, receipt_json
+                 FROM map_change_requests
+                 WHERE request_id = ?1",
+                [&request.request_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        if let Some((stored, fingerprint, receipt)) = replay {
+            if stored != request_json || fingerprint != acceptance.expected_plan {
+                return Err(conflict("idempotency_conflict: request_id 已用于其他内容"));
+            }
+            return Ok(serde_json::from_str(&receipt)?);
+        }
+
+        let record = active_record(&tx, &acceptance.investigation_id, &acceptance.selection)?;
+        if record.state != "staged" {
+            return Err(conflict(format!(
+                "proposal_not_staged: {}@{} 当前为 {}，不能接受",
+                record.change_set_id, record.version, record.state
+            )));
+        }
+        for (dep_cs, dep_ver) in &acceptance.required_upstream {
+            let state = version_state(&tx, dep_cs, *dep_ver)?;
+            if state.as_deref() != Some("accepted") {
+                return Err(conflict(format!(
+                    "dependency_not_accepted: 所选条目依赖的 {}@{} 尚未接受，请先处理上游提案",
+                    dep_cs, dep_ver
+                )));
+            }
+        }
+        if let Some(successor) = &acceptance.split_successor
+            && (successor.record.change_set_id != record.change_set_id
+                || successor.record.version != record.version + 1
+                || successor.record.investigation_id != record.investigation_id)
+        {
+            return Err(SqliteStoreError::InvalidSchema(
+                "split successor must be the active next version of the same change set",
+            ));
+        }
+
+        let current = crate::map_edit::snapshot(&tx)?;
+        if current.base_commit != request.base_commit {
+            return Err(conflict("base_commit_conflict: 地图已更新，请重新预览"));
+        }
+        let (impact, patch) = plan(&current);
+        if impact.status != ImpactPlanStatus::Ready {
+            return Err(conflict(format!(
+                "change_blocked: {}",
+                serde_json::to_string(&impact.diagnostics)?
+            )));
+        }
+        if impact.plan_fingerprint != acceptance.expected_plan {
+            return Err(conflict("plan_conflict: 影响预览已失效，请重新预览"));
+        }
+        let patch = patch.ok_or_else(|| conflict("missing_patch: 计划没有可写入的补丁"))?;
+        patch.validate()?;
+        if patch.author() != &acceptance.actor {
+            return Err(conflict("actor_mismatch: 补丁作者与接受者不一致"));
+        }
+        let receipt = crate::map_edit::write_patch(
+            &tx,
+            &current,
+            &patch,
+            request,
+            &acceptance.expected_plan,
+            &acceptance.actor,
+            &acceptance.time,
+        )?;
+        tx.execute(
+            "INSERT INTO map_change_requests(request_id, request_json, plan_fingerprint, commit_id, receipt_json)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                request.request_id,
+                request_json,
+                acceptance.expected_plan,
+                receipt.commit_id,
+                serde_json::to_string(&receipt)?
+            ],
+        )?;
+
+        let receipt_value = serde_json::to_value(&receipt)?;
+        let split_to_version = acceptance
+            .split_successor
+            .as_ref()
+            .map(|s| s.record.version);
+        let partial = split_to_version.is_some();
+
+        let mut decision_receipt = receipt_value.clone();
+        if partial && let Some(obj) = decision_receipt.as_object_mut() {
+            obj.insert("partial".into(), json!(true));
+            obj.insert("accepted_refs".into(), json!(acceptance.accepted_refs));
+            obj.insert(
+                "accepted_object_ids".into(),
+                json!(acceptance.accepted_object_ids),
+            );
+            if let Some(successor) = &acceptance.split_successor {
+                obj.insert("remaining_refs".into(), json!(successor.remaining_refs));
+                obj.insert("split_to_version".into(), json!(successor.record.version));
+            }
+        }
+
+        let decision = json!({
+            "kind": "accepted",
+            "partial": partial,
+            "accepted_refs": acceptance.accepted_refs,
+            "split_to_version": split_to_version,
+            "decided_by": acceptance.actor.as_str(),
+            "plan_fingerprint": acceptance.expected_plan,
+            "commit_id": receipt.commit_id,
+            "batch_id": Value::Null,
+            "receipt": receipt_value,
+        });
+        let mut result = record.result.clone();
+        result["status"] = json!("accepted");
+        result["decision"] = decision;
+        set_state(&tx, &record, "accepted", &result)?;
+        insert_decision(
+            &tx,
+            &ChangeSetDecision {
+                decision_id: decision_id(&record, "accepted", &receipt.commit_id),
+                change_set_id: record.change_set_id.clone(),
+                version: record.version,
+                investigation_id: acceptance.investigation_id.clone(),
+                kind: "accepted".into(),
+                decided_by: acceptance.actor.as_str().to_owned(),
+                plan_fingerprint: Some(acceptance.expected_plan.clone()),
+                commit_id: Some(receipt.commit_id.clone()),
+                receipt: Some(decision_receipt),
+                batch_id: None,
+                reason: None,
+                decided_at: acceptance.decided_at.clone(),
+            },
+        )?;
+
+        if let Some(successor) = &acceptance.split_successor {
+            let mut next_record = successor.record.clone();
+            next_record.base_commit = Some(receipt.commit_id.clone());
+            if let Some(obj) = next_record.result.as_object_mut() {
+                obj.insert("base_commit".into(), json!(receipt.commit_id));
+            }
+            insert_split_successor(
+                &tx,
+                &next_record,
+                &successor.dependencies,
+                &acceptance.decided_at,
+            )?;
+            retarget_dependents_after_partial_accept(
+                &tx,
+                &acceptance.investigation_id,
+                &record.change_set_id,
+                record.version,
+                next_record.version,
+                &successor.remaining_object_ids,
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(receipt)
+    }
+
+    /// Rejects a subset (or all) of review atoms in one `staged` version (D17).
+    ///
+    /// * If `split_successor` is `None` (all atoms rejected), delegates to
+    ///   [`Self::discard_change_sets`].
+    /// * Otherwise marks `v` as `discarded` (with partial metadata), inserts
+    ///   `v + 1` (`proposed_by = "system:split"`) as the active `staged` version,
+    ///   re-targets downstream dependents whose referenced IDs all survived, and
+    ///   cascades or blocks downstream dependents that referenced a rejected ID.
+    pub fn reject_change_set_items(
+        &mut self,
+        rejection: &PartialRejectRequest,
+    ) -> Result<PartialRejectOutcome, SqliteStoreError> {
+        if rejection.rejected_refs.is_empty() {
+            return Err(conflict("empty_selection: 至少选择一个条目"));
+        }
+        let Some(successor) = &rejection.split_successor else {
+            let outcome = self.discard_change_sets(
+                &rejection.investigation_id,
+                std::slice::from_ref(&rejection.selection),
+                rejection.cascade_external,
+                &rejection.decided_by,
+                rejection.reason.as_deref(),
+                &rejection.decided_at,
+            )?;
+            let root = (
+                rejection.selection.change_set_id.clone(),
+                rejection.selection.version,
+            );
+            return Ok(PartialRejectOutcome {
+                rejected_refs: rejection.rejected_refs.clone(),
+                split_version: None,
+                discarded_dependents: outcome
+                    .discarded
+                    .into_iter()
+                    .filter(|key| key != &root)
+                    .collect(),
+                blocked_dependents: outcome.blocked,
+            });
+        };
+
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let record = active_record(&tx, &rejection.investigation_id, &rejection.selection)?;
+        if record.state != "staged" {
+            return Err(conflict(format!(
+                "proposal_not_staged: {}@{} 当前为 {}，不能按条目拒绝",
+                record.change_set_id, record.version, record.state
+            )));
+        }
+        if successor.record.change_set_id != record.change_set_id
+            || successor.record.version != record.version + 1
+            || successor.record.investigation_id != record.investigation_id
+        {
+            return Err(SqliteStoreError::InvalidSchema(
+                "split successor must be the active next version of the same change set",
+            ));
+        }
+
+        let mut result = record.result.clone();
+        result["status"] = json!("discarded");
+        result["decision"] = json!({
+            "kind": "discarded",
+            "partial": true,
+            "rejected_refs": rejection.rejected_refs,
+            "split_to_version": successor.record.version,
+            "decided_by": rejection.decided_by,
+            "reason": rejection.reason,
+        });
+        set_state(&tx, &record, "discarded", &result)?;
+        insert_decision(
+            &tx,
+            &ChangeSetDecision {
+                decision_id: decision_id(&record, "discarded", &rejection.decided_at),
+                change_set_id: record.change_set_id.clone(),
+                version: record.version,
+                investigation_id: record.investigation_id.clone(),
+                kind: "discarded".into(),
+                decided_by: rejection.decided_by.clone(),
+                plan_fingerprint: None,
+                commit_id: None,
+                receipt: Some(json!({
+                    "partial": true,
+                    "rejected_refs": rejection.rejected_refs,
+                    "rejected_object_ids": rejection.rejected_object_ids,
+                    "remaining_refs": successor.remaining_refs,
+                    "split_to_version": successor.record.version,
+                })),
+                batch_id: None,
+                reason: rejection.reason.clone(),
+                decided_at: rejection.decided_at.clone(),
+            },
+        )?;
+
+        insert_split_successor(
+            &tx,
+            &successor.record,
+            &successor.dependencies,
+            &rejection.decided_at,
+        )?;
+
+        let (discarded_dependents, blocked_dependents) = handle_dependents_after_partial_reject(
+            &tx,
+            &rejection.investigation_id,
+            &record.change_set_id,
+            record.version,
+            successor.record.version,
+            &rejection.rejected_object_ids,
+            rejection.cascade_external,
+            &rejection.decided_by,
+            &rejection.decided_at,
+        )?;
+
+        tx.commit()?;
+        Ok(PartialRejectOutcome {
+            rejected_refs: rejection.rejected_refs.clone(),
+            split_version: Some(successor.record.version),
+            discarded_dependents,
+            blocked_dependents,
+        })
+    }
 }
 
 fn active_record(
@@ -1036,4 +1403,343 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProposedChangeReco
         created_at: row.get(11)?,
         proposed_by: row.get(12)?,
     })
+}
+
+fn insert_split_successor(
+    tx: &Transaction<'_>,
+    record: &ProposedChangeRecord,
+    dependencies: &[ChangeSetDependency],
+    updated_at: &str,
+) -> Result<(), SqliteStoreError> {
+    tx.execute(
+        "UPDATE proposed_change_sets
+         SET active_version = ?3, updated_at = ?4
+         WHERE change_set_id = ?1 AND investigation_id = ?2",
+        params![
+            record.change_set_id,
+            record.investigation_id,
+            record.version,
+            updated_at,
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO proposed_change_set_versions
+         (change_set_id, version, investigation_id, round_id, generation,
+          request_id, request_fingerprint, proposal_json, result_json,
+          state, base_commit, created_at, proposed_by)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            record.change_set_id,
+            record.version,
+            record.investigation_id,
+            record.round_id,
+            record.generation,
+            record.request_id,
+            record.request_fingerprint,
+            serde_json::to_string(&record.proposal)?,
+            serde_json::to_string(&record.result)?,
+            record.state,
+            record.base_commit,
+            record.created_at,
+            record.proposed_by,
+        ],
+    )?;
+    for dependency in dependencies {
+        if dependency.dependent_change_set_id != record.change_set_id
+            || dependency.dependent_version != record.version
+            || dependency.investigation_id != record.investigation_id
+        {
+            return Err(SqliteStoreError::InvalidSchema(
+                "split successor dependency row does not belong to the inserted version",
+            ));
+        }
+        tx.execute(
+            "INSERT INTO change_set_dependencies
+             (dependent_change_set_id, dependent_version, depends_on_change_set_id,
+              depends_on_version, investigation_id, referenced_ids_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                dependency.dependent_change_set_id,
+                dependency.dependent_version,
+                dependency.depends_on_change_set_id,
+                dependency.depends_on_version,
+                dependency.investigation_id,
+                serde_json::to_string(&dependency.referenced_ids)?,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Active staged/blocked dependents of `(change_set_id, version)` along with the
+/// `referenced_ids` of that specific dependency edge.
+fn pending_dependent_edges(
+    tx: &Transaction<'_>,
+    investigation_id: &str,
+    change_set_id: &str,
+    version: i64,
+) -> Result<Vec<(ProposedChangeRecord, Vec<String>)>, SqliteStoreError> {
+    let mut statement = tx.prepare(
+        "SELECT v.change_set_id, v.version, v.investigation_id, v.round_id,
+                v.generation, v.request_id, v.request_fingerprint, v.proposal_json,
+                v.result_json, v.state, v.base_commit, v.created_at, v.proposed_by,
+                d.referenced_ids_json
+         FROM change_set_dependencies d
+         JOIN proposed_change_set_versions v
+           ON v.change_set_id = d.dependent_change_set_id AND v.version = d.dependent_version
+         JOIN proposed_change_sets s ON s.change_set_id = v.change_set_id
+         WHERE d.investigation_id = ?1 AND d.depends_on_change_set_id = ?2
+           AND d.depends_on_version = ?3 AND v.version = s.active_version
+           AND v.state IN ('staged', 'blocked')
+         ORDER BY v.created_at, v.change_set_id",
+    )?;
+    let rows = statement.query_map(params![investigation_id, change_set_id, version], |row| {
+        let record = row_to_record(row)?;
+        let raw_refs: String = row.get(13)?;
+        let refs: Vec<String> = serde_json::from_str(&raw_refs).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                13,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?;
+        Ok((record, refs))
+    })?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+fn sync_result_dependencies(
+    tx: &Transaction<'_>,
+    investigation_id: &str,
+    record: &ProposedChangeRecord,
+) -> Result<(), SqliteStoreError> {
+    let deps = dependencies_of(tx, investigation_id, &record.change_set_id, record.version)?;
+    let mut result = record.result.clone();
+    result["dependencies"] = Value::Array(
+        deps.iter()
+            .map(|dep| {
+                json!({
+                    "change_set_id": dep.depends_on_change_set_id,
+                    "version": dep.depends_on_version,
+                    "referenced_ids": dep.referenced_ids,
+                })
+            })
+            .collect(),
+    );
+    set_state(tx, record, &record.state, &result)
+}
+
+/// D16 R5 split exception: re-target pending downstream dependencies from
+/// `(cs_id, old_version)` onto `(cs_id, new_version)` for any referenced IDs
+/// that remain staged in `new_version`, keeping already-accepted IDs on
+/// `old_version` (whose state is now `accepted`). Never blocks downstream.
+fn retarget_dependents_after_partial_accept(
+    tx: &Transaction<'_>,
+    investigation_id: &str,
+    change_set_id: &str,
+    old_version: i64,
+    new_version: i64,
+    remaining_object_ids: &BTreeSet<String>,
+) -> Result<(), SqliteStoreError> {
+    for (dependent, referenced_ids) in
+        pending_dependent_edges(tx, investigation_id, change_set_id, old_version)?
+    {
+        let still_staged: Vec<String> = referenced_ids
+            .iter()
+            .filter(|id| remaining_object_ids.contains(id.as_str()))
+            .cloned()
+            .collect();
+        if still_staged.is_empty() {
+            // Everything this dependent referenced was accepted into head in `old_version`.
+            continue;
+        }
+        let now_accepted: Vec<String> = referenced_ids
+            .iter()
+            .filter(|id| !remaining_object_ids.contains(id.as_str()))
+            .cloned()
+            .collect();
+        if now_accepted.is_empty() {
+            tx.execute(
+                "DELETE FROM change_set_dependencies
+                 WHERE dependent_change_set_id = ?1 AND dependent_version = ?2
+                   AND depends_on_change_set_id = ?3 AND depends_on_version = ?4",
+                params![
+                    dependent.change_set_id,
+                    dependent.version,
+                    change_set_id,
+                    old_version,
+                ],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE change_set_dependencies
+                 SET referenced_ids_json = ?5
+                 WHERE dependent_change_set_id = ?1 AND dependent_version = ?2
+                   AND depends_on_change_set_id = ?3 AND depends_on_version = ?4",
+                params![
+                    dependent.change_set_id,
+                    dependent.version,
+                    change_set_id,
+                    old_version,
+                    serde_json::to_string(&now_accepted)?,
+                ],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO change_set_dependencies
+             (dependent_change_set_id, dependent_version, depends_on_change_set_id,
+              depends_on_version, investigation_id, referenced_ids_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                dependent.change_set_id,
+                dependent.version,
+                change_set_id,
+                new_version,
+                investigation_id,
+                serde_json::to_string(&still_staged)?,
+            ],
+        )?;
+        sync_result_dependencies(tx, investigation_id, &dependent)?;
+    }
+    Ok(())
+}
+
+/// After partial reject splits surviving items into `new_version`:
+/// - Downstream dependents whose referenced IDs all survived re-target cleanly
+///   onto `new_version` without becoming `blocked`.
+/// - Downstream dependents that referenced any rejected ID are cascaded
+///   (`discarded`) or turned `blocked` (`dependency_discarded`) along with
+///   their own transitive dependents.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn handle_dependents_after_partial_reject(
+    tx: &Transaction<'_>,
+    investigation_id: &str,
+    change_set_id: &str,
+    old_version: i64,
+    new_version: i64,
+    rejected_object_ids: &BTreeSet<String>,
+    cascade_external: bool,
+    decided_by: &str,
+    decided_at: &str,
+) -> Result<(Vec<(String, i64)>, Vec<(String, i64)>), SqliteStoreError> {
+    let mut affected = Vec::<ProposedChangeRecord>::new();
+    for (dependent, referenced_ids) in
+        pending_dependent_edges(tx, investigation_id, change_set_id, old_version)?
+    {
+        if referenced_ids
+            .iter()
+            .any(|id| rejected_object_ids.contains(id.as_str()))
+        {
+            affected.push(dependent);
+        } else {
+            tx.execute(
+                "DELETE FROM change_set_dependencies
+                 WHERE dependent_change_set_id = ?1 AND dependent_version = ?2
+                   AND depends_on_change_set_id = ?3 AND depends_on_version = ?4",
+                params![
+                    dependent.change_set_id,
+                    dependent.version,
+                    change_set_id,
+                    old_version,
+                ],
+            )?;
+            tx.execute(
+                "INSERT INTO change_set_dependencies
+                 (dependent_change_set_id, dependent_version, depends_on_change_set_id,
+                  depends_on_version, investigation_id, referenced_ids_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    dependent.change_set_id,
+                    dependent.version,
+                    change_set_id,
+                    new_version,
+                    investigation_id,
+                    serde_json::to_string(&referenced_ids)?,
+                ],
+            )?;
+            sync_result_dependencies(tx, investigation_id, &dependent)?;
+        }
+    }
+
+    if affected.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+
+    if cascade_external {
+        let mut discarded = Vec::new();
+        let mut seen = BTreeSet::<(String, i64)>::new();
+        let mut frontier = Vec::<(String, i64)>::new();
+        for dep in affected {
+            let key = (dep.change_set_id.clone(), dep.version);
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let reason = format!(
+                "连带丢弃：依赖的 {}@{} 中部分对象已被拒绝",
+                change_set_id, old_version
+            );
+            discard_record(tx, &dep, decided_by, Some(&reason), decided_at)?;
+            discarded.push(key.clone());
+            frontier.push(key);
+        }
+        while let Some(cause) = frontier.pop() {
+            for dependent in pending_dependents(tx, investigation_id, &cause)? {
+                let key = (dependent.change_set_id.clone(), dependent.version);
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                let reason = format!("连带丢弃：依赖的 {}@{} 已丢弃", cause.0, cause.1);
+                discard_record(tx, &dependent, decided_by, Some(&reason), decided_at)?;
+                discarded.push(key.clone());
+                frontier.push(key);
+            }
+        }
+        Ok((discarded, Vec::new()))
+    } else {
+        let mut blocked = Vec::new();
+        let mut direct_keys = Vec::new();
+        let cause_msg = format!(
+            "依赖的 {}@{} 中部分对象已被拒绝",
+            change_set_id, old_version
+        );
+        for dep in affected {
+            let key = (dep.change_set_id.clone(), dep.version);
+            let mut result = dep.result.clone();
+            result["status"] = json!("blocked");
+            let item = json!({
+                "debt_id": format!("validation:dependency_discarded:{}@{}", change_set_id, old_version),
+                "kind": "validation",
+                "code": "dependency_discarded",
+                "local_ref": Value::Null,
+                "target_id": change_set_id,
+                "message": cause_msg,
+            });
+            match result.get_mut("debts").and_then(Value::as_array_mut) {
+                Some(debts) => debts.push(item),
+                None => result["debts"] = json!([item]),
+            }
+            let diagnostic = json!({
+                "level": "error",
+                "code": "dependency_discarded",
+                "message": cause_msg,
+                "local_ref": Value::Null,
+            });
+            match result.get_mut("diagnostics").and_then(Value::as_array_mut) {
+                Some(items) => items.push(diagnostic),
+                None => result["diagnostics"] = json!([diagnostic]),
+            }
+            set_state(tx, &dep, "blocked", &result)?;
+            blocked.push(key.clone());
+            direct_keys.push(key);
+        }
+        let deeper = block_dependents(
+            tx,
+            investigation_id,
+            &direct_keys,
+            "dependency_blocked",
+            "依赖的上游提案已转为 blocked",
+        )?;
+        blocked.extend(deeper);
+        Ok((Vec::new(), blocked))
+    }
 }

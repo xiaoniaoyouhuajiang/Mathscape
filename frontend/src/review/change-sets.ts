@@ -18,12 +18,13 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { eventBus } from "../core/events";
+import { t } from "../i18n";
 import type { AnchoredMarkdown } from "../reader/selection";
 import {
-  debtLabel, defaultSelection, dependencyGroups, deselect, discardPreview, impactSummary, keyOf,
+  debtLabel, defaultSelection, dependencyGroups, deselect, discardPreview, impactSummary, isLowRiskChangeSet, keyOf,
   proposalDebts, proposalDiscoveryOutcome, proposalOverview, proposalReviewProjection, select, selectionOf, selectionRefs, stateLabel, titleOf,
-  type BatchPlan, type ChangeSetQueue, type ChangeSetSelection, type ImpactPreview, type PendingChangeSet,
-  type ProposalDecision, type ProposalWorkspaceController,
+  type BatchPlan, type ChangeSetQueue, type ChangeSetSelection, type ImpactPreview, type ItemAcceptReceipt, type ItemPlan,
+  type ItemRejectReceipt, type PendingChangeSet, type ProposalDecision, type ProposalWorkspaceController,
 } from "./proposal-model";
 import { renderDiscardConfirm, type DiscardChoice } from "./proposal-discard";
 import { findProposalTargetForDomainObject } from "./map-review-sync";
@@ -191,18 +192,79 @@ class ProposalWorkspaceSession implements ProposalWorkspaceController {
     });
   }
 
+  planItems(item: PendingChangeSet, selectedRefs: string[]): Promise<ItemPlan> {
+    return invoke<ItemPlan>("plan_change_set_items", {
+      investigationId: this.investigationId, selection: selectionOf(item), selectedRefs,
+    });
+  }
+
   async accept(item: PendingChangeSet): Promise<ProposalDecision> {
     const plan = await acceptSelections(this.investigationId, [selectionOf(item)]);
     return this.after(plan.selections.length > 1 ? `已在一次提交中接受 ${plan.selections.length} 个提案` : "已接受提案");
+  }
+
+  async acceptItems(item: PendingChangeSet, selectedRefs: string[]): Promise<ProposalDecision> {
+    const plan = await this.planItems(item, selectedRefs);
+    if (plan.missingUpstream.length > 0) {
+      const deps = plan.missingUpstream
+        .map(dep => {
+          const match = this.items.find(candidate => keyOf(candidate) === keyOf(dep));
+          return match ? `${titleOf(match)} v${match.version}` : `${dep.changeSetId.slice(-8)}@${dep.version}`;
+        })
+        .join("、");
+      throw new Error(t("review.items.missingUpstream", { deps }));
+    }
+    if (plan.impact.status !== "ready") throw new Error(impactSummary(plan.impact));
+    const receipt = await invoke<ItemAcceptReceipt>("accept_change_set_items", {
+      investigationId: this.investigationId,
+      selection: selectionOf(item),
+      selectedRefs: plan.selectedRefs,
+      baseCommit: plan.baseCommit,
+      planFingerprint: plan.planFingerprint,
+    });
+    eventBus.emit("source-map-changed", { reason: "change-set-accepted" });
+    const text = receipt.splitVersion !== null
+      ? t("review.items.acceptedSplit", { count: receipt.acceptedRefs.length, version: receipt.splitVersion })
+      : t("review.items.acceptedAll", { count: receipt.acceptedRefs.length });
+    const nextKey = receipt.splitVersion !== null ? `${item.changeSetId}@${receipt.splitVersion}` : undefined;
+    return this.after(text, nextKey);
   }
 
   async discard(item: PendingChangeSet, cascade: boolean): Promise<ProposalDecision> {
     return this.after(await discardSelections(this.investigationId, [selectionOf(item)], cascade));
   }
 
-  private async after(text: string): Promise<ProposalDecision> {
+  async rejectItems(
+    item: PendingChangeSet,
+    rejectedRefs: string[],
+    reason: string | null,
+    cascadeExternal: boolean,
+  ): Promise<ProposalDecision> {
+    const receipt = await invoke<ItemRejectReceipt>("reject_change_set_items", {
+      investigationId: this.investigationId,
+      selection: selectionOf(item),
+      rejectedRefs,
+      reason,
+      cascadeExternal,
+    });
+    eventBus.emit("source-map-changed", { reason: "change-set-discarded" });
+    let text = receipt.splitVersion !== null
+      ? t("review.items.rejectedSplit", { count: receipt.rejectedRefs.length, version: receipt.splitVersion })
+      : t("review.items.rejectedAll", { count: receipt.rejectedRefs.length });
+    if (receipt.discardedDependents.length || receipt.blockedDependents.length) {
+      text = t("review.items.rejectedWithExternal", {
+        base: text,
+        discarded: receipt.discardedDependents.length,
+        blocked: receipt.blockedDependents.length,
+      });
+    }
+    const nextKey = receipt.splitVersion !== null ? `${item.changeSetId}@${receipt.splitVersion}` : undefined;
+    return this.after(text, nextKey);
+  }
+
+  private async after(text: string, nextKey?: string): Promise<ProposalDecision> {
     await this.reload();
-    return { message: text, remaining: this.items.length };
+    return { message: text, remaining: this.items.length, nextKey };
   }
 }
 
@@ -336,6 +398,10 @@ class BatchReview {
     const head = el("div", "change-set-review-row change-set-review-head");
     head.append(el("span"), el("span", "", "提案"), el("span", "", "状态"), el("span", "", "Debt"), el("span", "", "影响预览"));
     table.append(head);
+    const hasManualReviewItems = this.items.some(item => item.state === "staged" && !isLowRiskChangeSet(item));
+    if (hasManualReviewItems) {
+      table.append(el("p", "review-note change-set-review-d19-note", t("review.items.batchD19Note")));
+    }
     if (this.items.length === 0) table.append(el("p", "review-empty", "当前调查没有待审核提案。"));
     groups.forEach((group, index) => {
       if (groups.length > 1 || group.length > 1) {
@@ -368,6 +434,9 @@ class BatchReview {
     };
     const title = el("span", "change-set-review-title");
     title.append(el("strong", "", titleOf(item)), el("small", "review-item-meta", `v${item.version}${item.history?.length ? ` · 另有 ${item.history.length} 个旧版本` : ""}`));
+    if (item.state === "staged" && !isLowRiskChangeSet(item)) {
+      title.append(el("small", "review-item-meta change-set-review-manual-hint", t("review.items.batchManualHint")));
+    }
     if (item.dependencies.length) {
       title.append(el("small", "review-item-meta", `依赖 ${item.dependencies.map(dep => {
         const target = this.items.find(candidate => keyOf(candidate) === keyOf(dep));

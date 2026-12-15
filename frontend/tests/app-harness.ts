@@ -1274,6 +1274,80 @@ const multiSnapshotItem = () => {
     anchors: [anchorOf("sa", "md-a"), anchorOf("sb", "md-a"), anchorOf("sc", "md-b"), anchorOf("sd", "md-c")],
   };
 };
+// Mixed source + semantic proposal (sessionStorage harness.fineGrained = "1") for Slice 4 testing.
+const fineGrainedInitialItem = (): Record<string, unknown> => ({
+  ...proposalItem(),
+  changeSetId: "mathscape:change-set/fg",
+  version: 1,
+  proposalFingerprint: "fp-fg-v1",
+  history: [],
+  proposal: {
+    rationale: "登记引理 C 及其注记与语义概念对齐",
+    target_object: "$new:u1",
+    proposed_objects: [
+      { local_ref: "s1", kind: "source_span", op: "create", payload: { artifact_id: "md-sbx", md_byte_range: { start: proposalStart, end: proposalEnd }, granularity: "inline", quote: proposalQuote } },
+      { local_ref: "u1", kind: "source_unit", op: "create", payload: { kind: "lemma", display_title: "引理 C", parent: null, source_spans: ["$new:s1"], completeness: "complete" } },
+      { local_ref: "u2", kind: "source_unit", op: "create", payload: { kind: "remark", display_title: "引理 C 的注记", parent: "$new:u1", source_spans: ["$new:s1"], completeness: "complete" } },
+      { local_ref: "e1", kind: "semantic_entity", op: "create", payload: { semantic_kind: "concept", plain_label: "正交投影", preferred_labels: [{ lang: "zh", label: "正交投影" }, { lang: "en", label: "Orthogonal Projection" }], description: "引理 C 对应的核心概念" } },
+      { local_ref: "a1", kind: "alignment", op: "create", payload: { source: "$new:u1", target: "$new:e1", relation: "expresses", evidence_spans: ["$new:s1"], status: "partially_aligned" } },
+    ],
+    proposed_relations: [],
+  },
+  result: {
+    staged_ids: {
+      s1: "mathscape:source-span/fg-s1",
+      u1: "mathscape:source-unit/fg-u1",
+      u2: "mathscape:source-unit/fg-u2",
+      e1: "mathscape:semantic-entity/fg-e1",
+      a1: "mathscape:alignment/fg-a1",
+    },
+    debts: [],
+    diagnostics: [
+      { level: "warn", code: "mathlib_baseline_unchecked", message: "mathlib 名称未核对", local_ref: "e1", target_id: null },
+    ],
+  },
+  anchors: [{
+    span_ref: "s1", span_id: "mathscape:source-span/fg-s1", origin: "new", artifact: "md-sbx", conversion: null,
+    range: { start: proposalStart, end: proposalEnd }, block_ids: ["pb2"], page: { pdf_page_index: 1, page_number: 2 },
+    granularity: "inline", excerpt: proposalQuote, verified: true, compiled: true,
+  }],
+  targetTitles: { "mathscape:source-unit/fg-u1": "引理 C" },
+});
+let fineGrainedState: Record<string, unknown> | null = null;
+const ensureFineGrained = () => {
+  if (!fineGrainedState) fineGrainedState = fineGrainedInitialItem();
+  return fineGrainedState;
+};
+const fgAtomDeps: Record<string, string[]> = { u1: [], u2: ["u1"], e1: [], a1: ["u1", "e1"] };
+const fgRemainingRefs = (item: Record<string, unknown>): string[] =>
+  (((item.proposal as Record<string, unknown>).proposed_objects as Array<Record<string, unknown>>) ?? [])
+    .filter(o => o.kind !== "source_span")
+    .map(o => String(o.local_ref));
+const fgSelectClosure = (refs: string[], available: Set<string>): string[] => {
+  const visited = new Set<string>();
+  const stack = refs.filter(r => available.has(r));
+  while (stack.length) {
+    const cur = stack.pop()!;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    for (const dep of fgAtomDeps[cur] ?? []) if (available.has(dep)) stack.push(dep);
+  }
+  return ["u1", "u2", "e1", "a1"].filter(r => visited.has(r));
+};
+const fgRejectClosure = (refs: string[], available: Set<string>): string[] => {
+  const visited = new Set<string>(refs.filter(r => available.has(r)));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const ref of available) {
+      if (!visited.has(ref) && (fgAtomDeps[ref] ?? []).some(dep => visited.has(dep))) {
+        visited.add(ref);
+        changed = true;
+      }
+    }
+  }
+  return ["u1", "u2", "e1", "a1"].filter(r => visited.has(r));
+};
 extraCommands.set("get_change_set_investigation", (args) => {
   proposalReview.calls.push({ command: "investigation", args });
   const sid = args.sandboxSessionId as string | null | undefined;
@@ -1408,7 +1482,8 @@ const listPendingChangeSets = (args: Record<string, unknown>) => ({
   // Only specs that opt in (sessionStorage harness.proposals) see a pending proposal.
   investigationId: String(args.investigationId), baseCommit: null,
   items: proposalReview.accepted || sessionStorage.getItem("harness.proposals") !== "1" ? []
-    : [sessionStorage.getItem("harness.multiSnapshot") === "1" ? multiSnapshotItem() : proposalItem()],
+    : sessionStorage.getItem("harness.fineGrained") === "1" ? [structuredClone(ensureFineGrained())]
+      : [sessionStorage.getItem("harness.multiSnapshot") === "1" ? multiSnapshotItem() : proposalItem()],
 });
 extraCommands.set("get_change_set_snapshot", (args) => {
   proposalReview.calls.push({ command: "snapshot", args });
@@ -1439,6 +1514,130 @@ extraCommands.set("accept_change_set_batch", (args) => {
   proposalReview.calls.push({ command: "accept", args });
   proposalReview.accepted = true;
   return { commitId: "c", accepted: args.selections, receipt: {} };
+});
+extraCommands.set("plan_change_set_items", (args) => {
+  proposalReview.calls.push({ command: "plan_items", args });
+  const item = ensureFineGrained();
+  const available = new Set(fgRemainingRefs(item));
+  const selected = fgSelectClosure((args.selectedRefs as string[]) ?? [], available);
+  const selectedSet = new Set(selected);
+  const remaining = [...available].filter(r => !selectedSet.has(r));
+  return {
+    investigationId: String(args.investigationId),
+    changeSetId: String(item.changeSetId),
+    version: Number(item.version),
+    proposalFingerprint: String(item.proposalFingerprint),
+    baseCommit: null,
+    selectedRefs: selected,
+    remainingRefs: remaining,
+    willSplit: remaining.length > 0,
+    missingUpstream: [],
+    planFingerprint: `item-plan-${selected.join(",")}`,
+    impact: {
+      plan_fingerprint: `item-plan-${selected.join(",")}`,
+      status: "ready",
+      base_commit: null,
+      direct_changes: selected.map(ref => ({ object_id: ref, kind: "SourceSemanticUnit", action: "create" })),
+      affected_objects: [],
+      diagnostics: [],
+    },
+  };
+});
+extraCommands.set("accept_change_set_items", (args) => {
+  proposalReview.calls.push({ command: "accept_items", args });
+  const item = ensureFineGrained();
+  const available = new Set(fgRemainingRefs(item));
+  const accepted = fgSelectClosure((args.selectedRefs as string[]) ?? [], available);
+  const acceptedSet = new Set(accepted);
+  const remaining = [...available].filter(r => !acceptedSet.has(r));
+  const oldVersion = Number(item.version);
+  if (remaining.length === 0) {
+    proposalReview.accepted = true;
+    return { commitId: `c-v${oldVersion}`, changeSetId: item.changeSetId, version: oldVersion, acceptedRefs: accepted, splitVersion: null, receipt: {} };
+  }
+  const nextVersion = oldVersion + 1;
+  const history = [
+    {
+      version: oldVersion, state: "accepted", createdAt: "2026-11-10T09:00:00+08:00",
+      proposedBy: item.proposedBy, diagnostics: [], proposal: structuredClone(item.proposal),
+      decision: { kind: "accepted", partial: true, accepted_refs: accepted, split_to_version: nextVersion },
+    },
+    ...((item.history as Array<Record<string, unknown>>) ?? []),
+  ];
+  const oldProposal = item.proposal as Record<string, unknown>;
+  const keepSet = new Set(remaining);
+  const nextObjects = ((oldProposal.proposed_objects as Array<Record<string, unknown>>) ?? [])
+    .filter(o => keepSet.has(String(o.local_ref)))
+    .map(o => {
+      const copy = structuredClone(o);
+      const payload = copy.payload as Record<string, unknown> | undefined;
+      if (payload) {
+        if (payload.parent === "$new:u1" && acceptedSet.has("u1")) payload.parent = "mathscape:source-unit/fg-u1";
+        if (payload.source === "$new:u1" && acceptedSet.has("u1")) payload.source = "mathscape:source-unit/fg-u1";
+        if (Array.isArray(payload.source_spans)) payload.source_spans = (payload.source_spans as string[]).map(s => s === "$new:s1" ? "mathscape:source-span/fg-s1" : s);
+        if (Array.isArray(payload.evidence_spans)) payload.evidence_spans = (payload.evidence_spans as string[]).map(s => s === "$new:s1" ? "mathscape:source-span/fg-s1" : s);
+      }
+      return copy;
+    });
+  const oldResult = item.result as Record<string, unknown>;
+  fineGrainedState = {
+    ...item,
+    version: nextVersion,
+    proposedBy: "system:split",
+    proposalFingerprint: `fp-fg-v${nextVersion}`,
+    proposal: { ...oldProposal, proposed_objects: nextObjects },
+    result: {
+      ...oldResult,
+      diagnostics: ((oldResult.diagnostics as Array<Record<string, unknown>>) ?? []).filter(d => !d.local_ref || keepSet.has(String(d.local_ref))),
+    },
+    anchors: [{
+      span_ref: "mathscape:source-span/fg-s1", span_id: "mathscape:source-span/fg-s1", origin: "head", artifact: "md-sbx", conversion: null,
+      range: { start: proposalStart, end: proposalEnd }, block_ids: ["pb2"], page: { pdf_page_index: 1, page_number: 2 },
+      granularity: "inline", excerpt: proposalQuote, verified: true, compiled: true,
+    }],
+    history,
+  };
+  return { commitId: `c-v${oldVersion}`, changeSetId: item.changeSetId, version: oldVersion, acceptedRefs: accepted, splitVersion: nextVersion, receipt: {} };
+});
+extraCommands.set("reject_change_set_items", (args) => {
+  proposalReview.calls.push({ command: "reject_items", args });
+  const item = ensureFineGrained();
+  const available = new Set(fgRemainingRefs(item));
+  const rejected = fgRejectClosure((args.rejectedRefs as string[]) ?? [], available);
+  const rejectedSet = new Set(rejected);
+  const remaining = [...available].filter(r => !rejectedSet.has(r));
+  const oldVersion = Number(item.version);
+  if (remaining.length === 0) {
+    proposalReview.accepted = true;
+    return { changeSetId: item.changeSetId, version: oldVersion, rejectedRefs: rejected, splitVersion: null, discardedDependents: [], blockedDependents: [] };
+  }
+  const nextVersion = oldVersion + 1;
+  const history = [
+    {
+      version: oldVersion, state: "discarded", createdAt: "2026-11-10T09:05:00+08:00",
+      proposedBy: item.proposedBy, diagnostics: [], proposal: structuredClone(item.proposal),
+      decision: { kind: "discarded", partial: true, rejected_refs: rejected, split_to_version: nextVersion, reason: args.reason ?? null },
+    },
+    ...((item.history as Array<Record<string, unknown>>) ?? []),
+  ];
+  const oldProposal = item.proposal as Record<string, unknown>;
+  const keepSet = new Set(remaining);
+  const nextObjects = ((oldProposal.proposed_objects as Array<Record<string, unknown>>) ?? [])
+    .filter(o => o.kind === "source_span" || keepSet.has(String(o.local_ref)));
+  const oldResult = item.result as Record<string, unknown>;
+  fineGrainedState = {
+    ...item,
+    version: nextVersion,
+    proposedBy: "system:split",
+    proposalFingerprint: `fp-fg-v${nextVersion}`,
+    proposal: { ...oldProposal, proposed_objects: nextObjects },
+    result: {
+      ...oldResult,
+      diagnostics: ((oldResult.diagnostics as Array<Record<string, unknown>>) ?? []).filter(d => !d.local_ref || keepSet.has(String(d.local_ref))),
+    },
+    history,
+  };
+  return { changeSetId: item.changeSetId, version: oldVersion, rejectedRefs: rejected, splitVersion: nextVersion, discardedDependents: [], blockedDependents: [] };
 });
 
 await import("../src/main");

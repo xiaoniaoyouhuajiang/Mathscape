@@ -11,6 +11,8 @@
 .change-set-review-row { display: grid; grid-template-columns: var(--change-set-columns); gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--review-border); border-radius: 6px; background: var(--review-panel); cursor: pointer; font-size: 12px; }
 .change-set-review-head { background: transparent; border-color: transparent; color: var(--review-muted); cursor: default; }
 .change-set-review-title { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.change-set-review-manual-hint { color: var(--ms-warning); }
+.change-set-review-d19-note { margin: 0 0 6px; padding: 6px 8px; border-left: 3px solid var(--ms-warning); background: var(--review-panel-deep); font-size: 11.5px; }
 .change-set-review-state.state-staged { color: var(--review-ok); }
 .change-set-review-state.state-blocked { color: var(--ms-warning); }
 .change-set-review-debt.has-debt { color: var(--review-warn); }

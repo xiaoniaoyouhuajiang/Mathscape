@@ -67,8 +67,56 @@ export interface HistoryVersion {
   version: number;
   state: string;
   createdAt: string;
+  proposedBy?: string;
   diagnostics: ProposalDiagnostic[];
   proposal?: PendingChangeSet["proposal"];
+  decision?: Record<string, unknown> | null;
+}
+
+/** One independently reviewable item inside a staged proposal version (Slice 4). */
+export interface ReviewAtomView {
+  localRef: string;
+  objectId: string | null;
+  slot: "object" | "relation" | string;
+  kind: string;
+  op: string;
+  dependsOn: string[];
+  attachedSpans: string[];
+  warningCodes: string[];
+  lowRisk: boolean;
+  defaultSelected: boolean;
+}
+
+export interface ItemPlan {
+  investigationId: string;
+  changeSetId: string;
+  version: number;
+  proposalFingerprint: string;
+  baseCommit: string | null;
+  selectedRefs: string[];
+  remainingRefs: string[];
+  willSplit: boolean;
+  missingUpstream: ChangeSetRef[];
+  impact: ImpactPlan;
+  planFingerprint: string;
+}
+
+export interface ItemAcceptReceipt {
+  commitId: string;
+  changeSetId: string;
+  version: number;
+  acceptedRefs: string[];
+  splitVersion: number | null;
+  receipt: unknown;
+}
+
+export interface ItemRejectReceipt {
+  changeSetId: string;
+  version: number;
+  rejectedRefs: string[];
+  splitVersion: number | null;
+  discardedDependents: ChangeSetRef[];
+  blockedDependents: ChangeSetRef[];
 }
 
 export interface BaseObjectView {
@@ -133,6 +181,8 @@ export interface PendingChangeSet {
   retireCascades?: Record<string, string[]>;
   /** The user's inquiries this version serves, or an exploration (learner layer). */
   serves?: ServesView;
+  /** Independently reviewable atoms derived by the backend (Slice 4). */
+  atoms?: ReviewAtomView[];
 }
 
 export interface ChangeSetQueue {
@@ -241,9 +291,259 @@ export function transitiveDependencies(items: PendingChangeSet[], keys: string[]
   return result;
 }
 
-/** The batch dialog starts with every staged version selected. */
+const SEMANTIC_ATOM_KINDS = new Set([
+  "semantic_entity",
+  "alignment",
+  "debt",
+  "dialect_scope",
+  "representation_core",
+  "representation_binding",
+]);
+
+const SOURCE_REF_KEYS = new Set(["parent", "source", "target", "source_spans", "evidence_spans"]);
+
+function collectDollarNewStrings(value: unknown, out: Set<string>): void {
+  if (typeof value === "string") {
+    if (value.startsWith("$new:") && value.length > 5) out.add(value.slice(5));
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectDollarNewStrings(item, out);
+    return;
+  }
+  if (value && typeof value === "object") {
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      if (key === "local_ref") continue;
+      collectDollarNewStrings(child, out);
+    }
+  }
+}
+
+function collectBareSourceRefs(
+  value: unknown,
+  atomRefs: Set<string>,
+  spanRefs: Set<string>,
+  out: Set<string>,
+): void {
+  const record = (text: string) => {
+    if (text.startsWith("$new:") && text.length > 5) out.add(text.slice(5));
+    else if (!text.startsWith("mathscape:") && (atomRefs.has(text) || spanRefs.has(text))) out.add(text);
+  };
+  if (Array.isArray(value)) {
+    for (const item of value) collectBareSourceRefs(item, atomRefs, spanRefs, out);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (SOURCE_REF_KEYS.has(key)) {
+      if (typeof child === "string") record(child);
+      else if (Array.isArray(child)) {
+        for (const item of child) if (typeof item === "string") record(item);
+      } else if (child && typeof child === "object" && "value" in child) {
+        const inner = (child as { value?: unknown }).value;
+        if (typeof inner === "string") record(inner);
+        else if (Array.isArray(inner)) {
+          for (const item of inner) if (typeof item === "string") record(item);
+        }
+      }
+    } else if (key !== "local_ref") {
+      collectBareSourceRefs(child, atomRefs, spanRefs, out);
+    }
+  }
+}
+
+/**
+ * Returns the backend-derived review atoms of a proposal, falling back to a
+ * deterministic client derivation mirroring `review_atoms.rs` when `item.atoms`
+ * is absent (e.g. legacy fixtures).
+ */
+export function reviewAtomsOf(item: PendingChangeSet): ReviewAtomView[] {
+  if (Array.isArray(item.atoms)) return item.atoms;
+  const objects = item.proposal.proposed_objects ?? [];
+  const relations = item.proposal.proposed_relations ?? [];
+  const stagedIds = item.result.staged_ids ?? {};
+  const spanRefs = new Set<string>();
+  const atomRefs = new Set<string>();
+  for (const obj of objects) {
+    if (obj.kind === "source_span") spanRefs.add(obj.local_ref);
+    else atomRefs.add(obj.local_ref);
+  }
+  for (const rel of relations) atomRefs.add(rel.local_ref);
+
+  const diagByRef = new Map<string, Set<string>>();
+  const proposalWideWarns = new Set<string>();
+  for (const diag of item.result.diagnostics ?? []) {
+    if (diag.level !== "warn" && diag.level !== "error") continue;
+    if (diag.code === "head_integrity") continue;
+    if (diag.local_ref) {
+      let set = diagByRef.get(diag.local_ref);
+      if (!set) { set = new Set(); diagByRef.set(diag.local_ref, set); }
+      set.add(diag.code);
+    } else if (!diag.target_id) {
+      proposalWideWarns.add(diag.code);
+    }
+  }
+
+  const build = (
+    raw: ProposedObject | ProposedRelation,
+    slot: "object" | "relation",
+    kind: string,
+    op: string,
+    targetId: string | null | undefined,
+  ): ReviewAtomView => {
+    const refs = new Set<string>();
+    collectDollarNewStrings(raw, refs);
+    if (!SEMANTIC_ATOM_KINDS.has(kind)) collectBareSourceRefs(raw, atomRefs, spanRefs, refs);
+    refs.delete(raw.local_ref);
+    const dependsOn = [...refs].filter(ref => atomRefs.has(ref)).sort();
+    const attachedSpans = [...refs].filter(ref => spanRefs.has(ref)).sort();
+    const warnings = new Set<string>(proposalWideWarns);
+    for (const code of diagByRef.get(raw.local_ref) ?? []) warnings.add(code);
+    for (const span of attachedSpans) for (const code of diagByRef.get(span) ?? []) warnings.add(code);
+    const warningCodes = [...warnings].sort();
+    const lowRisk = (kind === "source_unit" || kind === "source_relation") && op !== "retire" && warningCodes.length === 0;
+    return {
+      localRef: raw.local_ref,
+      objectId: targetId ?? stagedIds[raw.local_ref] ?? null,
+      slot,
+      kind,
+      op,
+      dependsOn,
+      attachedSpans,
+      warningCodes,
+      lowRisk,
+      defaultSelected: lowRisk,
+    };
+  };
+
+  const atoms: ReviewAtomView[] = [];
+  for (const obj of objects) {
+    if (obj.kind === "source_span") continue;
+    atoms.push(build(obj, "object", obj.kind, obj.op || "create", obj.target_id));
+  }
+  for (const rel of relations) {
+    atoms.push(build(rel, "relation", rel.kind || "source_relation", rel.op || "create", rel.target_id));
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const selected = new Set(atoms.filter(atom => atom.defaultSelected).map(atom => atom.localRef));
+    for (const atom of atoms) {
+      if (atom.defaultSelected && atom.dependsOn.some(dep => !selected.has(dep))) {
+        atom.defaultSelected = false;
+        changed = true;
+      }
+    }
+  }
+  return atoms;
+}
+
+/** D19: default-checked atoms inside one proposal (warning-free source-layer items only). */
+export function defaultAtomSelection(atoms: ReviewAtomView[]): Set<string> {
+  return new Set(atoms.filter(atom => atom.defaultSelected).map(atom => atom.localRef));
+}
+
+/** Selecting an atom pulls in its transitive intra-version dependencies. */
+export function selectAtom(atoms: ReviewAtomView[], selected: Set<string>, localRef: string): Set<string> {
+  const byRef = new Map(atoms.map(atom => [atom.localRef, atom]));
+  if (!byRef.has(localRef)) return new Set(selected);
+  const next = new Set(selected);
+  const stack = [localRef];
+  while (stack.length) {
+    const current = stack.pop()!;
+    if (next.has(current)) continue;
+    next.add(current);
+    for (const dep of byRef.get(current)?.dependsOn ?? []) {
+      if (byRef.has(dep) && !next.has(dep)) stack.push(dep);
+    }
+  }
+  return next;
+}
+
+/** Unchecking an atom cascades to every transitive intra-version dependent. */
+export function deselectAtom(atoms: ReviewAtomView[], selected: Set<string>, localRef: string): Set<string> {
+  const dependents = new Map<string, string[]>();
+  for (const atom of atoms) {
+    for (const dep of atom.dependsOn) {
+      dependents.set(dep, [...(dependents.get(dep) ?? []), atom.localRef]);
+    }
+  }
+  const next = new Set(selected);
+  const stack = [localRef];
+  while (stack.length) {
+    const current = stack.pop()!;
+    if (!next.has(current)) continue;
+    next.delete(current);
+    for (const child of dependents.get(current) ?? []) stack.push(child);
+  }
+  return next;
+}
+
+/**
+ * D17: rejecting `roots` also rejects every transitive intra-version dependent
+ * so no dangling `$new:` reference survives in the split version.
+ */
+export function rejectAtomClosure(
+  atoms: ReviewAtomView[],
+  roots: string[],
+): { roots: string[]; cascaded: string[]; all: string[] } {
+  const known = new Set(atoms.map(atom => atom.localRef));
+  const dependents = new Map<string, string[]>();
+  for (const atom of atoms) {
+    for (const dep of atom.dependsOn) {
+      dependents.set(dep, [...(dependents.get(dep) ?? []), atom.localRef]);
+    }
+  }
+  const rootSet = new Set(roots.filter(ref => known.has(ref)));
+  const visited = new Set<string>(rootSet);
+  const stack = [...rootSet];
+  while (stack.length) {
+    const current = stack.pop()!;
+    for (const child of dependents.get(current) ?? []) {
+      if (!visited.has(child)) {
+        visited.add(child);
+        stack.push(child);
+      }
+    }
+  }
+  const order = atoms.map(atom => atom.localRef);
+  return {
+    roots: order.filter(ref => rootSet.has(ref)),
+    cascaded: order.filter(ref => visited.has(ref) && !rootSet.has(ref)),
+    all: order.filter(ref => visited.has(ref)),
+  };
+}
+
+/** D19: true iff the whole proposal is staged, low-risk, and free of proposal-wide warnings. */
+export function isLowRiskChangeSet(item: PendingChangeSet): boolean {
+  if (item.state !== "staged") return false;
+  const hasProposalWarn = (item.result.diagnostics ?? []).some(
+    diag => (diag.level === "warn" || diag.level === "error") && diag.code !== "head_integrity" && !diag.local_ref && !diag.target_id,
+  );
+  if (hasProposalWarn) return false;
+  return reviewAtomsOf(item).every(atom => atom.defaultSelected);
+}
+
+/**
+ * D19: the batch dialog starts with only low-risk staged change sets selected,
+ * closed so no selected version depends on an unchecked upstream version.
+ */
 export function defaultSelection(items: PendingChangeSet[]): Set<string> {
-  return new Set(items.filter(item => item.state === "staged").map(keyOf));
+  const selected = new Set(items.filter(isLowRiskChangeSet).map(keyOf));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const item of items) {
+      const key = keyOf(item);
+      if (!selected.has(key)) continue;
+      if (pendingDependencies(items, item).some(dep => !selected.has(dep))) {
+        selected.delete(key);
+        changed = true;
+      }
+    }
+  }
+  return selected;
 }
 
 /** Unchecking cascades to every transitive dependent. */
@@ -1119,11 +1419,13 @@ export function proposalDiscoveryOutcome(item: PendingChangeSet, group: Proposal
   };
 }
 
-/** Result of a whole-proposal decision taken in the review workspace. */
+/** Result of a proposal or item-level decision taken in the review workspace. */
 export interface ProposalDecision {
   message: string;
   /** Pending versions left in the investigation after the decision. */
   remaining: number;
+  /** Preferred next proposal key to focus (e.g., newly split `cs@v+1`). */
+  nextKey?: string;
 }
 
 /**
@@ -1135,9 +1437,14 @@ export interface ProposalWorkspaceController {
   /** Opens another pending version (or another snapshot of the same one); no index ⇒ the overview's default group. */
   open(key: string, groupIndex?: number, focusTarget?: string): Promise<void>;
   preview(item: PendingChangeSet): Promise<ImpactPreview>;
+  planItems(item: PendingChangeSet, selectedRefs: string[]): Promise<ItemPlan>;
   /** Accepts one version through the batch accept (plan → accept, one commit). */
   accept(item: PendingChangeSet): Promise<ProposalDecision>;
+  /** Accepts a subset (or all) of review atoms, splitting remainder into v+1 (D16). */
+  acceptItems(item: PendingChangeSet, selectedRefs: string[]): Promise<ProposalDecision>;
   discard(item: PendingChangeSet, cascade: boolean): Promise<ProposalDecision>;
+  /** Rejects a subset (or all) of review atoms, cascading intra-version dependents (D17). */
+  rejectItems(item: PendingChangeSet, rejectedRefs: string[], reason: string | null, cascadeExternal: boolean): Promise<ProposalDecision>;
 }
 
 /** `ReviewRunMeta.proposal`: the version, its queue and the snapshot read for it. */

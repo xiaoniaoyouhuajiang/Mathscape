@@ -109,7 +109,8 @@ pub use material_provenance::{
 pub use proposals::ProposedChangeRecord;
 pub use proposals::{
     ChangeSetAcceptance, ChangeSetDecision, ChangeSetDependency, ChangeSetSelectionRef,
-    DiscardOutcome, PendingChangeSet,
+    DiscardOutcome, PartialAcceptRequest, PartialRejectOutcome, PartialRejectRequest,
+    PendingChangeSet, SplitSuccessor,
 };
 pub use questions::{CreatePendingQuestionInput, PendingQuestionAnswer, PendingQuestionRecord};
 pub use read::{ArtifactCatalogRecord, ArtifactCatalogSnapshot};

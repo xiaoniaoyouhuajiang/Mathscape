@@ -166,4 +166,90 @@ test.describe("Phase2 proposal review workspace", () => {
     });
     expect(topmost).toBe(true);
   });
+
+  test("Slice 4 fine-grained review: D19 defaults, dependency closure, partial accept split to v2, and D17 item reject split to v3", async ({ page }) => {
+    await page.addInitScript(() => sessionStorage.setItem("harness.fineGrained", "1"));
+    await openReview(page);
+    const workspace = page.locator(".review-workspace");
+    const list = workspace.locator(".review-list");
+    const footer = workspace.locator(".review-footer");
+
+    // D19: only warning-free source units (u1, u2) are default-checked; semantic (e1, a1) start unchecked.
+    await expect(list.locator(".review-atom-count")).toHaveText("逐条审核 · 已选 2 / 4 项");
+    await expect(list.locator('input.review-atom-checkbox[data-atom-ref="u1"]')).toBeChecked();
+    await expect(list.locator('input.review-atom-checkbox[data-atom-ref="u2"]')).toBeChecked();
+    await expect(list.locator('input.review-atom-checkbox[data-atom-ref="e1"]')).not.toBeChecked();
+    await expect(list.locator('input.review-atom-checkbox[data-atom-ref="a1"]')).not.toBeChecked();
+    await expect(footer.getByRole("button", { name: "接受所选（2/4）" })).toBeEnabled();
+    await expect(footer).toContainText("未选的 2 项将拆分为 v2");
+    await expect(footer.getByRole("button", { name: "拒绝所选（2）" })).toBeVisible();
+    await page.screenshot({ path: "../.test-runs/reader/proposal-fine-grained-overview.png" });
+
+    // Dependency closure: checking alignment `a1` automatically pulls in `e1` -> all 4 selected.
+    await list.locator('input.review-atom-checkbox[data-atom-ref="a1"]').check();
+    await expect(list.locator('input.review-atom-checkbox[data-atom-ref="e1"]')).toBeChecked();
+    await expect(list.locator(".review-atom-count")).toHaveText("逐条审核 · 已选 4 / 4 项");
+    await expect(footer.getByRole("button", { name: "接受本提案", exact: true })).toBeVisible();
+
+    // Unchecking `u1` cascades to `u2` and `a1`, leaving only independent `e1`.
+    await list.locator('input.review-atom-checkbox[data-atom-ref="u1"]').uncheck();
+    await expect(list.locator('input.review-atom-checkbox[data-atom-ref="u2"]')).not.toBeChecked();
+    await expect(list.locator('input.review-atom-checkbox[data-atom-ref="a1"]')).not.toBeChecked();
+    await expect(list.locator('input.review-atom-checkbox[data-atom-ref="e1"]')).toBeChecked();
+    await expect(list.locator(".review-atom-count")).toHaveText("逐条审核 · 已选 1 / 4 项");
+
+    // Quick toggle「仅选低风险」restores {u1, u2}; uncheck u2 to partially accept only u1.
+    await list.getByRole("button", { name: "仅选低风险" }).click();
+    await expect(list.locator(".review-atom-count")).toHaveText("逐条审核 · 已选 2 / 4 项");
+    await list.locator('input.review-atom-checkbox[data-atom-ref="u2"]').uncheck();
+    await expect(footer.getByRole("button", { name: "接受所选（1/4）" })).toBeEnabled();
+    await footer.getByRole("button", { name: "接受所选（1/4）" }).click();
+
+    // Seamlessly transitions to system:split v2 with 3 remaining items (u2, e1, a1).
+    await expect(workspace.locator(".review-meta")).toContainText("v2");
+    await expect(workspace.locator(".review-meta")).toContainText("system:split");
+    await expect(list.locator(".review-atom-count")).toHaveText("逐条审核 · 已选 1 / 3 项");
+    await expect(list.locator('input.review-atom-checkbox[data-atom-ref="u2"]')).toBeChecked();
+    await expect(list.locator('input.review-atom-checkbox[data-atom-ref="e1"]')).not.toBeChecked();
+    const history = list.locator(".review-proposal-history");
+    await history.locator("summary").click();
+    await expect(history).toContainText("部分接受，余项拆分为 v2");
+
+    // D17 item-level reject: clear selection, select e1, click「拒绝所选」-> previews a1 cascaded!
+    await list.getByRole("button", { name: "清空" }).click();
+    await list.locator('input.review-atom-checkbox[data-atom-ref="e1"]').check();
+    await footer.getByRole("button", { name: "拒绝所选（1）" }).click();
+    const confirm = footer.locator(".proposal-item-reject-confirm");
+    await expect(confirm).toBeVisible();
+    await expect(confirm).toContainText("1 个本提案内依赖条目将一并拒绝");
+    await expect(confirm).toContainText("其余 1 个未拒绝条目将自动拆分为 v3");
+    await confirm.getByRole("button", { name: "暂不需要" }).click();
+    await page.screenshot({ path: "../.test-runs/reader/proposal-item-reject-confirm.png" });
+    await confirm.getByRole("button", { name: "确认拒绝（2 项）" }).click();
+
+    // Transitions cleanly to v3 with only surviving u2!
+    await expect(workspace.locator(".review-meta")).toContainText("v3");
+    await expect(list.locator(".review-atom-count")).toHaveText("逐条审核 · 已选 1 / 1 项");
+    const rejectCalls = await page.evaluate(() =>
+      window.appHarness.proposalReview.calls.filter(c => c.command === "reject_items").map(c => c.args),
+    );
+    expect(rejectCalls).toHaveLength(1);
+    expect(rejectCalls[0].reason).toBe("暂不需要");
+  });
+
+  test("Slice 4 D19 batch dialog leaves proposals with semantic items or warnings unchecked by default", async ({ page }) => {
+    await page.addInitScript(() => sessionStorage.setItem("harness.fineGrained", "1"));
+    await page.setViewportSize({ width: 1400, height: 860 });
+    await page.goto("/tests/app.html");
+    await page.locator("#sandbox-button").click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
+    await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "返回母工作区" }).click();
+    const dialog = page.locator(".change-set-review-dialog");
+    await expect(dialog).toBeVisible();
+    const check = dialog.locator(".change-set-review-row:not(.change-set-review-head) input[type=checkbox]");
+    await expect(check).not.toBeChecked();
+    await expect(dialog).toContainText("含语义/警告项（默认未选）");
+    await dialog.getByRole("button", { name: "取消切换" }).click();
+  });
 });
