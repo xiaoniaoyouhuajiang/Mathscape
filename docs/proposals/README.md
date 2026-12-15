@@ -12,6 +12,7 @@
 | [discovery-review-roadmap-v1.md](discovery-review-roadmap-v1.md) | 内容发现审核与回链路线图 | 未标注 | 2026-10-08 |
 | [discovery-review-workspace-v1.md](discovery-review-workspace-v1.md) | 内容发现审核工作区 | 未标注 | 2026-09-26 |
 | [discovery-run-recovery-v1.md](discovery-run-recovery-v1.md) | 发现运行台账与结果恢复 | 未标注 | 2026-10-08 |
+| [expansion-action-charter-draft-v0.1.md](expansion-action-charter-draft-v0.1.md) | Agent–用户协作与扩图行动纲领预案：双层分工、扩图阀门、意图原型与校准清单 | 预案草案（暂不写入 Skill，待 Slice G 真实案例验证） | 2026-12-15 |
 | [frontend-code-refactor.md](frontend-code-refactor.md) | 前端架构稳定化整改 | Approved（整改阶段） | 2026-09-29 |
 | [handwriting-input-infrastructure-v1.md](handwriting-input-infrastructure-v1.md) | 手写输入基础设施 | P0/P0.1 至 P3.1（含 P3.1.1）已实现并经用户回归确认；P3.2 暂缓 | 2026-10-17 |
 | [inquiry-anchored-learning-map-v0.1.md](inquiry-anchored-learning-map-v0.1.md) | 以问题为锚的学习地图：问题对象、学习模式、演绎回执与细粒度审核 | 提案草案（切片 1–4 已实现） | 2026-12-14 |
