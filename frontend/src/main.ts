@@ -909,6 +909,29 @@ eventBus.on("open-shelf-file", (detail) => {
     });
   })();
 });
+eventBus.on("open-mounted-file", (detail) => {
+  void (async () => {
+    if (inkSplit && inkOpen) {
+      placeReaderInSplit(true);
+      hideSplitEmpty(ensureSplitEmptyHost(el.inkSplitReader));
+    } else if (el.readerHost.parentElement !== readerHome) {
+      restoreReaderHome({ hide: false });
+    }
+    el.readerHost.hidden = false;
+    await reader.openMountedFile(
+      detail.investigationId,
+      detail.sandboxSessionId,
+      detail.mountId,
+      detail.relPath,
+      {
+        title: detail.title,
+        onFrozen: detail.onFrozen,
+        onRegistered: detail.onRegistered,
+        onToast: (message, kind) => shell.showToast(message, kind),
+      },
+    );
+  })();
+});
 
 // N3d workspace search. The panel renders; navigation lives here because it
 // reuses the reader / split / map plumbing above.
@@ -1053,6 +1076,14 @@ async function openSearchResult(hit: SearchHit, action: SearchAction): Promise<v
   const target = hit.target;
   if (target.kind === "ink_note") {
     eventBus.emit("open-ink-document", { documentId: target.document_id });
+    return;
+  }
+  if (target.kind === "shelf_file") {
+    eventBus.emit("open-shelf-file", {
+      sandboxSessionId: sandboxDock.getSessionId(),
+      shelfPath: target.shelf_path,
+      title: target.title || hit.title,
+    });
     return;
   }
   const split = inkSplit && inkOpen;

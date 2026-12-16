@@ -9,6 +9,7 @@ export type SearchKind =
   | "semantic_entity"
   | "material"
   | "snapshot"
+  | "shelf"
   | (string & {});
 
 export type SearchTarget =
@@ -16,7 +17,8 @@ export type SearchTarget =
   | { kind: "source_object"; object_id: string }
   | { kind: "artifact"; artifact_id: string }
   | { kind: "ink_note"; document_id: string }
-  | { kind: "ink_snapshot"; snapshot_id: string; artifact_id: string; document_id: string };
+  | { kind: "ink_snapshot"; snapshot_id: string; artifact_id: string; document_id: string }
+  | { kind: "shelf_file"; shelf_path: string; inquiry_id?: string | null; title: string };
 
 export interface SearchHit {
   kind: SearchKind;
@@ -52,6 +54,8 @@ export interface SearchResponse {
 export interface SearchQuery {
   text: string;
   include_trashed?: boolean;
+  include_shelf?: boolean;
+  inquiry_id?: string | null;
   kinds?: SearchKind[];
   limit_per_group?: number;
 }
