@@ -1,6 +1,7 @@
 //! Immutable content-addressed storage for validated `MathSceneArtifact v0` documents.
 
 use std::{
+    collections::BTreeSet,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -148,5 +149,63 @@ impl MathSceneStore {
         serde_json::from_slice(&bytes).map_err(|err| {
             SceneError::InvalidArg(format!("failed to parse stored scene `{scene_id}`: {err}"))
         })
+    }
+
+    /// Lists all stored scenes in `.mathscape/scene/scenes/`, newest first.
+    pub fn list_all(&self) -> Result<Vec<StoredMathScene>, SceneError> {
+        if !self.root.is_dir() {
+            return Ok(Vec::new());
+        }
+        let entries = fs::read_dir(&self.root).map_err(|source| SceneError::Io {
+            path: self.root.clone(),
+            source,
+        })?;
+        let mut scenes = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.') || !name.ends_with(".json") {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            if let Ok(scene) = serde_json::from_slice::<StoredMathScene>(&bytes) {
+                scenes.push(scene);
+            }
+        }
+        scenes.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| a.scene_id.cmp(&b.scene_id))
+        });
+        Ok(scenes)
+    }
+
+    /// Lists scenes anchored to `inquiry_id` (by explicit `inquiry_id` or by
+    /// illustrating `inquiry_id` or any object id in `linked_object_ids`), newest first.
+    pub fn list_for_inquiry(
+        &self,
+        inquiry_id: &str,
+        linked_object_ids: &BTreeSet<String>,
+    ) -> Result<Vec<StoredMathScene>, SceneError> {
+        let target = inquiry_id.trim();
+        if target.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .list_all()?
+            .into_iter()
+            .filter(|scene| {
+                scene.spec.inquiry_id.as_deref() == Some(target)
+                    || scene
+                        .spec
+                        .illustrates
+                        .iter()
+                        .any(|r| r == target || linked_object_ids.contains(r))
+            })
+            .collect())
     }
 }

@@ -118,6 +118,7 @@ fn corpus() -> SearchCorpus {
         ],
         representation_cores: vec![],
         canonical_markdown: vec![],
+        shelf_items: vec![],
     }
 }
 
@@ -233,6 +234,7 @@ fn kinds_filter_limits_and_empty_queries() {
             kinds: vec![SearchKind::Note],
             include_trashed: true,
             limit_per_group: Some(1),
+            ..SearchQuery::default()
         },
     );
     assert_eq!(response.groups.len(), 1);

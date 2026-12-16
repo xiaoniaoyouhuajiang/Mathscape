@@ -162,6 +162,7 @@ mod tests {
             profile,
             purpose: SageProbePurpose::ComputeSceneData,
             target_refs: Vec::new(),
+            inquiry_id: None,
             status: SageProbeStatus::Ok,
             epistemic_grade: SAGE_EPISTEMIC_GRADE.to_owned(),
             exactness: SageExactness::ExactSymbolic,

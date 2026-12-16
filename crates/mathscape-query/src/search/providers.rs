@@ -430,3 +430,72 @@ impl SearchProvider for RepresentationCoreProvider {
             .collect()
     }
 }
+
+fn shelf_media_label(media: &str) -> &'static str {
+    match media {
+        "markdown" => "Markdown",
+        "pdf" => "PDF",
+        "text" => "文本",
+        "image" => "图片",
+        _ => "资料",
+    }
+}
+
+fn truncate_snippet(value: &str, max_chars: usize) -> String {
+    let trimmed = value.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_owned();
+    }
+    let prefix: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{prefix}…")
+}
+
+/// Problem-dossier files under `shelf/` (shelved curation files and rendered `INDEX.md`).
+pub struct ShelfProvider;
+
+impl SearchProvider for ShelfProvider {
+    fn kind(&self) -> SearchKind {
+        SearchKind::Shelf
+    }
+    fn candidates(&self, corpus: &SearchCorpus) -> Vec<SearchCandidate> {
+        corpus
+            .shelf_items
+            .iter()
+            .map(|row| {
+                let mut aliases = Vec::new();
+                push_alias(&mut aliases, &row.title, &row.shelf_path);
+                if !row.reason.is_empty() {
+                    push_alias(&mut aliases, &row.title, &row.reason);
+                }
+                if let Some(focus) = row.focus.as_deref() {
+                    push_alias(&mut aliases, &row.title, focus);
+                }
+                if let Some(inquiry_text) = row.inquiry_text.as_deref() {
+                    push_alias(&mut aliases, &row.title, inquiry_text);
+                }
+                let mut parts = vec![if row.is_index {
+                    "导览索引".to_owned()
+                } else {
+                    shelf_media_label(&row.media).to_owned()
+                }];
+                if let Some(inquiry_text) = row.inquiry_text.as_deref() {
+                    parts.push(truncate_snippet(inquiry_text, 36));
+                }
+                parts.push(row.shelf_path.clone());
+                SearchCandidate {
+                    id: row.shelf_path.clone(),
+                    title: row.title.clone(),
+                    aliases,
+                    subtitle: Some(parts.join(" · ")),
+                    target: SearchTarget::ShelfFile {
+                        shelf_path: row.shelf_path.clone(),
+                        inquiry_id: row.inquiry_id.clone(),
+                        title: row.title.clone(),
+                    },
+                    trashed: false,
+                    recency: 0,
+                }
+            })
+            .collect()
+    }
+}
