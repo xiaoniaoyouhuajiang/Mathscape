@@ -5,6 +5,8 @@
  */
 import { safeInvoke } from "../core/ipc";
 import type { CurationDossier, CurationItem } from "../curation/api";
+import type { StoredMathScene } from "../sandbox/scene-card";
+import type { SageProbeReceipt } from "../sandbox/sage-card";
 import type { StoredMathSketch } from "../sandbox/sketch-card";
 
 export type InquiryMode = "mastery" | "unblock" | "perspective";
@@ -53,6 +55,7 @@ export interface InquiryReceipt {
   body: string;
   source: ReceiptSource;
   covers: string[];
+  referenced_shelf_paths?: string[];
   self_assessment?: SelfAssessment | null;
   listener_feedback: ListenerFeedback[];
   withdrawn_at?: string | null;
@@ -67,6 +70,7 @@ export interface NewReceipt {
   body?: string;
   source: ReceiptSource;
   covers?: string[];
+  referenced_shelf_paths?: string[];
   self_assessment?: SelfAssessment | null;
 }
 
@@ -74,6 +78,7 @@ export interface ReceiptUpdate {
   receipt_id: string;
   self_assessment?: SelfAssessment | null;
   covers?: string[];
+  referenced_shelf_paths?: string[];
 }
 
 export interface ReceiptInkChoice {
@@ -131,11 +136,45 @@ export interface InquirySketchSummary {
   sageReceiptRef?: string | null;
 }
 
+export interface InquiryMountedRoot {
+  mount_id: string;
+  inquiry_id: string;
+  root_path: string;
+  label?: string | null;
+  status: "active" | "detached";
+  created_at: string;
+  detached_at?: string | null;
+  exists: boolean;
+}
+
+export interface InquirySceneSummary {
+  sceneId: string;
+  kind: string;
+  title: string;
+  subtitle?: string | null;
+  createdAt: string;
+  sageReceiptRef?: string | null;
+}
+
+export interface InquirySageSummary {
+  receiptId: string;
+  purpose: string;
+  status: string;
+  exactness: string;
+  backendKind: string;
+  assertionCount: number;
+  passedCount: number;
+  createdAt: string;
+}
+
 export type InquiryView = Inquiry & {
   serving: LinkedChangeSet[];
   receipts: InquiryReceipt[];
   materials?: InquiryMaterialsView;
+  mountedRoots?: InquiryMountedRoot[];
   sketches?: InquirySketchSummary[];
+  scenes?: InquirySceneSummary[];
+  sageProbes?: InquirySageSummary[];
 };
 export type ExplorationView = LinkedChangeSet & { note: string | null };
 
@@ -197,3 +236,15 @@ export const resolveInquiry = (inquiryId: string, summary: string | null, invest
   safeInvoke<Inquiry>("resolve_inquiry", { inquiryId, summary, investigationId });
 export const readMathSketch = (sketchId: string, investigationId: string | null) =>
   safeInvoke<StoredMathSketch>("read_math_sketch", { sketchId, investigationId });
+export const readMathScene = (sceneId: string, investigationId: string | null) =>
+  safeInvoke<StoredMathScene>("read_math_scene", { sceneId, investigationId });
+export const readSageReceipt = (receiptId: string, investigationId: string | null) =>
+  safeInvoke<SageProbeReceipt>("read_sage_receipt", { receiptId, investigationId });
+export const mountInquiryRoot = (
+  inquiryId: string,
+  rootPath: string,
+  label: string | null,
+  investigationId: string | null,
+) => safeInvoke<InquiryMountedRoot>("mount_inquiry_root", { inquiryId, rootPath, label, investigationId });
+export const detachInquiryRoot = (mountId: string, investigationId: string | null) =>
+  safeInvoke<unknown>("detach_inquiry_root", { mountId, investigationId });

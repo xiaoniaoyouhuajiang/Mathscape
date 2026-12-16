@@ -36,6 +36,16 @@ export interface MathscapeEventMap {
     title?: string;
     onRegistered?: () => void;
   };
+  /** Read-only in-app preview of a file inside an inquiry's mounted local root (Slice G). */
+  "open-mounted-file": {
+    investigationId: string | null;
+    sandboxSessionId: string | null;
+    mountId: string;
+    relPath: string;
+    title?: string;
+    onFrozen?: () => void;
+    onRegistered?: () => void;
+  };
   "open-ink-document": { documentId: string };
   /** N2: a note link changed; overlays and reader markers reload. */
   "ink-links-changed": void;
@@ -122,6 +132,7 @@ export class MathscapeEventBus {
       "discovery-runs-changed",
       "open-source",
       "open-shelf-file",
+      "open-mounted-file",
       "open-ink-document",
       "ink-links-changed",
       "ink-notes-changed",

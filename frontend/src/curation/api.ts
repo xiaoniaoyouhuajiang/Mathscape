@@ -129,6 +129,82 @@ export const pickCurationDirectory = () => safeInvoke<string | null>("pick_curat
 export const readShelfFile = (sandboxSessionId: string | null, shelfPath: string) =>
   safeInvoke<ShelfFilePreview>("read_shelf_file", { sandboxSessionId, shelfPath });
 
+export interface MountedRootEntry {
+  relPath: string;
+  name: string;
+  isDir: boolean;
+  byteSize?: number | null;
+  media?: CurationMedia | null;
+  supported: boolean;
+  frozenShelfPath?: string | null;
+}
+
+export interface MountedDirListing {
+  mountId: string;
+  rootPath: string;
+  relDir: string;
+  entries: MountedRootEntry[];
+  truncated: boolean;
+}
+
+export interface MountedFilePreview {
+  mountId: string;
+  inquiryId: string;
+  rootPath: string;
+  relPath: string;
+  absPath: string;
+  filename: string;
+  kind: "markdown" | "text" | "pdf";
+  language?: string | null;
+  text?: string | null;
+  pdfBase64?: string | null;
+  byteSize: number;
+  truncated: boolean;
+  frozenShelfPath?: string | null;
+  frozenItemId?: string | null;
+  artifactId?: string | null;
+}
+
+export interface FreezeFileInput {
+  mountId: string;
+  relPath: string;
+  reason?: string | null;
+}
+
+export interface FrozenFileOutcome {
+  mountId: string;
+  relPath: string;
+  itemId: string;
+  shelfPath: string;
+  sha256: string;
+  byteSize: number;
+  reused: boolean;
+}
+
+export interface FreezeMountedOutcome {
+  inquiryId: string;
+  frozen: FrozenFileOutcome[];
+  indexShelfPath?: string | null;
+}
+
+export const listMountedRootEntries = (
+  mountId: string,
+  relDir: string | null,
+  investigationId: string | null,
+) => safeInvoke<MountedDirListing>("list_mounted_root_entries", { mountId, relDir, investigationId });
+
+export const readMountedFile = (
+  mountId: string,
+  relPath: string,
+  investigationId: string | null,
+) => safeInvoke<MountedFilePreview>("read_mounted_file", { mountId, relPath, investigationId });
+
+export const freezeMountedFiles = (
+  inquiryId: string,
+  files: FreezeFileInput[],
+  investigationId: string | null,
+) => safeInvoke<FreezeMountedOutcome>("freeze_mounted_files", { inquiryId, files, investigationId });
+
 /** One line per entry, blanks dropped. */
 export const lines = (text: string): string[] => text.split("\n").map(line => line.trim()).filter(Boolean);
 

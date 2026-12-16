@@ -26,7 +26,14 @@ import { mountPdfViewer, type MountedPdfViewer } from "./pdf-viewer";
 import { showContextMenu } from "../graph/context-menu";
 import { eventBus } from "../core/events";
 import { errorMessage } from "../core/ipc";
-import { readShelfFile, registerShelfItem, type ShelfFilePreview } from "../curation/api";
+import {
+  freezeMountedFiles,
+  readMountedFile,
+  readShelfFile,
+  registerShelfItem,
+  type MountedFilePreview,
+  type ShelfFilePreview,
+} from "../curation/api";
 import { openInkSnapshot } from "../ink/persistence";
 import { mountInkSnapshotReader, type InkReaderFocus } from "../ink/snapshot-reader";
 import "./reader.css";
@@ -478,6 +485,234 @@ export class ArtifactReader {
       }
       return false;
     }
+  }
+
+  /**
+   * Read-only preview of a file inside an inquiry's mounted local root (Slice G).
+   * Offers one-click Freeze to `shelf/` (and optional Register as Source Material)
+   * without touching the original file on disk.
+   */
+  async openMountedFile(
+    investigationId: string | null,
+    sandboxSessionId: string | null,
+    mountId: string,
+    relPath: string,
+    options: {
+      title?: string;
+      onFrozen?: () => void;
+      onRegistered?: () => void;
+      onToast?: (message: string, kind: "success" | "error") => void;
+    } = {},
+  ): Promise<boolean> {
+    this.close();
+    this.openCount += 1;
+    this.state = "loading";
+    eventBus.emit("reader-opened");
+    const generation = this.generation;
+    const mainPane = element("div");
+    mainPane.className = "reader-main-pane reader-shelf-preview reader-mounted-preview";
+    mainPane.dataset.mountId = mountId;
+    mainPane.dataset.relPath = relPath;
+    this.mainPane = mainPane;
+
+    const fallbackTitle = options.title || relPath.split("/").pop() || relPath;
+    const heading = element("h2", fallbackTitle);
+    const actions = element("div");
+    actions.className = "reader-shelf-actions";
+    const badge = element("span", t("inquiry.mount.previewBadge"));
+    badge.className = "reader-shelf-badge";
+    actions.append(badge);
+
+    if (this.overlayCloseHandler && this.host.parentElement?.id !== "ink-split-reader") {
+      const closeBtn = element("button", t("curation.shelf.closeReader"));
+      closeBtn.type = "button";
+      closeBtn.className = "reader-close-overlay-btn";
+      closeBtn.onclick = () => this.overlayCloseHandler?.();
+      actions.append(closeBtn);
+    }
+
+    const headerRow = element("div");
+    headerRow.className = "reader-heading-row";
+    headerRow.append(heading, actions);
+    const status = element("p", t("curation.shelf.loading"));
+    mainPane.append(headerRow, status);
+    this.host.append(mainPane);
+
+    try {
+      const preview = await readMountedFile(mountId, relPath, investigationId);
+      if (generation !== this.generation) return false;
+      heading.textContent = preview.filename || fallbackTitle;
+      this.mountMountedHeaderControls(actions, preview, investigationId, sandboxSessionId, options);
+      mainPane.append(this.buildMountedMeta(preview));
+
+      if (preview.kind === "markdown") {
+        const stage = element("div");
+        stage.className = "md-paper-stage";
+        const body = element("article");
+        body.className = "markdown-body";
+        body.innerHTML = markdownRenderer().render(preview.text ?? "");
+        stage.append(body);
+        mainPane.append(stage);
+      } else if (preview.kind === "pdf") {
+        const bytes = decodeBase64Bytes(preview.pdfBase64 ?? "");
+        if (!bytes.byteLength) throw new Error(t("curation.shelf.pdfEmpty"));
+        const syntheticInfo: ContentInfo = {
+          artifact_id: `mounted:${preview.mountId}/${preview.relPath}`,
+          media_type: "application/pdf",
+          byte_size: bytes.byteLength,
+          contexts: [],
+        };
+        const mounted = await mountPdfViewer(
+          mainPane,
+          syntheticInfo,
+          () => generation !== this.generation,
+          {
+            bytes,
+            onError: (err) => {
+              this.error = err.message;
+            },
+          },
+        );
+        if (generation !== this.generation) {
+          mounted?.dispose();
+          return false;
+        }
+        if (mounted) {
+          this.disposeDocument = () => mounted.dispose();
+        }
+      } else {
+        const pre = element("pre", preview.text ?? "");
+        pre.className = "reader-text reader-shelf-code";
+        if (preview.language) pre.dataset.language = preview.language;
+        mainPane.append(pre);
+      }
+
+      if (generation !== this.generation) return false;
+      if (this.error) throw new Error(this.error);
+      status.remove();
+      this.state = "ready";
+      return true;
+    } catch (error) {
+      if (generation === this.generation) {
+        this.state = "error";
+        this.error = error instanceof Error ? error.message : String(error);
+        status.textContent = this.error;
+      }
+      return false;
+    }
+  }
+
+  private mountMountedHeaderControls(
+    actions: HTMLElement,
+    preview: MountedFilePreview,
+    investigationId: string | null,
+    sandboxSessionId: string | null,
+    options: {
+      onFrozen?: () => void;
+      onRegistered?: () => void;
+      onToast?: (message: string, kind: "success" | "error") => void;
+    },
+  ): void {
+    const closeBtn = actions.querySelector(".reader-close-overlay-btn");
+    const displayName = preview.filename;
+
+    const addRegisterButton = (itemId: string) => {
+      if (!sandboxSessionId) return;
+      const regBtn = element("button", t("curation.shelf.register"));
+      regBtn.type = "button";
+      regBtn.className = "reader-shelf-register-btn";
+      regBtn.onclick = () => {
+        regBtn.disabled = true;
+        regBtn.textContent = t("curation.shelf.registering");
+        void registerShelfItem(sandboxSessionId, itemId)
+          .then((reg) => {
+            eventBus.emit("source-map-changed", { reason: "curation", preserveReader: true });
+            options.onRegistered?.();
+            const done = element("span", t("curation.shelf.registered"));
+            done.className = "reader-shelf-badge is-registered";
+            regBtn.replaceWith(done);
+            const msg = reg.fallbackNote
+              ? t("curation.shelf.registeredWithFallback", { name: displayName, note: reg.fallbackNote })
+              : t("curation.shelf.registeredToast", { name: displayName });
+            options.onToast?.(msg, "success");
+          })
+          .catch((err) => {
+            regBtn.disabled = false;
+            regBtn.textContent = t("curation.shelf.register");
+            options.onToast?.(errorMessage(err), "error");
+          });
+      };
+      actions.insertBefore(regBtn, closeBtn);
+    };
+
+    if (preview.artifactId) {
+      const done = element("span", t("curation.shelf.registered"));
+      done.className = "reader-shelf-badge is-registered";
+      actions.insertBefore(done, closeBtn);
+      return;
+    }
+    if (preview.frozenShelfPath && preview.frozenItemId) {
+      const frozenBadge = element("span", t("inquiry.mount.frozenBadge"));
+      frozenBadge.className = "reader-shelf-badge is-frozen";
+      actions.insertBefore(frozenBadge, closeBtn);
+      addRegisterButton(preview.frozenItemId);
+      return;
+    }
+
+    const freezeBtn = element("button", t("inquiry.mount.freezeToShelf"));
+    freezeBtn.type = "button";
+    freezeBtn.className = "reader-shelf-register-btn reader-mounted-freeze-btn";
+    freezeBtn.onclick = () => {
+      freezeBtn.disabled = true;
+      freezeBtn.textContent = t("inquiry.mount.freezing");
+      void freezeMountedFiles(
+        preview.inquiryId,
+        [{ mountId: preview.mountId, relPath: preview.relPath }],
+        investigationId,
+      )
+        .then((outcome) => {
+          options.onFrozen?.();
+          const frozenBadge = element("span", t("inquiry.mount.frozenBadge"));
+          frozenBadge.className = "reader-shelf-badge is-frozen";
+          freezeBtn.replaceWith(frozenBadge);
+          const item = outcome.frozen[0];
+          if (item?.itemId) addRegisterButton(item.itemId);
+          options.onToast?.(
+            item?.reused
+              ? t("inquiry.mount.reusedToast")
+              : t("inquiry.mount.frozenToast", { count: outcome.frozen.length }),
+            "success",
+          );
+        })
+        .catch((err) => {
+          freezeBtn.disabled = false;
+          freezeBtn.textContent = t("inquiry.mount.freezeToShelf");
+          options.onToast?.(errorMessage(err), "error");
+        });
+    };
+    actions.insertBefore(freezeBtn, closeBtn);
+  }
+
+  private buildMountedMeta(preview: MountedFilePreview): HTMLElement {
+    const meta = element("div");
+    meta.className = "reader-shelf-meta";
+    const pathCode = element("code", preview.absPath);
+    pathCode.className = "reader-shelf-path";
+    meta.append(pathCode);
+    const rootLine = element("span", t("inquiry.mount.rootLabel", { path: preview.rootPath }));
+    rootLine.className = "reader-shelf-meta-item";
+    meta.append(rootLine);
+    if (preview.frozenShelfPath) {
+      const shelfCode = element("code", preview.frozenShelfPath);
+      shelfCode.className = "reader-shelf-path";
+      meta.append(shelfCode);
+    }
+    if (preview.truncated) {
+      const warn = element("p", t("curation.shelf.truncatedHint", { bytes: preview.byteSize }));
+      warn.className = "reader-shelf-truncated";
+      meta.append(warn);
+    }
+    return meta;
   }
 
   private mountShelfHeaderControls(
