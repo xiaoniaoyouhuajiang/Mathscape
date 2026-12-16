@@ -417,25 +417,44 @@ pub(crate) fn get_inquiry(
     )
 }
 
-/// A parent must exist and must not make the inquiry its own ancestor.
+/// A parent must exist, be a top-level inquiry (strict 2-level hierarchy:
+/// umbrella -> sub-inquiry), and must not make the inquiry its own ancestor.
+/// Likewise, an inquiry that already owns sub-inquiries cannot be reparented.
 fn check_parent(
     connection: &Connection,
     inquiry_id: &str,
     parent: Option<&str>,
 ) -> Result<(), SqliteStoreError> {
-    let mut cursor = parent.map(str::to_owned);
-    while let Some(current) = cursor {
-        if current == inquiry_id {
-            return Err(invariant("an inquiry cannot be its own ancestor"));
-        }
-        cursor = connection
-            .query_row(
-                "SELECT parent_id FROM inquiries WHERE inquiry_id = ?1",
-                [&current],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .optional()?
-            .ok_or_else(|| invariant(format!("parent inquiry {current} does not exist")))?;
+    let Some(parent_id) = parent else {
+        return Ok(());
+    };
+    if parent_id == inquiry_id {
+        return Err(invariant("an inquiry cannot be its own ancestor"));
+    }
+    let parent_parent: Option<String> = connection
+        .query_row(
+            "SELECT parent_id FROM inquiries WHERE inquiry_id = ?1",
+            [parent_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .ok_or_else(|| invariant(format!("parent inquiry {parent_id} does not exist")))?;
+    if parent_parent.is_some() {
+        return Err(invariant(
+            "a sub-inquiry cannot have sub-inquiries; attach it to the top-level inquiry instead",
+        ));
+    }
+    let has_children: Option<i64> = connection
+        .query_row(
+            "SELECT 1 FROM inquiries WHERE parent_id = ?1 LIMIT 1",
+            [inquiry_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if has_children.is_some() {
+        return Err(invariant(
+            "an inquiry with sub-inquiries cannot become a sub-inquiry",
+        ));
     }
     Ok(())
 }
@@ -509,10 +528,14 @@ pub(crate) fn resolve_inquiry(
     if inquiry.status == InquiryStatus::Answered {
         return Err(invariant("the inquiry is already marked answered"));
     }
-    let receipt_ids = crate::inquiry_receipts::understood_receipt_ids(&tx, inquiry_id)?;
+    let mut receipt_ids = crate::inquiry_receipts::understood_receipt_ids(&tx, inquiry_id)?;
+    if receipt_ids.is_empty() {
+        receipt_ids =
+            crate::inquiry_receipts::answered_children_understood_receipt_ids(&tx, inquiry_id)?;
+    }
     if receipt_ids.is_empty() {
         return Err(invariant(
-            "marking an inquiry answered needs at least one of your own receipts self-assessed as understood",
+            "marking an inquiry answered needs at least one of your own receipts self-assessed as understood (or an answered sub-inquiry)",
         ));
     }
     inquiry.status = InquiryStatus::Answered;

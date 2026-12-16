@@ -2719,3 +2719,181 @@ fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
     drop(store);
     cleanup(&directory);
 }
+
+#[test]
+fn sub_inquiry_two_level_cap_effective_mounts_and_parent_resolution() {
+    use mathscape_store_sqlite::{
+        InquiryMode, InquiryStatus, InquiryUpdate, NewInquiry, NewReceipt, ReceiptForm,
+        ReceiptSource, SelfAssessment,
+    };
+
+    let directory = test_directory("sub-inquiry-semantics");
+    let database = directory.join("mathscape.sqlite3");
+    let mut store = SqliteArtifactStore::prepare(&database).unwrap();
+
+    let parent = store
+        .create_inquiry(
+            "mathscape:inquiry/parent",
+            &NewInquiry {
+                text: "补充完整机器视觉项目下的理论基础".into(),
+                refined_text: None,
+                mode: InquiryMode::Mastery,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "t1",
+        )
+        .unwrap();
+    let other_top = store
+        .create_inquiry(
+            "mathscape:inquiry/other-top",
+            &NewInquiry {
+                text: "另一个顶层问题".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "t2",
+        )
+        .unwrap();
+    let child = store
+        .create_inquiry(
+            "mathscape:inquiry/child-calib",
+            &NewInquiry {
+                text: "相机径向畸变标定的投影模型".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: Some(parent.inquiry_id.clone()),
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "t3",
+        )
+        .unwrap();
+    assert_eq!(child.parent_id.as_deref(), Some(parent.inquiry_id.as_str()));
+
+    // D20: strict 2-level cap — grandchild rejected.
+    let err = store
+        .create_inquiry(
+            "mathscape:inquiry/grandchild",
+            &NewInquiry {
+                text: "孙问题不允许".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: Some(child.inquiry_id.clone()),
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "t4",
+        )
+        .unwrap_err();
+    assert!(matches!(err, SqliteStoreError::InquiryInvariant(_)));
+
+    // D20: an inquiry that already owns children cannot be reparented.
+    let reparent_err = store
+        .update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: parent.inquiry_id.clone(),
+                parent_id: Some(Some(other_top.inquiry_id.clone())),
+                ..Default::default()
+            },
+            "t5",
+        )
+        .unwrap_err();
+    assert!(matches!(reparent_err, SqliteStoreError::InquiryInvariant(_)));
+
+    // D21: child inherits parent's active mounted roots without duplicating identical root_path.
+    let repo_dir = directory.join("industrial_capture");
+    let extra_dir = directory.join("camera_notes");
+    fs::create_dir_all(&repo_dir).unwrap();
+    fs::create_dir_all(&extra_dir).unwrap();
+    let repo_str = repo_dir.display().to_string();
+    let extra_str = extra_dir.display().to_string();
+    store
+        .mount_inquiry_root(
+            "mathscape:mount/parent-repo",
+            &parent.inquiry_id,
+            &repo_str,
+            Some("industrial_capture"),
+            "t6",
+        )
+        .unwrap();
+    store
+        .mount_inquiry_root(
+            "mathscape:mount/child-extra",
+            &child.inquiry_id,
+            &extra_str,
+            Some("camera_notes"),
+            "t7",
+        )
+        .unwrap();
+    let effective = store
+        .list_effective_inquiry_mounted_roots(&child.inquiry_id)
+        .unwrap();
+    assert_eq!(effective.len(), 2);
+    assert_eq!(effective[0].inquiry_id, child.inquiry_id);
+    assert_eq!(effective[1].inquiry_id, parent.inquiry_id);
+
+    // D22: parent cannot resolve before child is answered; once child is answered,
+    // parent can resolve backed by child's understood receipt, and child's receipt stays guarded.
+    assert!(store
+        .resolve_inquiry(&parent.inquiry_id, Some("过早结项"), "t8")
+        .is_err());
+    let child_receipt = store
+        .create_inquiry_receipt(
+            "mathscape:inquiry-receipt/child-r1",
+            &NewReceipt {
+                inquiry_id: child.inquiry_id.clone(),
+                form: ReceiptForm::ExplainBack,
+                body: "针孔模型叠加径向畸变 k1/k2，再用 LM 最小化重投影误差。".into(),
+                source: ReceiptSource::Typed,
+                covers: vec![],
+                referenced_shelf_paths: vec![],
+                self_assessment: Some(SelfAssessment::Understood),
+            },
+            "mathscape-desktop-user",
+            "t9",
+        )
+        .unwrap();
+    // Child still open -> parent still cannot resolve.
+    assert!(store
+        .resolve_inquiry(&parent.inquiry_id, None, "t10")
+        .is_err());
+
+    store
+        .resolve_inquiry(&child.inquiry_id, Some("标定推导已通"), "t11")
+        .unwrap();
+    let resolved_parent = store
+        .resolve_inquiry(&parent.inquiry_id, Some("整体机器视觉核心链路已打通"), "t12")
+        .unwrap();
+    assert_eq!(resolved_parent.status, InquiryStatus::Answered);
+    assert_eq!(
+        resolved_parent
+            .resolution
+            .as_ref()
+            .expect("parent resolution")
+            .receipt_ids,
+        vec![child_receipt.receipt_id.clone()]
+    );
+
+    // Even if child is reopened, its receipt still backs the answered parent until parent reopens.
+    store
+        .update_inquiry(
+            &InquiryUpdate {
+                inquiry_id: child.inquiry_id.clone(),
+                status: Some(InquiryStatus::Open),
+                ..Default::default()
+            },
+            "t13",
+        )
+        .unwrap();
+    assert!(store
+        .withdraw_inquiry_receipt(&child_receipt.receipt_id, "t14")
+        .is_err());
+
+    drop(store);
+    cleanup(&directory);
+}
