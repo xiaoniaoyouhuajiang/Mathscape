@@ -14,7 +14,7 @@ use super::{WORKSPACE_SEARCH, diagnostic, parse_args, to_object};
 use crate::McpWorkspace;
 use crate::investigation::{investigation_overlay, overlay_search_corpus};
 
-const DESCRIPTION: &str = "Search the Mathscape workspace (notes, source units, theories, shared objects, representation cores, materials, snapshots) with the same unified matcher as the desktop search box. Returns hits grouped by kind; highlights are UTF-16 [start,end) offsets into each hit title. Material hits that belong to a canonical markdown view include canonical_id, coverage and partial. Use kinds=[\"theory\"] or kinds=[\"representation_core\"] (often with scope=\"investigation\") to find existing or staged theories and representation cores before proposing a new one. Read-only; this tool never runs Marker.";
+const DESCRIPTION: &str = "Search the Mathscape workspace (notes, source units, theories, shared objects, representation cores, materials, snapshots, and optionally problem shelf files) with the same unified matcher as the desktop search box. Returns hits grouped by kind; highlights are UTF-16 [start,end) offsets into each hit title. Material hits that belong to a canonical markdown view include canonical_id, coverage and partial. Use kinds=[\"theory\"] or kinds=[\"representation_core\"] (often with scope=\"investigation\") to find existing or staged theories and representation cores before proposing a new one. Pass include_shelf=true or kinds=[\"shelf\"] (optionally with inquiry_id) to search shelved problem-dossier files and INDEX.md under shelf/. Read-only; this tool never runs Marker.";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +26,10 @@ struct SearchArgs {
     scope: Scope,
     #[serde(default)]
     include_trashed: bool,
+    #[serde(default)]
+    include_shelf: bool,
+    #[serde(default)]
+    inquiry_id: Option<String>,
     #[serde(default)]
     limit_per_group: Option<usize>,
 }
@@ -43,8 +47,8 @@ pub(super) fn definition() -> Value {
                 },
                 "kinds": {
                     "type": "array",
-                    "items": { "type": "string", "enum": ["note", "source_unit", "theory", "semantic_entity", "representation_core", "material", "snapshot"] },
-                    "description": "Restrict to these kinds; empty or omitted means all.",
+                    "items": { "type": "string", "enum": ["note", "source_unit", "theory", "semantic_entity", "representation_core", "material", "snapshot", "shelf"] },
+                    "description": "Restrict to these kinds; empty or omitted means all formal kinds (plus shelf when include_shelf=true).",
                 },
                 "scope": {
                     "type": "string",
@@ -56,6 +60,15 @@ pub(super) fn definition() -> Value {
                     "type": "boolean",
                     "default": false,
                     "description": "Include trashed notes and their snapshots.",
+                },
+                "include_shelf": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Include problem-dossier files and INDEX.md under shelf/ alongside formal results.",
+                },
+                "inquiry_id": {
+                    "type": "string",
+                    "description": "Optional inquiry_id filter applied to shelf hits.",
                 },
                 "limit_per_group": {
                     "type": "integer",
@@ -101,6 +114,8 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<Value, 
         include_trashed: args.include_trashed,
         kinds: args.kinds,
         limit_per_group: args.limit_per_group,
+        include_shelf: args.include_shelf,
+        inquiry_id: args.inquiry_id,
     };
 
     let store = workspace.store()?;

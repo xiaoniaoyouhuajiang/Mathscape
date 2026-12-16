@@ -44,6 +44,9 @@
 //! layer, is business `truncated`.
 
 use std::collections::HashSet;
+use std::fs;
+use std::io::Read;
+use std::path::PathBuf;
 
 use mathscape_agent::{Locator, ToolError, ToolErrorCode, ToolStatus};
 use mathscape_artifact::{ArtifactPool, ArtifactPoolError};
@@ -74,6 +77,8 @@ pub const MAX_SCAN_BYTES: u64 = 1024 * 1024;
 const PDF_SCAN_BATCH: u32 = 32;
 /// Value of [`GrepHit::surface`] for hits found in the native PDF text layer.
 pub const PDF_TEXT_LAYER_SURFACE: &str = "pdf_text_layer";
+/// Value of [`GrepHit::surface`] for hits found in UTF-8 problem shelf files.
+pub const SHELF_SURFACE: &str = "shelf";
 /// `pattern` longer than this (in Unicode scalar values) is `invalid_arg`.
 pub const MAX_PATTERN_CHARS: usize = 200;
 /// Maximum ids in one call.
@@ -83,12 +88,19 @@ pub const SNIPPET_MAX_BYTES: usize = 512;
 
 const LITERAL_SCORE: u32 = 1;
 
-const DESCRIPTION: &str = "Coarse locate: search specific materials for a case-sensitive literal substring (not a regular expression). artifact_ids is required and non-empty; this tool does not scan the whole workspace. text/markdown: the body is searched and each hit locator is an md_byte_range of that match. A canonical markdown id is resolved to its head snapshot; hits on a canonical snapshot include canonical_id, coverage and partial. application/pdf, canonical first: when the PDF has a current canonical markdown head, every markdown snapshot in that lineage's coverage is searched (the union of coverage.covered, not only the head): each such hit has artifact_id = the physical snapshot that matched and an md_byte_range locator into it (pass both to material.read unchanged), plus canonical_id, coverage and partial; a pdf_resolved_to_canonical diagnostic lists the searched snapshots, searched_pages, text_layer_pages and unsearched_pages. Pages outside that union, or every page when there is no usable canonical head, are searched in the native PDF text layer page by page (fast, no OCR; scanned pages without a text layer never match, nor do matches across a page break); each such hit has surface pdf_text_layer and a pdf_pages locator {from,to} of the page of the match, never an md_byte_range. A grep hit is a location, not quotable body text: snippets (text-layer ones especially) are for localization only; to quote or build nodes, call material.read with the hit's artifact_id and locator (a pdf_pages read serves canonical markdown, parsing those pages first when needed). A missing artifact_id yields status not_found and no partial hits. Stops at max_hits (default and maximum 50), after the first 1 MiB of one markdown snapshot's text, or after 1 MiB of one PDF's text layer; either limit returns status truncated and truncated true. This tool never runs Marker. Read-only.";
+const DESCRIPTION: &str = "Coarse locate: search specific materials and/or problem shelf files for a case-sensitive literal substring (not a regular expression). Provide at least one of artifact_ids, shelf_paths, or include_shelf=true; this tool does not scan the whole workspace blindly. text/markdown: the body is searched and each hit locator is an md_byte_range of that match. A canonical markdown id is resolved to its head snapshot; hits on a canonical snapshot include canonical_id, coverage and partial. application/pdf, canonical first: when the PDF has a current canonical markdown head, every markdown snapshot in that lineage's coverage is searched (the union of coverage.covered, not only the head): each such hit has artifact_id = the physical snapshot that matched and an md_byte_range locator into it (pass both to material.read unchanged), plus canonical_id, coverage and partial; a pdf_resolved_to_canonical diagnostic lists the searched snapshots, searched_pages, text_layer_pages and unsearched_pages. Pages outside that union, or every page when there is no usable canonical head, are searched in the native PDF text layer page by page (fast, no OCR; scanned pages without a text layer never match, nor do matches across a page break); each such hit has surface pdf_text_layer and a pdf_pages locator {from,to} of the page of the match, never an md_byte_range. Problem shelf files (`shelf_paths` or `include_shelf=true`, optionally filtered by `inquiry_id`): scans UTF-8 text/Markdown files strictly under `<workspace>/shelf/` and returns hits with `surface: \"shelf\"`, `shelf_path`, 1-based `line_number`, and `md_byte_range` locator. A grep hit is a location, not quotable body text: snippets are for localization only; to quote or build nodes, call material.read on formal artifacts (or read the shelf file directly). A missing artifact_id or explicit shelf_path yields status not_found and no partial hits. Stops at max_hits (default and maximum 50) or after the first 1 MiB of one file / PDF text layer; either limit returns status truncated and truncated true. This tool never runs Marker. Read-only.";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GrepArgs {
+    #[serde(default)]
     artifact_ids: Vec<String>,
+    #[serde(default)]
+    shelf_paths: Vec<String>,
+    #[serde(default)]
+    include_shelf: bool,
+    #[serde(default)]
+    inquiry_id: Option<String>,
     pattern: String,
     #[serde(default)]
     max_hits: Option<usize>,
@@ -108,19 +120,24 @@ struct GrepResult {
 
 #[derive(Debug, Serialize)]
 struct GrepHit {
-    artifact_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artifact_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shelf_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line_number: Option<usize>,
     locator: Locator,
     snippet: String,
     score: u32,
-    revision: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     canonical_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     coverage: Option<MarkdownCoverage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     partial: Option<bool>,
-    /// `pdf_text_layer` for PDF hits: the snippet is native extract, not
-    /// canonical markdown.
+    /// `pdf_text_layer` for PDF hits or `shelf` for problem shelf hits.
     #[serde(skip_serializing_if = "Option::is_none")]
     surface: Option<&'static str>,
 }
@@ -140,10 +157,24 @@ pub(super) fn definition() -> Value {
             "properties": {
                 "artifact_ids": {
                     "type": "array",
-                    "minItems": 1,
                     "maxItems": MAX_ARTIFACT_IDS,
                     "items": { "type": "string" },
-                    "description": "Stable ids to scan, in order. Required and non-empty. Duplicates are rejected. Every id must be text/markdown, a canonical markdown id, or application/pdf (the markdown snapshots of its current canonical lineage are scanned, covering every page in that lineage's coverage, plus the native text layer of the pages they do not cover; without a usable canonical head, the whole native text layer).",
+                    "description": "Stable ids to scan, in order. Duplicates are rejected. Every id must be text/markdown, a canonical markdown id, or application/pdf (the markdown snapshots of its current canonical lineage are scanned, covering every page in that lineage's coverage, plus the native text layer of the pages they do not cover; without a usable canonical head, the whole native text layer). Required unless shelf_paths or include_shelf=true is provided.",
+                },
+                "shelf_paths": {
+                    "type": "array",
+                    "maxItems": MAX_ARTIFACT_IDS,
+                    "items": { "type": "string" },
+                    "description": "Optional workspace-relative UTF-8 problem shelf paths (`shelf/...`) to scan alongside or instead of artifact_ids.",
+                },
+                "include_shelf": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "When true, also scan shelved UTF-8 text/Markdown files and INDEX.md in the problem shelf (optionally narrowed by inquiry_id).",
+                },
+                "inquiry_id": {
+                    "type": "string",
+                    "description": "Optional inquiry_id filter used when include_shelf=true.",
                 },
                 "pattern": {
                     "type": "string",
@@ -162,7 +193,7 @@ pub(super) fn definition() -> Value {
                     ),
                 },
             },
-            "required": ["artifact_ids", "pattern"],
+            "required": ["pattern"],
             "additionalProperties": false,
         },
     })
@@ -172,20 +203,45 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<Value, 
     let args: GrepArgs = parse_args(arguments)?;
     let max_hits = validated_max_hits(args.max_hits)?;
     validate_pattern(&args.pattern)?;
-    let ids = parse_ids(&args.artifact_ids)?;
-    let index = CanonicalIndex::load(workspace)?;
-    let resolved: Vec<StableId> = ids
-        .iter()
-        .map(|id| index.markdown_target(id).clone())
-        .collect();
-    let materials = load_materials(workspace, &resolved)?;
-    if let Some(missing) = materials.missing {
-        return not_found("artifact_not_found", "no artifact with this id", missing);
+    let has_shelf_request = !args.shelf_paths.is_empty() || args.include_shelf;
+    if args.artifact_ids.is_empty() && !has_shelf_request {
+        return Err(ToolError::new(
+            ToolErrorCode::InvalidArg,
+            "artifact_ids must be a non-empty list (or pass shelf_paths / include_shelf=true); material.grep does not scan the whole workspace",
+        ));
     }
-    let materials = materials.found;
-    ensure_supported(&materials)?;
+    let ids = if args.artifact_ids.is_empty() {
+        Vec::new()
+    } else {
+        parse_ids(&args.artifact_ids)?
+    };
+    let explicit_shelf = parse_shelf_paths(&args.shelf_paths)?;
+    let (resolved_shelf, missing_shelf) = resolve_shelf_targets(
+        workspace,
+        &explicit_shelf,
+        args.include_shelf,
+        args.inquiry_id.as_deref(),
+    )?;
+    if !missing_shelf.is_empty() {
+        return shelf_not_found(missing_shelf);
+    }
 
-    let pool = workspace.pool()?;
+    let index = CanonicalIndex::load(workspace)?;
+    let materials = if ids.is_empty() {
+        Vec::new()
+    } else {
+        let resolved: Vec<StableId> = ids
+            .iter()
+            .map(|id| index.markdown_target(id).clone())
+            .collect();
+        let loaded = load_materials(workspace, &resolved)?;
+        if let Some(missing) = loaded.missing {
+            return not_found("artifact_not_found", "no artifact with this id", missing);
+        }
+        ensure_supported(&loaded.found)?;
+        loaded.found
+    };
+
     let mut out = HitSink {
         pattern: &args.pattern,
         hits: Vec::new(),
@@ -193,26 +249,40 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<Value, 
     };
     let mut hit_limited = false;
     let mut scan_capped = false;
-    for material in &materials {
-        let room = max_hits - out.hits.len();
-        let scan = if material.media_type == PDF_MEDIA_TYPE {
-            grep_pdf(workspace, &pool, &index, material, room, &mut out)?
-        } else {
-            let attachment = index.for_markdown(material.id.as_str()).map(|view| {
-                let coverage = view.coverage(None);
-                (view.canonical_id.to_string(), coverage.partial, coverage)
-            });
-            scan_markdown(workspace, &pool, material, attachment, room, &mut out)?
-        };
-        match scan {
-            Scan::Scanned { limited, capped } => {
-                scan_capped |= capped;
-                if limited {
-                    hit_limited = true;
-                    break;
+    if !materials.is_empty() {
+        let pool = workspace.pool()?;
+        for material in &materials {
+            let room = max_hits - out.hits.len();
+            let scan = if material.media_type == PDF_MEDIA_TYPE {
+                grep_pdf(workspace, &pool, &index, material, room, &mut out)?
+            } else {
+                let attachment = index.for_markdown(material.id.as_str()).map(|view| {
+                    let coverage = view.coverage(None);
+                    (view.canonical_id.to_string(), coverage.partial, coverage)
+                });
+                scan_markdown(workspace, &pool, material, attachment, room, &mut out)?
+            };
+            match scan {
+                Scan::Scanned { limited, capped } => {
+                    scan_capped |= capped;
+                    if limited {
+                        hit_limited = true;
+                        break;
+                    }
                 }
+                Scan::Finished(value) => return Ok(value),
             }
-            Scan::Finished(value) => return Ok(value),
+        }
+    }
+    if !hit_limited {
+        for (shelf_path, disk_path) in &resolved_shelf {
+            let room = max_hits.saturating_sub(out.hits.len());
+            let (limited, capped) = scan_shelf_file(shelf_path, disk_path, room, &mut out)?;
+            scan_capped |= capped;
+            if limited {
+                hit_limited = true;
+                break;
+            }
         }
     }
     let HitSink {
@@ -302,11 +372,13 @@ fn scan_markdown(
             (found.start, found.end)
         };
         out.hits.push(GrepHit {
-            artifact_id: material.id.to_string(),
+            artifact_id: Some(material.id.to_string()),
+            shelf_path: None,
+            line_number: None,
             locator: Locator::MdByteRange { start, end },
             snippet: found.snippet,
             score: LITERAL_SCORE,
-            revision: material.revision.clone(),
+            revision: Some(material.revision.clone()),
             canonical_id: attachment.as_ref().map(|(id, _, _)| id.clone()),
             partial: attachment.as_ref().map(|(_, partial, _)| *partial),
             coverage: attachment.as_ref().map(|(_, _, coverage)| coverage.clone()),
@@ -571,14 +643,16 @@ fn push_text_layer_hits(
     for (page, found) in found {
         let attachment = attachment_for(page);
         out.hits.push(GrepHit {
-            artifact_id: material.id.to_string(),
+            artifact_id: Some(material.id.to_string()),
+            shelf_path: None,
+            line_number: None,
             locator: Locator::PdfPages {
                 from: page,
                 to: page,
             },
             snippet: found.snippet,
             score: LITERAL_SCORE,
-            revision: material.revision.clone(),
+            revision: Some(material.revision.clone()),
             canonical_id: attachment.as_ref().map(|(id, _, _)| id.clone()),
             partial: attachment.as_ref().map(|(_, partial, _)| *partial),
             coverage: attachment.map(|(_, _, coverage)| coverage),
@@ -799,6 +873,235 @@ fn parse_ids(raw: &[String]) -> Result<Vec<StableId>, ToolError> {
         ids.push(id);
     }
     Ok(ids)
+}
+
+fn parse_shelf_paths(raw: &[String]) -> Result<Vec<String>, ToolError> {
+    if raw.len() > MAX_ARTIFACT_IDS {
+        return Err(ToolError::new(
+            ToolErrorCode::InvalidArg,
+            format!("shelf_paths accepts at most {MAX_ARTIFACT_IDS} paths"),
+        )
+        .with_details(json!({ "count": raw.len(), "maximum": MAX_ARTIFACT_IDS })));
+    }
+    let mut paths = Vec::with_capacity(raw.len());
+    let mut seen = HashSet::new();
+    for (index, raw_path) in raw.iter().enumerate() {
+        let trimmed = raw_path.trim();
+        let valid_segments = trimmed.starts_with("shelf/")
+            && !trimmed.ends_with('/')
+            && !trimmed.contains('\\')
+            && !trimmed.chars().any(char::is_control)
+            && trimmed
+                .split('/')
+                .all(|seg| !seg.is_empty() && seg != "." && seg != "..");
+        if !valid_segments {
+            return Err(ToolError::new(
+                ToolErrorCode::InvalidArg,
+                format!(
+                    "shelf_paths[{index}] must be a workspace-relative shelf/... path without '..'"
+                ),
+            )
+            .with_details(json!({ "shelf_path": raw_path })));
+        }
+        if !seen.insert(trimmed.to_owned()) {
+            return Err(ToolError::new(
+                ToolErrorCode::InvalidArg,
+                "shelf_paths contains a duplicate",
+            )
+            .with_details(json!({ "shelf_path": trimmed })));
+        }
+        paths.push(trimmed.to_owned());
+    }
+    Ok(paths)
+}
+
+fn resolve_shelf_targets(
+    workspace: &McpWorkspace,
+    explicit: &[String],
+    include_shelf: bool,
+    inquiry_id: Option<&str>,
+) -> Result<(Vec<(String, PathBuf)>, Vec<String>), ToolError> {
+    if explicit.is_empty() && !include_shelf {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let shelf_root = workspace.path().join("shelf");
+    let canonical_root = match fs::canonicalize(&shelf_root) {
+        Ok(path) if path.is_dir() => Some(path),
+        _ => None,
+    };
+
+    let mut targets = Vec::new();
+    let mut seen = HashSet::new();
+    let mut missing = Vec::new();
+
+    let resolve_one = |shelf_path: &str,
+                       canonical_root: &Option<PathBuf>|
+     -> Result<Option<PathBuf>, ToolError> {
+        let Some(root) = canonical_root else {
+            return Ok(None);
+        };
+        let candidate = workspace.path().join(shelf_path);
+        if !candidate.is_file() {
+            return Ok(None);
+        }
+        let canonical = fs::canonicalize(&candidate).map_err(|error| {
+            ToolError::new(
+                ToolErrorCode::Internal,
+                format!("failed to inspect shelf path {shelf_path}: {error}"),
+            )
+        })?;
+        if !canonical.starts_with(root) {
+            return Err(ToolError::new(
+                ToolErrorCode::Forbidden,
+                format!("shelf path {shelf_path} resolves outside the workspace shelf"),
+            ));
+        }
+        Ok(Some(canonical))
+    };
+
+    for path in explicit {
+        match resolve_one(path, &canonical_root)? {
+            Some(disk_path) => {
+                seen.insert(path.clone());
+                targets.push((path.clone(), disk_path));
+            }
+            None => missing.push(path.clone()),
+        }
+    }
+
+    if include_shelf && missing.is_empty() {
+        let filter = inquiry_id.map(str::trim).filter(|s| !s.is_empty());
+        let store = workspace.store()?;
+        let corpus = store
+            .read_search_corpus(mathscape_domain::DisplayLang::Zh)
+            .map_err(|error| {
+                ToolError::new(
+                    ToolErrorCode::Internal,
+                    format!("failed to read shelf index: {error}"),
+                )
+            })?;
+        for row in corpus.shelf_items {
+            if targets.len() >= MAX_ARTIFACT_IDS {
+                break;
+            }
+            if let Some(target_inquiry) = filter
+                && row.inquiry_id.as_deref() != Some(target_inquiry)
+            {
+                continue;
+            }
+            if row.media != "markdown" && row.media != "text" {
+                continue;
+            }
+            if !seen.insert(row.shelf_path.clone()) {
+                continue;
+            }
+            if let Some(disk_path) = resolve_one(&row.shelf_path, &canonical_root)? {
+                targets.push((row.shelf_path, disk_path));
+            }
+        }
+    }
+
+    Ok((targets, missing))
+}
+
+fn shelf_not_found(shelf_paths: Vec<String>) -> Result<Value, ToolError> {
+    let diagnostics = shelf_paths
+        .iter()
+        .map(|path| {
+            json!({
+                "code": "shelf_file_not_found",
+                "message": "no shelf file at this path",
+                "shelf_path": path,
+            })
+        })
+        .collect();
+    result(GrepResult {
+        status: ToolStatus::NotFound,
+        hits: Vec::new(),
+        truncated: None,
+        details: Some(json!({
+            "reason": "shelf_file_not_found",
+            "shelf_paths": shelf_paths,
+        })),
+        diagnostics,
+    })
+}
+
+fn scan_shelf_file(
+    shelf_path: &str,
+    disk_path: &PathBuf,
+    room: usize,
+    out: &mut HitSink<'_>,
+) -> Result<(bool, bool), ToolError> {
+    let file = fs::File::open(disk_path).map_err(|error| {
+        ToolError::new(
+            ToolErrorCode::Internal,
+            format!("failed to open shelf file {shelf_path}: {error}"),
+        )
+    })?;
+    let total_bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut buf = Vec::new();
+    file.take(MAX_SCAN_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|error| {
+            ToolError::new(
+                ToolErrorCode::Internal,
+                format!("failed to read shelf file {shelf_path}: {error}"),
+            )
+        })?;
+    let capped = buf.len() as u64 > MAX_SCAN_BYTES;
+    if capped {
+        buf.truncate(MAX_SCAN_BYTES as usize);
+    }
+    let text = match decode_scanned(&buf, capped) {
+        Ok(text) => text,
+        Err(_) => {
+            out.diagnostics.push(json!({
+                "code": "shelf_non_utf8_skipped",
+                "message": "skipped non-UTF-8 shelf file during text grep",
+                "shelf_path": shelf_path,
+            }));
+            return Ok((false, false));
+        }
+    };
+    if capped {
+        out.diagnostics.push(json!({
+            "code": "scan_capped",
+            "message": format!(
+                "scanned the first {} bytes of shelf file {shelf_path}; the remainder was not searched",
+                text.len()
+            ),
+            "shelf_path": shelf_path,
+            "scanned_bytes": text.len(),
+            "total_bytes": total_bytes,
+        }));
+    }
+    let (found, limited) = scan_text(&text, out.pattern, room);
+    for hit in found {
+        let start = hit.start as usize;
+        let line_number = text[..start.min(text.len())]
+            .bytes()
+            .filter(|&b| b == b'\n')
+            .count()
+            + 1;
+        out.hits.push(GrepHit {
+            artifact_id: None,
+            shelf_path: Some(shelf_path.to_owned()),
+            line_number: Some(line_number),
+            locator: Locator::MdByteRange {
+                start: hit.start,
+                end: hit.end,
+            },
+            snippet: hit.snippet,
+            score: LITERAL_SCORE,
+            revision: None,
+            canonical_id: None,
+            coverage: None,
+            partial: None,
+            surface: Some(SHELF_SURFACE),
+        });
+    }
+    Ok((limited, capped))
 }
 
 struct LoadedMaterials {

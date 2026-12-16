@@ -36,6 +36,11 @@ pub struct McpWorkspace {
     /// `MATHSCAPE_CURATION_REQUEST`: set only in a curation round; the one
     /// request `ingest.propose` may write items for.
     curation_request: Option<String>,
+    /// Optional focused inquiry id (or live file refreshed per turn by Desktop)
+    /// so `scene.propose`, `sketch.propose`, and `sage.probe` auto-index into
+    /// the focused inquiry's archive when the caller omits `inquiry_id`.
+    focused_inquiry_id: Option<String>,
+    focused_inquiry_file: Option<PathBuf>,
     capability_runner: Box<dyn CommandRunner>,
     ensure_policy: EnsurePolicy,
     lean_profile_store: Option<LeanProfileStore>,
@@ -59,6 +64,13 @@ impl McpWorkspace {
             curation_request: std::env::var("MATHSCAPE_CURATION_REQUEST")
                 .ok()
                 .filter(|value| !value.trim().is_empty()),
+            focused_inquiry_id: std::env::var("MATHSCAPE_FOCUSED_INQUIRY_ID")
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty()),
+            focused_inquiry_file: std::env::var_os("MATHSCAPE_FOCUSED_INQUIRY_FILE")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
             capability_runner: Box::new(SystemCommandRunner::default()),
             ensure_policy: EnsurePolicy::default(),
             lean_profile_store: None,
@@ -170,6 +182,35 @@ impl McpWorkspace {
 
     pub fn curation_request(&self) -> Option<&str> {
         self.curation_request.as_deref()
+    }
+
+    pub fn with_focused_inquiry(mut self, inquiry_id: Option<String>) -> Self {
+        self.focused_inquiry_id = inquiry_id
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        self
+    }
+
+    pub fn with_focused_inquiry_file(mut self, path: Option<PathBuf>) -> Self {
+        self.focused_inquiry_file = path;
+        self
+    }
+
+    /// Current focused inquiry id: reads the live per-turn focus file first
+    /// (empty file means no inquiry is focused), falling back to
+    /// `MATHSCAPE_FOCUSED_INQUIRY_ID` / [`Self::with_focused_inquiry`].
+    pub fn focused_inquiry_id(&self) -> Option<String> {
+        if let Some(path) = &self.focused_inquiry_file
+            && let Ok(text) = std::fs::read_to_string(path)
+        {
+            return text
+                .lines()
+                .next()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned);
+        }
+        self.focused_inquiry_id.clone()
     }
 
     pub(crate) fn capability_runner(&self) -> &dyn CommandRunner {

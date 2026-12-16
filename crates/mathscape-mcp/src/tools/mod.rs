@@ -130,7 +130,11 @@ pub const SKETCH_GET: &str = "sketch.get";
 /// `/27`: Inquiry curation & dossier (`curation.request` + `ingest.propose`, 23 tools).
 /// `/28`: Controlled sandboxed interactive sketch explainers (`sketch.propose` +
 /// `sketch.get`, 25 tools; Proposal 1 §9).
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/28";
+/// `/29`: Slice G shelf search & grep coverage (`workspace.search` adds `shelf`
+/// kind, `include_shelf`, `inquiry_id`; `material.grep` adds `shelf_paths`,
+/// `include_shelf`, `inquiry_id`; `scene.propose` and `sage.probe` accept
+/// optional `inquiry_id` for archive indexing).
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/29";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -380,8 +384,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/28",
-        "14cc453309f652788277c08e9ce2d6ccfc9aff69791e96fc998fe1acfbb269c3",
+        "mathscape-mcp/29",
+        "864ba91d081e3f952d9ff12a89628a5dbf160aa9cc6cc04d122e0b559d0f4af7",
     );
 
     #[test]
