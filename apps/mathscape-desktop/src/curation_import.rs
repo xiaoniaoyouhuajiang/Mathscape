@@ -1451,10 +1451,7 @@ fn resolve_mount_viewer_inquiry(
     mount: &mathscape_store_sqlite::InquiryMountedRoot,
     target_inquiry_id: Option<&str>,
 ) -> Result<String, String> {
-    let Some(target) = target_inquiry_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
+    let Some(target) = target_inquiry_id.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(mount.inquiry_id.clone());
     };
     if target == mount.inquiry_id {

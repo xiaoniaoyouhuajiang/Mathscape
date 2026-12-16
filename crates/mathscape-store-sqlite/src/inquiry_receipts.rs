@@ -541,7 +541,9 @@ fn keep_answered_backed(
             "this is the last understood receipt of an answered inquiry; reopen the inquiry first",
         ));
     }
-    if let Some(parent_id) = owner.as_ref().and_then(|inquiry| inquiry.parent_id.as_deref())
+    if let Some(parent_id) = owner
+        .as_ref()
+        .and_then(|inquiry| inquiry.parent_id.as_deref())
         && get_inquiry(tx, parent_id)?
             .is_some_and(|parent| parent.status == InquiryStatus::Answered)
     {

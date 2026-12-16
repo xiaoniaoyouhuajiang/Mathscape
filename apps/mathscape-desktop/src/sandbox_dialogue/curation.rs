@@ -828,7 +828,8 @@ pub(crate) fn shelf_note(
             );
         }
         ordered.extend(entries.iter().filter(|e| {
-            e.inquiry_id.as_deref() != Some(fid) && (pid.is_none() || e.inquiry_id.as_deref() != pid)
+            e.inquiry_id.as_deref() != Some(fid)
+                && (pid.is_none() || e.inquiry_id.as_deref() != pid)
         }));
     } else {
         ordered.extend(entries.iter());

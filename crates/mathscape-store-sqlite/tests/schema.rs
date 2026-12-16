@@ -2803,7 +2803,10 @@ fn sub_inquiry_two_level_cap_effective_mounts_and_parent_resolution() {
             "t5",
         )
         .unwrap_err();
-    assert!(matches!(reparent_err, SqliteStoreError::InquiryInvariant(_)));
+    assert!(matches!(
+        reparent_err,
+        SqliteStoreError::InquiryInvariant(_)
+    ));
 
     // D21: child inherits parent's active mounted roots without duplicating identical root_path.
     let repo_dir = directory.join("industrial_capture");
@@ -2839,9 +2842,11 @@ fn sub_inquiry_two_level_cap_effective_mounts_and_parent_resolution() {
 
     // D22: parent cannot resolve before child is answered; once child is answered,
     // parent can resolve backed by child's understood receipt, and child's receipt stays guarded.
-    assert!(store
-        .resolve_inquiry(&parent.inquiry_id, Some("过早结项"), "t8")
-        .is_err());
+    assert!(
+        store
+            .resolve_inquiry(&parent.inquiry_id, Some("过早结项"), "t8")
+            .is_err()
+    );
     let child_receipt = store
         .create_inquiry_receipt(
             "mathscape:inquiry-receipt/child-r1",
@@ -2859,15 +2864,21 @@ fn sub_inquiry_two_level_cap_effective_mounts_and_parent_resolution() {
         )
         .unwrap();
     // Child still open -> parent still cannot resolve.
-    assert!(store
-        .resolve_inquiry(&parent.inquiry_id, None, "t10")
-        .is_err());
+    assert!(
+        store
+            .resolve_inquiry(&parent.inquiry_id, None, "t10")
+            .is_err()
+    );
 
     store
         .resolve_inquiry(&child.inquiry_id, Some("标定推导已通"), "t11")
         .unwrap();
     let resolved_parent = store
-        .resolve_inquiry(&parent.inquiry_id, Some("整体机器视觉核心链路已打通"), "t12")
+        .resolve_inquiry(
+            &parent.inquiry_id,
+            Some("整体机器视觉核心链路已打通"),
+            "t12",
+        )
         .unwrap();
     assert_eq!(resolved_parent.status, InquiryStatus::Answered);
     assert_eq!(
@@ -2890,9 +2901,11 @@ fn sub_inquiry_two_level_cap_effective_mounts_and_parent_resolution() {
             "t13",
         )
         .unwrap();
-    assert!(store
-        .withdraw_inquiry_receipt(&child_receipt.receipt_id, "t14")
-        .is_err());
+    assert!(
+        store
+            .withdraw_inquiry_receipt(&child_receipt.receipt_id, "t14")
+            .is_err()
+    );
 
     drop(store);
     cleanup(&directory);

@@ -1367,7 +1367,11 @@ mod tests {
         let repo = dir.path().join("industrial_capture");
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::create_dir_all(repo.join("src")).unwrap();
-        std::fs::write(repo.join("src/calib.py"), "def distort(r, k1): return r * (1 + k1 * r * r)\n").unwrap();
+        std::fs::write(
+            repo.join("src/calib.py"),
+            "def distort(r, k1): return r * (1 + k1 * r * r)\n",
+        )
+        .unwrap();
         SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
 
         let parent = create(
