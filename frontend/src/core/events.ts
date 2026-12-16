@@ -42,6 +42,7 @@ export interface MathscapeEventMap {
     sandboxSessionId: string | null;
     mountId: string;
     relPath: string;
+    targetInquiryId?: string | null;
     title?: string;
     onFrozen?: () => void;
     onRegistered?: () => void;

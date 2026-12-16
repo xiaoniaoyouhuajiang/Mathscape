@@ -60,9 +60,46 @@ export const modeRequirement = (mode: InquiryMode): string => t(`inquiry.receipt
 export const understoodReceipts = (view: Pick<InquiryView, "receipts">): InquiryReceipt[] =>
   view.receipts.filter(receipt => !receipt.withdrawn_at && receipt.self_assessment === "understood");
 
-/** Marking answered needs one of the user's own receipts self-assessed `understood`. */
-export const canResolve = (view: Pick<InquiryView, "receipts" | "status">): boolean =>
-  view.status !== "answered" && understoodReceipts(view).length > 0;
+/** Direct sub-inquiries of `parentId` in creation order (roadmap reading order). */
+export const childrenOf = <T extends Pick<InquiryView, "inquiry_id" | "parent_id">>(
+  inquiries: readonly T[],
+  parentId: string,
+): T[] => inquiries.filter(item => item.parent_id === parentId);
+
+/** Parent inquiry of `view`, or `null` when top-level / missing. */
+export const parentOf = <T extends Pick<InquiryView, "inquiry_id" | "parent_id">>(
+  inquiries: readonly T[],
+  view: Pick<InquiryView, "parent_id">,
+): T | null => (view.parent_id ? inquiries.find(item => item.inquiry_id === view.parent_id) ?? null : null);
+
+/** Completion progress across direct sub-inquiries of `parentId`. */
+export function subInquiryProgress(
+  inquiries: readonly Pick<InquiryView, "inquiry_id" | "parent_id" | "status">[],
+  parentId: string,
+): { total: number; answered: number } {
+  const children = childrenOf(inquiries, parentId);
+  return {
+    total: children.length,
+    answered: children.filter(child => child.status === "answered").length,
+  };
+}
+
+/**
+ * Marking answered needs either one of the user's own live `understood`
+ * receipts on this question, or (for an umbrella parent) at least one answered
+ * direct sub-inquiry backed by its own live `understood` receipt (D22).
+ */
+export const canResolve = (
+  view: Pick<InquiryView, "receipts" | "status"> & { inquiry_id?: string },
+  allInquiries: readonly Pick<InquiryView, "inquiry_id" | "parent_id" | "status" | "receipts">[] = [],
+): boolean => {
+  if (view.status === "answered") return false;
+  if (understoodReceipts(view).length > 0) return true;
+  if (!view.inquiry_id) return false;
+  return childrenOf(allInquiries, view.inquiry_id).some(
+    child => child.status === "answered" && understoodReceipts(child).length > 0,
+  );
+};
 
 /** One line for a receipt in lists and toasts. */
 export function receiptSummary(receipt: Pick<InquiryReceipt, "form" | "body" | "source">, chars = 60): string {
@@ -81,20 +118,63 @@ export function receiptMarkdown(receipt: Pick<InquiryReceipt, "form" | "body">):
   return `${fence}${receipt.form === "lean" ? "lean" : "python"}\n${receipt.body}\n${fence}`;
 }
 
-/** Map objects the lens shows for a question: what its proposals touch plus its map anchors. */
-export function lensObjects(view: Pick<InquiryView, "serving" | "anchors">): string[] {
+/**
+ * Views included in a map lens: for a parent with sub-inquiries, aggregates
+ * the parent together with all direct sub-inquiries; for a leaf/sub-inquiry,
+ * focuses strictly on that inquiry (D21).
+ */
+export function lensScopeViews<T extends Pick<InquiryView, "inquiry_id" | "parent_id">>(
+  view: T,
+  allInquiries: readonly T[] = [],
+): T[] {
+  const children = childrenOf(allInquiries, view.inquiry_id);
+  return children.length > 0 ? [view, ...children] : [view];
+}
+
+/** Map objects the lens shows for a question (or parent + all sub-inquiries). */
+export function lensObjects(
+  view: Pick<InquiryView, "serving" | "anchors"> & { inquiry_id?: string; parent_id?: string | null },
+  allInquiries: readonly Pick<InquiryView, "inquiry_id" | "parent_id" | "serving" | "anchors">[] = [],
+): string[] {
+  const scope = view.inquiry_id && allInquiries.length > 0
+    ? lensScopeViews({ ...view, inquiry_id: view.inquiry_id, parent_id: view.parent_id ?? null }, allInquiries)
+    : [view];
   const ids = new Set<string>();
-  for (const changeSet of view.serving) for (const id of changeSet.objects ?? []) ids.add(id);
-  for (const anchor of view.anchors) if (anchor.kind === "map_object") ids.add(anchor.object_id);
+  for (const item of scope) {
+    for (const changeSet of item.serving) for (const id of changeSet.objects ?? []) ids.add(id);
+    for (const anchor of item.anchors) if (anchor.kind === "map_object") ids.add(anchor.object_id);
+  }
   return [...ids];
 }
 
-/** Map objects of the proposals the user's live receipts cover. */
-export function receiptCoveredObjects(view: Pick<InquiryView, "serving" | "receipts">): string[] {
-  const covered = new Set(view.receipts.filter(receipt => !receipt.withdrawn_at).flatMap(receipt => receipt.covers));
+/** Map objects of the proposals the user's live receipts cover (parent aggregates children). */
+export function receiptCoveredObjects(
+  view: Pick<InquiryView, "serving" | "receipts"> & { inquiry_id?: string; parent_id?: string | null },
+  allInquiries: readonly Pick<InquiryView, "inquiry_id" | "parent_id" | "serving" | "receipts">[] = [],
+): string[] {
+  const scope = view.inquiry_id && allInquiries.length > 0
+    ? lensScopeViews({ ...view, inquiry_id: view.inquiry_id, parent_id: view.parent_id ?? null }, allInquiries)
+    : [view];
   const ids = new Set<string>();
-  for (const changeSet of view.serving) {
-    if (covered.has(changeSet.changeSetId)) for (const id of changeSet.objects ?? []) ids.add(id);
+  for (const item of scope) {
+    const covered = new Set(item.receipts.filter(receipt => !receipt.withdrawn_at).flatMap(receipt => receipt.covers));
+    for (const changeSet of item.serving) {
+      if (covered.has(changeSet.changeSetId)) for (const id of changeSet.objects ?? []) ids.add(id);
+    }
   }
   return [...ids];
+}
+
+/** Capsule display parts: optional short parent breadcrumb + current question text. */
+export function focusCapsuleParts(
+  view: Pick<InquiryView, "parent_id" | "text" | "refined_text">,
+  allInquiries: readonly Pick<InquiryView, "inquiry_id" | "parent_id" | "text" | "refined_text">[] = [],
+  parentChars = 16,
+): { parentLabel: string | null; label: string } {
+  const parent = parentOf(allInquiries, view);
+  const rawParent = parent ? questionText(parent) : "";
+  const parentLabel = rawParent
+    ? (rawParent.length > parentChars ? `${rawParent.slice(0, parentChars)}…` : rawParent)
+    : null;
+  return { parentLabel, label: questionText(view) };
 }
