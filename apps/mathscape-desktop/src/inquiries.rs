@@ -13,15 +13,19 @@
 //! Every command may name an investigation (a live sandbox session reviewed
 //! from the dialogue dock); its workspace is then used, as for change sets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mathscape_scene::{MathSketchStore, StoredMathSketch};
+use mathscape_scene::{MathSceneStore, MathSketchStore, StoredMathScene, StoredMathSketch};
 use mathscape_store_sqlite::{
     CurationDossier, CurationItem, CurationItemState, Inquiry, InquiryLink, InquiryLinkOrigin,
-    InquiryMode, InquiryReceipt, InquiryStatus, InquiryUpdate, NewInquiry, NewReceipt,
-    ProposalServes, ReceiptSource, ReceiptUpdate, SqliteArtifactStore,
+    InquiryMode, InquiryMountedRoot, InquiryReceipt, InquiryStatus, InquiryUpdate, NewInquiry,
+    NewReceipt, ProposalServes, ReceiptSource, ReceiptUpdate, SqliteArtifactStore,
+};
+use mathscape_tool_sage::{
+    SageBackendKind, SageExactness, SageProbePurpose, SageProbeReceipt, SageProbeStatus,
+    SageReceiptStore,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -86,6 +90,46 @@ pub struct InquirySketchSummary {
     pub sage_receipt_ref: Option<String>,
 }
 
+/// Active read-only mounted local root anchored to an inquiry, with a live
+/// directory-existence health flag.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InquiryMountedRootView {
+    #[serde(flatten)]
+    pub mount: InquiryMountedRoot,
+    pub exists: bool,
+}
+
+/// Lightweight summary of a persisted declarative Math Scene (`scene.propose`)
+/// anchored to an inquiry.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InquirySceneSummary {
+    pub scene_id: String,
+    pub kind: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    pub created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sage_receipt_ref: Option<String>,
+}
+
+/// Lightweight summary of a persisted SageMath / SymPy probe receipt
+/// (`sage.probe`) anchored to an inquiry.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InquirySageSummary {
+    pub receipt_id: String,
+    pub purpose: SageProbePurpose,
+    pub status: SageProbeStatus,
+    pub exactness: SageExactness,
+    pub backend_kind: SageBackendKind,
+    pub assertion_count: usize,
+    pub passed_count: usize,
+    pub created_at: String,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InquiryView {
@@ -96,9 +140,18 @@ pub struct InquiryView {
     pub receipts: Vec<InquiryReceipt>,
     /// Shelved curation files & structured dossier anchored to this question.
     pub materials: InquiryMaterialsView,
+    /// Active problem-level read-only mounted local directories.
+    #[serde(default)]
+    pub mounted_roots: Vec<InquiryMountedRootView>,
     /// Persisted interactive sketches (`sketch.propose`) anchored to this question.
     #[serde(default)]
     pub sketches: Vec<InquirySketchSummary>,
+    /// Persisted declarative Math Scenes (`scene.propose`) anchored to this question.
+    #[serde(default)]
+    pub scenes: Vec<InquirySceneSummary>,
+    /// Persisted Sage/SymPy probe receipts (`sage.probe`) anchored to this question.
+    #[serde(default)]
+    pub sage_probes: Vec<InquirySageSummary>,
 }
 
 /// An ink snapshot a handwritten receipt can cite.
@@ -359,7 +412,24 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
             }
         }
     }
+    let mut mounted_by_inquiry: BTreeMap<String, Vec<InquiryMountedRootView>> = BTreeMap::new();
+    for mount in store
+        .list_inquiry_mounted_roots(None, false)
+        .map_err(|error| error.to_string())?
+    {
+        let exists = Path::new(&mount.root_path).is_dir();
+        mounted_by_inquiry
+            .entry(mount.inquiry_id.clone())
+            .or_default()
+            .push(InquiryMountedRootView { mount, exists });
+    }
     let sketch_store = MathSketchStore::for_workspace(root);
+    let all_scenes = MathSceneStore::for_workspace(root)
+        .list_all()
+        .unwrap_or_default();
+    let all_sage_receipts = SageReceiptStore::for_workspace(root)
+        .list_all()
+        .unwrap_or_default();
     let inquiries = inquiries
         .into_iter()
         .map(|inquiry| {
@@ -375,11 +445,18 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
                     serving.push(linked(link));
                 }
             }
+            let linked_object_ids: BTreeSet<String> = serving
+                .iter()
+                .flat_map(|s| s.objects.iter().cloned())
+                .collect();
             let receipts = receipts.remove(&inquiry.inquiry_id).unwrap_or_default();
             let materials = materials_by_inquiry
                 .remove(&inquiry.inquiry_id)
                 .unwrap_or_default();
-            let sketches = sketch_store
+            let mounted_roots = mounted_by_inquiry
+                .remove(&inquiry.inquiry_id)
+                .unwrap_or_default();
+            let sketches: Vec<InquirySketchSummary> = sketch_store
                 .list_for_inquiry(&inquiry.inquiry_id)
                 .unwrap_or_default()
                 .into_iter()
@@ -391,12 +468,66 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
                     sage_receipt_ref: item.spec.sage_receipt_ref,
                 })
                 .collect();
+            let scenes: Vec<InquirySceneSummary> = all_scenes
+                .iter()
+                .filter(|scene| {
+                    scene.spec.inquiry_id.as_deref() == Some(inquiry.inquiry_id.as_str())
+                        || scene
+                            .spec
+                            .illustrates
+                            .iter()
+                            .any(|r| r == &inquiry.inquiry_id || linked_object_ids.contains(r))
+                })
+                .map(|scene| InquirySceneSummary {
+                    scene_id: scene.scene_id.clone(),
+                    kind: scene.spec.body.kind_str().to_owned(),
+                    title: scene.spec.title.clone(),
+                    subtitle: scene.spec.subtitle.clone(),
+                    created_at: scene.created_at.clone(),
+                    sage_receipt_ref: scene.spec.sage_receipt_ref.clone(),
+                })
+                .collect();
+            let mut linked_receipt_ids: BTreeSet<String> = BTreeSet::new();
+            for s in &sketches {
+                if let Some(r) = s.sage_receipt_ref.as_ref() {
+                    linked_receipt_ids.insert(r.clone());
+                }
+            }
+            for s in &scenes {
+                if let Some(r) = s.sage_receipt_ref.as_ref() {
+                    linked_receipt_ids.insert(r.clone());
+                }
+            }
+            let sage_probes: Vec<InquirySageSummary> = all_sage_receipts
+                .iter()
+                .filter(|receipt| {
+                    receipt.inquiry_id.as_deref() == Some(inquiry.inquiry_id.as_str())
+                        || linked_receipt_ids.contains(&receipt.receipt_id)
+                        || receipt
+                            .target_refs
+                            .iter()
+                            .any(|r| r == &inquiry.inquiry_id || linked_object_ids.contains(r))
+                })
+                .map(|receipt| InquirySageSummary {
+                    receipt_id: receipt.receipt_id.clone(),
+                    purpose: receipt.purpose,
+                    status: receipt.status,
+                    exactness: receipt.exactness,
+                    backend_kind: receipt.profile.backend_kind,
+                    assertion_count: receipt.assertions.len(),
+                    passed_count: receipt.assertions.iter().filter(|a| a.passed).count(),
+                    created_at: receipt.created_at.clone(),
+                })
+                .collect();
             InquiryView {
                 inquiry,
                 serving,
                 receipts,
                 materials,
+                mounted_roots,
                 sketches,
+                scenes,
+                sage_probes,
             }
         })
         .collect();
@@ -606,6 +737,100 @@ pub fn read_sketch(root: &Path, sketch_id: &str) -> Result<StoredMathSketch, Str
         .map_err(|error| error.to_string())
 }
 
+pub fn read_scene(root: &Path, scene_id: &str) -> Result<StoredMathScene, String> {
+    MathSceneStore::for_workspace(root)
+        .load(scene_id.trim())
+        .map_err(|error| error.to_string())
+}
+
+pub fn read_sage_receipt_at(root: &Path, receipt_id: &str) -> Result<SageProbeReceipt, String> {
+    SageReceiptStore::for_workspace(root)
+        .load(receipt_id.trim())
+        .map_err(|error| error.to_string())
+}
+
+pub fn mount_root(
+    root: &Path,
+    inquiry_id: &str,
+    root_path: &str,
+    label: Option<&str>,
+) -> Result<InquiryMountedRootView, String> {
+    let trimmed = root_path.trim();
+    let canon =
+        std::fs::canonicalize(trimmed).map_err(|_| format!("目录不存在或无法访问：{trimmed}"))?;
+    if !canon.is_dir() {
+        return Err(format!("所选路径不是目录：{trimmed}"));
+    }
+    let canon_str = canon.display().to_string();
+    let mut store = open_store(root)?;
+    let at = now();
+    let seed = format!("mount:{inquiry_id}:{canon_str}:{at}");
+    let digest: String = Sha256::digest(seed.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let mount_id = format!("mathscape:mount/{}", &digest[..16]);
+    let mount = store
+        .mount_inquiry_root(&mount_id, inquiry_id, &canon_str, label, &at)
+        .map_err(|error| error.to_string())?;
+    Ok(InquiryMountedRootView {
+        mount,
+        exists: true,
+    })
+}
+
+pub fn detach_root(root: &Path, mount_id: &str) -> Result<InquiryMountedRoot, String> {
+    open_store(root)?
+        .detach_inquiry_root(mount_id, &now())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn mount_inquiry_root(
+    inquiry_id: String,
+    root_path: String,
+    label: Option<String>,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<InquiryMountedRootView, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || mount_root(&root, &inquiry_id, &root_path, label.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn detach_inquiry_root(
+    mount_id: String,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<InquiryMountedRoot, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || detach_root(&root, &mount_id)).await
+}
+
+#[tauri::command]
+pub async fn read_math_scene(
+    scene_id: String,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<StoredMathScene, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || read_scene(&root, &scene_id)).await
+}
+
+#[tauri::command]
+pub async fn read_sage_receipt(
+    receipt_id: String,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<SageProbeReceipt, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || read_sage_receipt_at(&root, &receipt_id)).await
+}
+
 #[tauri::command]
 pub async fn resolve_inquiry(
     inquiry_id: String,
@@ -794,6 +1019,7 @@ mod tests {
                     body: "我复述了一遍核心机制".into(),
                     source: ReceiptSource::Typed,
                     covers: vec![],
+                    referenced_shelf_paths: vec![],
                     self_assessment: Some(SelfAssessment::Understood),
                 },
                 "mathscape-desktop-user",
@@ -851,5 +1077,261 @@ mod tests {
         let loaded = read_sketch(&dir, &stored_sketch.sketch_id).unwrap();
         assert_eq!(loaded.sketch_id, stored_sketch.sketch_id);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slice_g_mounted_roots_freeze_and_archive_replay_aggregation() {
+        use mathscape_scene::{MathSceneStore, parse_and_validate_scene};
+        use mathscape_store_sqlite::{InquiryMode, NewInquiry};
+        use mathscape_tool_sage::{
+            SAGE_EPISTEMIC_GRADE, SAGE_RECEIPT_SCHEMA_VERSION, SageAssertion, SageBackendKind,
+            SageExactness, SageProbePurpose, SageProbeReceipt, SageProbeStatus, SageProfileSummary,
+            SageReceiptStore, SageStructuredOutputs,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("ws");
+        let external = dir.path().join("exp8_repo");
+        let secret = dir.path().join("secret_outside");
+        std::fs::create_dir_all(external.join("runs/p50c")).unwrap();
+        std::fs::create_dir_all(external.join(".git")).unwrap();
+        std::fs::create_dir_all(&secret).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+
+        let original_bytes = b"# Trajectory\nW = W0 - 6 * outer(u, mask64)\n";
+        std::fs::write(external.join("runs/p50c/trajectory.md"), original_bytes).unwrap();
+        std::fs::write(external.join(".git/HEAD"), b"ref: refs/heads/main\n").unwrap();
+        std::fs::write(secret.join("leak.md"), b"do not read\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(secret.join("leak.md"), external.join("escape.md")).unwrap();
+
+        let db = workspace.join("mathscape.sqlite3");
+        let mut store = SqliteArtifactStore::prepare(&db).unwrap();
+        let inquiry = store
+            .create_inquiry(
+                "mathscape:inquiry/g01",
+                &NewInquiry {
+                    text: "实验 8 如何定位循环神经元？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: None,
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "2026-12-15T00:00:00Z",
+            )
+            .unwrap();
+        drop(store);
+
+        // 1. Mount local directory and list entries (skips .git and symlink escape).
+        let mounted = mount_root(
+            &workspace,
+            &inquiry.inquiry_id,
+            &external.display().to_string(),
+            Some("exp8 仓库"),
+        )
+        .unwrap();
+        assert!(mounted.exists);
+        let top = crate::curation_import::list_mounted_entries_at(
+            &workspace,
+            &mounted.mount.mount_id,
+            None,
+        )
+        .unwrap();
+        assert_eq!(top.entries.len(), 1);
+        assert_eq!(top.entries[0].name, "runs");
+        assert!(top.entries[0].is_dir);
+
+        // Symlink escaping mounted root is strictly rejected on read and freeze.
+        #[cfg(unix)]
+        {
+            assert!(
+                crate::curation_import::read_mounted_file_at(
+                    &workspace,
+                    &mounted.mount.mount_id,
+                    "escape.md"
+                )
+                .is_err()
+            );
+            assert!(
+                crate::curation_import::freeze_mounted_files_at(
+                    &workspace,
+                    "workspace:default",
+                    &inquiry.inquiry_id,
+                    &[crate::curation_import::FreezeFileInput {
+                        mount_id: mounted.mount.mount_id.clone(),
+                        rel_path: "escape.md".into(),
+                        reason: None,
+                    }],
+                )
+                .is_err()
+            );
+        }
+
+        // 2. Read preview + freeze preserves exact bytes and updates INDEX.md, idempotent on retry.
+        let preview = crate::curation_import::read_mounted_file_at(
+            &workspace,
+            &mounted.mount.mount_id,
+            "runs/p50c/trajectory.md",
+        )
+        .unwrap();
+        assert_eq!(preview.kind, "markdown");
+        assert!(preview.frozen_shelf_path.is_none());
+
+        let first_freeze = crate::curation_import::freeze_mounted_files_at(
+            &workspace,
+            "workspace:default",
+            &inquiry.inquiry_id,
+            &[crate::curation_import::FreezeFileInput {
+                mount_id: mounted.mount.mount_id.clone(),
+                rel_path: "runs/p50c/trajectory.md".into(),
+                reason: Some("核心轨迹记录".into()),
+            }],
+        )
+        .unwrap();
+        assert_eq!(first_freeze.frozen.len(), 1);
+        assert!(!first_freeze.frozen[0].reused);
+        let shelf_path = &first_freeze.frozen[0].shelf_path;
+        assert!(shelf_path.starts_with("shelf/inq-"));
+        assert_eq!(
+            std::fs::read(workspace.join(shelf_path)).unwrap(),
+            original_bytes
+        );
+        assert!(first_freeze.index_shelf_path.is_some());
+
+        let second_freeze = crate::curation_import::freeze_mounted_files_at(
+            &workspace,
+            "workspace:default",
+            &inquiry.inquiry_id,
+            &[crate::curation_import::FreezeFileInput {
+                mount_id: mounted.mount.mount_id.clone(),
+                rel_path: "runs/p50c/trajectory.md".into(),
+                reason: None,
+            }],
+        )
+        .unwrap();
+        assert_eq!(second_freeze.frozen.len(), 1);
+        assert!(second_freeze.frozen[0].reused);
+        assert_eq!(&second_freeze.frozen[0].shelf_path, shelf_path);
+
+        // 3. Persist one Sage receipt + one Math Scene anchored to this inquiry and verify board() aggregates them.
+        let profile = SageProfileSummary {
+            id: "sage-test".into(),
+            backend_kind: SageBackendKind::SympyFallback,
+            version: "SymPy 1.13".into(),
+            fingerprint: "sha256:test".into(),
+        };
+        let assertions = vec![SageAssertion {
+            name: "rank1".into(),
+            passed: true,
+            latex: Some("W = W_0 - 6 u v^\\top".into()),
+            detail: None,
+        }];
+        let code_sha = SageProbeReceipt::sha256_hex(b"assert_eq('rank1', 1, 1)");
+        let receipt_id = SageProbeReceipt::compute_receipt_id(
+            &profile,
+            SageProbePurpose::VerifyIdentity,
+            SageProbeStatus::Ok,
+            SageExactness::ExactSymbolic,
+            &code_sha,
+            &assertions,
+            &SageStructuredOutputs::default(),
+        );
+        let sage_receipt = SageProbeReceipt {
+            schema_version: SAGE_RECEIPT_SCHEMA_VERSION.into(),
+            receipt_id: receipt_id.clone(),
+            profile,
+            purpose: SageProbePurpose::VerifyIdentity,
+            target_refs: vec![],
+            inquiry_id: Some(inquiry.inquiry_id.clone()),
+            status: SageProbeStatus::Ok,
+            epistemic_grade: SAGE_EPISTEMIC_GRADE.into(),
+            exactness: SageExactness::ExactSymbolic,
+            assertions,
+            structured_outputs: SageStructuredOutputs::default(),
+            diagnostics: vec![],
+            stdout_excerpt: String::new(),
+            error_message: None,
+            elapsed_ms: 8,
+            code_sha256: code_sha,
+            created_at: "2026-12-15T00:05:00Z".into(),
+        };
+        let receipt_store = SageReceiptStore::for_workspace(&workspace);
+        receipt_store.save(&sage_receipt).unwrap();
+
+        let scene_outcome = parse_and_validate_scene(
+            json!({
+                "ir_version": "math_scene_ir v0",
+                "kind": "matrix_stepper",
+                "title": "稀疏列更新步骤",
+                "inquiry_id": inquiry.inquiry_id,
+                "sage_receipt_ref": receipt_id,
+                "epistemic_status": "illustration",
+                "caveats": ["仅用于示意，非形式证明"],
+                "matrices": [{
+                    "id": "W",
+                    "label": "W",
+                    "role": "input",
+                    "rows": [[{ "latex": "1" }]]
+                }],
+                "steps": [{
+                    "id": "s1",
+                    "title": "原矩阵",
+                    "caption": "未修改",
+                    "visible_matrices": ["W"]
+                }]
+            }),
+            Some(&receipt_store),
+        );
+        let stored_scene = MathSceneStore::for_workspace(&workspace)
+            .store_validated(
+                scene_outcome.spec.unwrap(),
+                scene_outcome.diagnostics,
+                scene_outcome.sage_receipt_provenance,
+            )
+            .unwrap();
+
+        let b = board(&workspace).unwrap();
+        let view = b
+            .inquiries
+            .iter()
+            .find(|v| v.inquiry.inquiry_id == inquiry.inquiry_id)
+            .expect("inquiry view");
+        assert_eq!(view.mounted_roots.len(), 1);
+        assert_eq!(view.mounted_roots[0].mount.mount_id, mounted.mount.mount_id);
+        assert_eq!(view.scenes.len(), 1);
+        assert_eq!(view.scenes[0].scene_id, stored_scene.scene_id);
+        assert_eq!(view.sage_probes.len(), 1);
+        assert_eq!(view.sage_probes[0].receipt_id, receipt_id);
+        assert_eq!(view.sage_probes[0].passed_count, 1);
+
+        assert_eq!(
+            read_scene(&workspace, &stored_scene.scene_id)
+                .unwrap()
+                .scene_id,
+            stored_scene.scene_id
+        );
+        assert_eq!(
+            read_sage_receipt_at(&workspace, &receipt_id)
+                .unwrap()
+                .receipt_id,
+            receipt_id
+        );
+
+        // Detaching removes the mount from active list and blocks further reads.
+        detach_root(&workspace, &mounted.mount.mount_id).unwrap();
+        assert!(
+            board(&workspace).unwrap().inquiries[0]
+                .mounted_roots
+                .is_empty()
+        );
+        assert!(
+            crate::curation_import::read_mounted_file_at(
+                &workspace,
+                &mounted.mount.mount_id,
+                "runs/p50c/trajectory.md"
+            )
+            .is_err()
+        );
     }
 }

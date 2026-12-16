@@ -3306,3 +3306,29 @@ button.sandbox-cite:focus-visible {
 .pi-lab-dialog.is-sketch {
   width: min(1040px, 94vw);
 }
+
+.pi-lab-dialog.is-sage {
+  width: min(820px, 92vw);
+}
+
+@keyframes sandbox-jump-flash {
+  0% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ms-accent) 80%, transparent);
+    background: color-mix(in srgb, var(--ms-accent) 16%, var(--ms-panel-raised));
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.sandbox-line.is-jump-highlight {
+  border-radius: 8px;
+  animation: sandbox-jump-flash 2.1s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sandbox-line.is-jump-highlight {
+    animation: none;
+    outline: 2px solid var(--ms-accent);
+  }
+}

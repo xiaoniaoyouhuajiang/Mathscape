@@ -25,16 +25,18 @@ import { eventBus } from "../core/events";
 import { errorMessage } from "../core/ipc";
 import { t, type MessageKey } from "../i18n";
 import { renderBubbleHtml } from "../sandbox/bubble";
-import { openPiLabSketch } from "../sandbox/pi-lab";
+import { openPiLab, openPiLabSage, openPiLabSketch } from "../sandbox/pi-lab";
 import {
-  extractUrlsFromText, lines, pickCurationDirectory, registerShelfItem, shortLocator,
-  type CurationItem, type CurationScope,
+  extractUrlsFromText, freezeMountedFiles, lines, listMountedRootEntries, pickCurationDirectory,
+  registerShelfItem, shortLocator,
+  type CurationItem, type CurationScope, type MountedDirListing, type MountedRootEntry,
 } from "../curation/api";
 import {
   INQUIRY_MODES, SELF_ASSESSMENTS, SETTABLE_STATUSES, attachChangeSet, createInquiry, createReceipt,
-  listInquiries, readMathSketch, resolveInquiry, updateInquiry, updateReceipt, withdrawReceipt,
-  type InquiryBoard, type InquiryMode, type InquiryReceipt, type InquiryStatus, type InquiryView,
-  type ReceiptForm, type SelfAssessment,
+  detachInquiryRoot, listInquiries, mountInquiryRoot, readMathScene, readMathSketch, readSageReceipt,
+  resolveInquiry, updateInquiry, updateReceipt, withdrawReceipt,
+  type InquiryBoard, type InquiryMode, type InquiryMountedRoot, type InquiryReceipt,
+  type InquiryStatus, type InquiryView, type ReceiptForm, type SelfAssessment,
 } from "./api";
 import {
   GROUP_FORMS, RECEIPT_GROUPS, assessmentLabel, canResolve, formLabel, groupLabel, groupOf, isCodeForm,
@@ -53,6 +55,7 @@ export interface InquiryDockExtras {
   getSessionId?: () => string | null;
   onAskPrompt?: (prompt: string, inquiryId: string) => void;
   onShelfChanged?: () => void;
+  onJumpToRound?: (threadId: string | null, roundId: string) => void;
   onOpenChange?: (open: boolean) => void;
   onCountChange?: (count: number) => void;
 }
@@ -60,6 +63,7 @@ export interface InquiryDockExtras {
 interface CurationDraft {
   inquiryId: string;
   roots: string[];
+  alsoMount: boolean;
   urls: string;
   queries: string;
   network: boolean;
@@ -79,6 +83,20 @@ interface ReceiptDraft {
   form: ReceiptForm;
   body: string;
   snapshotId: string | null;
+  referencedShelfPaths: string[];
+}
+
+interface MountListingState {
+  relDir: string;
+  loading: boolean;
+  error: string | null;
+  listing: MountedDirListing | null;
+}
+
+interface FreezeCandidate {
+  mountId: string;
+  relPath: string;
+  name: string;
 }
 
 const FOCUS_KEY = "mathscape:inquiry-focus:";
@@ -154,12 +172,16 @@ export class InquiryDock {
   private draft: ReceiptDraft | null = null;
   private readonly openFeedback = new Set<string>();
   private pendingWithdraw: string | null = null;
-  private resolving: { inquiryId: string; summary: string } | null = null;
+  private resolving: { inquiryId: string; summary: string; freezeKeys: Set<string> } | null = null;
   /** The question whose map lens is on. */
   private lensId: string | null = null;
   private curationDraft: CurationDraft | null = null;
   private readonly workingShelfItems = new Set<string>();
   private readonly addedFollowUps = new Set<string>();
+  private readonly expandedMounts = new Set<string>();
+  private readonly mountListings = new Map<string, MountListingState>();
+  private readonly freezingFiles = new Set<string>();
+  private readonly browsedMountedFiles = new Map<string, Map<string, FreezeCandidate>>();
   private readonly onDocumentKeydown = (event: KeyboardEvent): void => {
     if (!this.isOpen || event.key !== "Escape" || event.defaultPrevented) return;
     for (const modal of document.querySelectorAll<HTMLElement>(".pi-lab-overlay, [role='dialog'][aria-modal='true']")) {
@@ -571,6 +593,7 @@ export class InquiryDock {
         this.curationDraft = {
           inquiryId: inquiry.inquiry_id,
           roots: [],
+          alsoMount: true,
           urls: extracted.join("\n"),
           queries: "",
           network: extracted.length > 0,
@@ -581,35 +604,292 @@ export class InquiryDock {
     });
     curate.title = t("curation.form.openTitle");
     curate.setAttribute("aria-expanded", String(curating));
+    const mountBtn = button(t("inquiry.mount.add"), "sandbox-btn sandbox-btn-quiet inquiry-mount-add", () => {
+      void this.pickAndMountRoot(inquiry.inquiry_id);
+    });
+    mountBtn.title = t("inquiry.mount.addTitle");
     const tools = el("div", "inquiry-inline-row");
-    tools.append(lens, curate);
+    tools.append(lens, curate, mountBtn);
     details.append(tools);
     if (curating && this.curationDraft) details.append(this.curationForm(this.curationDraft));
+    const mounted = this.mountedRootsSection(inquiry);
+    if (mounted) details.append(mounted);
     const materials = this.materialsSection(inquiry);
     if (materials) details.append(materials);
-    const sketches = this.sketchesSection(inquiry);
-    if (sketches) details.append(sketches);
+    const experiments = this.experimentsSection(inquiry);
+    if (experiments) details.append(experiments);
     details.append(this.receiptSection(inquiry), this.resolveSection(inquiry));
     return details;
   }
 
-  /**
-   * Persisted interactive sketches (`sketch.propose`) anchored to this inquiry.
-   * Available for replay even after the inquiry is resolved (`answered`).
-   */
-  private sketchesSection(inquiry: InquiryView): HTMLElement | null {
-    const sketches = inquiry.sketches ?? [];
-    if (sketches.length === 0) return null;
+  private async pickAndMountRoot(inquiryId: string): Promise<void> {
+    if (!this.investigationId) return;
+    try {
+      const picked = await pickCurationDirectory();
+      if (!picked) return;
+      const base = picked.replace(/\/+$/, "").split("/").pop() || picked;
+      const ok = await this.run(async () => {
+        await mountInquiryRoot(inquiryId, picked, base, this.investigationId);
+      });
+      if (ok) this.toast(t("inquiry.mount.mountedToast", { name: base }), "success");
+    } catch (error) {
+      this.toast(errorMessage(error), "error");
+    }
+  }
 
-    const section = el("div", "inquiry-sketches");
+  /** Problem-level strictly read-only mounted local roots + inline directory browser (Slice G §4). */
+  private mountedRootsSection(inquiry: InquiryView): HTMLElement | null {
+    const roots = inquiry.mountedRoots ?? [];
+    if (roots.length === 0) return null;
+
+    const section = el("div", "inquiry-mounts");
     section.append(
-      el("div", "inquiry-inline-heading", t("inquiry.sketches.heading", { count: sketches.length })),
+      el("div", "inquiry-inline-heading", t("inquiry.mount.heading", { count: roots.length })),
+    );
+    const list = el("ul", "inquiry-mounts-list");
+    for (const mount of roots) {
+      list.append(this.mountedRootRow(inquiry, mount));
+    }
+    section.append(list);
+    return section;
+  }
+
+  private mountedRootRow(inquiry: InquiryView, mount: InquiryMountedRoot): HTMLElement {
+    const row = el("li", `inquiry-mount-row${mount.exists ? "" : " is-missing"}`);
+    row.dataset.mountId = mount.mount_id;
+    const baseName = mount.label?.trim() || mount.root_path.replace(/\/+$/, "").split("/").pop() || mount.root_path;
+    const head = el("div", "inquiry-mount-head");
+    const info = el("div", "inquiry-mount-info");
+    info.append(el("span", "inquiry-mount-label", baseName));
+    if (!mount.exists) {
+      info.append(el("span", "inquiry-mount-badge is-missing", t("inquiry.mount.missing")));
+    }
+    const actions = el("div", "inquiry-mount-actions");
+    const expanded = this.expandedMounts.has(mount.mount_id);
+    if (mount.exists) {
+      const browseBtn = button(
+        expanded ? t("inquiry.mount.collapse") : t("inquiry.mount.browse"),
+        "sandbox-btn sandbox-btn-quiet inquiry-mount-browse",
+        () => {
+          if (expanded) {
+            this.expandedMounts.delete(mount.mount_id);
+            this.render();
+          } else {
+            this.expandedMounts.add(mount.mount_id);
+            void this.loadMountDir(mount.mount_id, this.mountListings.get(mount.mount_id)?.relDir ?? "");
+          }
+        },
+      );
+      browseBtn.setAttribute("aria-expanded", String(expanded));
+      actions.append(browseBtn);
+    }
+    const detachBtn = button(t("inquiry.mount.detach"), "inquiry-receipt-withdraw inquiry-mount-detach", () => {
+      void this.run(async () => {
+        await detachInquiryRoot(mount.mount_id, this.investigationId);
+        this.expandedMounts.delete(mount.mount_id);
+        this.mountListings.delete(mount.mount_id);
+        this.toast(t("inquiry.mount.detachedToast", { name: baseName }), "success");
+      });
+    });
+    actions.append(detachBtn);
+    head.append(info, actions);
+    row.append(head, el("code", "inquiry-material-path", mount.root_path));
+    if (expanded && mount.exists) {
+      row.append(this.mountBrowser(inquiry, mount));
+    }
+    return row;
+  }
+
+  private async loadMountDir(mountId: string, relDir: string): Promise<void> {
+    this.mountListings.set(mountId, {
+      relDir,
+      loading: true,
+      error: null,
+      listing: this.mountListings.get(mountId)?.listing ?? null,
+    });
+    this.render();
+    try {
+      const listing = await listMountedRootEntries(mountId, relDir || null, this.investigationId);
+      this.mountListings.set(mountId, { relDir: listing.relDir, loading: false, error: null, listing });
+    } catch (error) {
+      this.mountListings.set(mountId, {
+        relDir,
+        loading: false,
+        error: errorMessage(error),
+        listing: null,
+      });
+    }
+    this.render();
+  }
+
+  private mountBrowser(inquiry: InquiryView, mount: InquiryMountedRoot): HTMLElement {
+    const box = el("div", "inquiry-mount-browser");
+    const state = this.mountListings.get(mount.mount_id);
+    if (!state || state.loading) {
+      box.append(el("p", "inquiry-inline-hint", t("inquiry.mount.loading")));
+      return box;
+    }
+    if (state.error) {
+      box.append(el("p", "inquiry-inline-hint is-error", state.error));
+      return box;
+    }
+    const listing = state.listing;
+    if (!listing) return box;
+
+    if (listing.relDir) {
+      const nav = el("div", "inquiry-mount-nav");
+      const parentDir = listing.relDir.includes("/")
+        ? listing.relDir.slice(0, listing.relDir.lastIndexOf("/"))
+        : "";
+      nav.append(
+        button(t("inquiry.mount.upDir"), "sandbox-btn sandbox-btn-quiet inquiry-mount-up", () => {
+          void this.loadMountDir(mount.mount_id, parentDir);
+        }),
+        el("code", "inquiry-mount-rel", listing.relDir),
+      );
+      box.append(nav);
+    }
+
+    if (listing.entries.length === 0) {
+      box.append(el("p", "inquiry-inline-hint", t("inquiry.mount.emptyDir")));
+      return box;
+    }
+
+    const list = el("ul", "inquiry-mount-entries");
+    for (const entry of listing.entries) {
+      list.append(this.mountEntryRow(inquiry, mount, entry));
+    }
+    box.append(list);
+    if (listing.truncated) {
+      box.append(el("p", "inquiry-inline-hint", t("inquiry.mount.truncated")));
+    }
+    return box;
+  }
+
+  private rememberBrowsedMountedFile(inquiryId: string, mountId: string, relPath: string, name: string): void {
+    let bucket = this.browsedMountedFiles.get(inquiryId);
+    if (!bucket) {
+      bucket = new Map();
+      this.browsedMountedFiles.set(inquiryId, bucket);
+    }
+    bucket.set(`${mountId}\u0000${relPath}`, { mountId, relPath, name });
+  }
+
+  private mountEntryRow(inquiry: InquiryView, mount: InquiryMountedRoot, entry: MountedRootEntry): HTMLElement {
+    const row = el("li", `inquiry-mount-entry${entry.isDir ? " is-dir" : ""}`);
+    row.dataset.relPath = entry.relPath;
+    if (entry.isDir) {
+      const dirBtn = button(`📁 ${entry.name}/`, "inquiry-mount-entry-name", () => {
+        void this.loadMountDir(mount.mount_id, entry.relPath);
+      });
+      row.append(dirBtn);
+      return row;
+    }
+
+    const nameBtn = button(entry.name, "inquiry-mount-entry-name", () => {
+      this.openMountedPreview(inquiry.inquiry_id, mount.mount_id, entry.relPath, entry.name);
+    });
+    const actions = el("div", "inquiry-mount-entry-actions");
+    actions.append(
+      button(t("inquiry.mount.preview"), "sandbox-btn sandbox-btn-quiet inquiry-mount-preview", () => {
+        this.openMountedPreview(inquiry.inquiry_id, mount.mount_id, entry.relPath, entry.name);
+      }),
+    );
+    if (entry.frozenShelfPath) {
+      actions.append(el("span", "curation-chip is-done", t("inquiry.mount.frozenBadge")));
+    } else if (entry.supported) {
+      const key = `${mount.mount_id}\u0000${entry.relPath}`;
+      const busy = this.freezingFiles.has(key);
+      const freezeBtn = button(
+        busy ? t("inquiry.mount.freezing") : t("inquiry.mount.freeze"),
+        "sandbox-btn sandbox-btn-quiet inquiry-mount-freeze",
+        () => void this.freezeOneMountedFile(inquiry.inquiry_id, mount.mount_id, entry.relPath),
+      );
+      freezeBtn.disabled = busy;
+      actions.append(freezeBtn);
+    } else {
+      actions.append(el("span", "inquiry-row-meta", t("inquiry.mount.unsupported")));
+    }
+    row.append(nameBtn, actions);
+    return row;
+  }
+
+  private openMountedPreview(inquiryId: string, mountId: string, relPath: string, title?: string): void {
+    this.rememberBrowsedMountedFile(inquiryId, mountId, relPath, title || relPath.split("/").pop() || relPath);
+    eventBus.emit("open-mounted-file", {
+      investigationId: this.investigationId,
+      sandboxSessionId: this.extras.getSessionId?.() ?? null,
+      mountId,
+      relPath,
+      title,
+      onFrozen: () => {
+        this.refresh();
+        this.extras.onShelfChanged?.();
+        const cur = this.mountListings.get(mountId);
+        if (cur && this.expandedMounts.has(mountId)) void this.loadMountDir(mountId, cur.relDir);
+      },
+      onRegistered: () => {
+        this.refresh();
+        this.extras.onShelfChanged?.();
+      },
+    });
+  }
+
+  private async freezeOneMountedFile(inquiryId: string, mountId: string, relPath: string): Promise<void> {
+    const key = `${mountId}\u0000${relPath}`;
+    if (this.freezingFiles.has(key)) return;
+    this.freezingFiles.add(key);
+    this.render();
+    try {
+      const outcome = await freezeMountedFiles(inquiryId, [{ mountId, relPath }], this.investigationId);
+      const reused = outcome.frozen.length > 0 && outcome.frozen.every(item => item.reused);
+      this.toast(
+        reused
+          ? t("inquiry.mount.reusedToast")
+          : t("inquiry.mount.frozenToast", { count: outcome.frozen.length }),
+        "success",
+      );
+      await this.reload();
+      this.extras.onShelfChanged?.();
+      const cur = this.mountListings.get(mountId);
+      if (cur && this.expandedMounts.has(mountId)) await this.loadMountDir(mountId, cur.relDir);
+    } catch (error) {
+      this.toast(errorMessage(error), "error");
+    } finally {
+      this.freezingFiles.delete(key);
+      this.render();
+    }
+  }
+
+  /**
+   * Unified long-term replay archive of interactive sketches (`sketch.propose`),
+   * declarative Math Scenes (`scene.propose`), and Sage probe receipts
+   * (`sage.probe`) anchored to this inquiry (Slice G §6).
+   */
+  private experimentsSection(inquiry: InquiryView): HTMLElement | null {
+    const sketches = inquiry.sketches ?? [];
+    const scenes = inquiry.scenes ?? [];
+    const sageProbes = inquiry.sageProbes ?? [];
+    const total = sketches.length + scenes.length + sageProbes.length;
+    if (total === 0) return null;
+
+    const section = el("div", "inquiry-sketches inquiry-experiments");
+    section.append(
+      el("div", "inquiry-inline-heading", t("inquiry.experiments.heading", { count: total })),
     );
     const list = el("ul", "inquiry-sketches-list");
+
     for (const sketch of sketches) {
       const row = el("li", "inquiry-sketch-row");
+      row.dataset.archiveKind = "sketch";
+      row.dataset.sketchId = sketch.sketchId;
       const info = el("div", "inquiry-sketch-info");
-      info.append(el("span", "inquiry-sketch-title", sketch.title));
+      const titleRow = el("div", "inquiry-archive-title-row");
+      titleRow.append(
+        el("span", "inquiry-archive-badge kind-sketch", t("inquiry.experiments.sketchBadge")),
+        el("span", "inquiry-sketch-title", sketch.title),
+      );
+      info.append(titleRow);
       if (sketch.summary) {
         info.append(el("span", "inquiry-sketch-summary", sketch.summary));
       }
@@ -617,12 +897,72 @@ export class InquiryDock {
         void readMathSketch(sketch.sketchId, this.investigationId)
           .then((loaded) => openPiLabSketch(loaded))
           .catch((err) => {
-            this.toast?.(t("inquiry.sketches.loadError", { error: errorMessage(err) }), "error");
+            this.toast(t("inquiry.sketches.loadError", { error: errorMessage(err) }), "error");
           });
       });
       row.append(info, openBtn);
       list.append(row);
     }
+
+    for (const scene of scenes) {
+      const row = el("li", "inquiry-sketch-row inquiry-scene-archive-row");
+      row.dataset.archiveKind = "scene";
+      row.dataset.sceneId = scene.sceneId;
+      const info = el("div", "inquiry-sketch-info");
+      const titleRow = el("div", "inquiry-archive-title-row");
+      titleRow.append(
+        el("span", "inquiry-archive-badge kind-scene", t("inquiry.experiments.sceneBadge")),
+        el("span", "inquiry-sketch-title", scene.title),
+      );
+      info.append(titleRow);
+      if (scene.subtitle) {
+        info.append(el("span", "inquiry-sketch-summary", scene.subtitle));
+      }
+      const openBtn = button(t("inquiry.experiments.openScene"), "sandbox-btn sandbox-btn-quiet inquiry-scene-replay", () => {
+        void readMathScene(scene.sceneId, this.investigationId)
+          .then((loaded) => openPiLab(loaded, 0))
+          .catch((err) => {
+            this.toast(t("inquiry.experiments.loadSceneError", { error: errorMessage(err) }), "error");
+          });
+      });
+      row.append(info, openBtn);
+      list.append(row);
+    }
+
+    for (const probe of sageProbes) {
+      const row = el("li", "inquiry-sketch-row inquiry-sage-archive-row");
+      row.dataset.archiveKind = "sage";
+      row.dataset.receiptId = probe.receiptId;
+      const info = el("div", "inquiry-sketch-info");
+      const titleRow = el("div", "inquiry-archive-title-row");
+      titleRow.append(
+        el("span", "inquiry-archive-badge kind-sage", t("inquiry.experiments.sageBadge")),
+        el("span", "inquiry-sketch-title", `${probe.purpose} · ${probe.receiptId.slice(-8)}`),
+      );
+      info.append(
+        titleRow,
+        el(
+          "span",
+          "inquiry-sketch-summary",
+          t("inquiry.experiments.sageSummary", {
+            backend: probe.backendKind,
+            exactness: probe.exactness,
+            passed: probe.passedCount,
+            total: probe.assertionCount,
+          }),
+        ),
+      );
+      const openBtn = button(t("inquiry.experiments.openSage"), "sandbox-btn sandbox-btn-quiet inquiry-sage-replay", () => {
+        void readSageReceipt(probe.receiptId, this.investigationId)
+          .then((loaded) => openPiLabSage(loaded))
+          .catch((err) => {
+            this.toast(t("inquiry.experiments.loadSageError", { error: errorMessage(err) }), "error");
+          });
+      });
+      row.append(info, openBtn);
+      list.append(row);
+    }
+
     section.append(list);
     return section;
   }
@@ -801,6 +1141,15 @@ export class InquiryDock {
       }
     })());
     form.append(this.labelled(t("curation.scope.roots"), roots, add));
+    if (draft.roots.length > 0) {
+      const alsoMountLabel = el("label", "curation-network");
+      const alsoMountCheck = el("input");
+      alsoMountCheck.type = "checkbox";
+      alsoMountCheck.checked = draft.alsoMount;
+      alsoMountCheck.onchange = () => { draft.alsoMount = alsoMountCheck.checked; };
+      alsoMountLabel.append(alsoMountCheck, el("span", "", t("inquiry.mount.alsoMount")));
+      form.append(alsoMountLabel);
+    }
     const textarea = (value: string, placeholder: string, onInput: (value: string) => void) => {
       const node = el("textarea", "sandbox-input inquiry-receipt-body");
       node.rows = 2;
@@ -847,6 +1196,17 @@ export class InquiryDock {
         return;
       }
       if (await this.curate(scope)) {
+        if (draft.alsoMount && draft.roots.length > 0 && this.investigationId) {
+          for (const rootPath of draft.roots) {
+            const base = rootPath.replace(/\/+$/, "").split("/").pop() || rootPath;
+            try {
+              await mountInquiryRoot(draft.inquiryId, rootPath, base, this.investigationId);
+            } catch {
+              /* curation already started; ignore mount error if directory is ineligible */
+            }
+          }
+          void this.reload();
+        }
         this.curationDraft = null;
         this.render();
         if (this.isOpen) this.panel.focus({ preventScroll: true });
@@ -871,15 +1231,40 @@ export class InquiryDock {
     if (inquiry.receipts.length === 0) section.append(el("p", "inquiry-inline-hint", t("inquiry.receipt.intro")));
     for (const receipt of [...inquiry.receipts].reverse()) section.append(this.receiptCard(inquiry, receipt));
     if (this.draft?.inquiryId === inquiry.inquiry_id) {
-      section.append(this.receiptForm(this.draft));
+      section.append(this.receiptForm(inquiry, this.draft));
     } else {
       section.append(button(t("inquiry.receipt.new"), "sandbox-btn sandbox-btn-quiet inquiry-receipt-new", () => {
-        this.draft = { inquiryId: inquiry.inquiry_id, group: "explanation", form: "explain_back", body: "", snapshotId: null };
+        this.draft = {
+          inquiryId: inquiry.inquiry_id,
+          group: "explanation",
+          form: "explain_back",
+          body: "",
+          snapshotId: null,
+          referencedShelfPaths: [],
+        };
         this.render();
         this.inner.querySelector<HTMLTextAreaElement>(".inquiry-receipt-body")?.focus();
       }));
     }
     return section;
+  }
+
+  private availableShelfFiles(inquiry: InquiryView): Array<{ path: string; label: string }> {
+    const out: Array<{ path: string; label: string }> = [];
+    const seen = new Set<string>();
+    const indexPath = inquiry.materials?.indexShelfPath;
+    if (indexPath && !seen.has(indexPath)) {
+      seen.add(indexPath);
+      out.push({ path: indexPath, label: "INDEX.md" });
+    }
+    for (const item of inquiry.materials?.items ?? []) {
+      const path = item.shelf_path;
+      if (!path || seen.has(path)) continue;
+      seen.add(path);
+      const { name } = shortLocator(item);
+      out.push({ path, label: item.title || name });
+    }
+    return out;
   }
 
   private receiptCard(inquiry: InquiryView, receipt: InquiryReceipt): HTMLElement {
@@ -935,6 +1320,44 @@ export class InquiryDock {
       card.append(this.labelled(t("inquiry.receipt.field.covers"), chips));
     }
 
+    const shelfChoices = this.availableShelfFiles(inquiry);
+    const citedPaths = receipt.referenced_shelf_paths ?? [];
+    if (citedPaths.length > 0 || shelfChoices.length > 0) {
+      const shelfBox = el("div", "inquiry-receipt-shelf-refs");
+      for (const path of citedPaths) {
+        const label = shelfChoices.find(c => c.path === path)?.label || path.split("/").pop() || path;
+        const openChip = button(`📄 ${label}`, "inquiry-shelf-ref-chip", () => {
+          this.openShelfPreview(path, label);
+        });
+        openChip.dataset.shelfPath = path;
+        openChip.title = t("inquiry.receipt.openShelfRefTitle", { path });
+        shelfBox.append(openChip);
+      }
+      if (shelfChoices.length > 0) {
+        for (const choice of shelfChoices) {
+          const on = citedPaths.includes(choice.path);
+          if (on) {
+            const detach = button("×", "inquiry-shelf-ref-remove", () => {
+              const next = citedPaths.filter(p => p !== choice.path);
+              void this.run(() => updateReceipt({ receipt_id: receipt.receipt_id, referenced_shelf_paths: next }, this.investigationId));
+            });
+            detach.title = choice.path;
+            detach.setAttribute("aria-label", choice.label);
+            shelfBox.append(detach);
+          } else {
+            const addChip = button(`+ ${summary(choice.label)}`, "inquiry-cover-chip inquiry-shelf-ref-toggle", () => {
+              const next = [...citedPaths, choice.path];
+              void this.run(() => updateReceipt({ receipt_id: receipt.receipt_id, referenced_shelf_paths: next }, this.investigationId));
+            });
+            addChip.dataset.shelfPath = choice.path;
+            addChip.title = choice.path;
+            shelfBox.append(addChip);
+          }
+        }
+      }
+      card.append(this.labelled(t("inquiry.receipt.field.shelfRefs"), shelfBox));
+    }
+
     const actions = el("div", "inquiry-receipt-actions");
     const listen = button(t("inquiry.receipt.listen"), "sandbox-btn sandbox-btn-primary inquiry-receipt-listen", () => {
       void this.listen(receipt.receipt_id).then(started => { if (started) this.collapse(false); });
@@ -976,12 +1399,23 @@ export class InquiryDock {
         }
         item.append(checks);
       }
+      if (feedback.round_id && this.extras.onJumpToRound) {
+        const jumpRow = el("div", "inquiry-feedback-actions");
+        const jumpBtn = button(
+          t("inquiry.receipt.jumpToRound"),
+          "sandbox-btn sandbox-btn-quiet inquiry-feedback-jump",
+          () => this.extras.onJumpToRound?.(feedback.thread_id ?? null, feedback.round_id),
+        );
+        jumpBtn.dataset.roundId = feedback.round_id;
+        jumpRow.append(jumpBtn);
+        item.append(jumpRow);
+      }
       list.append(item);
     }
     return list;
   }
 
-  private receiptForm(draft: ReceiptDraft): HTMLElement {
+  private receiptForm(inquiry: InquiryView, draft: ReceiptDraft): HTMLElement {
     const form = el("div", "inquiry-receipt-draft");
     form.append(el("div", "inquiry-inline-heading", t("inquiry.receipt.newHeading")));
     form.append(this.labelled(t("inquiry.receipt.field.group"), segmented<ReceiptGroup>(RECEIPT_GROUPS, draft.group, groupLabel, value => {
@@ -1007,6 +1441,7 @@ export class InquiryDock {
         form: draft.form,
         body: isCodeForm(draft.form) ? draft.body : body,
         source: snapshot ? { kind: "ink_snapshot", snapshot_id: snapshot.snapshotId, document_id: snapshot.documentId } : { kind: "typed" },
+        referenced_shelf_paths: draft.referencedShelfPaths.length > 0 ? draft.referencedShelfPaths : undefined,
       }, this.investigationId));
       if (!ok) return;
       this.draft = null;
@@ -1052,6 +1487,24 @@ export class InquiryDock {
       }
     });
     form.append(text, el("p", "inquiry-inline-hint", t("inquiry.receipt.frozenHint")));
+    const shelfChoices = this.availableShelfFiles(inquiry);
+    if (shelfChoices.length > 0) {
+      const chips = el("div", "inquiry-receipt-covers");
+      for (const choice of shelfChoices) {
+        const on = draft.referencedShelfPaths.includes(choice.path);
+        const chip = button(summary(choice.label), `inquiry-cover-chip${on ? " is-on" : ""}`, () => {
+          draft.referencedShelfPaths = on
+            ? draft.referencedShelfPaths.filter(p => p !== choice.path)
+            : [...draft.referencedShelfPaths, choice.path];
+          this.render();
+        });
+        chip.dataset.shelfPath = choice.path;
+        chip.setAttribute("aria-pressed", String(on));
+        chip.title = choice.path;
+        chips.append(chip);
+      }
+      form.append(this.labelled(t("inquiry.receipt.field.shelfRefsPick"), chips));
+    }
     const footer = el("div", "inquiry-inline-row");
     footer.append(
       el("span", "inquiry-inline-spacer"),
@@ -1060,6 +1513,39 @@ export class InquiryDock {
     );
     form.append(footer);
     return form;
+  }
+
+  private unfrozenCandidatesForResolve(inquiry: InquiryView): FreezeCandidate[] {
+    const activeMountIds = new Set((inquiry.mountedRoots ?? []).filter(m => m.exists).map(m => m.mount_id));
+    if (activeMountIds.size === 0) return [];
+    const seen = new Map<string, FreezeCandidate>();
+    const alreadyFrozenNames = new Set(
+      (inquiry.materials?.items ?? [])
+        .map(item => item.locator)
+        .filter(Boolean),
+    );
+    const browsed = this.browsedMountedFiles.get(inquiry.inquiry_id);
+    if (browsed) {
+      for (const [key, candidate] of browsed.entries()) {
+        if (!activeMountIds.has(candidate.mountId)) continue;
+        const mount = inquiry.mountedRoots?.find(m => m.mount_id === candidate.mountId);
+        const full = mount ? `${mount.root_path.replace(/\/+$/, "")}/${candidate.relPath}` : "";
+        if (full && alreadyFrozenNames.has(full)) continue;
+        seen.set(key, candidate);
+      }
+    }
+    for (const mountId of activeMountIds) {
+      const listing = this.mountListings.get(mountId)?.listing;
+      if (!listing) continue;
+      for (const entry of listing.entries) {
+        if (entry.isDir || !entry.supported || entry.frozenShelfPath) continue;
+        const key = `${mountId}\u0000${entry.relPath}`;
+        if (!seen.has(key)) {
+          seen.set(key, { mountId, relPath: entry.relPath, name: entry.name });
+        }
+      }
+    }
+    return [...seen.values()];
   }
 
   private resolveSection(inquiry: InquiryView): HTMLElement {
@@ -1079,13 +1565,50 @@ export class InquiryDock {
     const resolvable = canResolve(inquiry);
     if (this.resolving?.inquiryId === inquiry.inquiry_id) {
       const state = this.resolving;
+      const candidates = this.unfrozenCandidatesForResolve(inquiry);
+      const wrap = el("div", "inquiry-resolve-panel");
+      if (candidates.length > 0) {
+        const freezeBox = el("div", "inquiry-resolve-freeze");
+        freezeBox.append(
+          el("div", "inquiry-resolve-freeze-title", t("inquiry.resolve.freezeHeading")),
+          el("p", "inquiry-inline-hint", t("inquiry.resolve.freezeHint")),
+        );
+        const list = el("div", "inquiry-resolve-freeze-list");
+        for (const candidate of candidates) {
+          const key = `${candidate.mountId}\u0000${candidate.relPath}`;
+          const label = el("label", "inquiry-resolve-freeze-item");
+          const check = el("input");
+          check.type = "checkbox";
+          check.checked = state.freezeKeys.has(key);
+          check.onchange = () => {
+            if (check.checked) state.freezeKeys.add(key);
+            else state.freezeKeys.delete(key);
+            this.render();
+          };
+          label.append(check, el("code", "", candidate.relPath));
+          list.append(label);
+        }
+        freezeBox.append(list);
+        wrap.append(freezeBox);
+      }
       const input = el("input", "sandbox-input inquiry-resolve-summary-input");
       input.value = state.summary;
       input.placeholder = t("inquiry.resolve.summaryPlaceholder");
       input.setAttribute("aria-label", t("inquiry.resolve.summaryPlaceholder"));
       input.addEventListener("input", () => { state.summary = input.value; });
+      const selectedFiles = candidates.filter(c => state.freezeKeys.has(`${c.mountId}\u0000${c.relPath}`));
       const confirm = async () => {
-        const ok = await this.run(() => resolveInquiry(inquiry.inquiry_id, state.summary.trim() || null, this.investigationId));
+        const ok = await this.run(async () => {
+          if (selectedFiles.length > 0) {
+            await freezeMountedFiles(
+              inquiry.inquiry_id,
+              selectedFiles.map(c => ({ mountId: c.mountId, relPath: c.relPath })),
+              this.investigationId,
+            );
+            this.extras.onShelfChanged?.();
+          }
+          await resolveInquiry(inquiry.inquiry_id, state.summary.trim() || null, this.investigationId);
+        });
         if (ok) {
           this.resolving = null;
           this.render();
@@ -1094,13 +1617,24 @@ export class InquiryDock {
       input.addEventListener("keydown", event => {
         if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); void confirm(); }
       });
-      section.append(input,
+      const actionsRow = el("div", "inquiry-inline-row");
+      const confirmLabel = selectedFiles.length > 0
+        ? t("inquiry.resolve.freezeConfirm", { count: selectedFiles.length })
+        : t("inquiry.resolve.confirm");
+      actionsRow.append(
+        input,
         button(t("inquiry.receipt.cancel"), "sandbox-btn sandbox-btn-quiet", () => { this.resolving = null; this.render(); }),
-        button(t("inquiry.resolve.confirm"), "sandbox-btn sandbox-btn-primary inquiry-resolve-confirm", () => void confirm()));
+        button(confirmLabel, "sandbox-btn sandbox-btn-primary inquiry-resolve-confirm", () => void confirm()),
+      );
+      wrap.append(actionsRow);
+      section.append(wrap);
       return section;
     }
     const action = button(t("inquiry.resolve.action"), "sandbox-btn sandbox-btn-quiet inquiry-resolve-action", () => {
-      this.resolving = { inquiryId: inquiry.inquiry_id, summary: "" };
+      const defaults = new Set(
+        this.unfrozenCandidatesForResolve(inquiry).map(c => `${c.mountId}\u0000${c.relPath}`),
+      );
+      this.resolving = { inquiryId: inquiry.inquiry_id, summary: "", freezeKeys: defaults };
       this.render();
       this.inner.querySelector<HTMLInputElement>(".inquiry-resolve-summary-input")?.focus();
     });

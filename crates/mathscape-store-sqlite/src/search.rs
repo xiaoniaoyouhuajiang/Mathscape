@@ -31,6 +31,22 @@ pub struct SearchCorpus {
     /// so the material provider collapses folded snapshots into one hit.
     #[serde(default)]
     pub canonical_markdown: Vec<mathscape_domain::CanonicalMarkdownView>,
+    /// Shelved problem-dossier files and rendered `INDEX.md` summaries under `shelf/`.
+    #[serde(default)]
+    pub shelf_items: Vec<SearchShelfRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SearchShelfRow {
+    pub shelf_path: String,
+    pub inquiry_id: Option<String>,
+    pub inquiry_text: Option<String>,
+    pub title: String,
+    pub reason: String,
+    pub focus: Option<String>,
+    pub media: String,
+    #[serde(default)]
+    pub is_index: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -323,6 +339,96 @@ fn semantic_rows_by_kind(
     Ok(result)
 }
 
+fn shelf_items(connection: &Connection) -> Result<Vec<SearchShelfRow>, SqliteStoreError> {
+    let mut by_path: BTreeMap<String, SearchShelfRow> = BTreeMap::new();
+    let mut statement = connection.prepare(
+        "SELECT ci.shelf_path, cr.inquiry_id, i.text, ci.title, ci.locator, ci.reason, ci.focus, ci.media
+         FROM curation_items ci
+         JOIN curation_requests cr ON cr.request_id = ci.request_id
+         LEFT JOIN inquiries i ON i.inquiry_id = cr.inquiry_id
+         WHERE ci.state = 'shelved' AND ci.shelf_path IS NOT NULL
+         ORDER BY COALESCE(ci.decided_at, ci.created_at) DESC, ci.item_id DESC",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, Option<String>>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+    for row in rows {
+        let (shelf_path, inquiry_id, inquiry_text, title, locator, reason, focus, media) = row?;
+        if by_path.contains_key(&shelf_path) {
+            continue;
+        }
+        let fallback_name = shelf_path
+            .rsplit('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&locator)
+            .to_owned();
+        let display_title = text(title).unwrap_or(fallback_name);
+        by_path.insert(
+            shelf_path.clone(),
+            SearchShelfRow {
+                shelf_path,
+                inquiry_id,
+                inquiry_text: text(inquiry_text),
+                title: display_title,
+                reason: reason.trim().to_owned(),
+                focus: text(focus),
+                media,
+                is_index: false,
+            },
+        );
+    }
+    drop(statement);
+
+    let mut index_stmt = connection.prepare(
+        "SELECT cr.index_shelf_path, cr.inquiry_id, i.text, cr.summary, cr.reason
+         FROM curation_requests cr
+         LEFT JOIN inquiries i ON i.inquiry_id = cr.inquiry_id
+         WHERE cr.index_shelf_path IS NOT NULL
+         ORDER BY COALESCE(cr.finished_at, cr.created_at) DESC, cr.request_id DESC",
+    )?;
+    let index_rows = index_stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, String>(4)?,
+        ))
+    })?;
+    for row in index_rows {
+        let (shelf_path, inquiry_id, inquiry_text, summary, reason) = row?;
+        if by_path.contains_key(&shelf_path) {
+            continue;
+        }
+        let inquiry_text = text(inquiry_text);
+        let summary_text = text(summary).unwrap_or_else(|| reason.trim().to_owned());
+        by_path.insert(
+            shelf_path.clone(),
+            SearchShelfRow {
+                shelf_path,
+                inquiry_id,
+                inquiry_text,
+                title: "INDEX.md".to_owned(),
+                reason: summary_text,
+                focus: None,
+                media: "markdown".to_owned(),
+                is_index: true,
+            },
+        );
+    }
+    Ok(by_path.into_values().collect())
+}
+
 impl SqliteArtifactStore {
     /// Every searchable row, read in one transaction (N3d).
     pub fn read_search_corpus(
@@ -343,6 +449,7 @@ impl SqliteArtifactStore {
                 lang,
             )?,
             canonical_markdown: crate::canonical_markdown::list_canonical_markdown(&transaction)?,
+            shelf_items: shelf_items(&transaction)?,
         };
         transaction.commit()?;
         Ok(corpus)

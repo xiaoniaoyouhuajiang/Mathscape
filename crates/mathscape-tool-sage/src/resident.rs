@@ -94,6 +94,8 @@ pub struct SageProbeRequest {
     pub purpose: SageProbePurpose,
     #[serde(default)]
     pub target_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inquiry_id: Option<String>,
     pub code: String,
     #[serde(default = "default_expect_mode")]
     pub expect_mode: SageExpectMode,
@@ -595,6 +597,12 @@ fn build_receipt(
         profile,
         purpose: request.purpose,
         target_refs: request.target_refs.clone(),
+        inquiry_id: request
+            .inquiry_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
         status,
         epistemic_grade: SAGE_EPISTEMIC_GRADE.to_owned(),
         exactness,

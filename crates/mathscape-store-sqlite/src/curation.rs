@@ -325,6 +325,95 @@ pub struct CurationGrant {
     pub granted_at: String,
 }
 
+pub const MAX_MOUNTED_ROOTS_PER_INQUIRY: usize = 16;
+const MAX_MOUNT_LABEL_CHARS: usize = 120;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MountedRootStatus {
+    Active,
+    Detached,
+}
+
+impl MountedRootStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Detached => "detached",
+        }
+    }
+
+    fn parse(raw: &str) -> Result<Self, SqliteStoreError> {
+        match raw {
+            "active" => Ok(Self::Active),
+            "detached" => Ok(Self::Detached),
+            other => Err(SqliteStoreError::InvalidStoredValue {
+                field: "inquiry_mounted_roots.status",
+                value: other.to_owned(),
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct InquiryMountedRoot {
+    pub mount_id: String,
+    pub inquiry_id: String,
+    pub root_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub status: MountedRootStatus,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached_at: Option<String>,
+}
+
+/// Validates a problem-level read-only mounted directory path: absolute, no `..`,
+/// and never a broad OS/system root.
+pub fn clean_mounted_root(root: &str) -> Result<String, SqliteStoreError> {
+    let cleaned = clean_root(root)?;
+    let lower = cleaned.to_ascii_lowercase();
+    const FORBIDDEN_EXACT: &[&str] = &[
+        "/system",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/etc",
+        "/var",
+        "/library",
+        "/dev",
+        "/proc",
+        "/sys",
+        "/private",
+        "/private/var",
+        "/private/etc",
+        "/users",
+        "/home",
+        "/root",
+    ];
+    const FORBIDDEN_PREFIXES: &[&str] = &[
+        "/system/",
+        "/usr/",
+        "/bin/",
+        "/sbin/",
+        "/etc/",
+        "/dev/",
+        "/proc/",
+        "/sys/",
+        "/private/etc/",
+    ];
+    if FORBIDDEN_EXACT.contains(&lower.as_str())
+        || FORBIDDEN_PREFIXES
+            .iter()
+            .any(|prefix| lower.starts_with(prefix))
+    {
+        return Err(invariant(format!(
+            "system directory {cleaned:?} cannot be mounted"
+        )));
+    }
+    Ok(cleaned)
+}
+
 fn invariant(message: impl Into<String>) -> SqliteStoreError {
     SqliteStoreError::CurationInvariant(message.into())
 }
@@ -429,6 +518,8 @@ const SELECT_REQUEST: &str = "SELECT request_id, investigation_id, inquiry_id, o
 const SELECT_ITEM: &str = "SELECT item_id, request_id, ordinal, kind, locator, media, byte_size,
     reason, focus, state, artifact_id, error, created_at, decided_at, shelf_path, content_type,
     sha256, title, registered_at FROM curation_items";
+const SELECT_MOUNTED_ROOT: &str = "SELECT mount_id, inquiry_id, root_path, label, status,
+    created_at, detached_at FROM inquiry_mounted_roots";
 
 pub(crate) fn validate_schema(connection: &Connection) -> Result<(), SqliteStoreError> {
     for (name, select) in [
@@ -442,6 +533,7 @@ pub(crate) fn validate_schema(connection: &Connection) -> Result<(), SqliteStore
             "curation_grants",
             "SELECT grant_id, investigation_id, inquiry_id, root, network, granted_at, revoked_at FROM curation_grants",
         ),
+        ("inquiry_mounted_roots", SELECT_MOUNTED_ROOT),
     ] {
         let exists: Option<i64> = connection
             .query_row(
@@ -457,6 +549,7 @@ pub(crate) fn validate_schema(connection: &Connection) -> Result<(), SqliteStore
                     "curation_requests" => "curation_requests",
                     "curation_items" => "curation_items",
                     "hidden_materials" => "hidden_materials",
+                    "inquiry_mounted_roots" => "inquiry_mounted_roots",
                     _ => "curation_grants",
                 },
             });
@@ -1156,4 +1249,178 @@ pub(crate) fn list_grants(
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn read_mounted_roots(
+    connection: &Connection,
+    filter: &str,
+    args: impl rusqlite::Params,
+) -> Result<Vec<InquiryMountedRoot>, SqliteStoreError> {
+    let mut stmt = connection.prepare(&format!("{SELECT_MOUNTED_ROOT} {filter}"))?;
+    let rows = stmt.query_map(args, |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, Option<String>>(6)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (mount_id, inquiry_id, root_path, label, status, created_at, detached_at) = row?;
+        Ok(InquiryMountedRoot {
+            mount_id,
+            inquiry_id,
+            root_path,
+            label,
+            status: MountedRootStatus::parse(&status)?,
+            created_at,
+            detached_at,
+        })
+    })
+    .collect()
+}
+
+fn clean_mount_label(label: Option<&str>) -> Result<Option<String>, SqliteStoreError> {
+    let Some(raw) = label.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if raw.chars().count() > MAX_MOUNT_LABEL_CHARS || raw.chars().any(char::is_control) {
+        return Err(invariant(format!(
+            "mount label exceeds {MAX_MOUNT_LABEL_CHARS} characters or contains control characters"
+        )));
+    }
+    Ok(Some(raw.to_owned()))
+}
+
+pub(crate) fn mount_inquiry_root(
+    connection: &mut Connection,
+    mount_id: &str,
+    inquiry_id: &str,
+    root_path: &str,
+    label: Option<&str>,
+    at: &str,
+) -> Result<InquiryMountedRoot, SqliteStoreError> {
+    let root_path = clean_mounted_root(root_path)?;
+    let label = clean_mount_label(label)?;
+    let tx = connection.transaction()?;
+    let exists: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM inquiries WHERE inquiry_id = ?1",
+            [inquiry_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if exists.is_none() {
+        return Err(invariant(format!("inquiry {inquiry_id} does not exist")));
+    }
+    let existing = read_mounted_roots(
+        &tx,
+        "WHERE inquiry_id = ?1 AND root_path = ?2 ORDER BY created_at ASC LIMIT 1",
+        params![inquiry_id, root_path],
+    )?
+    .into_iter()
+    .next();
+    if let Some(existing) = existing {
+        let active_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM inquiry_mounted_roots WHERE inquiry_id = ?1 AND status = 'active'",
+            [inquiry_id],
+            |row| row.get(0),
+        )?;
+        if existing.status == MountedRootStatus::Detached
+            && active_count as usize >= MAX_MOUNTED_ROOTS_PER_INQUIRY
+        {
+            return Err(invariant(format!(
+                "at most {MAX_MOUNTED_ROOTS_PER_INQUIRY} active mounted roots per inquiry"
+            )));
+        }
+        let next_label = label.or(existing.label);
+        tx.execute(
+            "UPDATE inquiry_mounted_roots
+             SET status = 'active', detached_at = NULL, label = ?2
+             WHERE mount_id = ?1",
+            params![existing.mount_id, next_label],
+        )?;
+        let updated = get_mounted_root(&tx, &existing.mount_id)?
+            .ok_or_else(|| invariant("mounted root vanished"))?;
+        tx.commit()?;
+        return Ok(updated);
+    }
+    let active_count: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM inquiry_mounted_roots WHERE inquiry_id = ?1 AND status = 'active'",
+        [inquiry_id],
+        |row| row.get(0),
+    )?;
+    if active_count as usize >= MAX_MOUNTED_ROOTS_PER_INQUIRY {
+        return Err(invariant(format!(
+            "at most {MAX_MOUNTED_ROOTS_PER_INQUIRY} active mounted roots per inquiry"
+        )));
+    }
+    tx.execute(
+        "INSERT INTO inquiry_mounted_roots(mount_id, inquiry_id, root_path, label, status, created_at, detached_at)
+         VALUES (?1, ?2, ?3, ?4, 'active', ?5, NULL)",
+        params![mount_id, inquiry_id, root_path, label, at],
+    )?;
+    let created =
+        get_mounted_root(&tx, mount_id)?.ok_or_else(|| invariant("mounted root vanished"))?;
+    tx.commit()?;
+    Ok(created)
+}
+
+pub(crate) fn detach_inquiry_root(
+    connection: &mut Connection,
+    mount_id: &str,
+    at: &str,
+) -> Result<InquiryMountedRoot, SqliteStoreError> {
+    let tx = connection.transaction()?;
+    let existing = get_mounted_root(&tx, mount_id)?
+        .ok_or_else(|| invariant(format!("mounted root {mount_id} does not exist")))?;
+    if existing.status == MountedRootStatus::Active {
+        tx.execute(
+            "UPDATE inquiry_mounted_roots SET status = 'detached', detached_at = ?2 WHERE mount_id = ?1",
+            params![mount_id, at],
+        )?;
+    }
+    let updated =
+        get_mounted_root(&tx, mount_id)?.ok_or_else(|| invariant("mounted root vanished"))?;
+    tx.commit()?;
+    Ok(updated)
+}
+
+pub(crate) fn get_mounted_root(
+    connection: &Connection,
+    mount_id: &str,
+) -> Result<Option<InquiryMountedRoot>, SqliteStoreError> {
+    Ok(
+        read_mounted_roots(connection, "WHERE mount_id = ?1", [mount_id])?
+            .into_iter()
+            .next(),
+    )
+}
+
+pub(crate) fn list_mounted_roots(
+    connection: &Connection,
+    inquiry_id: Option<&str>,
+    include_detached: bool,
+) -> Result<Vec<InquiryMountedRoot>, SqliteStoreError> {
+    match (inquiry_id, include_detached) {
+        (Some(inquiry_id), true) => read_mounted_roots(
+            connection,
+            "WHERE inquiry_id = ?1 ORDER BY created_at ASC, mount_id ASC",
+            [inquiry_id],
+        ),
+        (Some(inquiry_id), false) => read_mounted_roots(
+            connection,
+            "WHERE inquiry_id = ?1 AND status = 'active' ORDER BY created_at ASC, mount_id ASC",
+            [inquiry_id],
+        ),
+        (None, true) => read_mounted_roots(connection, "ORDER BY created_at ASC, mount_id ASC", []),
+        (None, false) => read_mounted_roots(
+            connection,
+            "WHERE status = 'active' ORDER BY created_at ASC, mount_id ASC",
+            [],
+        ),
+    }
 }

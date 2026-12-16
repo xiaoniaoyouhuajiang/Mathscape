@@ -585,10 +585,10 @@ extraCommands.set("get_markdown_document", (args) => {
 
 // N3d: a stand-in for search_workspace. Ranking is covered by the Rust
 // tests; this returns real target shapes so navigation runs end to end.
-const searchBehavior = { delayMs: 0, delays: {} as Record<string, number>, failNext: "", calls: [] as Array<{ text: string; include_trashed?: boolean }> };
+const searchBehavior = { delayMs: 0, delays: {} as Record<string, number>, failNext: "", calls: [] as Array<{ text: string; include_trashed?: boolean; include_shelf?: boolean }> };
 const materials = [{ id: "pdf-notes", title: "notes" }, { id: "md-1", title: "正确表述.md" }];
 extraCommands.set("search_workspace", async (args) => {
-  const query = args.query as { text: string; include_trashed?: boolean };
+  const query = args.query as { text: string; include_trashed?: boolean; include_shelf?: boolean };
   searchBehavior.calls.push(structuredClone(query));
   const delay = searchBehavior.delays[query.text] ?? searchBehavior.delayMs;
   if (delay) await new Promise(resolve => setTimeout(resolve, delay));
@@ -598,6 +598,19 @@ extraCommands.set("search_workspace", async (args) => {
     const at = title.toLowerCase().indexOf(needle);
     return at < 0 ? [] : [{ kind, id, title, subtitle, matched_alias: null, score: 50, highlights: [[at, at + needle.length]], trashed, target }];
   };
+  const shelfHits = query.include_shelf
+    ? curationBoard.requests.flatMap(entry =>
+        entry.items
+          .filter(item => item.state === "shelved" && item.shelf_path)
+          .flatMap(item => hit(
+            "shelf",
+            String(item.shelf_path),
+            String(item.title ?? item.shelf_path),
+            `问题资料区 · ${String(item.shelf_path)}`,
+            { kind: "shelf_file", shelf_path: String(item.shelf_path), inquiry_id: entry.request.inquiry_id ?? null, title: String(item.title ?? item.shelf_path) },
+          )),
+      )
+    : [];
   const groups = [
     { kind: "note", label: "手稿", hits: [...documents.values()].filter(d => query.include_trashed || notes.get(d.document_id)?.lifecycle !== "trashed")
       .flatMap(d => hit("note", d.document_id, d.title, notes.get(d.document_id)?.lifecycle === "trashed" ? "手稿 · 回收站" : "手稿", { kind: "ink_note", document_id: d.document_id }, notes.get(d.document_id)?.lifecycle === "trashed")) },
@@ -605,6 +618,7 @@ extraCommands.set("search_workspace", async (args) => {
     { kind: "material", label: "材料", hits: materials.flatMap(m => hit("material", m.id, m.title, "材料", { kind: "artifact", artifact_id: m.id })) },
     { kind: "snapshot", label: "命名快照", hits: [...snapshots.values()].flat().filter(sn => sn.label && (query.include_trashed || notes.get(sn.document_id)?.lifecycle !== "trashed"))
       .flatMap(sn => hit("snapshot", sn.snapshot_id, sn.label!, `${documents.get(sn.document_id)!.title} · 第 ${sn.through_seq} 步`, { kind: "ink_snapshot", snapshot_id: sn.snapshot_id, artifact_id: sn.artifact_id, document_id: sn.document_id })) },
+    { kind: "shelf", label: "问题资料区", hits: shelfHits },
   ].filter(group => needle && group.hits.length).map(group => ({ ...group, total: group.hits.length }));
   return { query: query.text, total: groups.reduce((sum, group) => sum + group.total, 0), groups };
 });
@@ -1371,6 +1385,24 @@ const findReceipt = (receiptId: unknown) => {
   throw new Error(`未找到回执 ${String(receiptId)}`);
 };
 const storedSketches = new Map<string, Record<string, unknown>>();
+const storedScenes = new Map<string, Record<string, unknown>>();
+const storedSageReceipts = new Map<string, Record<string, unknown>>();
+const mountedRoots: Array<{
+  mount_id: string;
+  inquiry_id: string;
+  root_path: string;
+  label: string | null;
+  status: "active" | "detached";
+  created_at: string;
+  detached_at: string | null;
+  exists: boolean;
+}> = [];
+const mountedFilesByPath = new Map<string, { name: string; content: string; media: "markdown" | "text" }>([
+  ["trajectory.md", { name: "trajectory.md", content: "# Exp8 Trajectory\n\n$W = W_0 - 6 \\, u v^\\top$", media: "markdown" }],
+  ["runs/p50c/edit.py", { name: "edit.py", content: "def edit(W0, u, mask64):\n    return W0 - 6 * outer(u, mask64)\n", media: "text" }],
+]);
+const frozenShelfByRel = new Map<string, { itemId: string; shelfPath: string }>();
+
 extraCommands.set("read_math_sketch", (args) => {
   sandboxCalls.push({ command: "read_math_sketch", args });
   const id = String(args.sketchId ?? "");
@@ -1378,13 +1410,171 @@ extraCommands.set("read_math_sketch", (args) => {
   if (!found) throw new Error(`sketch not found: ${id}`);
   return structuredClone(found);
 });
+extraCommands.set("read_math_scene", (args) => {
+  sandboxCalls.push({ command: "read_math_scene", args });
+  const id = String(args.sceneId ?? "");
+  const found = storedScenes.get(id);
+  if (!found) throw new Error(`scene not found: ${id}`);
+  return structuredClone(found);
+});
+extraCommands.set("read_sage_receipt", (args) => {
+  sandboxCalls.push({ command: "read_sage_receipt", args });
+  const id = String(args.receiptId ?? "");
+  const found = storedSageReceipts.get(id);
+  if (!found) throw new Error(`sage receipt not found: ${id}`);
+  return structuredClone(found);
+});
+extraCommands.set("mount_inquiry_root", (args) => {
+  sandboxCalls.push({ command: "mount_inquiry_root", args });
+  const inquiryId = String(args.inquiryId);
+  const rootPath = String(args.rootPath);
+  const existing = mountedRoots.find(m => m.inquiry_id === inquiryId && m.root_path === rootPath);
+  if (existing) {
+    existing.status = "active";
+    existing.detached_at = null;
+    if (args.label) existing.label = String(args.label);
+    return structuredClone(existing);
+  }
+  const created = {
+    mount_id: `mathscape:mount/${mountedRoots.length + 1}`,
+    inquiry_id: inquiryId,
+    root_path: rootPath,
+    label: args.label ? String(args.label) : null,
+    status: "active" as const,
+    created_at: "t1",
+    detached_at: null,
+    exists: true,
+  };
+  mountedRoots.push(created);
+  return structuredClone(created);
+});
+extraCommands.set("detach_inquiry_root", (args) => {
+  sandboxCalls.push({ command: "detach_inquiry_root", args });
+  const found = mountedRoots.find(m => m.mount_id === args.mountId);
+  if (found) {
+    found.status = "detached";
+    found.detached_at = "t9";
+  }
+  return structuredClone(found ?? {});
+});
+extraCommands.set("list_mounted_root_entries", (args) => {
+  sandboxCalls.push({ command: "list_mounted_root_entries", args });
+  const mount = mountedRoots.find(m => m.mount_id === args.mountId);
+  if (!mount) throw new Error(`mount not found: ${String(args.mountId)}`);
+  const relDir = String(args.relDir ?? "");
+  if (relDir === "runs/p50c") {
+    const f = frozenShelfByRel.get("runs/p50c/edit.py");
+    return {
+      mountId: mount.mount_id,
+      rootPath: mount.root_path,
+      relDir,
+      entries: [
+        { relPath: "runs/p50c/edit.py", name: "edit.py", isDir: false, byteSize: 64, media: "text", supported: true, frozenShelfPath: f?.shelfPath ?? null },
+      ],
+      truncated: false,
+    };
+  }
+  const t = frozenShelfByRel.get("trajectory.md");
+  return {
+    mountId: mount.mount_id,
+    rootPath: mount.root_path,
+    relDir: "",
+    entries: [
+      { relPath: "runs/p50c", name: "runs/p50c", isDir: true, byteSize: null, media: null, supported: true, frozenShelfPath: null },
+      { relPath: "trajectory.md", name: "trajectory.md", isDir: false, byteSize: 42, media: "markdown", supported: true, frozenShelfPath: t?.shelfPath ?? null },
+    ],
+    truncated: false,
+  };
+});
+extraCommands.set("read_mounted_file", (args) => {
+  sandboxCalls.push({ command: "read_mounted_file", args });
+  const mount = mountedRoots.find(m => m.mount_id === args.mountId);
+  if (!mount) throw new Error(`mount not found: ${String(args.mountId)}`);
+  const relPath = String(args.relPath);
+  const file = mountedFilesByPath.get(relPath);
+  if (!file) throw new Error(`mounted file not found: ${relPath}`);
+  const frozen = frozenShelfByRel.get(relPath);
+  return {
+    mountId: mount.mount_id,
+    inquiryId: mount.inquiry_id,
+    rootPath: mount.root_path,
+    relPath,
+    absPath: `${mount.root_path}/${relPath}`,
+    filename: file.name,
+    kind: file.media,
+    language: file.media === "text" ? "python" : null,
+    text: file.content,
+    pdfBase64: null,
+    byteSize: file.content.length,
+    truncated: false,
+    frozenShelfPath: frozen?.shelfPath ?? null,
+    frozenItemId: frozen?.itemId ?? null,
+    artifactId: null,
+  };
+});
+extraCommands.set("freeze_mounted_files", (args) => {
+  sandboxCalls.push({ command: "freeze_mounted_files", args });
+  const inquiryId = String(args.inquiryId);
+  const files = (args.files as Array<{ mountId: string; relPath: string }>) ?? [];
+  const frozen: Array<Record<string, unknown>> = [];
+  const reqId = `mathscape:curation/freeze-${curationBoard.requests.length + 1}`;
+  const items: Array<Record<string, unknown> & { item_id: string; state: string }> = [];
+  for (const f of files) {
+    const existing = frozenShelfByRel.get(f.relPath);
+    if (existing) {
+      frozen.push({ mountId: f.mountId, relPath: f.relPath, itemId: existing.itemId, shelfPath: existing.shelfPath, sha256: "sha-reused", byteSize: 42, reused: true });
+      continue;
+    }
+    const mount = mountedRoots.find(m => m.mount_id === f.mountId);
+    const meta = mountedFilesByPath.get(f.relPath) ?? { name: f.relPath.split("/").pop() || f.relPath, content: "frozen", media: "markdown" as const };
+    const shelfPath = `shelf/inq-demo/local/repo/${f.relPath}`;
+    const itemId = `item-freeze-${frozenShelfByRel.size + 1}`;
+    frozenShelfByRel.set(f.relPath, { itemId, shelfPath });
+    items.push({
+      item_id: itemId,
+      request_id: reqId,
+      ordinal: items.length,
+      kind: "file",
+      locator: `${mount?.root_path ?? "/work/exp8"}/${f.relPath}`,
+      media: meta.media,
+      byte_size: meta.content.length,
+      reason: `从挂载目录冻结：${f.relPath}`,
+      focus: null,
+      state: "shelved",
+      shelf_path: shelfPath,
+      title: meta.name,
+      artifact_id: null,
+    });
+    frozen.push({ mountId: f.mountId, relPath: f.relPath, itemId, shelfPath, sha256: "sha-frozen", byteSize: meta.content.length, reused: false });
+  }
+  if (items.length > 0) {
+    curationBoard.requests.push({
+      request: {
+        request_id: reqId,
+        investigation_id: "sandbox:sbx_demo",
+        inquiry_id: inquiryId,
+        origin: "user",
+        roots: [],
+        urls: [],
+        queries: [],
+        network: false,
+        reason: "冻结本地参考文件",
+        state: "completed",
+        index_shelf_path: "shelf/inq-demo/INDEX.md",
+        created_at: "t2",
+      },
+      items,
+    });
+  }
+  return { inquiryId, frozen, indexShelfPath: "shelf/inq-demo/INDEX.md" };
+});
 extraCommands.set("list_inquiries", () => {
   const snapshot = structuredClone(inquiryBoard);
   for (const inquiry of snapshot.inquiries as Array<Record<string, unknown>>) {
     const id = String(inquiry.inquiry_id);
     let indexShelfPath: string | null = null;
     let dossier: unknown = null;
-    const items: Array<Record<string, unknown>> = [];
+    const items: Array<Record<string, unknown> & { item_id: string; state: string }> = [];
     for (const entry of curationBoard.requests) {
       if (entry.request.inquiry_id !== id) continue;
       if (entry.request.index_shelf_path) indexShelfPath = String(entry.request.index_shelf_path);
@@ -1398,6 +1588,9 @@ extraCommands.set("list_inquiries", () => {
       ...(dossier ? { dossier } : {}),
       items,
     };
+    inquiry.mountedRoots = mountedRoots
+      .filter(m => m.inquiry_id === id && m.status === "active")
+      .map(m => structuredClone(m));
     const sketches: Array<Record<string, unknown>> = [];
     for (const sketch of storedSketches.values()) {
       const spec = sketch.spec as Record<string, unknown> | undefined;
@@ -1412,6 +1605,39 @@ extraCommands.set("list_inquiries", () => {
       }
     }
     inquiry.sketches = sketches;
+    const scenes: Array<Record<string, unknown>> = [];
+    for (const scene of storedScenes.values()) {
+      const spec = scene.spec as Record<string, unknown> | undefined;
+      if (spec?.inquiry_id === id) {
+        scenes.push({
+          sceneId: scene.scene_id,
+          kind: spec.kind,
+          title: spec.title,
+          subtitle: spec.subtitle ?? null,
+          createdAt: scene.created_at,
+          ...(spec.sage_receipt_ref ? { sageReceiptRef: spec.sage_receipt_ref } : {}),
+        });
+      }
+    }
+    inquiry.scenes = scenes;
+    const sageProbes: Array<Record<string, unknown>> = [];
+    for (const r of storedSageReceipts.values()) {
+      if (r.inquiry_id === id) {
+        const assertions = (r.assertions as Array<{ passed: boolean }>) ?? [];
+        const profile = (r.profile as { backend_kind?: string }) ?? {};
+        sageProbes.push({
+          receiptId: r.receipt_id,
+          purpose: r.purpose,
+          status: r.status,
+          exactness: r.exactness,
+          backendKind: profile.backend_kind ?? "sympy_fallback",
+          assertionCount: assertions.length,
+          passedCount: assertions.filter(a => a.passed).length,
+          createdAt: r.created_at,
+        });
+      }
+    }
+    inquiry.sageProbes = sageProbes;
   }
   return snapshot;
 });
@@ -1440,7 +1666,7 @@ extraCommands.set("create_inquiry_receipt", (args) => {
   const receipt: HarnessReceipt = {
     receipt_id: `mathscape:inquiry-receipt/${inquiry.receipts.length + 1}`, inquiry_id: inquiry.inquiry_id, form: input.form,
     body: String(input.body ?? "").trim(), source: snapshot ? { ...source, document_title: snapshot.documentTitle, label: snapshot.label } : source,
-    covers: input.covers ?? [], self_assessment: (input.self_assessment as string | null | undefined) ?? null, listener_feedback: [],
+    covers: input.covers ?? [], referenced_shelf_paths: input.referenced_shelf_paths ?? [], self_assessment: (input.self_assessment as string | null | undefined) ?? null, listener_feedback: [],
     created_by: "mathscape-desktop-user", created_at: "t2", updated_at: "t2",
   };
   inquiry.receipts.push(receipt);
@@ -1451,6 +1677,7 @@ extraCommands.set("update_inquiry_receipt", (args) => {
   const { receipt } = findReceipt(update.receipt_id);
   if ("self_assessment" in update) receipt.self_assessment = update.self_assessment as string | null;
   if ("covers" in update) receipt.covers = update.covers;
+  if ("referenced_shelf_paths" in update) receipt.referenced_shelf_paths = update.referenced_shelf_paths;
   return receipt;
 });
 extraCommands.set("withdraw_inquiry_receipt", (args) => {
@@ -1648,6 +1875,12 @@ const appHarness = {
   agentCuration,
   registerSketch: (sketch: Record<string, unknown>) => {
     storedSketches.set(String(sketch.sketch_id), structuredClone(sketch));
+  },
+  registerScene: (scene: Record<string, unknown>) => {
+    storedScenes.set(String(scene.scene_id), structuredClone(scene));
+  },
+  registerSageReceipt: (receipt: Record<string, unknown>) => {
+    storedSageReceipts.set(String(receipt.receipt_id), structuredClone(receipt));
   },
   documents: { a: a.document_id, b: b.document_id }, notes, links, behavior, storedDocuments: documents, noteCalls, unexpected,
   windowEvents, requestWindowClose,

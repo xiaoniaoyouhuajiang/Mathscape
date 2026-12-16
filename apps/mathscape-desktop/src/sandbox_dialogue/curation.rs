@@ -164,6 +164,7 @@ fn curation_harness(
     scratch: PathBuf,
     request: &CurationRequest,
     investigation_id: &str,
+    mounted_roots: &[PathBuf],
 ) -> HarnessContext {
     let mut harness = HarnessContext {
         scratch_dir: Some(scratch),
@@ -171,6 +172,11 @@ fn curation_harness(
         ..HarnessContext::default()
     };
     harness.read_roots = request.roots.iter().map(PathBuf::from).collect();
+    for root in mounted_roots {
+        if !harness.read_roots.contains(root) {
+            harness.read_roots.push(root.clone());
+        }
+    }
     if let Some(dir) = ripgrep_dir() {
         harness.read_roots.push(dir);
     }
@@ -202,11 +208,21 @@ fn curation_note(store: &SqliteArtifactStore, request: &CurationRequest) -> Cont
                 "mode": inquiry.mode,
             })
         });
+    let mut approved_directories = request.roots.clone();
+    if let Some(inquiry_id) = request.inquiry_id.as_deref()
+        && let Ok(mounted) = store.list_inquiry_mounted_roots(Some(inquiry_id), false)
+    {
+        for m in mounted {
+            if Path::new(&m.root_path).is_dir() && !approved_directories.contains(&m.root_path) {
+                approved_directories.push(m.root_path);
+            }
+        }
+    }
     let payload = json!({
         "request_id": request.request_id,
         "origin": request.origin,
         "reason": request.reason,
-        "approved_directories": request.roots,
+        "approved_directories": approved_directories,
         "urls": request.urls,
         "search_topics": request.queries,
         "network": request.network,
@@ -479,9 +495,21 @@ impl SandboxDialogueState {
             "curation-{session_id}-{}",
             &request.request_id[request.request_id.len().saturating_sub(12)..]
         );
-        let note = {
+        let (note, mounted_roots) = {
             let store = SqliteArtifactStore::open(&db).map_err(|e| e.to_string())?;
-            curation_note(&store, &request)
+            let roots: Vec<PathBuf> = request
+                .inquiry_id
+                .as_deref()
+                .and_then(|fid| store.list_inquiry_mounted_roots(Some(fid), false).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|m| {
+                    std::fs::canonicalize(&m.root_path)
+                        .ok()
+                        .filter(|p| p.is_dir())
+                })
+                .collect();
+            (curation_note(&store, &request), roots)
         };
         let fail = |error: &str| {
             if let Ok(store) = SqliteArtifactStore::open(&db) {
@@ -509,7 +537,12 @@ impl SandboxDialogueState {
                     session_key: session_key.clone(),
                     workspace: workspace.clone(),
                     tools_allow: curation_tool_allowlist(),
-                    harness: curation_harness(scratch.clone(), &request, &investigation_id),
+                    harness: curation_harness(
+                        scratch.clone(),
+                        &request,
+                        &investigation_id,
+                        &mounted_roots,
+                    ),
                     round_file: None,
                     ephemeral: true,
                 })
@@ -722,7 +755,20 @@ pub(crate) fn shelf_note(
     focused_inquiry_id: Option<&str>,
 ) -> Option<ContextNote> {
     let entries = store.list_curation_shelf(investigation_id).ok()?;
-    if entries.is_empty() {
+    let mounted_roots: Vec<Value> = focused_inquiry_id
+        .and_then(|fid| store.list_inquiry_mounted_roots(Some(fid), false).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| Path::new(&m.root_path).is_dir())
+        .map(|m| {
+            json!({
+                "mount_id": m.mount_id,
+                "root_path": m.root_path,
+                "label": m.label,
+            })
+        })
+        .collect();
+    if entries.is_empty() && mounted_roots.is_empty() {
         return None;
     }
     let requests = store.list_curation_requests(investigation_id).ok()?;
@@ -780,8 +826,9 @@ pub(crate) fn shelf_note(
         "total": entries.len(),
         "focused_index_path": focused_index_path,
         "focused_premise_note": focused_premise_note,
+        "focused_mounted_roots": mounted_roots,
         "items": items,
-        "rule": "取材区里的文件在工作区的 shelf/ 下。若 focused_index_path 非空，回答前请先用原生只读文件工具（read / grep / glob / list，或在当前后端允许时用只读 shell）阅读该 INDEX.md 导览，再按需精读具体文件（路径相对工作区根目录）。它们不是来源层材料：不能作为提案证据引用；需要锚定证据时，请用户在取材卡片或问题资料区把那一项登记为来源材料（registered_as 非空的已登记，可用 material.read 读取）。",
+        "rule": "取材区里的文件在工作区的 shelf/ 下；focused_mounted_roots 列出了当前聚焦问题以严格只读方式挂载的本地目录（不可写入，也不可修改其文件）。若 focused_index_path 非空，回答前请先用原生只读文件工具（read / grep / glob / list，或在当前后端允许时用只读 shell）或 material.grep(include_shelf=true) 阅读该 INDEX.md 导览，再按需精读 shelf/ 或挂载目录中的具体文件。它们都不是来源层材料：不能作为提案证据引用；需要沉淀到长期档案时可请用户冻结到 shelf/，需要锚定正式地图证据时请用户登记为来源材料（registered_as 非空的已登记，可用 material.read 读取）。",
     });
     Some(ContextNote {
         key: "mathscape.shelf".into(),
@@ -939,5 +986,48 @@ mod tests {
                 .unwrap()
                 .network
         );
+    }
+
+    #[test]
+    fn shelf_note_surfaces_focused_mounted_roots_even_when_shelf_is_empty() {
+        use mathscape_store_sqlite::{InquiryMode, NewInquiry};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mounted_dir = dir.path().join("local_repo");
+        std::fs::create_dir_all(&mounted_dir).unwrap();
+        let db = dir.path().join("mathscape.sqlite3");
+        let mut store = SqliteArtifactStore::prepare(&db).unwrap();
+        let inq = store
+            .create_inquiry(
+                "mathscape:inquiry/mnt",
+                &NewInquiry {
+                    text: "分析本地实验日志".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: None,
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "t0",
+            )
+            .unwrap();
+        store
+            .mount_inquiry_root(
+                "mathscape:mount/m1",
+                &inq.inquiry_id,
+                &mounted_dir.display().to_string(),
+                Some("实验代码"),
+                "t1",
+            )
+            .unwrap();
+
+        // Unfocused: nothing on shelf and no focused mounts -> None.
+        assert!(shelf_note(&store, "sandbox:s", None).is_none());
+
+        // Focused on the inquiry with an active mount -> emits [mathscape.shelf] with focused_mounted_roots.
+        let note = shelf_note(&store, "sandbox:s", Some(&inq.inquiry_id)).expect("shelf note");
+        assert_eq!(note.key, "mathscape.shelf");
+        assert!(note.text.contains("focused_mounted_roots"), "{}", note.text);
+        assert!(note.text.contains("实验代码"), "{}", note.text);
     }
 }

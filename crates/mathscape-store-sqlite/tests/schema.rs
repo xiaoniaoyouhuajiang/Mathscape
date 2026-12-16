@@ -146,7 +146,7 @@ fn creates_and_reopens_the_versioned_artifact_schema() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 33);
+    assert_eq!(version, 34);
     assert_eq!(
         connection
             .query_row(
@@ -402,7 +402,7 @@ fn refuses_to_downgrade_an_unknown_future_schema() {
         SqliteArtifactStore::prepare(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 99,
-            supported: 33
+            supported: 34
         })
     ));
     cleanup(&directory);
@@ -423,7 +423,7 @@ fn upgrades_an_existing_artifact_pool_database_through_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 33);
+    assert_eq!(version, 34);
     assert_eq!(
         connection
             .query_row(
@@ -472,7 +472,7 @@ fn upgrades_an_llm_profile_database_to_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 33);
+    assert_eq!(version, 34);
     assert_eq!(
         connection
             .query_row(
@@ -519,7 +519,7 @@ fn upgrades_workspace_settings_database_to_discovery_runs() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        33
+        34
     );
     assert_eq!(
         connection
@@ -573,7 +573,7 @@ fn repairs_a_v5_discovery_schema_missing_result_fingerprint() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        33
+        34
     );
     let has_result_fingerprint = connection
         .prepare("PRAGMA table_info(discovery_runs)")
@@ -1159,7 +1159,7 @@ fn upgrading_to_v10_preserves_discovery_runs_and_their_children() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        33
+        34
     );
     let violations = connection
         .prepare("PRAGMA foreign_key_check")
@@ -1421,7 +1421,7 @@ fn pending_questions_migrates_from_v26_and_enforces_round_and_answer_invariants(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 26,
-            supported: 33
+            supported: 34
         })
     ));
 
@@ -1544,7 +1544,7 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 27,
-            supported: 33
+            supported: 34
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1639,10 +1639,11 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
     let connection = Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP TABLE inquiry_receipts;
+            "DROP TABLE inquiry_mounted_roots;
+             DROP TABLE inquiry_receipts;
              DROP TABLE inquiry_links;
              DROP TABLE inquiries;
-             DELETE FROM schema_migrations WHERE version IN (29, 30);
+             DELETE FROM schema_migrations WHERE version IN (29, 30, 34);
              PRAGMA user_version = 28;",
         )
         .unwrap();
@@ -1651,7 +1652,7 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 28,
-            supported: 33
+            supported: 34
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1822,10 +1823,11 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
     let connection = Connection::open(&database).unwrap();
     connection
         .execute_batch(
-            "DROP TABLE inquiry_receipts;
+            "DROP TABLE inquiry_mounted_roots;
+             DROP TABLE inquiry_receipts;
              ALTER TABLE inquiries DROP COLUMN status_history_json;
              ALTER TABLE inquiries DROP COLUMN resolution_json;
-             DELETE FROM schema_migrations WHERE version = 30;
+             DELETE FROM schema_migrations WHERE version IN (30, 34);
              PRAGMA user_version = 29;
              INSERT INTO inquiries(inquiry_id, text, refined_text, mode, status, parent_id,
                  anchors_json, mode_history_json, created_by, created_at, updated_at)
@@ -1838,7 +1840,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 29,
-            supported: 33
+            supported: 34
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1875,6 +1877,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
         body: body.into(),
         source: ReceiptSource::Typed,
         covers: vec![],
+        referenced_shelf_paths: vec![],
         self_assessment: None,
     };
     invariant(
@@ -1994,6 +1997,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
                 receipt_id: "r-1".into(),
                 self_assessment: Some(Some(SelfAssessment::Understood)),
                 covers: None,
+                referenced_shelf_paths: None,
             },
             "t6",
         )
@@ -2019,6 +2023,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
                     receipt_id: "r-1".into(),
                     self_assessment: Some(Some(SelfAssessment::Partly)),
                     covers: None,
+                    referenced_shelf_paths: None,
                 },
                 "t8",
             )
@@ -2090,7 +2095,7 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 30,
-            supported: 33
+            supported: 34
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -2422,6 +2427,294 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
         2
     );
     assert_eq!(store.list_all_curation_requests().unwrap().len(), 2);
+
+    drop(store);
+    cleanup(&directory);
+}
+
+#[test]
+fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
+    use mathscape_domain::DisplayLang;
+    use mathscape_store_sqlite::{
+        CurationItemKind, CurationMedia, CurationOrigin, CurationState, InquiryMode,
+        MountedRootStatus, NewCurationItem, NewCurationRequest, NewInquiry, NewReceipt,
+        ReceiptForm, ReceiptSource, ReceiptUpdate, ShelvedFile,
+    };
+
+    let directory = test_directory("slice-g-store");
+    let database = directory.join("catalog.sqlite3");
+    let mut store = SqliteArtifactStore::prepare(&database).unwrap();
+
+    let inquiry = store
+        .create_inquiry(
+            "mathscape:inquiry/slice-g",
+            &NewInquiry {
+                text: "Astra 实验如何定位 MLP 循环神经元？".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "2026-12-15T00:00:00Z",
+        )
+        .unwrap();
+
+    // Mounted root path safety: reject relative, `..`, and system directories.
+    assert!(
+        store
+            .mount_inquiry_root("m-rel", &inquiry.inquiry_id, "relative/path", None, "t1")
+            .is_err()
+    );
+    assert!(
+        store
+            .mount_inquiry_root(
+                "m-dotdot",
+                &inquiry.inquiry_id,
+                "/work/../secret",
+                None,
+                "t1"
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .mount_inquiry_root("m-sys", &inquiry.inquiry_id, "/etc", None, "t1")
+            .is_err()
+    );
+    assert!(
+        store
+            .mount_inquiry_root("m-sys2", &inquiry.inquiry_id, "/System/Library", None, "t1")
+            .is_err()
+    );
+    assert!(
+        store
+            .mount_inquiry_root(
+                "m-missing",
+                "mathscape:inquiry/missing",
+                "/work/repo",
+                None,
+                "t1"
+            )
+            .is_err()
+    );
+
+    // Mount, dedup, detach, and re-activate an identical root path.
+    let mounted = store
+        .mount_inquiry_root(
+            "m-1",
+            &inquiry.inquiry_id,
+            "/work/exp8_repo/",
+            Some("exp8 仓库"),
+            "t1",
+        )
+        .unwrap();
+    assert_eq!(mounted.root_path, "/work/exp8_repo");
+    assert_eq!(mounted.label.as_deref(), Some("exp8 仓库"));
+    assert_eq!(mounted.status, MountedRootStatus::Active);
+
+    let dedup = store
+        .mount_inquiry_root("m-dup", &inquiry.inquiry_id, "/work/exp8_repo", None, "t2")
+        .unwrap();
+    assert_eq!(dedup.mount_id, "m-1");
+    assert_eq!(dedup.label.as_deref(), Some("exp8 仓库"));
+
+    let detached = store.detach_inquiry_root("m-1", "t3").unwrap();
+    assert_eq!(detached.status, MountedRootStatus::Detached);
+    assert_eq!(detached.detached_at.as_deref(), Some("t3"));
+    assert!(
+        store
+            .list_inquiry_mounted_roots(Some(&inquiry.inquiry_id), false)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .list_inquiry_mounted_roots(Some(&inquiry.inquiry_id), true)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let reactivated = store
+        .mount_inquiry_root(
+            "m-2",
+            &inquiry.inquiry_id,
+            "/work/exp8_repo",
+            Some("exp8 完整日志"),
+            "t4",
+        )
+        .unwrap();
+    assert_eq!(reactivated.mount_id, "m-1");
+    assert_eq!(reactivated.status, MountedRootStatus::Active);
+    assert_eq!(reactivated.detached_at, None);
+    assert_eq!(reactivated.label.as_deref(), Some("exp8 完整日志"));
+
+    // Receipt shelf citations: validation, create, and update.
+    assert!(
+        store
+            .create_inquiry_receipt(
+                "rc-bad",
+                &NewReceipt {
+                    inquiry_id: inquiry.inquiry_id.clone(),
+                    form: ReceiptForm::ExplainBack,
+                    body: "bad ref".into(),
+                    source: ReceiptSource::Typed,
+                    covers: vec![],
+                    referenced_shelf_paths: vec!["shelf/../etc/passwd".into()],
+                    self_assessment: None,
+                },
+                "user",
+                "t5",
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .create_inquiry_receipt(
+                "rc-bad2",
+                &NewReceipt {
+                    inquiry_id: inquiry.inquiry_id.clone(),
+                    form: ReceiptForm::ExplainBack,
+                    body: "bad ref".into(),
+                    source: ReceiptSource::Typed,
+                    covers: vec![],
+                    referenced_shelf_paths: vec!["notes/a.md".into()],
+                    self_assessment: None,
+                },
+                "user",
+                "t5",
+            )
+            .is_err()
+    );
+    let receipt = store
+        .create_inquiry_receipt(
+            "rc-1",
+            &NewReceipt {
+                inquiry_id: inquiry.inquiry_id.clone(),
+                form: ReceiptForm::ExplainBack,
+                body: "利用配对残差差找到方向 u 后投影到 MLP 列向量".into(),
+                source: ReceiptSource::Typed,
+                covers: vec![],
+                referenced_shelf_paths: vec![
+                    "shelf/inq-slice-g/local/exp8/trajectory.md".into(),
+                    "shelf/inq-slice-g/local/exp8/trajectory.md".into(),
+                ],
+                self_assessment: None,
+            },
+            "user",
+            "t5",
+        )
+        .unwrap();
+    assert_eq!(
+        receipt.referenced_shelf_paths,
+        vec!["shelf/inq-slice-g/local/exp8/trajectory.md".to_owned()]
+    );
+    let updated_receipt = store
+        .update_inquiry_receipt(
+            &ReceiptUpdate {
+                receipt_id: "rc-1".into(),
+                self_assessment: None,
+                covers: None,
+                referenced_shelf_paths: Some(vec![
+                    "shelf/inq-slice-g/INDEX.md".into(),
+                    "shelf/inq-slice-g/local/exp8/trajectory.md".into(),
+                ]),
+            },
+            "t6",
+        )
+        .unwrap();
+    assert_eq!(
+        updated_receipt.referenced_shelf_paths,
+        vec![
+            "shelf/inq-slice-g/INDEX.md".to_owned(),
+            "shelf/inq-slice-g/local/exp8/trajectory.md".to_owned(),
+        ]
+    );
+
+    // SearchCorpus shelf_items includes shelved curation items + INDEX.md.
+    store
+        .create_curation_request(
+            "cur-g",
+            "workspace:default",
+            CurationOrigin::User,
+            &NewCurationRequest {
+                inquiry_id: Some(inquiry.inquiry_id.clone()),
+                roots: vec!["/work/exp8_repo".into()],
+                urls: vec![],
+                queries: vec![],
+                network: false,
+                reason: "冻结关键日志".into(),
+            },
+            "user",
+            "t7",
+        )
+        .unwrap();
+    store
+        .approve_curation_request("cur-g", None, 10, 1024, "t7")
+        .unwrap();
+    store
+        .set_curation_run_state(
+            "cur-g",
+            CurationState::Running,
+            Some("r-g"),
+            None,
+            None,
+            "t7",
+        )
+        .unwrap();
+    let items = store
+        .replace_curation_items(
+            "cur-g",
+            &[NewCurationItem {
+                kind: CurationItemKind::File,
+                locator: "/work/exp8_repo/trajectory.md".into(),
+                media: CurationMedia::Markdown,
+                byte_size: Some(128),
+                reason: "稀疏秩一权重更新公式".into(),
+                focus: Some("outer(u, mask64)".into()),
+            }],
+            "t7",
+        )
+        .unwrap();
+    store
+        .set_curation_item_shelved(
+            &items[0].item_id,
+            &ShelvedFile {
+                shelf_path: "shelf/inq-slice-g/local/exp8/trajectory.md".into(),
+                media: CurationMedia::Markdown,
+                byte_size: 128,
+                sha256: "abc123".into(),
+                content_type: Some("text/markdown".into()),
+                title: Some("exp8 trajectory".into()),
+            },
+            "t8",
+        )
+        .unwrap();
+    store
+        .set_curation_index_shelf_path("cur-g", Some("shelf/inq-slice-g/INDEX.md"))
+        .unwrap();
+
+    let corpus = store.read_search_corpus(DisplayLang::Zh).unwrap();
+    assert_eq!(corpus.shelf_items.len(), 2);
+    let file_row = corpus
+        .shelf_items
+        .iter()
+        .find(|row| row.shelf_path == "shelf/inq-slice-g/local/exp8/trajectory.md")
+        .expect("shelved item row");
+    assert_eq!(file_row.title, "exp8 trajectory");
+    assert_eq!(
+        file_row.inquiry_id.as_deref(),
+        Some(inquiry.inquiry_id.as_str())
+    );
+    assert!(!file_row.is_index);
+    let idx_row = corpus
+        .shelf_items
+        .iter()
+        .find(|row| row.shelf_path == "shelf/inq-slice-g/INDEX.md")
+        .expect("INDEX.md row");
+    assert!(idx_row.is_index);
+    assert_eq!(idx_row.title, "INDEX.md");
 
     drop(store);
     cleanup(&directory);

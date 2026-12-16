@@ -35,6 +35,7 @@ mathscape-scene.workspace = true
 mathscape-store-sqlite.workspace = true
 mathscape-tool-marker.workspace = true
 mathscape-tool-lean.workspace = true
+mathscape-tool-sage.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 secrecy.workspace = true

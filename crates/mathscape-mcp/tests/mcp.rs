@@ -608,14 +608,11 @@ fn tools_list_order_and_text_are_fixed() {
         json!(["artifact_id", "locator"])
     );
     assert_eq!(tools[2]["name"], "material.grep");
-    assert_eq!(
-        tools[2]["inputSchema"]["required"],
-        json!(["artifact_ids", "pattern"])
-    );
+    assert_eq!(tools[2]["inputSchema"]["required"], json!(["pattern"]));
     let grep_description = tools[2]["description"].as_str().unwrap();
     assert!(grep_description.contains("case-sensitive"));
     assert!(grep_description.contains("material.read"));
-    assert!(grep_description.contains("non-empty"));
+    assert!(grep_description.contains("shelf_paths"));
     assert_eq!(tools[3]["name"], "pdf.outline");
     assert_eq!(tools[3]["inputSchema"]["required"], json!(["artifact_id"]));
     let outline_description = tools[3]["description"].as_str().unwrap();
@@ -1343,6 +1340,8 @@ fn search_matches_a_direct_search_registry_call() {
                 include_trashed: false,
                 kinds: vec![],
                 limit_per_group: None,
+                include_shelf: false,
+                inquiry_id: None,
             },
         ),
         (
@@ -1352,6 +1351,8 @@ fn search_matches_a_direct_search_registry_call() {
                 include_trashed: true,
                 kinds: vec![SearchKind::Material],
                 limit_per_group: Some(2),
+                include_shelf: false,
+                inquiry_id: None,
             },
         ),
     ] {
@@ -3954,6 +3955,7 @@ fn proposals_serve_user_inquiries_or_leave_exploration_records() {
                         body: "上确界存在，数列被它从下方逼近。".repeat(60),
                         source: ReceiptSource::Typed,
                         covers: vec![served["change_set_id"].as_str().unwrap().into()],
+                        referenced_shelf_paths: vec![],
                         self_assessment: Some(assessment),
                     },
                     "mathscape-desktop-user",
@@ -4153,4 +4155,230 @@ fn curation_requests_wait_for_the_user_and_rounds_stay_inside_the_approved_scope
     assert_eq!(saved_dossier.sections[0].item_indices, vec![0, 1]);
     assert_eq!(saved_dossier.gaps, vec!["未包含消融实验数据".to_owned()]);
     assert_eq!(saved_dossier.follow_up_questions.len(), 1);
+}
+
+#[test]
+fn slice_g_shelf_search_grep_and_focused_inquiry_archiving() {
+    use mathscape_store_sqlite::{
+        CurationItemKind, CurationMedia, CurationOrigin, CurationState, InquiryMode,
+        NewCurationItem, NewCurationRequest, NewInquiry, ShelvedFile,
+    };
+
+    let f = fixture();
+    let inquiry_id = "mathscape:inquiry/sliceg01";
+    {
+        let mut store = SqliteArtifactStore::open(&f.root.join("mathscape.sqlite3")).unwrap();
+        store
+            .create_inquiry(
+                inquiry_id,
+                &NewInquiry {
+                    text: "权重空间稀疏编辑为什么能修复循环？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: None,
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "2026-12-15T00:00:00Z",
+            )
+            .unwrap();
+        store
+            .create_curation_request(
+                "mathscape:curation/sliceg",
+                "sandbox:s",
+                CurationOrigin::User,
+                &NewCurationRequest {
+                    inquiry_id: Some(inquiry_id.into()),
+                    roots: vec!["/work/exp8".into()],
+                    urls: vec![],
+                    queries: vec![],
+                    network: false,
+                    reason: "实验 8 日志".into(),
+                },
+                "mathscape-desktop-user",
+                "2026-12-15T00:01:00Z",
+            )
+            .unwrap();
+        store
+            .approve_curation_request(
+                "mathscape:curation/sliceg",
+                None,
+                10,
+                1024 * 1024,
+                "2026-12-15T00:01:01Z",
+            )
+            .unwrap();
+        store
+            .set_curation_run_state(
+                "mathscape:curation/sliceg",
+                CurationState::Running,
+                Some("r-g"),
+                None,
+                None,
+                "2026-12-15T00:01:02Z",
+            )
+            .unwrap();
+        let items = store
+            .replace_curation_items(
+                "mathscape:curation/sliceg",
+                &[NewCurationItem {
+                    kind: CurationItemKind::File,
+                    locator: "/work/exp8/trajectory.md".into(),
+                    media: CurationMedia::Markdown,
+                    byte_size: Some(256),
+                    reason: "记录稀疏列更新".into(),
+                    focus: Some("outer(u, mask64)".into()),
+                }],
+                "2026-12-15T00:01:03Z",
+            )
+            .unwrap();
+        store
+            .set_curation_item_shelved(
+                &items[0].item_id,
+                &ShelvedFile {
+                    shelf_path: "shelf/inq-sliceg01/local/exp8/trajectory.md".into(),
+                    media: CurationMedia::Markdown,
+                    byte_size: 80,
+                    sha256: "abc".into(),
+                    content_type: Some("text/markdown".into()),
+                    title: Some("exp8 trajectory".into()),
+                },
+                "2026-12-15T00:01:04Z",
+            )
+            .unwrap();
+        store
+            .set_curation_index_shelf_path(
+                "mathscape:curation/sliceg",
+                Some("shelf/inq-sliceg01/INDEX.md"),
+            )
+            .unwrap();
+    }
+
+    let shelf_file = f.root.join("shelf/inq-sliceg01/local/exp8/trajectory.md");
+    std::fs::create_dir_all(shelf_file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &shelf_file,
+        "# Experiment 8\nLine two has W = W0 - 6 * outer(u, mask64) update.\nDone.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        f.root.join("shelf/inq-sliceg01/INDEX.md"),
+        "# 问题资料导览\n参见 trajectory.md 里的 mask64 公式。\n",
+    )
+    .unwrap();
+
+    // 1. workspace.search omits shelf by default, includes it when include_shelf=true.
+    let (default_search, is_err) = call(
+        &f.server,
+        "workspace.search",
+        json!({ "query": "trajectory" }),
+    );
+    assert!(!is_err, "{default_search}");
+    assert_eq!(default_search["total"], 0);
+
+    let (with_shelf, is_err) = call(
+        &f.server,
+        "workspace.search",
+        json!({ "query": "trajectory", "include_shelf": true, "inquiry_id": inquiry_id }),
+    );
+    assert!(!is_err, "{with_shelf}");
+    assert_eq!(with_shelf["total"], 1);
+    assert_eq!(with_shelf["groups"][0]["kind"], "shelf");
+    assert_eq!(
+        with_shelf["groups"][0]["hits"][0]["target"]["shelf_path"],
+        "shelf/inq-sliceg01/local/exp8/trajectory.md"
+    );
+
+    // 2. material.grep supports explicit shelf_paths and include_shelf=true.
+    let (explicit_grep, is_err) = call(
+        &f.server,
+        "material.grep",
+        json!({
+            "shelf_paths": ["shelf/inq-sliceg01/local/exp8/trajectory.md"],
+            "pattern": "mask64"
+        }),
+    );
+    assert!(!is_err, "{explicit_grep}");
+    assert_eq!(explicit_grep["status"], "ok");
+    assert_eq!(explicit_grep["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(explicit_grep["hits"][0]["surface"], "shelf");
+    assert_eq!(
+        explicit_grep["hits"][0]["shelf_path"],
+        "shelf/inq-sliceg01/local/exp8/trajectory.md"
+    );
+    assert_eq!(explicit_grep["hits"][0]["line_number"], 2);
+    assert!(explicit_grep["hits"][0].get("artifact_id").is_none());
+
+    let (include_grep, is_err) = call(
+        &f.server,
+        "material.grep",
+        json!({
+            "include_shelf": true,
+            "inquiry_id": inquiry_id,
+            "pattern": "mask64"
+        }),
+    );
+    assert!(!is_err, "{include_grep}");
+    assert_eq!(include_grep["hits"].as_array().unwrap().len(), 2);
+
+    // Reject path traversal in shelf_paths.
+    let (_traversal, is_err) = call(
+        &f.server,
+        "material.grep",
+        json!({ "shelf_paths": ["shelf/../mathscape.sqlite3"], "pattern": "SQLite" }),
+    );
+    assert!(is_err);
+
+    // 3. Focused inquiry live file auto-stamps inquiry_id on scene.propose and sketch.propose.
+    let focus_file = f.root.join("focused-inquiry.txt");
+    std::fs::write(&focus_file, format!("{inquiry_id}\n")).unwrap();
+    let focused_server = McpServer::new(
+        McpWorkspace::open(&f.root)
+            .unwrap()
+            .with_focused_inquiry_file(Some(focus_file)),
+    );
+    let (scene_res, is_err) = call(
+        &focused_server,
+        "scene.propose",
+        json!({
+            "scene": {
+                "ir_version": "math_scene_ir v0",
+                "kind": "matrix_stepper",
+                "title": "稀疏列更新示意",
+                "epistemic_status": "illustration",
+                "caveats": ["示意用小矩阵，非形式证明"],
+                "matrices": [
+                    {
+                        "id": "W",
+                        "label": "W",
+                        "role": "input",
+                        "rows": [
+                            [{ "latex": "1" }, { "latex": "0" }],
+                            [{ "latex": "0" }, { "latex": "1" }]
+                        ]
+                    }
+                ],
+                "steps": [
+                    { "id": "s1", "title": "初始权重", "caption": "原矩阵", "visible_matrices": ["W"] }
+                ]
+            }
+        }),
+    );
+    assert!(!is_err, "{scene_res}");
+    assert_eq!(scene_res["status"], "ok");
+    assert_eq!(scene_res["scene"]["spec"]["inquiry_id"], inquiry_id);
+
+    let (sketch_res, is_err) = call(
+        &focused_server,
+        "sketch.propose",
+        json!({
+            "title": "残差流二分图",
+            "summary": "展示列向量写入残差流。",
+            "html": "<div class=\"ms-card\">sketch</div>",
+            "caveats": ["简化示意，非证明"]
+        }),
+    );
+    assert!(!is_err, "{sketch_res}");
+    assert_eq!(sketch_res["status"], "ok");
+    assert_eq!(sketch_res["sketch"]["spec"]["inquiry_id"], inquiry_id);
 }

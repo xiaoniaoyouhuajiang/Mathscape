@@ -102,6 +102,7 @@ pub fn parse_and_validate_scene(
             "title",
             "subtitle",
             "illustrates",
+            "inquiry_id",
             "epistemic_status",
             "assumptions_shown",
             "caveats",

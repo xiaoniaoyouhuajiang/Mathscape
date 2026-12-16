@@ -50,6 +50,7 @@ pub enum SearchKind {
     RepresentationCore,
     Material,
     Snapshot,
+    Shelf,
 }
 
 impl SearchKind {
@@ -63,6 +64,7 @@ impl SearchKind {
             Self::RepresentationCore => "表示核",
             Self::Material => "材料",
             Self::Snapshot => "命名快照",
+            Self::Shelf => "问题资料区",
         }
     }
 }
@@ -78,6 +80,13 @@ pub struct SearchQuery {
     pub kinds: Vec<SearchKind>,
     #[serde(default)]
     pub limit_per_group: Option<usize>,
+    /// Include problem-dossier files under `shelf/` alongside accepted formal
+    /// surfaces. Automatically enabled when `kinds` contains `SearchKind::Shelf`.
+    #[serde(default)]
+    pub include_shelf: bool,
+    /// Optional inquiry filter applied to `SearchKind::Shelf` hits.
+    #[serde(default)]
+    pub inquiry_id: Option<String>,
 }
 
 /// Where a result navigates. The frontend handles each variant generically.
@@ -98,6 +107,13 @@ pub enum SearchTarget {
         snapshot_id: String,
         artifact_id: String,
         document_id: String,
+    },
+    /// Open a problem shelf file (`shelf/...`) read-only in the reader.
+    ShelfFile {
+        shelf_path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inquiry_id: Option<String>,
+        title: String,
     },
 }
 
@@ -142,6 +158,7 @@ impl SearchRegistry {
         registry.register(Box::new(providers::RepresentationCoreProvider));
         registry.register(Box::new(providers::MaterialProvider));
         registry.register(Box::new(providers::SnapshotProvider));
+        registry.register(Box::new(providers::ShelfProvider));
         registry
     }
 
@@ -320,16 +337,34 @@ pub fn search(
         .limit_per_group
         .unwrap_or(DEFAULT_GROUP_LIMIT)
         .clamp(1, MAX_GROUP_LIMIT);
+    let inquiry_filter = query
+        .inquiry_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     let groups = registry
         .providers
         .iter()
-        .filter(|provider| query.kinds.is_empty() || query.kinds.contains(&provider.kind()))
+        .filter(|provider| {
+            let kind = provider.kind();
+            if query.kinds.is_empty() {
+                kind != SearchKind::Shelf || query.include_shelf
+            } else {
+                query.kinds.contains(&kind)
+            }
+        })
         .map(|provider| {
             let kind = provider.kind();
             let hits = provider
                 .candidates(corpus)
                 .into_iter()
                 .filter(|candidate| query.include_trashed || !candidate.trashed)
+                .filter(|candidate| match (&candidate.target, inquiry_filter) {
+                    (SearchTarget::ShelfFile { inquiry_id, .. }, Some(filter)) => {
+                        inquiry_id.as_deref() == Some(filter)
+                    }
+                    _ => true,
+                })
                 .filter_map(|candidate| score_candidate(kind, &terms, candidate))
                 .collect();
             (kind, hits)
@@ -352,5 +387,84 @@ mod tests {
         assert_eq!(highlight_ranges("整理稿", &[0, 1]), vec![[0, 2]]);
         assert_eq!(highlight_ranges("a𝔸b", &[1, 2]), vec![[1, 4]]);
         assert_eq!(highlight_ranges("abc", &[0, 2, 9]), vec![[0, 1], [2, 3]]);
+    }
+
+    #[test]
+    fn shelf_provider_respects_include_shelf_and_inquiry_filter() {
+        use mathscape_store_sqlite::SearchShelfRow;
+
+        let corpus = SearchCorpus {
+            shelf_items: vec![
+                SearchShelfRow {
+                    shelf_path: "shelf/inq-a/local/exp8/trajectory.md".into(),
+                    inquiry_id: Some("mathscape:inquiry/a".into()),
+                    inquiry_text: Some("Astra 实验如何定位 MLP 循环神经元？".into()),
+                    title: "exp8 trajectory".into(),
+                    reason: "稀疏秩一权重更新公式".into(),
+                    focus: Some("outer(u, mask64)".into()),
+                    media: "markdown".into(),
+                    is_index: false,
+                },
+                SearchShelfRow {
+                    shelf_path: "shelf/inq-b/INDEX.md".into(),
+                    inquiry_id: Some("mathscape:inquiry/b".into()),
+                    inquiry_text: Some("另一条轨迹实验".into()),
+                    title: "INDEX.md".into(),
+                    reason: "trajectory 摘要".into(),
+                    focus: None,
+                    media: "markdown".into(),
+                    is_index: true,
+                },
+            ],
+            ..SearchCorpus::default()
+        };
+        let registry = SearchRegistry::with_defaults();
+
+        // Default query (include_shelf = false, kinds empty) omits shelf hits.
+        let hidden = search(
+            &registry,
+            &corpus,
+            &SearchQuery {
+                text: "trajectory".into(),
+                ..SearchQuery::default()
+            },
+        );
+        assert_eq!(hidden.total, 0);
+
+        // include_shelf = true returns both shelf hits.
+        let included = search(
+            &registry,
+            &corpus,
+            &SearchQuery {
+                text: "trajectory".into(),
+                include_shelf: true,
+                ..SearchQuery::default()
+            },
+        );
+        assert_eq!(included.total, 2);
+        assert_eq!(included.groups.len(), 1);
+        assert_eq!(included.groups[0].kind, SearchKind::Shelf);
+        assert_eq!(included.groups[0].label, "问题资料区");
+
+        // Explicit kinds=[Shelf] + inquiry_id narrows to the single inquiry.
+        let scoped = search(
+            &registry,
+            &corpus,
+            &SearchQuery {
+                text: "trajectory".into(),
+                kinds: vec![SearchKind::Shelf],
+                inquiry_id: Some("mathscape:inquiry/a".into()),
+                ..SearchQuery::default()
+            },
+        );
+        assert_eq!(scoped.total, 1);
+        assert_eq!(
+            scoped.groups[0].hits[0].target,
+            SearchTarget::ShelfFile {
+                shelf_path: "shelf/inq-a/local/exp8/trajectory.md".into(),
+                inquiry_id: Some("mathscape:inquiry/a".into()),
+                title: "exp8 trajectory".into(),
+            }
+        );
     }
 }

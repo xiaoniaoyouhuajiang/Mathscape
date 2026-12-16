@@ -130,9 +130,16 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
             "diagnostics": outcome.diagnostics,
         }));
     }
-    let spec = outcome
+    let mut spec = outcome
         .spec
         .ok_or_else(|| ToolError::new(ToolErrorCode::Internal, "validated sketch missing spec"))?;
+    if spec
+        .inquiry_id
+        .as_deref()
+        .is_none_or(|id| id.trim().is_empty())
+    {
+        spec.inquiry_id = workspace.focused_inquiry_id();
+    }
     let stored = workspace
         .sketch_store()
         .store_validated(spec, outcome.diagnostics, outcome.sage_receipt_provenance)

@@ -1,5 +1,6 @@
 import { eventBus } from "../core/events";
 import { errorMessage } from "../core/ipc";
+import { t } from "../i18n";
 import { isMapTarget, type SearchHit, type SearchQuery, type SearchResponse } from "./api";
 import "./search.css";
 
@@ -20,6 +21,7 @@ const OPTION_ID = "workspace-search-option-";
 export class WorkspaceSearchPanel {
   readonly root: HTMLElement;
   private readonly input: HTMLInputElement;
+  private readonly shelf: HTMLInputElement;
   private readonly trash: HTMLInputElement;
   private readonly results: HTMLElement;
   private readonly statusLine: HTMLElement;
@@ -40,15 +42,18 @@ export class WorkspaceSearchPanel {
     this.root.innerHTML =
       '<div class="workspace-search-box" role="dialog" aria-modal="true" aria-label="搜索工作区">' +
       '<div class="workspace-search-head"><input id="workspace-search-input" class="workspace-search-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="workspace-search-results" autocomplete="off" spellcheck="false" placeholder="搜索手稿、材料、来源单元、理论、共享对象、命名快照…">' +
+      `<label class="workspace-search-trash workspace-search-shelf"><input id="workspace-search-shelf" type="checkbox" checked> ${t("search.includeShelf")}</label>` +
       '<label class="workspace-search-trash"><input id="workspace-search-trash" type="checkbox"> 包含回收站</label></div>' +
       '<p id="workspace-search-status" class="workspace-search-status" role="status" aria-live="polite"></p>' +
       '<div id="workspace-search-results" class="workspace-search-results" role="listbox" aria-label="搜索结果"></div>' +
       '<p class="workspace-search-hint">↑↓ 选择 · Enter 打开 · Alt+Enter 在地图定位 · Esc 关闭</p></div>';
     this.input = this.root.querySelector<HTMLInputElement>("#workspace-search-input")!;
+    this.shelf = this.root.querySelector<HTMLInputElement>("#workspace-search-shelf")!;
     this.trash = this.root.querySelector<HTMLInputElement>("#workspace-search-trash")!;
     this.results = this.root.querySelector<HTMLElement>("#workspace-search-results")!;
     this.statusLine = this.root.querySelector<HTMLElement>("#workspace-search-status")!;
     this.input.addEventListener("input", () => this.schedule());
+    this.shelf.addEventListener("change", () => this.schedule(0));
     this.trash.addEventListener("change", () => this.schedule(0));
     this.root.addEventListener("keydown", event => this.onKey(event));
     // Clicking the backdrop (not the box) closes.
@@ -100,7 +105,11 @@ export class WorkspaceSearchPanel {
     // Only show "searching" when the answer is slow; keep old results meanwhile.
     const slow = setTimeout(() => { if (request === this.request) this.status("正在搜索…"); }, 150);
     try {
-      const response = await this.options.search({ text, include_trashed: this.trash.checked });
+      const response = await this.options.search({
+        text,
+        include_trashed: this.trash.checked,
+        include_shelf: this.shelf.checked,
+      });
       if (request !== this.request || !this.isOpen()) return; // A newer query or a close won.
       this.inFlight = false;
       this.render(response);
@@ -236,9 +245,12 @@ export class WorkspaceSearchPanel {
       return;
     }
     if (event.key === "Tab") {
-      // Keep focus inside the dialog: input ↔ trash toggle.
+      // Keep focus inside the dialog: input ↔ shelf toggle ↔ trash toggle.
       event.preventDefault();
-      (document.activeElement === this.input ? this.trash : this.input).focus();
+      const order = [this.input, this.shelf, this.trash];
+      const idx = order.indexOf(document.activeElement as HTMLInputElement);
+      const next = order[(idx + (event.shiftKey ? order.length - 1 : 1)) % order.length];
+      next.focus();
     }
   }
 }

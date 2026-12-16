@@ -42,6 +42,9 @@ pub struct MathSceneSpec {
     /// Optional Mathscape object/node IDs or concept references illustrated by this scene.
     #[serde(default)]
     pub illustrates: Vec<String>,
+    /// Optional focused `inquiry_id` anchoring this scene in that inquiry's archive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inquiry_id: Option<String>,
     pub epistemic_status: SceneEpistemicStatus,
     #[serde(default)]
     pub assumptions_shown: Vec<String>,
@@ -65,6 +68,16 @@ pub enum SceneBody {
     VectorSpace3d(Box<VectorSpace3dBody>),
     /// Two-pane composite scene combining complementary primitives (e.g. matrix_stepper + vector_space_3d).
     Composite(CompositeSceneBody),
+}
+
+impl SceneBody {
+    pub const fn kind_str(&self) -> &'static str {
+        match self {
+            Self::MatrixStepper(_) => "matrix_stepper",
+            Self::VectorSpace3d(_) => "vector_space_3d",
+            Self::Composite(_) => "composite",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

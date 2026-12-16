@@ -14,10 +14,12 @@ use std::path::{Component, Path, PathBuf};
 
 use futures::StreamExt;
 use mathscape_store_sqlite::{
-    CurationItem, CurationItemKind, CurationItemState, CurationMedia, CurationRequest,
-    MaterialOrigin, ShelvedFile, SqliteArtifactStore, curation_media_for_path, text_fence_language,
+    CurationItem, CurationItemKind, CurationItemState, CurationMedia, CurationOrigin,
+    CurationRequest, CurationState, MaterialOrigin, MountedRootStatus, NewCurationItem,
+    NewCurationRequest, ShelvedFile, SqliteArtifactStore, curation_media_for_path,
+    text_fence_language,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, State};
@@ -33,6 +35,9 @@ const SHELVE_CONCURRENCY: usize = 3;
 const DEFAULT_MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TEXT_PREVIEW_BYTES: usize = 512 * 1024;
 const MAX_PDF_PREVIEW_BYTES: usize = 24 * 1024 * 1024;
+const MAX_MOUNT_DIR_ENTRIES: usize = 200;
+const MAX_FREEZE_BATCH: usize = 30;
+const MAX_FREEZE_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 fn now() -> String {
     mathscape_sandbox::now_rfc3339()
@@ -604,6 +609,22 @@ pub(crate) fn render_inquiry_index(
     }
 
     let index_rel = format!("{scope_dir}/INDEX.md");
+    if let Some(inquiry_id) = anchor_req.inquiry_id.as_deref() {
+        let mounted = store
+            .list_inquiry_mounted_roots(Some(inquiry_id), false)
+            .unwrap_or_default();
+        if !mounted.is_empty() {
+            md.push_str("\n## 挂载参考目录（只读）\n\n");
+            for root in mounted {
+                let label = root
+                    .label
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("本地目录");
+                md.push_str(&format!("- **{label}**：`{}`\n", root.root_path));
+            }
+        }
+    }
     let target = workspace.join(&index_rel);
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -1134,6 +1155,731 @@ pub async fn read_shelf_file(
     tauri::async_runtime::spawn_blocking(move || read_shelf_file_at(&workspace, &shelf_path))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// One file or directory entry inside an active mounted root.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MountedRootEntry {
+    pub rel_path: String,
+    pub name: String,
+    pub is_dir: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub byte_size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<CurationMedia>,
+    pub supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frozen_shelf_path: Option<String>,
+}
+
+/// Directory listing inside one active mounted root.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MountedDirListing {
+    pub mount_id: String,
+    pub root_path: String,
+    pub rel_dir: String,
+    pub entries: Vec<MountedRootEntry>,
+    pub truncated: bool,
+}
+
+/// Bounded read-only preview of one file inside an active mounted root.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MountedFilePreview {
+    pub mount_id: String,
+    pub inquiry_id: String,
+    pub root_path: String,
+    pub rel_path: String,
+    pub abs_path: String,
+    pub filename: String,
+    /// `"markdown" | "text" | "pdf"`
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf_base64: Option<String>,
+    pub byte_size: u64,
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frozen_shelf_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frozen_item_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreezeFileInput {
+    pub mount_id: String,
+    pub rel_path: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FrozenFileOutcome {
+    pub mount_id: String,
+    pub rel_path: String,
+    pub item_id: String,
+    pub shelf_path: String,
+    pub sha256: String,
+    pub byte_size: u64,
+    pub reused: bool,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FreezeMountedOutcome {
+    pub inquiry_id: String,
+    pub frozen: Vec<FrozenFileOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index_shelf_path: Option<String>,
+}
+
+fn validate_rel_subpath(raw: &str, allow_empty: bool) -> Result<String, String> {
+    let trimmed = raw.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return if allow_empty {
+            Ok(String::new())
+        } else {
+            Err("文件路径不能为空".into())
+        };
+    }
+    if trimmed.contains('\\') || trimmed.chars().any(char::is_control) {
+        return Err("路径包含非法字符".into());
+    }
+    let rel = Path::new(trimmed);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir
+                    | Component::RootDir
+                    | Component::Prefix(_)
+                    | Component::CurDir
+            )
+        })
+    {
+        return Err("路径不允许包含 '..' 或绝对路径".into());
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn resolve_active_mount_target(
+    store: &SqliteArtifactStore,
+    mount_id: &str,
+    rel_subpath: &str,
+    allow_empty: bool,
+) -> Result<
+    (
+        mathscape_store_sqlite::InquiryMountedRoot,
+        PathBuf,
+        PathBuf,
+        String,
+    ),
+    String,
+> {
+    let mount = store
+        .get_inquiry_mounted_root(mount_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("未找到挂载目录 {mount_id}"))?;
+    if mount.status != MountedRootStatus::Active {
+        return Err("该本地目录已解除挂载".into());
+    }
+    let canon_root = std::fs::canonicalize(&mount.root_path)
+        .map_err(|_| format!("挂载目录已不存在或无法访问：{}", mount.root_path))?;
+    if !canon_root.is_dir() {
+        return Err(format!("挂载路径不是目录：{}", mount.root_path));
+    }
+    let cleaned = validate_rel_subpath(rel_subpath, allow_empty)?;
+    let candidate = if cleaned.is_empty() {
+        canon_root.clone()
+    } else {
+        canon_root.join(&cleaned)
+    };
+    let canon_target =
+        std::fs::canonicalize(&candidate).map_err(|_| format!("未找到路径：{cleaned}"))?;
+    if !canon_target.starts_with(&canon_root) {
+        return Err("目标路径超出了挂载目录范围（拒绝符号链接逃逸）".into());
+    }
+    Ok((mount, canon_root, canon_target, cleaned))
+}
+
+fn inquiry_frozen_by_locator(
+    store: &SqliteArtifactStore,
+    inquiry_id: &str,
+) -> BTreeMap<String, CurationItem> {
+    let mut map = BTreeMap::new();
+    let Ok(requests) = store.list_curation_requests_for_inquiry(inquiry_id) else {
+        return map;
+    };
+    for req in requests {
+        let Ok(items) = store.list_curation_items(&req.request_id) else {
+            continue;
+        };
+        for item in items {
+            if item.state == CurationItemState::Shelved && item.shelf_path.is_some() {
+                if let Ok(canon) = std::fs::canonicalize(&item.locator) {
+                    map.insert(canon.display().to_string(), item.clone());
+                }
+                map.insert(item.locator.clone(), item);
+            }
+        }
+    }
+    map
+}
+
+fn should_skip_mounted_entry(name: &str, is_dir: bool) -> bool {
+    if name.starts_with("._") || name == ".DS_Store" {
+        return true;
+    }
+    if is_dir {
+        matches!(
+            name,
+            ".git"
+                | ".hg"
+                | ".svn"
+                | "node_modules"
+                | "target"
+                | ".venv"
+                | "venv"
+                | "__pycache__"
+                | ".pytest_cache"
+                | ".mypy_cache"
+                | ".next"
+                | "dist"
+        )
+    } else {
+        false
+    }
+}
+
+/// Lists one directory inside an active mounted root, read-only.
+pub(crate) fn list_mounted_entries_at(
+    workspace: &Path,
+    mount_id: &str,
+    rel_dir: Option<&str>,
+) -> Result<MountedDirListing, String> {
+    let store = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
+        .map_err(|e| e.to_string())?;
+    let (mount, canon_root, target_dir, cleaned_dir) =
+        resolve_active_mount_target(&store, mount_id, rel_dir.unwrap_or(""), true)?;
+    if !target_dir.is_dir() {
+        return Err(format!("路径不是目录：{cleaned_dir}"));
+    }
+    let frozen_map = inquiry_frozen_by_locator(&store, &mount.inquiry_id);
+    let read_dir = std::fs::read_dir(&target_dir).map_err(|e| e.to_string())?;
+    let mut raw_entries: Vec<MountedRootEntry> = Vec::new();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        let Ok(canon_entry) = std::fs::canonicalize(&path) else {
+            continue;
+        };
+        if !canon_entry.starts_with(&canon_root) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&canon_entry) else {
+            continue;
+        };
+        let is_dir = meta.is_dir();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if should_skip_mounted_entry(&name, is_dir) {
+            continue;
+        }
+        let rel_path = if cleaned_dir.is_empty() {
+            name.clone()
+        } else {
+            format!("{cleaned_dir}/{name}")
+        };
+        let (byte_size, media, supported, frozen_shelf_path) = if is_dir {
+            (None, None, true, None)
+        } else {
+            let media = curation_media_for_path(&canon_entry);
+            let frozen = frozen_map
+                .get(&canon_entry.display().to_string())
+                .and_then(|item| item.shelf_path.clone());
+            (Some(meta.len()), media, media.is_some(), frozen)
+        };
+        raw_entries.push(MountedRootEntry {
+            rel_path,
+            name,
+            is_dir,
+            byte_size,
+            media,
+            supported,
+            frozen_shelf_path,
+        });
+    }
+    raw_entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let truncated = raw_entries.len() > MAX_MOUNT_DIR_ENTRIES;
+    raw_entries.truncate(MAX_MOUNT_DIR_ENTRIES);
+    Ok(MountedDirListing {
+        mount_id: mount.mount_id,
+        root_path: mount.root_path,
+        rel_dir: cleaned_dir,
+        entries: raw_entries,
+        truncated,
+    })
+}
+
+/// Reads a bounded read-only preview of a file inside an active mounted root.
+pub(crate) fn read_mounted_file_at(
+    workspace: &Path,
+    mount_id: &str,
+    rel_path: &str,
+) -> Result<MountedFilePreview, String> {
+    let store = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
+        .map_err(|e| e.to_string())?;
+    let (mount, _canon_root, target, cleaned_rel) =
+        resolve_active_mount_target(&store, mount_id, rel_path, false)?;
+    if !target.is_file() {
+        return Err(format!("目标不是文件：{cleaned_rel}"));
+    }
+    let meta = std::fs::metadata(&target).map_err(|e| e.to_string())?;
+    let byte_size = meta.len();
+    let filename = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| cleaned_rel.clone());
+    let ext = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let (kind, language, text, pdf_base64, truncated) = if ext == "pdf" {
+        if byte_size > MAX_PDF_PREVIEW_BYTES as u64 {
+            return Err(format!(
+                "PDF 文件过大（{}），超过应用内直接预览上限",
+                format_bytes(byte_size)
+            ));
+        }
+        let bytes = std::fs::read(&target).map_err(|e| e.to_string())?;
+        (
+            "pdf".to_owned(),
+            None,
+            None,
+            Some(encode_base64(&bytes)),
+            false,
+        )
+    } else {
+        let bytes = std::fs::read(&target).map_err(|e| e.to_string())?;
+        let truncated = bytes.len() > MAX_TEXT_PREVIEW_BYTES;
+        let slice = if truncated {
+            &bytes[..MAX_TEXT_PREVIEW_BYTES]
+        } else {
+            &bytes[..]
+        };
+        let text = String::from_utf8_lossy(slice).into_owned();
+        if matches!(ext.as_str(), "md" | "markdown") {
+            ("markdown".to_owned(), None, Some(text), None, truncated)
+        } else {
+            let lang = text_fence_language(&ext).map(str::to_owned);
+            ("text".to_owned(), lang, Some(text), None, truncated)
+        }
+    };
+
+    let frozen_map = inquiry_frozen_by_locator(&store, &mount.inquiry_id);
+    let abs_path = target.display().to_string();
+    let matched = frozen_map.get(&abs_path);
+    Ok(MountedFilePreview {
+        mount_id: mount.mount_id,
+        inquiry_id: mount.inquiry_id,
+        root_path: mount.root_path,
+        rel_path: cleaned_rel,
+        abs_path,
+        filename,
+        kind,
+        language,
+        text,
+        pdf_base64,
+        byte_size,
+        truncated,
+        frozen_shelf_path: matched.and_then(|i| i.shelf_path.clone()),
+        frozen_item_id: matched.map(|i| i.item_id.clone()),
+        artifact_id: matched.and_then(|i| i.artifact_id.clone()),
+    })
+}
+
+fn frozen_shelf_path(
+    inquiry_id: &str,
+    canon_root: &Path,
+    cleaned_rel: &str,
+    occupied: &mut BTreeSet<String>,
+) -> String {
+    let scope = format!("{SHELF_DIR}/inq-{}", short_id_tail(inquiry_id, 8));
+    let root_name = canon_root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(safe_name)
+        .unwrap_or_else(|| "local".to_owned());
+    let segments: Vec<String> = cleaned_rel
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(safe_name)
+        .collect();
+    let base = format!("{scope}/local/{root_name}/{}", segments.join("/"));
+    if occupied.insert(base.clone()) {
+        return base;
+    }
+    let stem_path = Path::new(&base);
+    let parent = stem_path
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = stem_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let ext = stem_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    for suffix in 2..=999 {
+        let candidate = if parent.is_empty() {
+            format!("{stem}-{suffix}{ext}")
+        } else {
+            format!("{parent}/{stem}-{suffix}{ext}")
+        };
+        if occupied.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    base
+}
+
+/// Freezes selected files from an inquiry's active mounted roots into
+/// `shelf/inq-<id>/local/<root>/<rel-path>` (exact bytes + sha256), records
+/// them as shelved curation items, and refreshes `INDEX.md`.
+pub(crate) fn freeze_mounted_files_at(
+    workspace: &Path,
+    investigation_id: &str,
+    inquiry_id: &str,
+    files: &[FreezeFileInput],
+) -> Result<FreezeMountedOutcome, String> {
+    if files.is_empty() {
+        return Err("请至少选择一份要冻结的文件".into());
+    }
+    if files.len() > MAX_FREEZE_BATCH {
+        return Err(format!("单次最多冻结 {MAX_FREEZE_BATCH} 份文件"));
+    }
+    let db = workspace.join("mathscape.sqlite3");
+    let mut store = SqliteArtifactStore::open(&db).map_err(|e| e.to_string())?;
+    let existing_frozen = inquiry_frozen_by_locator(&store, inquiry_id);
+
+    let mut occupied: BTreeSet<String> = BTreeSet::new();
+    for item in existing_frozen.values() {
+        if let Some(p) = item.shelf_path.as_deref() {
+            occupied.insert(p.to_owned());
+        }
+    }
+
+    struct PendingFreeze {
+        mount_id: String,
+        root_path: String,
+        rel_path: String,
+        abs_path: String,
+        filename: String,
+        media: CurationMedia,
+        bytes: Vec<u8>,
+        sha256: String,
+        shelf_path: String,
+        reason: String,
+    }
+
+    let mut reused_outcomes: Vec<FrozenFileOutcome> = Vec::new();
+    let mut pending: Vec<PendingFreeze> = Vec::new();
+    let mut seen_abs: BTreeSet<String> = BTreeSet::new();
+
+    for input in files {
+        let (mount, canon_root, target, cleaned_rel) =
+            resolve_active_mount_target(&store, &input.mount_id, &input.rel_path, false)?;
+        if mount.inquiry_id != inquiry_id {
+            return Err("挂载目录不属于当前问题".into());
+        }
+        if !target.is_file() {
+            return Err(format!("无法冻结非文件目标：{cleaned_rel}"));
+        }
+        let abs_path = target.display().to_string();
+        if !seen_abs.insert(abs_path.clone()) {
+            continue;
+        }
+        let media = curation_media_for_path(&target).ok_or_else(|| {
+            format!("暂不支持冻结此文件类型：{cleaned_rel}（仅支持 Markdown / 文本代码 / PDF）")
+        })?;
+        let meta = std::fs::metadata(&target).map_err(|e| e.to_string())?;
+        if meta.len() > MAX_FREEZE_FILE_BYTES {
+            return Err(format!(
+                "文件 {cleaned_rel} 过大（{}），超过单文件冻结上限 {}",
+                format_bytes(meta.len()),
+                format_bytes(MAX_FREEZE_FILE_BYTES)
+            ));
+        }
+        let bytes = std::fs::read(&target).map_err(|e| e.to_string())?;
+        let sha256: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+
+        if let Some(prev) = existing_frozen.get(&abs_path)
+            && prev.sha256.as_deref() == Some(sha256.as_str())
+            && let Some(prev_path) = prev.shelf_path.as_deref()
+            && workspace.join(prev_path).is_file()
+        {
+            reused_outcomes.push(FrozenFileOutcome {
+                mount_id: mount.mount_id,
+                rel_path: cleaned_rel,
+                item_id: prev.item_id.clone(),
+                shelf_path: prev_path.to_owned(),
+                sha256,
+                byte_size: bytes.len() as u64,
+                reused: true,
+            });
+            continue;
+        }
+
+        let shelf_path = frozen_shelf_path(inquiry_id, &canon_root, &cleaned_rel, &mut occupied);
+        let filename = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| cleaned_rel.clone());
+        let reason = input
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("从挂载目录冻结：{cleaned_rel}"));
+        pending.push(PendingFreeze {
+            mount_id: mount.mount_id,
+            root_path: mount.root_path,
+            rel_path: cleaned_rel,
+            abs_path,
+            filename,
+            media,
+            bytes,
+            sha256,
+            shelf_path,
+            reason,
+        });
+    }
+
+    let mut frozen = reused_outcomes;
+    let mut index_shelf_path: Option<String> = None;
+
+    if !pending.is_empty() {
+        let ts = now();
+        let mut unique_roots: Vec<String> = Vec::new();
+        for p in &pending {
+            if !unique_roots.contains(&p.root_path) {
+                unique_roots.push(p.root_path.clone());
+            }
+        }
+        let id_seed = format!(
+            "freeze:{inquiry_id}:{ts}:{}",
+            pending
+                .iter()
+                .map(|p| p.sha256.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let req_hash: String = Sha256::digest(id_seed.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let request_id = format!("mathscape:curation/freeze-{}", &req_hash[..16]);
+
+        store
+            .create_curation_request(
+                &request_id,
+                investigation_id,
+                CurationOrigin::User,
+                &NewCurationRequest {
+                    inquiry_id: Some(inquiry_id.to_owned()),
+                    roots: unique_roots,
+                    urls: vec![],
+                    queries: vec![],
+                    network: false,
+                    reason: format!("冻结 {} 份本地挂载参考文件", pending.len()),
+                },
+                "mathscape-desktop-user",
+                &ts,
+            )
+            .map_err(|e| e.to_string())?;
+        store
+            .approve_curation_request(
+                &request_id,
+                None,
+                MAX_FREEZE_BATCH as u32,
+                MAX_FREEZE_FILE_BYTES,
+                &ts,
+            )
+            .map_err(|e| e.to_string())?;
+        store
+            .set_curation_run_state(
+                &request_id,
+                CurationState::Running,
+                Some("freeze"),
+                None,
+                None,
+                &ts,
+            )
+            .map_err(|e| e.to_string())?;
+
+        let new_items: Vec<NewCurationItem> = pending
+            .iter()
+            .map(|p| NewCurationItem {
+                kind: CurationItemKind::File,
+                locator: p.abs_path.clone(),
+                media: p.media,
+                byte_size: Some(p.bytes.len() as u64),
+                reason: p.reason.clone(),
+                focus: None,
+            })
+            .collect();
+        let stored_items = store
+            .replace_curation_items(&request_id, &new_items, &ts)
+            .map_err(|e| e.to_string())?;
+
+        for (p, item) in pending.into_iter().zip(stored_items) {
+            let dest = workspace.join(&p.shelf_path);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&dest, &p.bytes).map_err(|e| e.to_string())?;
+            let content_type = match p.media {
+                CurationMedia::Markdown => Some("text/markdown".to_owned()),
+                CurationMedia::Pdf => Some("application/pdf".to_owned()),
+                CurationMedia::Text => Some("text/plain".to_owned()),
+                CurationMedia::Web => Some("text/markdown".to_owned()),
+            };
+            let byte_size = p.bytes.len() as u64;
+            store
+                .set_curation_item_shelved(
+                    &item.item_id,
+                    &ShelvedFile {
+                        shelf_path: p.shelf_path.clone(),
+                        media: p.media,
+                        byte_size,
+                        sha256: p.sha256.clone(),
+                        content_type,
+                        title: Some(p.filename),
+                    },
+                    &ts,
+                )
+                .map_err(|e| e.to_string())?;
+            frozen.push(FrozenFileOutcome {
+                mount_id: p.mount_id,
+                rel_path: p.rel_path,
+                item_id: item.item_id,
+                shelf_path: p.shelf_path,
+                sha256: p.sha256,
+                byte_size,
+                reused: false,
+            });
+        }
+        store
+            .set_curation_run_state(
+                &request_id,
+                CurationState::Completed,
+                None,
+                Some(&format!("已冻结 {} 份参考文件到问题资料区", frozen.len())),
+                None,
+                &ts,
+            )
+            .map_err(|e| e.to_string())?;
+        index_shelf_path = render_inquiry_index(workspace, &store, &request_id)?;
+    } else if let Ok(reqs) = store.list_curation_requests_for_inquiry(inquiry_id) {
+        index_shelf_path = reqs.iter().rev().find_map(|r| r.index_shelf_path.clone());
+    }
+
+    Ok(FreezeMountedOutcome {
+        inquiry_id: inquiry_id.to_owned(),
+        frozen,
+        index_shelf_path,
+    })
+}
+
+async fn resolve_workspace_for_investigation(
+    investigation_id: Option<String>,
+    desktop: &DesktopState,
+    sandbox: &SandboxState,
+) -> Result<(PathBuf, String), String> {
+    match investigation_id {
+        Some(inv) if !inv.trim().is_empty() => {
+            let root = crate::change_sets::workspace_for(desktop, sandbox, &inv).await?;
+            Ok((root, inv))
+        }
+        _ => Ok((
+            desktop.service().workspace_root().to_path_buf(),
+            mathscape_mcp::investigation::dialogue_investigation_id(
+                mathscape_sandbox::WORKSPACE_DIALOGUE_ID,
+            ),
+        )),
+    }
+}
+
+#[tauri::command]
+pub async fn list_mounted_root_entries(
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+    mount_id: String,
+    rel_dir: Option<String>,
+    investigation_id: Option<String>,
+) -> Result<MountedDirListing, String> {
+    let (workspace, _) =
+        resolve_workspace_for_investigation(investigation_id, &desktop, &sandbox).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        list_mounted_entries_at(&workspace, &mount_id, rel_dir.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn read_mounted_file(
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+    mount_id: String,
+    rel_path: String,
+    investigation_id: Option<String>,
+) -> Result<MountedFilePreview, String> {
+    let (workspace, _) =
+        resolve_workspace_for_investigation(investigation_id, &desktop, &sandbox).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        read_mounted_file_at(&workspace, &mount_id, &rel_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn freeze_mounted_files(
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+    inquiry_id: String,
+    files: Vec<FreezeFileInput>,
+    investigation_id: Option<String>,
+) -> Result<FreezeMountedOutcome, String> {
+    let (workspace, inv_id) =
+        resolve_workspace_for_investigation(investigation_id, &desktop, &sandbox).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        freeze_mounted_files_at(&workspace, &inv_id, &inquiry_id, &files)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// A system folder picker for the curation form.

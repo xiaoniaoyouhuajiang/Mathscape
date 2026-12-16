@@ -1,7 +1,7 @@
 //! Immutable `SageProbeReceipt v0` schema and content-addressed receipt store.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -79,6 +79,8 @@ pub struct SageProbeReceipt {
     pub purpose: SageProbePurpose,
     #[serde(default)]
     pub target_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inquiry_id: Option<String>,
     pub status: SageProbeStatus,
     pub epistemic_grade: String,
     pub exactness: SageExactness,
@@ -217,6 +219,66 @@ impl SageReceiptStore {
         serde_json::from_slice(&bytes)
             .map_err(|err| SageError::Worker(format!("failed to parse Sage probe receipt: {err}")))
     }
+
+    /// Lists all stored Sage probe receipts, newest first.
+    pub fn list_all(&self) -> Result<Vec<SageProbeReceipt>, SageError> {
+        if !self.root.is_dir() {
+            return Ok(Vec::new());
+        }
+        let entries = fs::read_dir(&self.root).map_err(|source| SageError::ReceiptIo {
+            path: self.root.clone(),
+            source,
+        })?;
+        let mut receipts = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.') || !name.ends_with(".json") {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            if let Ok(receipt) = serde_json::from_slice::<SageProbeReceipt>(&bytes) {
+                receipts.push(receipt);
+            }
+        }
+        receipts.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| a.receipt_id.cmp(&b.receipt_id))
+        });
+        Ok(receipts)
+    }
+
+    /// Lists Sage receipts anchored to `inquiry_id` (by `inquiry_id`, by
+    /// `target_refs` referencing `inquiry_id` or `linked_object_ids`, or by
+    /// being referenced in `linked_receipt_ids`), newest first.
+    pub fn list_for_inquiry(
+        &self,
+        inquiry_id: &str,
+        linked_object_ids: &BTreeSet<String>,
+        linked_receipt_ids: &BTreeSet<String>,
+    ) -> Result<Vec<SageProbeReceipt>, SageError> {
+        let target = inquiry_id.trim();
+        if target.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .list_all()?
+            .into_iter()
+            .filter(|receipt| {
+                receipt.inquiry_id.as_deref() == Some(target)
+                    || linked_receipt_ids.contains(&receipt.receipt_id)
+                    || receipt
+                        .target_refs
+                        .iter()
+                        .any(|r| r == target || linked_object_ids.contains(r))
+            })
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -260,6 +322,7 @@ mod tests {
             profile,
             purpose: SageProbePurpose::CheckCrossDomainBridge,
             target_refs: vec!["mathscape:semantic/test".to_owned()],
+            inquiry_id: None,
             status: SageProbeStatus::Ok,
             epistemic_grade: SAGE_EPISTEMIC_GRADE.to_owned(),
             exactness: SageExactness::ExactSymbolic,

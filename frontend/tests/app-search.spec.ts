@@ -235,7 +235,7 @@ test.describe("N3d workspace search", () => {
     await expect(options(page).first()).toHaveClass(/is-trashed/);
     await expect(options(page).first()).toContainText("回收站");
     const calls = await page.evaluate(() => window.appHarness.searchBehavior.calls);
-    expect(calls.at(-1)).toEqual({ text: "手稿 a", include_trashed: true });
+    expect(calls.at(-1)).toEqual({ text: "手稿 a", include_trashed: true, include_shelf: true });
   });
 
   test("a named snapshot is found by name and opens in the snapshot reader", async ({ page }) => {

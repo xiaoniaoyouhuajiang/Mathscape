@@ -52,6 +52,8 @@ struct ProbeArgs {
     purpose: SageProbePurpose,
     #[serde(default)]
     target_refs: Vec<String>,
+    #[serde(default)]
+    inquiry_id: Option<String>,
     code: String,
     #[serde(default = "default_expect_mode")]
     expect_mode: SageExpectMode,
@@ -123,6 +125,10 @@ pub(super) fn probe_definition() -> Value {
                     "items": { "type": "string" },
                     "maxItems": MAX_TARGET_REFS,
                     "description": "Optional Mathscape object/node ids or references that this probe checks.",
+                },
+                "inquiry_id": {
+                    "type": "string",
+                    "description": "Optional focused inquiry_id so the receipt is indexed in that inquiry's archive for long-term replay (auto-filled when an inquiry is focused).",
                 },
                 "code": {
                     "type": "string",
@@ -245,10 +251,18 @@ pub(super) fn probe(workspace: &McpWorkspace, arguments: Value) -> Result<Value,
         ));
     }
 
+    let inquiry_id = args
+        .inquiry_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| workspace.focused_inquiry_id());
     let request = SageProbeRequest {
         profile_id: args.profile_id.clone(),
         purpose: args.purpose,
         target_refs: args.target_refs,
+        inquiry_id,
         code: args.code,
         expect_mode: args.expect_mode,
         timeout_ms: args.timeout_ms,

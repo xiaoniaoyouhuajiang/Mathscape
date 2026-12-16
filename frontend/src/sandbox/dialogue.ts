@@ -534,6 +534,7 @@ export class SandboxDialogueDock {
         getSessionId: () => this.sessionId,
         onAskPrompt: (prompt, inquiryId) => void this.sendAutomatedPrompt(prompt, inquiryId),
         onShelfChanged: () => void this.curation.refresh(),
+        onJumpToRound: (threadId, roundId) => this.jumpToRound(threadId, roundId),
         onOpenChange: (open) => {
           if (open && this.activeTab !== "inquiries") this.setTab("inquiries");
           else if (!open && this.activeTab === "inquiries") this.setTab("dialogue");
@@ -1679,6 +1680,41 @@ export class SandboxDialogueDock {
     this.curationTabButton.focus();
   };
 
+  /** Active sandbox / workspace dialogue session id, if open. */
+  getSessionId(): string | null {
+    return this.sessionId;
+  }
+
+  /** Jump from a receipt's listener feedback directly back to its dialogue round. */
+  jumpToRound(threadId: string | null | undefined, roundId: string): void {
+    const targetRound = roundId.trim();
+    if (!targetRound) return;
+    let resolvedThread = threadId?.trim() || null;
+    if (!resolvedThread || !this.threads.some((item) => item.thread_id === resolvedThread)) {
+      const fromTranscript = this.transcript.find((entry) => entry.round_id === targetRound)?.thread_id;
+      resolvedThread = fromTranscript ?? resolvedThread;
+    }
+    if (resolvedThread && this.threads.some((item) => item.thread_id === resolvedThread) && this.viewThreadId !== resolvedThread) {
+      this.viewThreadId = resolvedThread;
+      this.threadSelect.value = resolvedThread;
+      this.renderAll();
+    }
+    this.setTab("dialogue");
+    requestAnimationFrame(() => {
+      const selector = `[data-round-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetRound) : targetRound.replace(/"/g, '\\"')}"]`;
+      const target = this.log.querySelector<HTMLElement>(selector);
+      if (!target) {
+        this.toast(t("inquiry.receipt.jumpNotFound"), "error");
+        return;
+      }
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.classList.remove("is-jump-highlight");
+      void target.offsetWidth;
+      target.classList.add("is-jump-highlight");
+      window.setTimeout(() => target.classList.remove("is-jump-highlight"), 2200);
+    });
+  }
+
   private setTab(tab: "dialogue" | "inquiries" | "curation"): void {
     this.activeTab = tab;
     if (tab === "inquiries") {
@@ -2107,6 +2143,7 @@ export class SandboxDialogueDock {
         const resolve = resolverFor(row.process?.roundId ?? entry.round_id);
         if (!row.process) {
           const item = el("li", `sandbox-line role-${entry.role}`);
+          if (entry.round_id) item.dataset.roundId = entry.round_id;
           item.append(el("span", "sandbox-line-role", ROLE_LABEL[entry.role] ?? entry.role), messageBody(entry.role, entry.text, resolve));
           if (entry.role === "user" && canKeepAsReceipt(entry.text) && this.inquiries.canSaveMessage()) {
             const keep = el("button", "sandbox-line-action", t("inquiry.receipt.fromMessage"));
@@ -2131,6 +2168,7 @@ export class SandboxDialogueDock {
     pending?: string,
   ): HTMLLIElement {
     const item = el("li", `sandbox-line role-${role}${pending ? " is-live" : ""}`);
+    if (process.roundId) item.dataset.roundId = process.roundId;
     item.append(el("span", "sandbox-line-role", ROLE_LABEL[role] ?? role));
     const status = el("div", `sandbox-turn-status tone-${process.headerTone}`, process.header);
     if (process.running) status.classList.add("is-running");

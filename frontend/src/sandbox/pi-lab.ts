@@ -13,6 +13,10 @@ import {
   type StoredMathScene,
 } from "./scene-card";
 import {
+  renderSageReceiptCard,
+  type SageProbeReceipt,
+} from "./sage-card";
+import {
   renderSketchCard,
   type StoredMathSketch,
 } from "./sketch-card";
@@ -22,7 +26,7 @@ let keyListener: ((event: KeyboardEvent) => void) | null = null;
 
 export function closePiLab(): void {
   if (keyListener) {
-    window.removeEventListener("keydown", keyListener);
+    window.removeEventListener("keydown", keyListener, true);
     keyListener = null;
   }
   if (activeOverlay) {
@@ -91,14 +95,17 @@ function mountPiLabOverlay(
   keyListener = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
       closePiLab();
     }
   };
-  window.addEventListener("keydown", keyListener);
+  window.addEventListener("keydown", keyListener, true);
 
   document.body.append(overlay);
   activeOverlay = overlay;
+  dialog.tabIndex = -1;
   content.focus();
+  if (!overlay.contains(document.activeElement)) dialog.focus();
 }
 
 export function openPiLab(
@@ -134,6 +141,18 @@ export function openPiLabSketch(
   mountPiLabOverlay(
     t("sandbox.sketch.labTitle"),
     "pi-lab-dialog is-sketch",
+    card,
+  );
+}
+
+export function openPiLabSage(receipt: SageProbeReceipt): void {
+  const card = renderSageReceiptCard(receipt, {
+    collapsible: false,
+    defaultOpen: true,
+  });
+  mountPiLabOverlay(
+    t("inquiry.experiments.sageLabTitle"),
+    "pi-lab-dialog is-sage",
     card,
   );
 }
