@@ -1,6 +1,6 @@
 # 以问题为锚的资料工作台与理解档案：取材演进设计 v0.2
 
-状态：设计提案草案（2026-12-11，待开工）。承接 [以问题为起点的取材 v0.1](inquiry-curation-v0.1.md)（特别是 §9 取材区修订）、[以问题为锚的学习地图 v0.1](inquiry-anchored-learning-map-v0.1.md) 以及普通工作区原生小π（`workspace:main`）。
+状态：Slice E + F 已合入主干；Slice G 已实现并完成桌面回归（2026-12-16）。承接 [以问题为起点的取材 v0.1](inquiry-curation-v0.1.md)（特别是 §9 取材区修订）、[以问题为锚的学习地图 v0.1](inquiry-anchored-learning-map-v0.1.md) 以及普通工作区原生小π（`workspace:main`）。
 
 ---
 
@@ -198,7 +198,7 @@ v0.2 的核心定位跃迁，是把「取材」从**一次性外部文件清单*
 |---|---|---|
 | **Slice E** | **立刻止痛：可读、可接续、可回溯、不留垃圾** | ① 取材独立临时目录 `.mathscape/dialogue/curation-tmp/<req-id>/` 并自动清理；② 应用内只读预览 `shelf/` 文件（点击取材条目直接进 Reader）；③ 取材完成「带着材料问小π」一键衔接 + 表单自动提取问题正文 URL；④ `InquiryView` 直接按 `inquiry_id` 聚合展示该问题的取材文件，已理解问题可直接回溯打开 |
 | **Slice F** | **升级为有组织的资料工作台：`INDEX.md` + 路径与内容保真** | ① `ingest.propose` 支持 `dossier` 结构化字段，Desktop 确定性渲染 `INDEX.md` 并在 UI 提供前提校准/子问题/延伸问题快捷按钮；② `shelf/` 按问题保留语义相对路径；③ 升级 `CURATION_RULES`（区分引子 vs 一手正文、按 `mode` 控探索节奏）与卡片实时进度摘要；④ 网页登记为来源材料时回补图片；⑤ `[mathscape.shelf]` 按聚焦问题优先注入导览 |
-| **Slice G** | **打通本地大目录与完整理解链条闭环** | ① 问题级 `Mounted Root` 只读挂载（解除本地目录 30 文件 / 8 MiB 拍平限制）+ 结项一键冻结关键引用文件；② `workspace.search` / `material.grep` 覆盖 `shelf/`；③ 回执支持引用 `shelf/` 文件、反馈直跳原对话轮次、问题详情聚合关联 `math_scene` / `sage.probe` 快捷重放 |
+| **Slice G** | **打通本地大目录与完整理解链条闭环**（已实现并完成桌面回归） | ① `migrations/0034_inquiry_slice_g.sql` 新增 `inquiry_mounted_roots` 与 `inquiry_receipts.referenced_shelf_paths_json`；② 问题级 `Mounted Root` 严格只读挂载（动态注入主对话/取材 `read_roots` 且变更自动回收会话）、应用内目录浏览/Reader 预览/按需及结项一键冻结到 `shelf/` 并刷新 `INDEX.md`；③ `workspace.search`（桌面 ⌘K 与 MCP）和 `material.grep` 覆盖 `shelf/`（支持 `include_shelf` / `inquiry_id` / `shelf_paths`，schema 升级至 `mathscape-mcp/29`）；④ 回执支持关联引用 `shelf/` 文件（点击直开只读预览）、倾听反馈支持「跳回原对话轮次」、`InquiryView` 统一聚合 `sketches` / `scenes` / `sage_probes` 快捷回放（并在聚焦问题轮次自动归档 `inquiry_id`） |
 
 ---
 
