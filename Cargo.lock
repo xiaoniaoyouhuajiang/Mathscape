@@ -3428,6 +3428,7 @@ dependencies = [
  "mathscape-store-sqlite",
  "mathscape-tool-lean",
  "mathscape-tool-marker",
+ "mathscape-tool-sage",
  "rcgen",
  "reqwest",
  "rusqlite",

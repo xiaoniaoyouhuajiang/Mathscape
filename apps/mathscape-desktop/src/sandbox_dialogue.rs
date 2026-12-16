@@ -353,6 +353,10 @@ struct Inner {
     side_asks: Mutex<HashMap<String, ActiveSideAsk>>,
     /// Sandbox sessions with an open harness session (app-server).
     opened: Mutex<HashSet<String>>,
+    /// The read-only roots each opened harness session was started with; if a
+    /// turn's focused inquiry changes its mounted roots, the app-server is
+    /// cleanly recycled so read permissions stay exact (never stale or leaked).
+    opened_read_roots: Mutex<HashMap<String, Vec<PathBuf>>>,
     /// The question the user has in focus per sandbox session (the dock's
     /// capsule). Every round kind carries it as `mathscape.inquiry_focus`,
     /// including handwritten turns that come from the tablet.
@@ -573,11 +577,25 @@ pub(crate) fn round_harness(
 /// Same permission profile with a durable investigation binding. The
 /// generated Codex round remains a separate execution token; the MCP child
 /// receives this value through the explicit forwarded environment seam.
+#[cfg(test)]
 pub(crate) fn round_harness_for_investigation(
     checkpoint_root: Option<&Path>,
     scratch: PathBuf,
     tools: &[String],
     investigation_id: Option<&str>,
+) -> (HarnessContext, Value) {
+    round_harness_for_inquiry(checkpoint_root, scratch, tools, investigation_id, &[], None)
+}
+
+/// Same permission profile with optional problem-level read-only mounted roots
+/// and a per-turn live focused-inquiry file for MCP archive auto-indexing.
+pub(crate) fn round_harness_for_inquiry(
+    checkpoint_root: Option<&Path>,
+    scratch: PathBuf,
+    tools: &[String],
+    investigation_id: Option<&str>,
+    mounted_roots: &[PathBuf],
+    focus_file: Option<&Path>,
 ) -> (HarnessContext, Value) {
     let mut harness = HarnessContext {
         scratch_dir: Some(scratch.clone()),
@@ -589,6 +607,17 @@ pub(crate) fn round_harness_for_investigation(
         harness.env.push((
             LEAN_PROFILE_ROOT_ENV.to_owned(),
             found.root.display().to_string(),
+        ));
+    }
+    for root in mounted_roots {
+        if root.is_dir() && !harness.read_roots.contains(root) {
+            harness.read_roots.push(root.clone());
+        }
+    }
+    if let Some(focus_file) = focus_file {
+        harness.env.push((
+            "MATHSCAPE_FOCUSED_INQUIRY_FILE".to_owned(),
+            focus_file.display().to_string(),
         ));
     }
     // Resident Loogle socket (the desktop owns the process; the per-round MCP
@@ -841,6 +870,7 @@ fn record_pi_ink_receipt(
                 )),
             },
             covers: Vec::new(),
+            referenced_shelf_paths: Vec::new(),
             self_assessment: None,
         },
     )?;
@@ -953,6 +983,7 @@ impl SandboxDialogueState {
                 active: Mutex::new(HashMap::new()),
                 side_asks: Mutex::new(HashMap::new()),
                 opened: Mutex::new(HashSet::new()),
+                opened_read_roots: Mutex::new(HashMap::new()),
                 inquiry_focus: Mutex::new(HashMap::new()),
                 curation_grants: Mutex::new(HashMap::new()),
                 curations: Mutex::new(HashMap::new()),
@@ -1144,6 +1175,13 @@ impl SandboxDialogueState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn opened_read_roots(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<PathBuf>>> {
+        self.inner
+            .opened_read_roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn curations(&self) -> std::sync::MutexGuard<'_, HashMap<String, ActiveCuration>> {
         self.inner
             .curations
@@ -1161,6 +1199,7 @@ impl SandboxDialogueState {
     /// Stop the session's app-server (discard). Threads stay resumable.
     pub(crate) async fn close_harness_session(&self, session_id: &str) {
         self.opened().remove(session_id);
+        self.opened_read_roots().remove(session_id);
         let doomed_side_asks: Vec<(AgentBackend, Option<RoundId>, String)> = {
             let mut map = self.side_asks();
             let keys: Vec<String> = map
@@ -1714,6 +1753,21 @@ impl SandboxDialogueState {
                 }) {
                     extra_notes.push(note);
                 }
+                let mounted_roots: Vec<PathBuf> = focus
+                    .as_deref()
+                    .and_then(|fid| {
+                        store
+                            .as_ref()
+                            .and_then(|s| s.list_inquiry_mounted_roots(Some(fid), false).ok())
+                    })
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|m| {
+                        std::fs::canonicalize(&m.root_path)
+                            .ok()
+                            .filter(|p| p.is_dir())
+                    })
+                    .collect();
                 let later_thread = threads.threads.len() > 1;
                 let dialogue_thread = threads
                     .threads
@@ -1751,11 +1805,19 @@ impl SandboxDialogueState {
                 let scratch = home
                     .ensure_session_scratch(&session_id)
                     .map_err(|e| e.to_string())?;
-                let (harness, harness_record) = round_harness_for_investigation(
+                let round_file = home.current_round_path(&session_id);
+                let focus_file = round_file.with_file_name("current_focus.txt");
+                if let Some(parent) = focus_file.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&focus_file, focus.as_deref().unwrap_or(""));
+                let (harness, harness_record) = round_harness_for_inquiry(
                     checkpoint_root.as_deref(),
                     scratch,
                     &tools,
                     Some(&investigation_id),
+                    &mounted_roots,
+                    Some(&focus_file),
                 );
                 let state_dir = home
                     .ensure_harness_state_dir(&session_id, backend.as_str())
@@ -1766,7 +1828,7 @@ impl SandboxDialogueState {
                     .ok();
                 Ok(Prepared {
                     backend,
-                    round_file: home.current_round_path(&session_id),
+                    round_file,
                     skill,
                     workspace,
                     user_entry,
@@ -2079,7 +2141,11 @@ impl SandboxDialogueState {
                 binding.skill_sha256.as_deref() != Some(skill.sha256.as_str())
                     || binding.tool_schema_version != skill.tool_schema_version
             });
-        if stale_tools && self.opened().contains(session_id) {
+        let stale_roots = self
+            .opened_read_roots()
+            .get(session_id)
+            .is_some_and(|prev| prev != &prepared.harness.read_roots);
+        if (stale_tools || stale_roots) && self.opened().contains(session_id) {
             self.close_harness_session(session_id).await;
         }
         executor
@@ -2095,6 +2161,8 @@ impl SandboxDialogueState {
             .await
             .map_err(|error| error.to_string())?;
         self.opened().insert(session_id.to_owned());
+        self.opened_read_roots()
+            .insert(session_id.to_owned(), prepared.harness.read_roots.clone());
 
         let previous = prepared
             .dialogue_thread
@@ -3956,6 +4024,7 @@ mod tests {
                     body: "因为 Q(0)=1，逐系数可以解出逆元，不涉及极限。".into(),
                     source: ReceiptSource::Typed,
                     covers: vec![],
+                    referenced_shelf_paths: vec![],
                     self_assessment: None,
                 },
                 "mathscape-desktop-user",
@@ -4076,6 +4145,7 @@ mod tests {
                     body: "母函数把数列编码成形式幂级数。".into(),
                     source: ReceiptSource::Typed,
                     covers: vec![],
+                    referenced_shelf_paths: vec![],
                     self_assessment: None,
                 },
                 "mathscape-desktop-user",
