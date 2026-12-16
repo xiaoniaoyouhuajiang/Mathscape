@@ -2014,4 +2014,86 @@ window.ms.stepper({
     await expect(page.locator(".reader-shelf-preview")).toBeVisible();
   });
 
+  test("2-level sub-inquiry decomposition, inherited read-only mounts, cleaned UI, and parent resolution (D20-D22)", async ({ page }) => {
+    const dock = await sandboxDock(page, { delayMs: 15, gapMs: 30, reply: "已结合父子问题脉络说明。" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "parchment"));
+    await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+
+    // 1. Create a broad umbrella inquiry in mastery mode.
+    await dock.locator(".inquiry-inline-form .inquiry-pill", { hasText: "系统掌握" }).click();
+    await dock.locator(".inquiry-inline-text").fill("补充完整机器视觉项目下的理论基础");
+    await dock.locator(".inquiry-inline-form .sandbox-btn-primary").click();
+
+    // Reopen inquiries panel and expand the umbrella inquiry.
+    await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+    const parentRow = dock.locator(".inquiry-row").first();
+    await parentRow.locator(".inquiry-row-more").click();
+
+    // Verify D22 cleanup: no "已收窄" button in status controls, and switching mode leaves no noisy "模式变化" trail.
+    await expect(parentRow.getByRole("radio", { name: "已收窄" })).toHaveCount(0);
+    await parentRow.locator(".inquiry-row-details").getByRole("radio", { name: "卡壳解锁" }).first().click();
+    await parentRow.locator(".inquiry-row-details").getByRole("radio", { name: "系统掌握" }).first().click();
+    await expect(parentRow).not.toContainText("模式变化");
+
+    // 2. Mount local folder on parent inquiry.
+    await parentRow.locator(".inquiry-mount-add").click();
+    await expect(parentRow.locator(".inquiry-mount-row")).toHaveCount(1);
+
+    // 3. Split 2 sub-inquiries with distinct modes (unblock + perspective).
+    const subSection = parentRow.locator(".inquiry-sub-section");
+    await subSection.locator(".inquiry-sub-input").fill("相机径向畸变标定的投影模型");
+    await subSection.getByRole("radio", { name: "卡壳解锁" }).click();
+    await subSection.locator(".inquiry-sub-add-btn").click();
+
+    await subSection.locator(".inquiry-sub-input").fill("缺陷检测里的表示视角");
+    await subSection.getByRole("radio", { name: "视角拓展" }).click();
+    await subSection.locator(".inquiry-sub-add-btn").click();
+
+    // Verify 2-level indented tree and parent count badge.
+    const subList = dock.locator(".inquiry-sublist");
+    await expect(subList.locator(".inquiry-row.is-child")).toHaveCount(2);
+    await expect(parentRow.locator(".inquiry-sub-progress")).toContainText("2 个子问题");
+    await page.screenshot({ path: "../.test-runs/inquiry-sub-tree.png" });
+
+    // 4. Focus the first sub-inquiry -> verify focus capsule breadcrumb with parent prefix.
+    const firstChildRow = subList.locator(".inquiry-row.is-child").first();
+    await firstChildRow.locator(".inquiry-row-main").click();
+    await expect(dock.locator(".inquiry-focus-parent")).toContainText("补充完整机器视觉项目下的理论基础");
+    await expect(dock.locator(".inquiry-focus-text")).toContainText("相机径向畸变标定的投影模型");
+
+    // Open sub-inquiry details -> verify parent banner, no nested sub-inquiry composer, and inherited read-only mount without detach.
+    await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+    await firstChildRow.locator(".inquiry-row-more").click();
+    await expect(firstChildRow.locator(".inquiry-parent-banner")).toContainText("所属总问题");
+    await expect(firstChildRow.locator(".inquiry-sub-section")).toHaveCount(0);
+    const inheritedMount = firstChildRow.locator(".inquiry-mount-row.is-inherited");
+    await expect(inheritedMount).toHaveCount(1);
+    await expect(inheritedMount.locator(".inquiry-mount-badge.is-inherited")).toContainText("继承自父问题");
+    await expect(inheritedMount.locator(".inquiry-mount-detach")).toHaveCount(0);
+
+    // Browse & freeze a file from the inherited parent mount into the child's shelf.
+    await inheritedMount.locator(".inquiry-mount-browse").click();
+    await inheritedMount.locator(".inquiry-mount-entry[data-rel-path='trajectory.md'] .inquiry-mount-freeze").click();
+    await expect(firstChildRow.locator(".inquiry-materials")).toContainText("trajectory.md");
+
+    // 5. Record understood receipt on child & resolve child.
+    await firstChildRow.locator(".inquiry-receipt-new").click();
+    await firstChildRow.locator(".inquiry-receipt-body").fill("针孔模型叠加径向畸变项，用 LM 最小化重投影误差。");
+    await firstChildRow.locator(".inquiry-receipt-save").click();
+    await firstChildRow.locator(".inquiry-receipt").first().getByRole("radio", { name: "已理解" }).click();
+    await firstChildRow.locator(".inquiry-resolve-action").click();
+    await firstChildRow.locator(".inquiry-resolve-confirm").click();
+    await expect(firstChildRow.locator(".inquiry-resolve.is-answered")).toBeVisible();
+
+    // 6. Jump back to parent via banner -> verify 1/2 progress & direct parent resolution backed by answered child!
+    await firstChildRow.locator(".inquiry-parent-back").click();
+    await expect(parentRow.locator(".inquiry-sub-progress")).toContainText("1/2 子问题已理解");
+    await expect(parentRow.locator(".inquiry-resolve")).toContainText("已有 1/2 个子问题标为已理解");
+    await parentRow.locator(".inquiry-resolve-action").click();
+    await parentRow.locator(".inquiry-resolve-summary-input").fill("已打通标定核心理论链路");
+    await parentRow.locator(".inquiry-resolve-confirm").click();
+    await expect(parentRow.locator(".inquiry-resolve.is-answered")).toBeVisible();
+    await page.screenshot({ path: "../.test-runs/inquiry-parent-resolved.png" });
+  });
+
 });

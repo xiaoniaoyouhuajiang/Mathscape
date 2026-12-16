@@ -1493,10 +1493,11 @@ extraCommands.set("read_mounted_file", (args) => {
   const relPath = String(args.relPath);
   const file = mountedFilesByPath.get(relPath);
   if (!file) throw new Error(`mounted file not found: ${relPath}`);
+  const ownerInquiryId = args.targetInquiryId ? String(args.targetInquiryId) : mount.inquiry_id;
   const frozen = frozenShelfByRel.get(relPath);
   return {
     mountId: mount.mount_id,
-    inquiryId: mount.inquiry_id,
+    inquiryId: ownerInquiryId,
     rootPath: mount.root_path,
     relPath,
     absPath: `${mount.root_path}/${relPath}`,
@@ -1588,9 +1589,18 @@ extraCommands.set("list_inquiries", () => {
       ...(dossier ? { dossier } : {}),
       items,
     };
-    inquiry.mountedRoots = mountedRoots
+    const ownMounts = mountedRoots
       .filter(m => m.inquiry_id === id && m.status === "active")
-      .map(m => structuredClone(m));
+      .map(m => ({ ...structuredClone(m), inherited: false }));
+    const parentId = inquiry.parent_id ? String(inquiry.parent_id) : null;
+    if (parentId) {
+      for (const pm of mountedRoots.filter(m => m.inquiry_id === parentId && m.status === "active")) {
+        if (!ownMounts.some(m => m.root_path === pm.root_path)) {
+          ownMounts.push({ ...structuredClone(pm), inherited: true });
+        }
+      }
+    }
+    inquiry.mountedRoots = ownMounts;
     const sketches: Array<Record<string, unknown>> = [];
     for (const sketch of storedSketches.values()) {
       const spec = sketch.spec as Record<string, unknown> | undefined;
@@ -1688,7 +1698,12 @@ extraCommands.set("withdraw_inquiry_receipt", (args) => {
 extraCommands.set("resolve_inquiry", (args) => {
   sandboxCalls.push({ command: "resolve", args });
   const inquiry = inquiryBoard.inquiries.find(item => item.inquiry_id === args.inquiryId)!;
-  const understood = inquiry.receipts.filter(item => item.self_assessment === "understood").map(item => item.receipt_id);
+  let understood = inquiry.receipts.filter(item => item.self_assessment === "understood").map(item => item.receipt_id);
+  if (understood.length === 0) {
+    understood = inquiryBoard.inquiries
+      .filter(child => child.parent_id === inquiry.inquiry_id && child.status === "answered")
+      .flatMap(child => child.receipts.filter(r => r.self_assessment === "understood").map(r => r.receipt_id));
+  }
   if (understood.length === 0) throw new Error("需要自评为已理解的回执");
   inquiry.status = "answered";
   inquiry.resolution = { summary: args.summary ?? null, receipt_ids: understood, at: "t3" };
