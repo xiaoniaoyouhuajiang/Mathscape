@@ -17,6 +17,8 @@ use crate::inquiries::{InquiryStatus, get_inquiry, invariant};
 const MAX_BODY_CHARS: usize = 20_000;
 const MAX_FEEDBACK_CHARS: usize = 40_000;
 const MAX_COVERS: usize = 40;
+const MAX_SHELF_REFS: usize = 20;
+const MAX_SHELF_PATH_CHARS: usize = 320;
 const MAX_FEEDBACK_ROUNDS: usize = 20;
 
 /// What the user produced. Grouped in Desktop as explanation (`explain_back`,
@@ -144,6 +146,9 @@ pub struct InquiryReceipt {
     pub source: ReceiptSource,
     /// Change sets (serving the inquiry) this demonstration covers.
     pub covers: Vec<String>,
+    /// Problem shelf files (`shelf/...`) cited by this demonstration receipt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub referenced_shelf_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_assessment: Option<SelfAssessment>,
     /// Oldest first; one entry per listening round.
@@ -166,11 +171,13 @@ pub struct NewReceipt {
     #[serde(default)]
     pub covers: Vec<String>,
     #[serde(default)]
+    pub referenced_shelf_paths: Vec<String>,
+    #[serde(default)]
     pub self_assessment: Option<SelfAssessment>,
 }
 
 /// What the user may change after recording: the self-assessment (`Some(None)`
-/// clears it) and the covered change sets.
+/// clears it), covered change sets, and referenced shelf files.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptUpdate {
@@ -179,6 +186,8 @@ pub struct ReceiptUpdate {
     pub self_assessment: Option<Option<SelfAssessment>>,
     #[serde(default)]
     pub covers: Option<Vec<String>>,
+    #[serde(default)]
+    pub referenced_shelf_paths: Option<Vec<String>>,
 }
 
 mod double_option {
@@ -202,7 +211,8 @@ mod double_option {
 }
 
 const SELECT_RECEIPT: &str = "SELECT receipt_id, inquiry_id, form, body, source_json, covers_json,
-    self_assessment, listener_feedback_json, withdrawn_at, created_by, created_at, updated_at
+    self_assessment, listener_feedback_json, withdrawn_at, created_by, created_at, updated_at,
+    referenced_shelf_paths_json
     FROM inquiry_receipts";
 
 pub(crate) fn validate_schema(connection: &Connection) -> Result<(), SqliteStoreError> {
@@ -243,11 +253,25 @@ fn read_receipts(
             row.get::<_, String>(9)?,
             row.get::<_, String>(10)?,
             row.get::<_, String>(11)?,
+            row.get::<_, String>(12)?,
         ))
     })?;
     rows.map(|row| {
-        let (id, inquiry, form, body, source, covers, assessment, feedback, withdrawn, by, at, up) =
-            row?;
+        let (
+            id,
+            inquiry,
+            form,
+            body,
+            source,
+            covers,
+            assessment,
+            feedback,
+            withdrawn,
+            by,
+            at,
+            up,
+            shelf_refs,
+        ) = row?;
         Ok(InquiryReceipt {
             receipt_id: id,
             inquiry_id: inquiry,
@@ -255,6 +279,7 @@ fn read_receipts(
             body,
             source: serde_json::from_str(&source)?,
             covers: serde_json::from_str(&covers)?,
+            referenced_shelf_paths: serde_json::from_str(&shelf_refs)?,
             self_assessment: assessment
                 .as_deref()
                 .map(SelfAssessment::parse)
@@ -324,6 +349,43 @@ fn check_covers(
         }
         if !out.iter().any(|seen| seen == id) {
             out.push(id.to_owned());
+        }
+    }
+    Ok(out)
+}
+
+fn check_shelf_paths(paths: &[String]) -> Result<Vec<String>, SqliteStoreError> {
+    if paths.len() > MAX_SHELF_REFS {
+        return Err(invariant(format!(
+            "a receipt references at most {MAX_SHELF_REFS} shelf files"
+        )));
+    }
+    let mut out: Vec<String> = vec![];
+    for raw in paths {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.chars().count() > MAX_SHELF_PATH_CHARS
+            || !trimmed.starts_with("shelf/")
+            || trimmed.ends_with('/')
+            || trimmed.contains('\\')
+            || trimmed.chars().any(char::is_control)
+        {
+            return Err(invariant(format!(
+                "invalid receipt shelf reference {raw:?}: expected workspace-relative shelf/... path"
+            )));
+        }
+        let segments: Vec<&str> = trimmed.split('/').collect();
+        if segments.len() < 2
+            || segments
+                .iter()
+                .any(|seg| seg.is_empty() || *seg == "." || *seg == "..")
+        {
+            return Err(invariant(format!(
+                "invalid receipt shelf reference {raw:?}: contains illegal path segment"
+            )));
+        }
+        if !out.iter().any(|seen| seen == trimmed) {
+            out.push(trimmed.to_owned());
         }
     }
     Ok(out)
@@ -400,11 +462,12 @@ pub(crate) fn create_receipt(
         .ok_or_else(|| invariant(format!("inquiry {} does not exist", input.inquiry_id)))?;
     check_source(&tx, input.form, &body, &input.source)?;
     let covers = check_covers(&tx, &input.covers)?;
+    let shelf_refs = check_shelf_paths(&input.referenced_shelf_paths)?;
     tx.execute(
         "INSERT INTO inquiry_receipts(receipt_id, inquiry_id, form, body, source_json,
              covers_json, self_assessment, listener_feedback_json, withdrawn_at, created_by,
-             created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '[]', NULL, ?8, ?9, ?9)",
+             created_at, updated_at, referenced_shelf_paths_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '[]', NULL, ?8, ?9, ?9, ?10)",
         params![
             receipt_id,
             inquiry.inquiry_id,
@@ -415,6 +478,7 @@ pub(crate) fn create_receipt(
             input.self_assessment.map(SelfAssessment::as_str),
             created_by,
             at,
+            serde_json::to_string(&shelf_refs)?,
         ],
     )?;
     let created = get_receipt(&tx, receipt_id)?.ok_or_else(|| invariant("receipt vanished"))?;
@@ -472,13 +536,18 @@ pub(crate) fn update_receipt(
     if let Some(covers) = &update.covers {
         receipt.covers = check_covers(&tx, covers)?;
     }
+    if let Some(shelf_refs) = &update.referenced_shelf_paths {
+        receipt.referenced_shelf_paths = check_shelf_paths(shelf_refs)?;
+    }
     tx.execute(
-        "UPDATE inquiry_receipts SET self_assessment = ?2, covers_json = ?3, updated_at = ?4
+        "UPDATE inquiry_receipts
+         SET self_assessment = ?2, covers_json = ?3, referenced_shelf_paths_json = ?4, updated_at = ?5
          WHERE receipt_id = ?1",
         params![
             receipt.receipt_id,
             receipt.self_assessment.map(SelfAssessment::as_str),
             serde_json::to_string(&receipt.covers)?,
+            serde_json::to_string(&receipt.referenced_shelf_paths)?,
             at,
         ],
     )?;

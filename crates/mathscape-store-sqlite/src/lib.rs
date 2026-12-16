@@ -51,7 +51,8 @@ pub use canonical_markdown::project_canonical_markdown;
 pub use curation::{
     CurationDossier, CurationGrant, CurationItem, CurationItemKind, CurationItemState,
     CurationMedia, CurationOrigin, CurationRequest, CurationState, DossierFollowUp, DossierSection,
-    NewCurationItem, NewCurationRequest, ShelfEntry, ShelvedFile,
+    InquiryMountedRoot, MAX_MOUNTED_ROOTS_PER_INQUIRY, MountedRootStatus, NewCurationItem,
+    NewCurationRequest, ShelfEntry, ShelvedFile, clean_mounted_root,
     clean_root as clean_curation_root, clean_url as clean_curation_url, curation_media_for_path,
     text_fence_language,
 };
@@ -115,8 +116,8 @@ pub use proposals::{
 pub use questions::{CreatePendingQuestionInput, PendingQuestionAnswer, PendingQuestionRecord};
 pub use read::{ArtifactCatalogRecord, ArtifactCatalogSnapshot};
 pub use search::{
-    SearchArtifactRow, SearchCorpus, SearchNoteRow, SearchSemanticEntityRow, SearchSnapshotRow,
-    SearchSourceUnitRow, search_semantic_entity_row_from_payload,
+    SearchArtifactRow, SearchCorpus, SearchNoteRow, SearchSemanticEntityRow, SearchShelfRow,
+    SearchSnapshotRow, SearchSourceUnitRow, search_semantic_entity_row_from_payload,
 };
 pub use source_map::{
     MapObjectOutcome, SOURCE_REGISTRATION_RECEIPT_VERSION, SourceMapSnapshot,
@@ -161,7 +162,9 @@ const CURATION_MIGRATION: &str = include_str!("../../../migrations/0031_curation
 const CURATION_SHELF_MIGRATION: &str = include_str!("../../../migrations/0032_curation_shelf.sql");
 const INQUIRY_DOSSIER_MIGRATION: &str =
     include_str!("../../../migrations/0033_inquiry_dossier.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 33;
+const INQUIRY_SLICE_G_MIGRATION: &str =
+    include_str!("../../../migrations/0034_inquiry_slice_g.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 34;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -795,6 +798,47 @@ impl SqliteArtifactStore {
         investigation_id: &str,
     ) -> Result<Vec<CurationGrant>, SqliteStoreError> {
         curation::list_grants(&self.connection, investigation_id)
+    }
+
+    pub fn mount_inquiry_root(
+        &mut self,
+        mount_id: &str,
+        inquiry_id: &str,
+        root_path: &str,
+        label: Option<&str>,
+        at: &str,
+    ) -> Result<InquiryMountedRoot, SqliteStoreError> {
+        curation::mount_inquiry_root(
+            &mut self.connection,
+            mount_id,
+            inquiry_id,
+            root_path,
+            label,
+            at,
+        )
+    }
+
+    pub fn detach_inquiry_root(
+        &mut self,
+        mount_id: &str,
+        at: &str,
+    ) -> Result<InquiryMountedRoot, SqliteStoreError> {
+        curation::detach_inquiry_root(&mut self.connection, mount_id, at)
+    }
+
+    pub fn get_inquiry_mounted_root(
+        &self,
+        mount_id: &str,
+    ) -> Result<Option<InquiryMountedRoot>, SqliteStoreError> {
+        curation::get_mounted_root(&self.connection, mount_id)
+    }
+
+    pub fn list_inquiry_mounted_roots(
+        &self,
+        inquiry_id: Option<&str>,
+        include_detached: bool,
+    ) -> Result<Vec<InquiryMountedRoot>, SqliteStoreError> {
+        curation::list_mounted_roots(&self.connection, inquiry_id, include_detached)
     }
 
     pub fn list_inquiry_links(&self) -> Result<Vec<InquiryLink>, SqliteStoreError> {
@@ -1545,6 +1589,20 @@ impl SqliteArtifactStore {
                 connection.execute_batch(INQUIRY_DOSSIER_MIGRATION)?;
             } else {
                 connection.pragma_update(None, "user_version", 33)?;
+            }
+        }
+        if version < 34 {
+            let applied: Option<String> = connection
+                .query_row(
+                    "SELECT name FROM schema_migrations WHERE version = 34",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if applied.is_none() {
+                connection.execute_batch(INQUIRY_SLICE_G_MIGRATION)?;
+            } else {
+                connection.pragma_update(None, "user_version", 34)?;
             }
         }
         validate_registration_schema(&connection)?;
