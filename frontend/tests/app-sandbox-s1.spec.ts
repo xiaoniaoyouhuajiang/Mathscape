@@ -1861,13 +1861,157 @@ window.ms.stepper({
     await row.locator(".inquiry-row-more").click();
     const sketchesBox = row.locator(".inquiry-sketches");
     await expect(sketchesBox).toBeVisible();
-    await expect(sketchesBox).toContainText("交互图解（1）");
+    await expect(sketchesBox).toContainText("可视化与计算实验档案（1）");
     await sketchesBox.getByRole("button", { name: "展开查看" }).click();
     await expect(page.locator(".pi-lab-dialog.is-sketch")).toBeVisible();
     const called = await page.evaluate(() =>
       window.appHarness.sandboxCalls.some((c) => c.command === "read_math_sketch"),
     );
     expect(called).toBe(true);
+  });
+
+  test("Slice G: mounted local root browse/preview/freeze, receipt shelf citations, jump-to-round, archive replay and shelf search", async ({ page }) => {
+    const dock = await sandboxDock(page, { delayMs: 15, gapMs: 30, reply: "已结合挂载目录说明。" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "parchment"));
+
+    // Seed one declarative Math Scene and one Sage receipt anchored to mathscape:inquiry/1.
+    await page.evaluate(() => {
+      const h = (window as unknown as {
+        appHarness: {
+          registerScene: (scene: unknown) => void;
+          registerSageReceipt: (receipt: unknown) => void;
+        };
+      }).appHarness;
+      h.registerScene({
+        schema_version: "math_scene_artifact v0",
+        scene_id: "mathscape:scene/" + "a".repeat(64),
+        spec: {
+          ir_version: "math_scene_ir v0",
+          kind: "matrix_stepper",
+          title: "稀疏列权重更新示意",
+          subtitle: "W = W_0 - 6 u v^T",
+          inquiry_id: "mathscape:inquiry/1",
+          epistemic_status: "illustration",
+          caveats: ["微型 2x2 矩阵示意，非形式证明"],
+          matrices: [
+            { id: "W", label: "W", role: "input", rows: [[{ latex: "1" }, { latex: "0" }], [{ latex: "0" }, { latex: "1" }]] },
+          ],
+          steps: [
+            { id: "s1", title: "初始权重", caption: "修改前的权重矩阵", visible_matrices: ["W"] },
+          ],
+        },
+        diagnostics: [],
+        sage_receipt_provenance: null,
+        created_at: "2026-12-15T00:00:00Z",
+      });
+      h.registerSageReceipt({
+        schema_version: "sage_probe_receipt v0",
+        receipt_id: "mathscape:sage-receipt/" + "b".repeat(64),
+        profile: { id: "sympy-local", backend_kind: "sympy_fallback", version: "SymPy 1.13", fingerprint: "sha256:abc" },
+        purpose: "verify_identity",
+        target_refs: [],
+        inquiry_id: "mathscape:inquiry/1",
+        status: "ok",
+        epistemic_grade: "computational_probe",
+        exactness: "exact_symbolic",
+        assertions: [{ name: "rank1_edit", passed: true, latex: "W = W_0 - 6 u v^\\top" }],
+        structured_outputs: { latex_blocks: { W: "W_0 - 6 u v^\\top" }, numeric_tables: {} },
+        diagnostics: [],
+        stdout_excerpt: "",
+        error_message: null,
+        elapsed_ms: 14,
+        code_sha256: "c".repeat(64),
+        created_at: "2026-12-15T00:01:00Z",
+      });
+    });
+
+    // 1. Create inquiry & mount a local directory read-only.
+    await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+    const panel = dock.locator(".inquiry-inline");
+    await panel.locator(".inquiry-inline-text").fill("本地 exp8 目录如何定位并修复循环神经元？");
+    await panel.locator(".inquiry-inline-text").press("Enter");
+    await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+
+    const row = panel.locator(".inquiry-row").first();
+    await row.locator(".inquiry-row-more").click();
+    await row.locator(".inquiry-mount-add").click();
+    await expect(row.locator(".inquiry-mount-row")).toHaveCount(1);
+
+    // 2. Browse mounted directory, preview one file in Reader, and freeze another directly.
+    await row.locator(".inquiry-mount-browse").click();
+    await expect(row.locator(".inquiry-mount-entry")).toHaveCount(2);
+    await row.locator(".inquiry-mount-entry[data-rel-path='trajectory.md'] .inquiry-mount-preview").click();
+    await expect(page.locator(".reader-mounted-preview")).toBeVisible();
+    await expect(page.locator(".reader-mounted-preview")).toContainText("Exp8 Trajectory");
+
+    // Freeze trajectory.md right from the Reader header!
+    await page.locator(".reader-mounted-freeze-btn").click();
+    await expect(page.locator(".reader-mounted-preview .reader-shelf-badge.is-frozen")).toBeVisible();
+    await page.locator(".reader-close-overlay-btn").click();
+
+    // Navigate into subdirectory runs/p50c and preview edit.py (left unfrozen to test resolve checklist!).
+    await row.locator(".inquiry-mount-entry[data-rel-path='runs/p50c'] .inquiry-mount-entry-name").click();
+    await expect(row.locator(".inquiry-mount-entry[data-rel-path='runs/p50c/edit.py']")).toBeVisible();
+    await row.locator(".inquiry-mount-entry[data-rel-path='runs/p50c/edit.py'] .inquiry-mount-preview").click();
+    await expect(page.locator(".reader-mounted-preview")).toContainText("def edit");
+    await page.locator(".reader-close-overlay-btn").click();
+
+    // 3. Replay anchored Math Scene and Sage Probe from the unified experiments archive.
+    const archive = row.locator(".inquiry-experiments");
+    await expect(archive).toContainText("可视化与计算实验档案（2）");
+    await archive.locator(".inquiry-scene-replay").click();
+    await expect(page.locator(".pi-lab-dialog")).toBeVisible();
+    await expect(page.locator(".pi-lab-dialog")).toContainText("稀疏列权重更新示意");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".pi-lab-dialog")).toHaveCount(0);
+
+    await archive.locator(".inquiry-sage-replay").click();
+    await expect(page.locator(".pi-lab-dialog.is-sage")).toBeVisible();
+    await expect(page.locator(".pi-lab-dialog.is-sage")).toContainText("rank1_edit");
+    await page.screenshot({ path: "../.test-runs/slice-g-sage-replay.png" });
+    await page.keyboard.press("Escape");
+
+    // 4. Create a receipt citing the frozen shelf file, tell 小π, then jump back to that dialogue round!
+    await row.locator(".inquiry-receipt-new").click();
+    const draftBox = row.locator(".inquiry-receipt-draft");
+    await draftBox.locator(".inquiry-receipt-body").fill("残差差给出方向 u，再对 MLP 输出列做稀疏秩一编辑。");
+    await draftBox.locator(".inquiry-cover-chip[data-shelf-path='shelf/inq-demo/local/repo/trajectory.md']").click();
+    await draftBox.locator(".inquiry-receipt-save").click();
+
+    const receiptCard = row.locator(".inquiry-receipt").first();
+    await expect(receiptCard.locator(".inquiry-shelf-ref-chip")).toContainText("trajectory.md");
+    await receiptCard.getByRole("button", { name: "讲给小π听" }).click();
+    await expect(dock.locator(".sandbox-line.role-agent").last()).toContainText("你讲对的骨架");
+
+    // Open inquiry details, expand feedback, and click 「跳回原对话轮次」.
+    await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+    await receiptCard.getByRole("button", { name: "小π的倾听反馈（1）" }).click();
+    await expect(receiptCard.locator(".inquiry-feedback-jump")).toBeVisible();
+    await page.screenshot({ path: "../.test-runs/slice-g-inquiry-archive.png" });
+    await receiptCard.locator(".inquiry-feedback-jump").click();
+    await expect(dock.locator(".sandbox-dock-body")).toBeVisible();
+    await expect(dock.locator(".sandbox-line.is-jump-highlight")).toHaveCount(1);
+
+    // 5. Self-assess Understood and resolve with optional freeze checklist containing runs/p50c/edit.py!
+    await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+    await receiptCard.getByRole("radio", { name: "已理解" }).click();
+    await row.locator(".inquiry-resolve-action").click();
+    await expect(row.locator(".inquiry-resolve-freeze")).toContainText("runs/p50c/edit.py");
+    await expect(row.locator(".inquiry-resolve-confirm")).toContainText("冻结所选（1）并标为已理解");
+    await row.locator(".inquiry-resolve-summary-input").fill("已确认稀疏秩一编辑闭环");
+    await row.locator(".inquiry-resolve-confirm").click();
+    await expect(row.locator(".inquiry-resolve.is-answered")).toBeVisible();
+
+    // 6. Workspace Search (⌘K) includes shelf hits when "包含问题资料区" is checked and opens read-only preview!
+    await page.locator("#workspace-search-button").click();
+    await expect(page.locator("#workspace-search-shelf")).toBeChecked();
+    await page.locator("#workspace-search-input").fill("trajectory");
+    const shelfGroup = page.locator(".workspace-search-group[data-kind='shelf']");
+    await expect(shelfGroup).toBeVisible();
+    await expect(shelfGroup.locator(".workspace-search-group-title")).toContainText("问题资料区");
+    await page.screenshot({ path: "../.test-runs/slice-g-search-shelf.png" });
+    await shelfGroup.locator("[role='option']").first().click();
+    await expect(page.locator(".reader-shelf-preview")).toBeVisible();
   });
 
 });
