@@ -1361,10 +1361,22 @@ fn should_skip_mounted_entry(name: &str, is_dir: bool) -> bool {
 }
 
 /// Lists one directory inside an active mounted root, read-only.
+#[cfg(test)]
 pub(crate) fn list_mounted_entries_at(
     workspace: &Path,
     mount_id: &str,
     rel_dir: Option<&str>,
+) -> Result<MountedDirListing, String> {
+    list_mounted_entries_for_inquiry(workspace, mount_id, rel_dir, None)
+}
+
+/// Lists one directory inside an active mounted root, read-only, resolving
+/// frozen status against `target_inquiry_id` when browsing an inherited mount.
+pub(crate) fn list_mounted_entries_for_inquiry(
+    workspace: &Path,
+    mount_id: &str,
+    rel_dir: Option<&str>,
+    target_inquiry_id: Option<&str>,
 ) -> Result<MountedDirListing, String> {
     let store = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
         .map_err(|e| e.to_string())?;
@@ -1373,7 +1385,8 @@ pub(crate) fn list_mounted_entries_at(
     if !target_dir.is_dir() {
         return Err(format!("路径不是目录：{cleaned_dir}"));
     }
-    let frozen_map = inquiry_frozen_by_locator(&store, &mount.inquiry_id);
+    let owner_inquiry_id = resolve_mount_viewer_inquiry(&store, &mount, target_inquiry_id)?;
+    let frozen_map = inquiry_frozen_by_locator(&store, &owner_inquiry_id);
     let read_dir = std::fs::read_dir(&target_dir).map_err(|e| e.to_string())?;
     let mut raw_entries: Vec<MountedRootEntry> = Vec::new();
     for entry in read_dir.flatten() {
@@ -1433,11 +1446,47 @@ pub(crate) fn list_mounted_entries_at(
     })
 }
 
+fn resolve_mount_viewer_inquiry(
+    store: &SqliteArtifactStore,
+    mount: &mathscape_store_sqlite::InquiryMountedRoot,
+    target_inquiry_id: Option<&str>,
+) -> Result<String, String> {
+    let Some(target) = target_inquiry_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(mount.inquiry_id.clone());
+    };
+    if target == mount.inquiry_id {
+        return Ok(target.to_owned());
+    }
+    let inquiry = store
+        .get_inquiry(target)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("未找到问题 {target}"))?;
+    if inquiry.parent_id.as_deref() == Some(mount.inquiry_id.as_str()) {
+        return Ok(target.to_owned());
+    }
+    Err("挂载目录不属于当前问题或其父问题".into())
+}
+
 /// Reads a bounded read-only preview of a file inside an active mounted root.
+#[cfg(test)]
 pub(crate) fn read_mounted_file_at(
     workspace: &Path,
     mount_id: &str,
     rel_path: &str,
+) -> Result<MountedFilePreview, String> {
+    read_mounted_file_for_inquiry(workspace, mount_id, rel_path, None)
+}
+
+/// Reads a bounded read-only preview of a file inside an active mounted root,
+/// attributing freeze status to `target_inquiry_id` when opened from a sub-inquiry.
+pub(crate) fn read_mounted_file_for_inquiry(
+    workspace: &Path,
+    mount_id: &str,
+    rel_path: &str,
+    target_inquiry_id: Option<&str>,
 ) -> Result<MountedFilePreview, String> {
     let store = SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
         .map_err(|e| e.to_string())?;
@@ -1446,6 +1495,7 @@ pub(crate) fn read_mounted_file_at(
     if !target.is_file() {
         return Err(format!("目标不是文件：{cleaned_rel}"));
     }
+    let owner_inquiry_id = resolve_mount_viewer_inquiry(&store, &mount, target_inquiry_id)?;
     let meta = std::fs::metadata(&target).map_err(|e| e.to_string())?;
     let byte_size = meta.len();
     let filename = target
@@ -1490,12 +1540,12 @@ pub(crate) fn read_mounted_file_at(
         }
     };
 
-    let frozen_map = inquiry_frozen_by_locator(&store, &mount.inquiry_id);
+    let frozen_map = inquiry_frozen_by_locator(&store, &owner_inquiry_id);
     let abs_path = target.display().to_string();
     let matched = frozen_map.get(&abs_path);
     Ok(MountedFilePreview {
         mount_id: mount.mount_id,
-        inquiry_id: mount.inquiry_id,
+        inquiry_id: owner_inquiry_id,
         root_path: mount.root_path,
         rel_path: cleaned_rel,
         abs_path,
@@ -1606,9 +1656,7 @@ pub(crate) fn freeze_mounted_files_at(
     for input in files {
         let (mount, canon_root, target, cleaned_rel) =
             resolve_active_mount_target(&store, &input.mount_id, &input.rel_path, false)?;
-        if mount.inquiry_id != inquiry_id {
-            return Err("挂载目录不属于当前问题".into());
-        }
+        resolve_mount_viewer_inquiry(&store, &mount, Some(inquiry_id))?;
         if !target.is_file() {
             return Err(format!("无法冻结非文件目标：{cleaned_rel}"));
         }
@@ -1838,11 +1886,17 @@ pub async fn list_mounted_root_entries(
     mount_id: String,
     rel_dir: Option<String>,
     investigation_id: Option<String>,
+    target_inquiry_id: Option<String>,
 ) -> Result<MountedDirListing, String> {
     let (workspace, _) =
         resolve_workspace_for_investigation(investigation_id, &desktop, &sandbox).await?;
     tauri::async_runtime::spawn_blocking(move || {
-        list_mounted_entries_at(&workspace, &mount_id, rel_dir.as_deref())
+        list_mounted_entries_for_inquiry(
+            &workspace,
+            &mount_id,
+            rel_dir.as_deref(),
+            target_inquiry_id.as_deref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1855,11 +1909,17 @@ pub async fn read_mounted_file(
     mount_id: String,
     rel_path: String,
     investigation_id: Option<String>,
+    target_inquiry_id: Option<String>,
 ) -> Result<MountedFilePreview, String> {
     let (workspace, _) =
         resolve_workspace_for_investigation(investigation_id, &desktop, &sandbox).await?;
     tauri::async_runtime::spawn_blocking(move || {
-        read_mounted_file_at(&workspace, &mount_id, &rel_path)
+        read_mounted_file_for_inquiry(
+            &workspace,
+            &mount_id,
+            &rel_path,
+            target_inquiry_id.as_deref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
