@@ -101,6 +101,19 @@ fn write_standby_key(workspace_root: &std::path::Path, key: &StandbyKeyFile) -> 
 fn valid_standby_token(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
+// Worktree-local dev sessions can override the default before the first pairing.
+// The editor and auto-resume must agree on the same port.
+fn default_ink_port(saved: u16) -> u16 {
+    if cfg!(debug_assertions) && saved == 1443 {
+        return std::env::var("MATHSCAPE_DEV_INK_PORT")
+            .ok()
+            .and_then(|port| port.parse().ok())
+            .filter(|port| *port > 0)
+            .unwrap_or(saved);
+    }
+    saved
+}
+
 fn store(service: &DesktopService) -> Result<SqliteArtifactStore, String> {
     SqliteArtifactStore::open(&service.workspace_root().join("mathscape.sqlite3"))
         .map_err(|e| e.to_string())
@@ -1824,7 +1837,7 @@ impl DesktopService {
         let settings = store(self)?.ink_lan_settings().map_err(|e| e.to_string())?;
         let listener = std::net::TcpListener::bind((
             std::net::Ipv4Addr::UNSPECIFIED,
-            port.unwrap_or(settings.port),
+            port.unwrap_or_else(|| default_ink_port(settings.port)),
         ))
         .map_err(|e| format!("无法开启 InkPad 端口：{e}"))?;
         let actual_port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -1931,7 +1944,7 @@ impl DesktopService {
         Ok(InkLanStatus {
             enabled: settings.enabled,
             running: false,
-            port: settings.port,
+            port: default_ink_port(settings.port),
             urls: vec![],
             url_kinds: vec![],
             preferred_host: settings.preferred_host,

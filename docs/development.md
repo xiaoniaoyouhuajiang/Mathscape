@@ -11,6 +11,28 @@ npm --prefix frontend run tauri:dev:local_1
 
 该命令使用被忽略的 `.mathscape-dev/workspace/`。普通 `tauri:dev` 使用应用数据目录；可用 `MATHSCAPE_WORKSPACE_ROOT` 显式指定。Marker 为可选外部安装，通过 `MATHSCAPE_MARKER_EXECUTABLE` 指向绝对 `marker_single` 路径；模型连接在桌面设置页配置。
 
+### 多个 Git worktree 同机开发
+
+每个任务使用独立分支、工作树、`frontend/node_modules` 和测试工作区。各自执行 `npm --prefix frontend ci`。在工作树根目录为它选择一个唯一的实例编号，例子使用 1，第二份使用 2。文件已被 Git 忽略，分支切换后仍然生效。
+
+```sh
+mkdir -p .mathscape-dev
+printf '1\n' > .mathscape-dev/instance
+npm --prefix frontend run dev:info
+npm --prefix frontend run tauri:dev:local_1
+```
+
+| 实例 | 桌面 Vite | Reader 测试 | Ink Lab | 平板 HTTPS 默认 | Ink Lab 测试 | 平板测试 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 未配置 / 0 | 1420 | 1431 | 1440 | 1443 | 1451 | 1453 |
+| 1 | 2420 | 2431 | 2440 | 2443 | 2451 | 2453 |
+| 2 | 3420 | 3431 | 3440 | 3443 | 3451 | 3453 |
+
+- 可用 `MATHSCAPE_DEV_INSTANCE` 临时覆盖，合法值为 0–64。每增加 1，表中各端口加 1000。非零实例的 Playwright 遇端口占用会报错，不复用其他进程。显式指定的 Ink Lab 端口和已选的非默认平板端口仍优先。
+- 非零实例请从上述 npm 脚本启动。脚本设置开发应用标识，并将 `tauri:dev` 和 `tauri:dev:local_1` 限定在本工作树的 `.mathscape-dev/workspace`，`local_2` 使用 `workspace2`。原生 CLI 直接启动不会经过这个入口。应用目录隔离不覆盖操作系统账户、钥匙串和外部模型工具的全局设置。不要把日常数据库、设备密钥或授权文件复制给测试实例。
+- Rust 命令在各自工作树内执行。先用 `cargo metadata --no-deps --format-version=1` 核对产物目录，不要共享可写 target 或中间目录。空间有限时可在专用于开发工作树的共同父目录放置 `.cargo/config.toml`，设置 `[build]` 的 `jobs = 2` 和 `incremental = false`，以及 `[profile.dev]` 和 `[profile.test]` 的 `debug = 0`。这样会减少断点调试信息，修改后重编可能更慢。
+- 同一工作树内的测试仍共用输出目录。并行测试时每个实例只运行一组会重建 InkPad 的命令。运行 `node --test frontend/tests/dev-instance.test.mjs` 检查启动设置。
+
 手写 P0 原型使用独立 Ink Lab，不需要运行 Tauri、Marker 或模型服务：
 
 ```sh

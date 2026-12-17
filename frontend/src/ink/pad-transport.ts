@@ -27,6 +27,28 @@ function tabClientId():string {
   try{const key="mathscape-inkpad-tab";const existing=sessionStorage.getItem(key);if(existing)return existing;const id=inkId();sessionStorage.setItem(key,id);return id;}catch{return inkId();}
 }
 
+// H1: a socket counts as alive only while the desktop keeps answering. Waking the
+// page probes at once; the heartbeat probes with a longer grace for busy uploads.
+const PROBE_MS=3000,HEARTBEAT_MS=20000,HEARTBEAT_GRACE_MS=10000;
+// A visible page retries often enough to notice a restarted desktop within 5 s.
+function retryDelay(attempt:number):number {return Math.min(document.visibilityState==="visible"?4000:15000,1000*2**Math.min(attempt,4));}
+/** Any frame after the first unanswered ping proves the socket alive; a shorter probe tightens a running one. */
+class Liveness {
+  heard=0;
+  private timer:ReturnType<typeof setTimeout>|undefined;
+  private sent=0;
+  private due=0;
+  constructor(private readonly dead:(socket:WebSocket)=>void) {}
+  probe(socket:WebSocket,ping:boolean,timeoutMs:number):void {
+    const now=Date.now();
+    if(this.timer){if(now+timeoutMs>=this.due)return;clearTimeout(this.timer);}
+    else{this.sent=now;if(ping)socket.send(JSON.stringify({type:"ping"}));}
+    this.due=now+timeoutMs;
+    this.timer=setTimeout(()=>{this.timer=undefined;if(this.heard<this.sent)this.dead(socket);},timeoutMs);
+  }
+  stop():void {if(this.timer){clearTimeout(this.timer);this.timer=undefined;}}
+}
+
 export class InkPadTransport {
   private socket:WebSocket|undefined;
   private ready=false;
@@ -36,6 +58,8 @@ export class InkPadTransport {
   private attempts=0;
   private readonly clientId=tabClientId();
   private heartbeat:ReturnType<typeof setInterval>|undefined;
+  // Late frames from a dropped socket are ignored because it is no longer current.
+  private readonly liveness=new Liveness(socket=>{if(this.socket===socket){this.lost(socket);socket.close();this.attempts=0;this.connect();}});
   private lastPreview=0;
   constructor(
     private readonly binding:()=>PadBinding|undefined,
@@ -58,15 +82,24 @@ export class InkPadTransport {
     socket.onopen=()=>socket.send(JSON.stringify({type:"hello",protocol_version:INK_LAN_PROTOCOL,credential:this.binding()!.credential,client_id:this.clientId}));
     socket.onmessage=event=>void this.receive(socket,event.data);
     socket.onerror=()=>{ /* close reports the failure and schedules one retry. */ };
-    socket.onclose=()=>{
-      if(this.socket!==socket)return;
-      this.socket=undefined;this.ready=false;if(this.heartbeat)clearInterval(this.heartbeat);
-      for(const task of this.pending.values()){clearTimeout(task.timer);task.reject(new PadTransportError("offline","电脑连接中断，操作仍保留在本机。"));}this.pending.clear();
-      if(!this.closed){this.status("offline","电脑连接中断 · 本机可继续书写");this.retry=setTimeout(()=>this.connect(),Math.min(15000,1000*2**Math.min(this.attempts++,4)));}
-    };
+    socket.onclose=()=>this.lost(socket);
+  }
+  private lost(socket:WebSocket):void {
+    if(this.socket!==socket)return;
+    this.socket=undefined;this.ready=false;if(this.heartbeat)clearInterval(this.heartbeat);this.liveness.stop();
+    for(const task of this.pending.values()){clearTimeout(task.timer);task.reject(new PadTransportError("offline","电脑连接中断，操作仍保留在本机。"));}this.pending.clear();
+    if(!this.closed){this.status("offline","电脑连接中断 · 本机可继续书写");this.retry=setTimeout(()=>this.connect(),retryDelay(this.attempts++));}
+  }
+  /** H1: reconnect now if offline; otherwise replace the socket unless the desktop answers within `timeoutMs`. */
+  probe(timeoutMs=PROBE_MS):void {
+    if(this.closed||!this.binding())return;
+    const socket=this.socket;
+    if(!socket){this.attempts=0;this.connect();return;}
+    this.liveness.probe(socket,this.ready&&socket.readyState===WebSocket.OPEN,timeoutMs);
   }
   private async receive(socket:WebSocket,input:unknown):Promise<void> {
     if(this.socket!==socket||typeof input!=="string")return;
+    this.liveness.heard=Date.now();
     let message:Record<string,unknown>;
     try{message=JSON.parse(input);}catch{return;}
     if(message.type==="session_context") {
@@ -76,7 +109,8 @@ export class InkPadTransport {
         await this.context(context);
         if(this.socket!==socket||this.closed)return;
         this.ready=true;this.attempts=0;this.status("ready","电脑已连接 · 自动同步");this.onReady();
-        this.heartbeat=setInterval(()=>this.raw({type:"ping"}),20000);
+        if(this.heartbeat)clearInterval(this.heartbeat);
+        this.heartbeat=setInterval(()=>this.probe(HEARTBEAT_GRACE_MS),HEARTBEAT_MS);
       }catch(error){this.fence(error instanceof Error?error.message:String(error),error instanceof PadTransportError?error.code:"local_storage_failed");}
       return;
     }
@@ -159,7 +193,7 @@ export class InkPadTransport {
   /** The answer arrives on `onPiStatus`. */
   queryPiTurn(id:string):void {this.raw({type:"pi_turn_status",request_id:id});}
   async snapshot(id:string,head:number):Promise<Record<string,unknown>> {return this.request(id,{type:"snapshot_request",request_id:id,expected_head:head});}
-  close():void {this.closed=true;this.ready=false;if(this.retry)clearTimeout(this.retry);if(this.heartbeat)clearInterval(this.heartbeat);for(const task of this.pending.values()){clearTimeout(task.timer);task.reject(new PadTransportError("offline","连接已关闭，原操作保留在本机。"));}this.pending.clear();this.socket?.close();}
+  close():void {this.closed=true;this.ready=false;if(this.retry)clearTimeout(this.retry);if(this.heartbeat)clearInterval(this.heartbeat);this.liveness.stop();for(const task of this.pending.values()){clearTimeout(task.timer);task.reject(new PadTransportError("offline","连接已关闭，原操作保留在本机。"));}this.pending.clear();this.socket?.close();}
 }
 
 export interface StandbyCredentials { standby_token?:string; credential?:string }
@@ -172,6 +206,7 @@ export class InkPadStandbyTransport {
   private connecting=false;
   private retry:ReturnType<typeof setTimeout>|undefined;
   private heartbeat:ReturnType<typeof setInterval>|undefined;
+  private readonly liveness=new Liveness(socket=>{if(this.socket===socket){this.lost(socket);socket.close();this.attempts=0;this.connect();}});
   private attempts=0;
   private readonly clientId=tabClientId();
   constructor(
@@ -202,20 +237,30 @@ export class InkPadStandbyTransport {
       }));
       socket.onmessage=event=>this.receive(socket,event.data);
       socket.onerror=()=>{ /* close reports offline and schedules reconnect. */ };
-      socket.onclose=()=>{
-        if(this.socket!==socket)return;
-        this.socket=undefined;this.ready=false;if(this.heartbeat){clearInterval(this.heartbeat);this.heartbeat=undefined;}
-        if(!this.closed){
-          this.onState("offline");
-          this.retry=setTimeout(()=>this.connect(),Math.min(15000,1000*2**Math.min(this.attempts++,4)));
-        }
-      };
+      socket.onclose=()=>this.lost(socket);
     }catch{
       this.connecting=false;
     }
   }
+  private lost(socket:WebSocket):void {
+    if(this.socket!==socket)return;
+    this.socket=undefined;this.ready=false;if(this.heartbeat){clearInterval(this.heartbeat);this.heartbeat=undefined;}
+    this.liveness.stop();
+    if(!this.closed){
+      this.onState("offline");
+      this.retry=setTimeout(()=>this.connect(),retryDelay(this.attempts++));
+    }
+  }
+  /** H1: same liveness rule as the writer transport. */
+  probe(timeoutMs=PROBE_MS):void {
+    if(this.closed||this.connecting)return;
+    const socket=this.socket;
+    if(!socket){this.attempts=0;this.connect();return;}
+    this.liveness.probe(socket,this.ready&&socket.readyState===WebSocket.OPEN,timeoutMs);
+  }
   private receive(socket:WebSocket,input:unknown):void {
     if(this.socket!==socket||typeof input!=="string")return;
+    this.liveness.heard=Date.now();
     let message:Record<string,unknown>;
     try{message=JSON.parse(input);}catch{return;}
     if(message.type==="standby_ready"){
@@ -224,7 +269,7 @@ export class InkPadStandbyTransport {
       const token=typeof message.standby_token==="string"?message.standby_token:undefined;
       this.onState("ready",token);
       if(this.heartbeat)clearInterval(this.heartbeat);
-      this.heartbeat=setInterval(()=>{if(this.ready&&this.socket?.readyState===WebSocket.OPEN)this.socket.send(JSON.stringify({type:"ping"}));},20000);
+      this.heartbeat=setInterval(()=>this.probe(HEARTBEAT_GRACE_MS),HEARTBEAT_MS);
       return;
     }
     if(message.type==="switch_offer"){this.onSwitchOffer(message as unknown as PadSwitchOffer);return;}
@@ -243,6 +288,7 @@ export class InkPadStandbyTransport {
   private stopRevoked():void {
     this.closed=true;this.ready=false;
     if(this.retry){clearTimeout(this.retry);this.retry=undefined;}
+    this.liveness.stop();
     if(this.heartbeat){clearInterval(this.heartbeat);this.heartbeat=undefined;}
     this.onState("revoked");
     this.socket?.close();
@@ -250,6 +296,7 @@ export class InkPadStandbyTransport {
   close():void {
     this.closed=true;this.ready=false;this.connecting=false;
     if(this.retry){clearTimeout(this.retry);this.retry=undefined;}
+    this.liveness.stop();
     if(this.heartbeat){clearInterval(this.heartbeat);this.heartbeat=undefined;}
     this.socket?.close();this.socket=undefined;
   }

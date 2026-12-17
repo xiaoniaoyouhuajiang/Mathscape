@@ -134,7 +134,10 @@ class InkPad {
     element<HTMLButtonElement>("#pad-png").onclick=()=>{try{this.board?.png().toBlob(blob=>{if(blob)download(blob,"mathscape-ink-page.png");});}catch(error){this.message(String(error));}};
     element<HTMLSelectElement>("#pad-drafts").onchange=()=>void this.openDraft(element<HTMLSelectElement>("#pad-drafts").value);
     element<HTMLButtonElement>("#pad-clean-stale").onclick=()=>void this.cleanStaleDrafts();
-    window.addEventListener("online",()=>{if(this.standby)this.standby.connect();else this.transport?.connect();});
+    // H1: back in the foreground or on the network, check the connection instead of trusting OPEN.
+    const wake=()=>{if(this.standby)this.standby.probe();else this.transport?.probe();};
+    window.addEventListener("online",wake);
+    document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")wake();});
     window.addEventListener("pagehide",()=>{this.board?.finish();this.transport?.close();this.closeStandby();});
     window.addEventListener("pageshow",event=>{if(event.persisted){if(this.binding&&!this.fenced)this.connect();else if(!this.binding||InkPad.STANDBY_FENCE_CODES.has(this.fenceCode??""))this.connectStandby();}});
     window.addEventListener("hashchange",()=>{

@@ -1,11 +1,7 @@
 import { expect,test,type Browser,type Page } from "@playwright/test";
-import { readFile,writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
+import { control, writeLine, lassoAll } from "./support/ink-pad";
 
-const output=fileURLToPath(new URL("../../.test-runs/ink-lan-browser/",import.meta.url));
-let serial=Date.now();
-async function control(action:string,extra:Record<string,unknown>={}){const id=++serial;await writeFile(output+"control.json",JSON.stringify({...extra,id,action}));await expect.poll(async()=>{try{return JSON.parse(await readFile(output+"ready.json","utf8")).action_id;}catch{return 0;}}).toBe(id);return JSON.parse(await readFile(output+"ready.json","utf8"));}
-async function writeLine(page:Page,dy=0){const canvas=page.locator("#pad-board .ink-input");await expect(canvas).toBeVisible();const box=(await canvas.boundingBox())!,x=box.x+box.width/2,y=box.y+box.height/2+dy;await page.mouse.move(x-60,y);await page.mouse.down();await page.mouse.move(x+60,y,{steps:10});await page.mouse.up();}
 test.beforeEach(async({page})=>{const fixture=await control("fresh");await page.goto(fixture.url);await expect(page.locator("#pad-connection")).toContainText("电脑已连接");});
 test.afterEach(async()=>{await control("resume");});
 
@@ -197,7 +193,6 @@ test("N1 a tablet that was offline when the note was trashed keeps its pending w
   expect(JSON.parse(await readFile((await (await downloaded).path())!,"utf8")).operations).toHaveLength(2);
 });
 
-async function lassoAll(page:Page){const box=(await page.locator("#pad-board .ink-input").boundingBox())!,x=box.x+box.width/2,y=box.y+box.height/2;await page.mouse.move(x-110,y-90);await page.mouse.down();for(const [px,py] of [[x+110,y-90],[x+110,y+90],[x-110,y+90],[x-110,y-85]])await page.mouse.move(px,py,{steps:6});await page.mouse.up();}
 test("N3.0 the tablet palette offers six presets, defaults to #193a66 and remembers its own choice",async({page})=>{
   const palette=page.getByRole("group",{name:"笔迹颜色"});
   await expect(palette.locator(".ink-swatch")).toHaveCount(6);await expect(palette).toHaveAttribute("data-color","#193a66");
