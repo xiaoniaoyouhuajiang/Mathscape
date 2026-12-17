@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区中帮助用户搭建可回溯的数学地图（来源锚定、多分支守卫、约定卡符号表、表示核与表示绑定、欠账与证明上下文）。用户在 Mathscape 沙箱或调查中请求阅读材料、整理对象或构建工作网时使用。
 metadata:
-  version: "0.10.5"
-  tool_schema_version: "mathscape-mcp/29"
+  version: "0.10.6"
+  tool_schema_version: "mathscape-mcp/30"
 ---
 
-# Mathscape 数学地图构建 skill v0.10.5
+# Mathscape 数学地图构建 skill v0.10.6
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -252,7 +252,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 | `kind` | 白话 | 用途 |
 | --- | --- | --- |
-| `semantic_entity` | 共享对象（概念 / 精确说法 / 理论 / 题型） | `semantic_kind` 只能是 `concept`、`declaration`、`theory`、`problem_schema`；`theory` 本身 `home_theory` 必须为空，其余三种都要有 `home_theory`（指向一个 theory）；`declaration` 与 `problem_schema` 支持内聚写 `guards`、`guard_partition`、`branches`、`exclusions` |
+| `semantic_entity` | 共享对象（概念 / 精确说法 / 理论 / 题型 / 数学对象 / 共享证明 / 方法模式） | `semantic_kind` 支持 7 种：`concept`、`declaration`、`theory`、`problem_schema`、`mathematical_object`、`proof`、`method_pattern`；`theory` 本身 `home_theory` 必须为空，其余都要有 `home_theory`（指向一个 theory）；`declaration` 与 `problem_schema` 支持内聚写 `guards`、`guard_partition`、`branches`、`exclusions`；**E1 新增三子类**：`mathematical_object`（必填 `canonical_type` 与 `defining_declaration` 或非空 `defining_properties`，可选 `concept`/`parameters`/`exclusions`/`uses_entities`）、`proof`（共享证明路线，**不能拿原书 `source_unit` 直接充当**；必填 `target_declaration` 指向共享 `declaration` 及非空 `outline_steps`，可选 `required_assumptions`/`uses_entities`/`method_patterns_used`；E1 恒由服务端派生 `structural_completeness = outline_only`，证明状态引用待 E2）、`method_pattern`（可复用方法模式；必填非空 `applicability_guards`、`input_contract`、`output_contract` 与非空 `instance_refs` 指向共享 `proof` 或来源 `proof/solution/method` 单元，可选 `trigger_cues` 检索线索、`skeleton_steps`、`uses_representations`、`exclusions`、`uses_entities`；`promotion_status` 由服务端按独立实例数自动派生，单实例为 `candidate_single_instance`，$\ge 2$ 个独立实例自动升格为 `promoted_multi_instance`，禁止自填） |
 | `representation_core` | 表示核（R） | 承载某种数学表示的共享空间与合法算子（`home_theory`、`preferred_labels`、`carrier` 必填；可选 `represented_object`、`operations`、`invariants_and_domain`）；主地图上显示为六边形节点 |
 | `dialect_scope` | 约定卡 | 一本书 / 一节的编号与叫法约定（`anchor_unit` 指向章节或锚点单元，`conventions` `>= 1`），并可通过 `local_symbols` 声明局部符号表，通过 `parent_scope` 继承上级章节约定卡 |
 | `alignment` | 对齐线 | 某条来源单元（`source`）与共享对象（`target`）之间的语义关系；多分支目标可用 `target_branches` 精确指向所覆盖的分支 id；至少 1 条 `evidence_spans` |
@@ -301,13 +301,13 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 写法要点：
 
-- **共享对象与表示核一律中英双名**：四种 `semantic_entity` 及 `representation_core` 的 `preferred_labels` 都要同时写 `{ "lang": "zh", … }` 和 `{ "lang": "en", … }`（`lang` 只写 `zh` / `en`，不写 `zh-CN`），不管材料和用户用什么语言；英文名用标准术语，有 mathlib 名称时参照它。缺任一种是 `label_lang_missing`。名称或别名和已有的同类 theory / concept / representation_core 撞上会得到 `possible_duplicate_name`，mathlib 名称撞上会得到 `duplicate_mathlib_decl`：先确认是不是同一个，是就复用已有对象。
+- **共享对象与表示核一律中英双名**：七种 `semantic_entity` 及 `representation_core` 的 `preferred_labels` 都要同时写 `{ "lang": "zh", … }` 和 `{ "lang": "en", … }`（`lang` 只写 `zh` / `en`，不写 `zh-CN`），不管材料和用户用什么语言；英文名用标准术语，有 mathlib 名称时参照它。缺任一种是 `label_lang_missing`。名称或别名和已有的同类 theory / concept / representation_core 撞上会得到 `possible_duplicate_name`，mathlib 名称撞上会得到 `duplicate_mathlib_decl`：先确认是不是同一个，是就复用已有对象。
 - **共享对象与表示核按 mathlib 参照基线写约定**：在 `conventions` 里注明约定（如 `sequence_index_origin`），可在 `mathlib_baseline` 里写对应的 mathlib 名称。`mathlib_baseline.status` 只能写 `unchecked`：`confirmed` / `not_found` 只由服务端在用户本机的 mathlib 里查过之后写入。不确定名字时先用 `mathlib.search` 查；查不到就 `decl: null` 并在 `note` 里说明。
 - **对齐关系与 `target_branches`**：对齐 `relation` 只有 11 种：`expresses`、`specializes`、`generalizes`、`instance_of`、`representation_of`、`logically_equivalent`、`definitionally_equivalent`、`exact_realization`、`notation_for`、`overlaps_with`、`incompatible_with`。**没有 `same_as`**（`same_as_forbidden`）。当目标含多个 `branches` 时，用 `target_branches: ["fraction_form"]` 标明本来源实际覆盖的分支；若来源漏掉了退化分支（如只写 $t \neq 1$ 未写 $t = 1$），应选 `specializes` 并在 `lost_information` 写清缺漏分支（若写成 `expresses` 且不填 `target_branches` 与 `lost_information`，会触发 `branch_coverage_unspecified` 提醒）。
 - **参数对照与数列逐项对照分开写**：`parameter_map` 是“第几条恒等式 / 第几个参数对第几条”（如灯塔的第 n 条 ＝ 共享的第 n+1 条，`role: statement_parameter`）；`term_index_map` 是数列的项对项（`index_shift: 0` 表示 f_k = F_k，数列没有错开）。向用户解释时不要说“下标平移”“数列错开”。
 - **状态只写到候选为止**：对齐线与表示绑定的 `status` 只能是 `unmatched`、`retrieved_candidate`、`context_checked`、`partially_aligned`、`ambiguous`、`disputed`、`incompatible`；`semantically_reviewed` / `accepted` 只能由用户在审核页确认。账的 `status` 只能是 `open`，或在你认为已还清时用 edit 改为 `claimed_paid` 并在 `paid_by` 里引用还清它的对象；`paid` / `waived` 只有用户能设。任何地方都不要写 `trust`（`forbidden_trust_claim`）。
 - **一个提案围绕一个目标**：填 `target_object`（本次某个 `local_ref` 或已有 id），提案里放这个目标对象、它直接依赖的上下文（理论、概念、服务该目标/概念的表示核）、连到它的对齐线/表示绑定和挂在上面的账。
-- **edit 只改白名单字段**（`identity_field_edit`）：`semantic_entity` 可改名称、`aliases`、白话标签、`home_theory`、约定的说明文字（不能改约定值）、mathlib 基线（unchecked）、`description`、`uses_entities`、`exclusions`；`representation_core` 可改全部描述与算子字段；`dialect_scope` 不能改 `anchor_unit`（可增改 `conventions` 与 `local_symbols`）；`alignment` 不能改 `source` / `target`（可改 `target_branches` 等）；`representation_binding` 不能改 `dialect_scope` / `representation`；`debt` 不能改 `attached_to` / `debt_kind`。要改精确说法的陈述、分支或变量就新建对象。
+- **edit 只改白名单字段**（`identity_field_edit`）：`semantic_entity` 可改名称、`aliases`、白话标签、`home_theory`、约定的说明文字（不能改约定值）、mathlib 基线（unchecked）、`description`、`uses_entities`、`exclusions`，以及 `proof` 的 `outline_steps`/`method_patterns_used` 和 `method_pattern` 的 `skeleton_steps`/`instance_refs`/`trigger_cues`/`uses_representations`（禁止提交 `trust`、`promotion_status`、`structural_completeness`）；`representation_core` 可改全部描述与算子字段；`dialect_scope` 不能改 `anchor_unit`（可增改 `conventions` 与 `local_symbols`）；`alignment` 不能改 `source` / `target`（可改 `target_branches` 等）；`representation_binding` 不能改 `dialect_scope` / `representation`；`debt` 不能改 `attached_to` / `debt_kind`。要改精确说法的陈述、分支或变量就新建对象。
 - **语义与表示对象可以提议退役**：`{ "local_ref": "x", "kind": "alignment", "op": "retire", "target_id": "<id>", "expected_revision": "<rev>" }`。仍需用户接受；挂在被退役对象（含 `representation_core` / `representation_binding`）上的账会自动级联为已失效；仍有活跃 `alignment` 指向的共享对象、或仍有活跃 `representation_binding` 指向的 `representation_core` 不能单独退役。
 
 ```json

@@ -39,7 +39,7 @@ use crate::investigation::{InvestigationMarks, investigation_landscape};
 
 const GET_DESCRIPTION: &str = "Resolve one id from the material & semantic landscape graph (artifacts, source units, source spans, ink snapshots, notes, plus semantic_entity, representation_core, alignment, representation_binding, debt and dialect_scope) without expanding neighbors. Accepts any workspace.search hit id as-is (a snapshot_id is canonicalized to its snapshot artifact id; use canonical_id afterwards) and any graph id (source-span, source-relation, semantic-entity, representation-core, alignment, representation-binding, debt, dialect-scope, projection-relation, conversion run). Returns kind (artifact|source_span|source_unit|semantic_entity|representation_core|debt|dialect_scope|snapshot|note|relation|unsupported), entity_kind, label, lifecycle, parent_artifact_id, content_ref, semantic payload details (`semantic` for semantic_entity/representation_core/debt/dialect_scope/alignment/representation_binding), plus edge_summary counts per relation and direction. No source body text: when content_ref is not null, call material.read with content_ref.artifact_id and content_ref.locator unchanged (md_byte_range, or pdf_pages 1-based). Notes, snapshots and ink spans get content_ref.type=ink_page (tool ink.page_image, node_id, page_id, stroke_ids for spans): pass content_ref.node_id and page_id to ink.page_image. content_ref is null with a content_unavailable diagnostic for units without located spans (no_span_locator; do not guess byte ranges), semantic objects (semantic_node), unsupported media, and relations. A missing id is status not_found with node null; an existing id of an unsupported kind is status ok with kind unsupported. Read-only.";
 
-const NEIGHBORHOOD_DESCRIPTION: &str = "Bounded typed-hop exploration from one node_id or 1-8 seed_ids over the material & semantic landscape graph (synthetic bridges: contains_span unit->span, has_part parent->child, located_in span->artifact, conversion pdf->markdown, has_snapshot note->ink snapshot, in_theory entity/rep_core->theory, debt_on debt->holder, scope_of dialect_scope->anchor_unit, uses_entity entity/rep_core->used, of_concept declaration/rep_core->concept, paid_by debt->payer, note_link note->linked target; plus aligns unit->semantic_entity, binds_representation dialect_scope->representation_core, and source relations). `preset` selects the typed-hop lens when `edge_types` is omitted: `heuristic` (default: 0-cost provenance & context attachment for conventions/debts, 1-cost intra-source reasoning and cross-book semantic/representation bridges, and hub-sink boundary on non-seed Theory shelves and foreign Artifacts so depth=2 crosses shared objects or representation cores to other books/lemmas without hub explosion), `structural` (single-source hierarchy & reasoning only), `semantic_only` (shared semantic & representation web only), or `raw` (legacy 1-relation-1-hop structural five [conversion, located_in, contains_span, has_part, has_snapshot]). Passing explicit `edge_types` without `preset` runs `raw` over those exact relation types; [] walks no edges. `depth` defaults to 1 (max 3; 0 = seeds only). `direction` defaults to both (out: from->to; in: to->from). `node_kinds` filters returned nodes only; traversal is not cut. `max_nodes` defaults to 40 (max 100), `max_edges` to 80 (max 200); over a cap returns status truncated, shallower layers first, never a dangling edge. Retired and trashed objects are hidden unless include_trashed; include_virtual must be false. Nodes carry depth, via_edge, parent_artifact_id and content_ref for material.read, never body text. Any missing seed makes the whole result not_found. Read-only.";
+const NEIGHBORHOOD_DESCRIPTION: &str = "Bounded typed-hop exploration from one node_id or 1-8 seed_ids over the material & semantic landscape graph (synthetic bridges: contains_span unit->span, has_part parent->child, located_in span->artifact, conversion pdf->markdown, has_snapshot note->ink snapshot, in_theory entity/rep_core->theory, debt_on debt->holder, scope_of dialect_scope->anchor_unit, uses_entity entity/rep_core->used, of_concept declaration/object/rep_core->concept, defined_by object->declaration, proves_declaration proof->declaration, uses_method proof->method_pattern, instantiated_by method_pattern->proof/source_unit, uses_representation method_pattern->rep_core, paid_by debt->payer, note_link note->linked target; plus aligns unit->semantic_entity, binds_representation dialect_scope->representation_core, and source relations). `preset` selects the typed-hop lens when `edge_types` is omitted: `heuristic` (default: 0-cost provenance & context attachment for conventions/debts, 1-cost intra-source reasoning and cross-book semantic/representation bridges, and hub-sink boundary on non-seed Theory shelves and foreign Artifacts so depth=2 crosses shared objects or representation cores to other books/lemmas without hub explosion), `structural` (single-source hierarchy & reasoning only), `semantic_only` (shared semantic & representation web only), or `raw` (legacy 1-relation-1-hop structural five [conversion, located_in, contains_span, has_part, has_snapshot]). Passing explicit `edge_types` without `preset` runs `raw` over those exact relation types; [] walks no edges. `depth` defaults to 1 (max 3; 0 = seeds only). `direction` defaults to both (out: from->to; in: to->from). `node_kinds` filters returned nodes only; traversal is not cut. `max_nodes` defaults to 40 (max 100), `max_edges` to 80 (max 200); over a cap returns status truncated, shallower layers first, never a dangling edge. Retired and trashed objects are hidden unless include_trashed; include_virtual must be false. Nodes carry depth, via_edge, parent_artifact_id and content_ref for material.read, never body text. Any missing seed makes the whole result not_found. Read-only.";
 
 const SNAPSHOT_MEDIA_TYPE: &str = "application/vnd.mathscape.ink-snapshot+json";
 const SYNTHETIC_PREFIX: &str = "mathscape:projection-relation/";
@@ -60,7 +60,7 @@ const ARTIFACT_HEAD_BYTES: u64 = 32 * 1024;
 const MAX_DANGLING_LISTED: usize = 20;
 
 /// Closed relation enum (contract §7 + semantic extensions), in contract order.
-pub const RELATION_TYPES: [&str; 22] = [
+pub const RELATION_TYPES: [&str; 27] = [
     "conversion",
     "located_in",
     "contains_span",
@@ -83,6 +83,11 @@ pub const RELATION_TYPES: [&str; 22] = [
     "uses_entity",
     "of_concept",
     "paid_by",
+    "defined_by",
+    "proves_declaration",
+    "uses_method",
+    "instantiated_by",
+    "uses_representation",
 ];
 pub const DEFAULT_EDGE_TYPES: [&str; 5] = [
     "conversion",
@@ -108,13 +113,18 @@ const STRUCTURAL_EDGE_TYPES: [&str; 15] = [
     "cites",
     "scope_of",
 ];
-const SEMANTIC_ONLY_EDGE_TYPES: [&str; 8] = [
+const SEMANTIC_ONLY_EDGE_TYPES: [&str; 13] = [
     "aligns",
     "binds_representation",
     "in_theory",
     "debt_on",
     "uses_entity",
     "of_concept",
+    "defined_by",
+    "proves_declaration",
+    "uses_method",
+    "instantiated_by",
+    "uses_representation",
     "paid_by",
     "scope_of",
 ];

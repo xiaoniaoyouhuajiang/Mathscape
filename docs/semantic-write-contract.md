@@ -662,3 +662,15 @@ P2 §4.2.3 锁定“任意 `retire` ❌ Agent 不可提议退役”。用户 202
 - **身份 vs 可改**：`dialect_scope` 与 `representation` 为身份字段（不可 `edit`）；其余字段支持 `EditRepresentationBinding`。已接受对象支持用户专用 `SetRepresentationBindingReview`（与 `SetAlignmentReview` 对称）。
 - **挂账扩展**：`Debt.attached_to` 与 `Debt.paid_by[].ref` 支持指向 `RepresentationCore` 与 `RepresentationBinding`；当目标退役时挂接的未结 `Debt` 自动转 `obsolete`。
 - **双书黄金夹具**：`fixtures/emir/generating-functions-two-books/` 完整覆盖 S14.1–S14.4 全部结构与端到端测试。
+
+---
+
+## S15. E1 扩展：`SemanticKind` 新增三类共享子类（`mathematical_object` / `proof` / `method_pattern`） [2026-12-17 实现]
+
+依据 [emir-proposal-coverage-v0.1.md](proposals/emir-proposal-coverage-v0.1.md) §0 与 §3.2（2026-12-17 负责人拍板），在不改动既有 4 类 `semantic_kind` 序列化形状与 SQLite `map_objects` 表结构的前提下，新增 3 个 `SemanticKind`；MCP 工具协议升至 `mathscape-mcp/30`，`mathscape-worknet` Skill 升至 `0.10.6`。
+
+- **`mathematical_object`（数学对象）**：具体可跨来源复用的数学个体（区别于概念族 `concept` 与精确说法 `declaration`）。主体字段：`canonical_type`（必填 `StructuredText`）、可选 `concept`（指向 `concept`）、`parameters`、`defining_declaration`（指向 `declaration`）、`defining_properties`（与 `defining_declaration` 至少填其一）、`exclusions`、`uses_entities`。`edit` 仅允许改顶层白名单及 `uses_entities` / `exclusions`。
+- **`proof`（共享证明）**：可跨来源复用的证明路线（**不得**用原书 `source_unit(kind="proof")` 直接充当 `target_declaration`）。主体字段：`target_declaration`（必填，指向共享 `declaration`）、`proof_strategy_kind`（`direct | induction | contradiction | case_split | generating_function | transport | constructive | other`）、`required_assumptions`、`outline_steps`（必填非空，含唯一 `step_id`、`summary`、可选 `label`/`evidence_spans`）、`uses_entities`、`method_patterns_used`（指向 `method_pattern`）。E2 的证明状态引用字段（`root_state` / `transition_refs` 等）暂不开放（`deny_unknown_fields` 拒绝）；服务端在 `SemanticEntity` 顶层派生只读 `structural_completeness: "outline_only"`，禁止 Agent 提交（`forbidden_server_field`）。`edit` 额外允许改 `outline_steps` 与 `method_patterns_used`。
+- **`method_pattern`（方法模式）**：跨实例提炼的可复用方法模式。主体字段：`parameters`、`applicability_guards`（必填非空 `GuardSpec[]`，缺报 `missing_applicability_guard`）、`input_contract`（必填）、`output_contract`（必填）、`skeleton_steps`（`OutlineStep[]`）、`instance_refs`（必填非空且不重复，指向共享 `proof` 或来源层 `proof | solution | method` 单元）、`trigger_cues`（可选 `StructuredText[]`，钩子 `E-H2`，仅作条件化检索线索并索引入 `workspace.search` 别名，**不替代** `applicability_guards`）、`uses_representations`（指向 `RepresentationCore`）、`exclusions`、`uses_entities`。E4 的 `macro_refs` 暂不开放。服务端在 `SemanticEntity` 顶层按去重后的独立实例数（指向同一 `target_declaration` 的多条证明或指向同一目标单元的多条 `proves`/`solves` 单元仅计 1 个独立实例）派生只读 `promotion_status`：`candidate_single_instance`（`< 2`，并产出 `warn: single_instance_method_pattern`）或 `promoted_multi_instance`（`>= 2`），禁止 Agent 提交（`forbidden_server_field`）。`edit` 额外允许改 `skeleton_steps`、`instance_refs`、`trigger_cues`、`uses_representations`。
+- **检索与图投影**：`workspace.search` 新增可选 `semantic_kind` 过滤参数；`graph.neighborhood` 与图投影新增 5 种 `SemanticBridge` 合成边：`defined_by`、`proves_declaration`、`uses_method`、`instantiated_by`、`uses_representation`（`mathematical_object.concept` 复用 `of_concept`，三者 `uses_entities` 复用 `uses_entity`）。
+- **规划器硬化**：`MapEditPayload::try_entity_kind()` 显式拒绝未知 `payload_kind`，不再静默降级为 `SourceSemanticUnit`。

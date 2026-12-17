@@ -46,6 +46,11 @@ export type RelationKind =
   | "scope_of"
   | "uses_entity"
   | "of_concept"
+  | "defined_by"
+  | "proves_declaration"
+  | "uses_method"
+  | "instantiated_by"
+  | "uses_representation"
   | "paid_by"
   | "unknown";
 
@@ -82,6 +87,11 @@ export function relationHopClass(kind: RelationKind | null): HopClass {
     case "binds_representation":
     case "uses_entity":
     case "of_concept":
+    case "defined_by":
+    case "proves_declaration":
+    case "uses_method":
+    case "instantiated_by":
+    case "uses_representation":
     case "paid_by":
       return "semantic_bridge";
     case "in_theory":

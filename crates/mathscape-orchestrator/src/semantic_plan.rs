@@ -102,11 +102,17 @@ pub fn apply(
                         "mathlib 基线只能写 unchecked；confirmed / not_found 只由服务端核对后写入",
                     ));
                 }
+                let structural_completeness = (draft.semantic_kind == SemanticKind::Proof)
+                    .then_some(ProofCompleteness::OutlineOnly);
+                let promotion_status = (draft.semantic_kind == SemanticKind::MethodPattern)
+                    .then_some(MethodPromotionStatus::CandidateSingleInstance);
                 store(
                     out,
                     "SemanticEntity",
                     SemanticPayload::SemanticEntity(SemanticEntity {
                         draft: draft.clone(),
+                        structural_completeness,
+                        promotion_status,
                         trust: semantic_trust(AlignmentStatus::Unmatched, actor),
                     }),
                 );
@@ -165,11 +171,17 @@ pub fn apply(
                         d.uses_entities = uses.clone();
                     } else if let Some(p) = entity.draft.problem_schema.as_mut() {
                         p.uses_entities = uses.clone();
+                    } else if let Some(m) = entity.draft.mathematical_object.as_mut() {
+                        m.uses_entities = uses.clone();
+                    } else if let Some(pr) = entity.draft.proof.as_mut() {
+                        pr.uses_entities = uses.clone();
+                    } else if let Some(mp) = entity.draft.method_pattern.as_mut() {
+                        mp.uses_entities = uses.clone();
                     } else {
                         return Err(fail(
                             &id,
                             "invalid_arg",
-                            "只有 declaration / problem_schema 有 uses_entities",
+                            "只有 declaration / problem_schema / mathematical_object / proof / method_pattern 有 uses_entities",
                         ));
                     }
                 }
@@ -178,13 +190,73 @@ pub fn apply(
                         d.exclusions = exclusions.clone();
                     } else if let Some(p) = entity.draft.problem_schema.as_mut() {
                         p.exclusions = exclusions.clone();
+                    } else if let Some(m) = entity.draft.mathematical_object.as_mut() {
+                        m.exclusions = exclusions.clone();
+                    } else if let Some(mp) = entity.draft.method_pattern.as_mut() {
+                        mp.exclusions = exclusions.clone();
                     } else {
                         return Err(fail(
                             &id,
                             "invalid_arg",
-                            "只有 declaration / problem_schema 有 exclusions",
+                            "只有 declaration / problem_schema / mathematical_object / method_pattern 有 exclusions",
                         ));
                     }
+                }
+                if let Some(steps) = &changes.outline_steps {
+                    let Some(pr) = entity.draft.proof.as_mut() else {
+                        return Err(fail(&id, "invalid_arg", "只有 proof 有 outline_steps"));
+                    };
+                    pr.outline_steps = steps.clone();
+                }
+                if let Some(methods) = &changes.method_patterns_used {
+                    let Some(pr) = entity.draft.proof.as_mut() else {
+                        return Err(fail(
+                            &id,
+                            "invalid_arg",
+                            "只有 proof 有 method_patterns_used",
+                        ));
+                    };
+                    pr.method_patterns_used = methods.clone();
+                }
+                if let Some(steps) = &changes.skeleton_steps {
+                    let Some(mp) = entity.draft.method_pattern.as_mut() else {
+                        return Err(fail(
+                            &id,
+                            "invalid_arg",
+                            "只有 method_pattern 有 skeleton_steps",
+                        ));
+                    };
+                    mp.skeleton_steps = steps.clone();
+                }
+                if let Some(instances) = &changes.instance_refs {
+                    let Some(mp) = entity.draft.method_pattern.as_mut() else {
+                        return Err(fail(
+                            &id,
+                            "invalid_arg",
+                            "只有 method_pattern 有 instance_refs",
+                        ));
+                    };
+                    mp.instance_refs = instances.clone();
+                }
+                if let Some(cues) = &changes.trigger_cues {
+                    let Some(mp) = entity.draft.method_pattern.as_mut() else {
+                        return Err(fail(
+                            &id,
+                            "invalid_arg",
+                            "只有 method_pattern 有 trigger_cues",
+                        ));
+                    };
+                    mp.trigger_cues = cues.clone();
+                }
+                if let Some(reps) = &changes.uses_representations {
+                    let Some(mp) = entity.draft.method_pattern.as_mut() else {
+                        return Err(fail(
+                            &id,
+                            "invalid_arg",
+                            "只有 method_pattern 有 uses_representations",
+                        ));
+                    };
+                    mp.uses_representations = reps.clone();
                 }
                 store(
                     out,
@@ -726,11 +798,31 @@ fn entity_dependencies(o: &MapEditObject) -> Vec<String> {
         .map(str::to_owned)
         .into_iter()
         .collect();
-    for key in ["declaration", "problem_schema"] {
+    for key in [
+        "declaration",
+        "problem_schema",
+        "mathematical_object",
+        "proof",
+        "method_pattern",
+    ] {
         out.extend(strings(&p[key]["uses_entities"]));
     }
     out.extend(strings(&p["uses_entities"]));
     out.extend(p["declaration"]["concept"].as_str().map(str::to_owned));
+    out.extend(
+        p["mathematical_object"]["concept"]
+            .as_str()
+            .map(str::to_owned),
+    );
+    out.extend(
+        p["mathematical_object"]["defining_declaration"]
+            .as_str()
+            .map(str::to_owned),
+    );
+    out.extend(p["proof"]["target_declaration"].as_str().map(str::to_owned));
+    out.extend(strings(&p["proof"]["method_patterns_used"]));
+    out.extend(strings(&p["method_pattern"]["instance_refs"]));
+    out.extend(strings(&p["method_pattern"]["uses_representations"]));
     out.extend(p["represented_object"].as_str().map(str::to_owned));
     out
 }
@@ -762,17 +854,105 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
     match o.kind.as_str() {
         "SemanticEntity" => {
             add(&p["home_theory"], "home_theory");
-            for key in ["declaration", "problem_schema"] {
+            for key in [
+                "declaration",
+                "problem_schema",
+                "mathematical_object",
+                "proof",
+                "method_pattern",
+            ] {
                 for v in p[key]["uses_entities"].as_array().into_iter().flatten() {
                     add(v, "uses_entity");
                 }
             }
             add(&p["declaration"]["concept"], "concept");
+            add(&p["mathematical_object"]["concept"], "concept");
+            add(
+                &p["mathematical_object"]["defining_declaration"],
+                "defining_declaration",
+            );
+            add(&p["proof"]["target_declaration"], "target_declaration");
+            for v in p["proof"]["method_patterns_used"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                add(v, "method_pattern_used");
+            }
+            for v in p["method_pattern"]["instance_refs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                add(v, "method_instance");
+            }
+            for v in p["method_pattern"]["uses_representations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                add(v, "representation_target");
+            }
             let mut texts = vec![];
             for key in ["statement", "definiens"] {
                 texts.push(p["declaration"][key].clone());
             }
             texts.push(p["problem_schema"]["task"].clone());
+            texts.push(p["mathematical_object"]["canonical_type"].clone());
+            texts.extend(
+                p["mathematical_object"]["defining_properties"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            texts.extend(
+                p["proof"]["required_assumptions"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            texts.push(p["method_pattern"]["input_contract"].clone());
+            texts.push(p["method_pattern"]["output_contract"].clone());
+            texts.extend(
+                p["method_pattern"]["trigger_cues"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            for (section, field) in [
+                (&p["proof"], "outline_steps"),
+                (&p["method_pattern"], "skeleton_steps"),
+            ] {
+                for step in section[field].as_array().into_iter().flatten() {
+                    texts.push(step["summary"].clone());
+                    for v in step["evidence_spans"].as_array().into_iter().flatten() {
+                        add(v, "evidence_span");
+                    }
+                }
+            }
+            for g in p["method_pattern"]["applicability_guards"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                texts.push(g["predicate"].clone());
+                for v in g["evidence_spans"].as_array().into_iter().flatten() {
+                    add(v, "evidence_span");
+                }
+            }
+            for key in [
+                "declaration",
+                "problem_schema",
+                "mathematical_object",
+                "method_pattern",
+            ] {
+                for ex in p[key]["exclusions"].as_array().into_iter().flatten() {
+                    texts.push(ex["case"].clone());
+                    for v in ex["evidence_spans"].as_array().into_iter().flatten() {
+                        add(v, "evidence_span");
+                    }
+                }
+            }
             for key in ["declaration", "problem_schema"] {
                 texts.extend(
                     p[key]["assumptions"]
@@ -792,12 +972,6 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
                     texts.extend(b["assumptions"].as_array().cloned().unwrap_or_default());
                     texts.extend(b["constraints"].as_array().cloned().unwrap_or_default());
                     for v in b["evidence_spans"].as_array().into_iter().flatten() {
-                        add(v, "evidence_span");
-                    }
-                }
-                for ex in p[key]["exclusions"].as_array().into_iter().flatten() {
-                    texts.push(ex["case"].clone());
-                    for v in ex["evidence_spans"].as_array().into_iter().flatten() {
                         add(v, "evidence_span");
                     }
                 }
@@ -904,8 +1078,16 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
 /// object.
 pub fn expected_kinds(role: &str) -> &'static [&'static str] {
     match role {
-        "home_theory" | "uses_entity" | "concept" | "represented_object" | "alignment_target"
+        "home_theory"
+        | "uses_entity"
+        | "concept"
+        | "defining_declaration"
+        | "target_declaration"
+        | "method_pattern_used"
+        | "represented_object"
+        | "alignment_target"
         | "target_context" => &["SemanticEntity"],
+        "method_instance" => &["SemanticEntity", "SourceSemanticUnit"],
         "representation_target" => &["RepresentationCore"],
         "alignment_source" | "anchor_unit" | "introduced_by_unit" => &["SourceSemanticUnit"],
         "wording_span" | "evidence_span" => &["SourceSpan"],
@@ -948,14 +1130,14 @@ fn entity_branch_ids(entity: &MapEditObject) -> BTreeSet<String> {
     out
 }
 
-fn validate_segmented_body(
+fn validate_guards(
     id: &str,
-    body: &Value,
-    conclusion_key: &str,
+    guards: &Value,
+    field_name: &str,
     out: &mut Vec<ImpactDiagnostic>,
-) {
+) -> BTreeSet<String> {
     let mut guard_ids = BTreeSet::new();
-    for g in body["guards"].as_array().into_iter().flatten() {
+    for g in guards.as_array().into_iter().flatten() {
         let Some(gid) = g["guard_id"]
             .as_str()
             .map(str::trim)
@@ -964,7 +1146,7 @@ fn validate_segmented_body(
             out.push(fail(
                 id,
                 "missing_required_field",
-                "guards[].guard_id 不能为空",
+                format!("{field_name}[].guard_id 不能为空"),
             ));
             continue;
         };
@@ -983,6 +1165,65 @@ fn validate_segmented_body(
             ));
         }
     }
+    guard_ids
+}
+
+fn validate_exclusions(id: &str, exclusions: &Value, out: &mut Vec<ImpactDiagnostic>) {
+    for ex in exclusions.as_array().into_iter().flatten() {
+        if blank(&ex["case"]["text"]) || blank(&ex["reason"]) {
+            out.push(fail(
+                id,
+                "missing_required_field",
+                "exclusions 每项必须同时填写 case.text 与 reason",
+            ));
+        }
+    }
+}
+
+fn validate_outline_steps(
+    id: &str,
+    steps: &Value,
+    field_name: &str,
+    out: &mut Vec<ImpactDiagnostic>,
+) {
+    let mut seen = BTreeSet::new();
+    for step in steps.as_array().into_iter().flatten() {
+        let Some(sid) = step["step_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            out.push(fail(
+                id,
+                "missing_required_field",
+                format!("{field_name}[].step_id 不能为空"),
+            ));
+            continue;
+        };
+        if !seen.insert(sid.to_owned()) {
+            out.push(fail(
+                id,
+                "duplicate_step_id",
+                format!("{field_name} 中存在重复的 step_id：{sid}"),
+            ));
+        }
+        if blank(&step["summary"]["text"]) {
+            out.push(fail(
+                id,
+                "missing_required_field",
+                format!("{field_name} 步骤 {sid} 缺少 summary.text"),
+            ));
+        }
+    }
+}
+
+fn validate_segmented_body(
+    id: &str,
+    body: &Value,
+    conclusion_key: &str,
+    out: &mut Vec<ImpactDiagnostic>,
+) {
+    let guard_ids = validate_guards(id, &body["guards"], "guards", out);
     let mut branch_ids = BTreeSet::new();
     for b in body["branches"].as_array().into_iter().flatten() {
         let Some(bid) = b["branch_id"]
@@ -1036,15 +1277,7 @@ fn validate_segmented_body(
             }
         }
     }
-    for ex in body["exclusions"].as_array().into_iter().flatten() {
-        if blank(&ex["case"]["text"]) || blank(&ex["reason"]) {
-            out.push(fail(
-                id,
-                "missing_required_field",
-                "exclusions 每项必须同时填写 case.text 与 reason",
-            ));
-        }
-    }
+    validate_exclusions(id, &body["exclusions"], out);
 }
 
 /// Deterministic final-graph checks of active semantic objects (S5.1 & S14).
@@ -1144,16 +1377,227 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                             validate_segmented_body(id, ps, "task", &mut out);
                         }
                     }
+                    "mathematical_object" => {
+                        let mo = &p["mathematical_object"];
+                        if mo.is_null() {
+                            out.push(missing("mathematical_object"));
+                        } else {
+                            if blank(&mo["canonical_type"]["text"]) {
+                                out.push(missing("mathematical_object.canonical_type.text"));
+                            }
+                            let props = mo["defining_properties"].as_array();
+                            if props
+                                .is_some_and(|items| items.iter().any(|item| blank(&item["text"])))
+                            {
+                                out.push(missing("mathematical_object.defining_properties[].text"));
+                            }
+                            let has_decl = !blank(&mo["defining_declaration"]);
+                            let has_props = props.is_some_and(|items| !items.is_empty());
+                            if !has_decl && !has_props {
+                                out.push(missing(
+                                    "mathematical_object.defining_declaration（或非空 defining_properties）",
+                                ));
+                            }
+                            if let Some(c) = mo["concept"].as_str()
+                                && final_map
+                                    .get(c)
+                                    .filter(|t| active(t))
+                                    .and_then(semantic_kind_of)
+                                    .is_some_and(|k| k != "concept")
+                            {
+                                out.push(fail(
+                                    id,
+                                    "invalid_reference_kind",
+                                    "mathematical_object.concept 必须指向概念（concept）",
+                                ));
+                            }
+                            if let Some(decl_id) = mo["defining_declaration"].as_str()
+                                && final_map
+                                    .get(decl_id)
+                                    .filter(|t| active(t))
+                                    .and_then(semantic_kind_of)
+                                    .is_some_and(|k| k != "declaration")
+                            {
+                                out.push(fail(
+                                    id,
+                                    "invalid_reference_kind",
+                                    "mathematical_object.defining_declaration 必须指向精确说法（declaration）",
+                                ));
+                            }
+                            validate_exclusions(id, &mo["exclusions"], &mut out);
+                        }
+                    }
+                    "proof" => {
+                        let pr = &p["proof"];
+                        if pr.is_null() {
+                            out.push(missing("proof"));
+                        } else {
+                            if blank(&pr["target_declaration"]) {
+                                out.push(fail(
+                                    id,
+                                    "missing_target_declaration",
+                                    "共享证明（proof）必须指定 target_declaration",
+                                ));
+                            } else if let Some(tid) = pr["target_declaration"].as_str()
+                                && final_map
+                                    .get(tid)
+                                    .filter(|t| active(t))
+                                    .and_then(semantic_kind_of)
+                                    .is_some_and(|k| k != "declaration")
+                            {
+                                out.push(fail(
+                                    id,
+                                    "invalid_reference_kind",
+                                    "proof.target_declaration 必须指向共享精确说法（declaration），不能指向来源单元",
+                                ));
+                            }
+                            if pr["required_assumptions"]
+                                .as_array()
+                                .is_some_and(|items| items.iter().any(|item| blank(&item["text"])))
+                            {
+                                out.push(missing("proof.required_assumptions[].text"));
+                            }
+                            if pr["outline_steps"].as_array().is_none_or(Vec::is_empty) {
+                                out.push(fail(
+                                    id,
+                                    "empty_outline_steps",
+                                    "共享证明（proof）在 E1 阶段至少需要一条 outline_steps",
+                                ));
+                            } else {
+                                validate_outline_steps(
+                                    id,
+                                    &pr["outline_steps"],
+                                    "proof.outline_steps",
+                                    &mut out,
+                                );
+                            }
+                            for mp_id in pr["method_patterns_used"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                            {
+                                if final_map
+                                    .get(mp_id)
+                                    .filter(|t| active(t))
+                                    .and_then(semantic_kind_of)
+                                    .is_some_and(|k| k != "method_pattern")
+                                {
+                                    out.push(fail(
+                                        id,
+                                        "invalid_reference_kind",
+                                        "proof.method_patterns_used 必须指向共享方法模式（method_pattern）",
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    "method_pattern" => {
+                        let mp = &p["method_pattern"];
+                        if mp.is_null() {
+                            out.push(missing("method_pattern"));
+                        } else {
+                            if mp["applicability_guards"]
+                                .as_array()
+                                .is_none_or(Vec::is_empty)
+                            {
+                                out.push(fail(
+                                    id,
+                                    "missing_applicability_guard",
+                                    "共享方法模式（method_pattern）必须至少填写一条 applicability_guards，禁止无条件泛化",
+                                ));
+                            } else {
+                                validate_guards(
+                                    id,
+                                    &mp["applicability_guards"],
+                                    "applicability_guards",
+                                    &mut out,
+                                );
+                            }
+                            if blank(&mp["input_contract"]["text"]) {
+                                out.push(missing("method_pattern.input_contract.text"));
+                            }
+                            if blank(&mp["output_contract"]["text"]) {
+                                out.push(missing("method_pattern.output_contract.text"));
+                            }
+                            validate_outline_steps(
+                                id,
+                                &mp["skeleton_steps"],
+                                "method_pattern.skeleton_steps",
+                                &mut out,
+                            );
+                            if mp["trigger_cues"]
+                                .as_array()
+                                .is_some_and(|items| items.iter().any(|item| blank(&item["text"])))
+                            {
+                                out.push(missing("method_pattern.trigger_cues[].text"));
+                            }
+                            let instances = mp["instance_refs"].as_array();
+                            if instances.is_none_or(Vec::is_empty) {
+                                out.push(fail(
+                                    id,
+                                    "missing_instance_refs",
+                                    "共享方法模式（method_pattern）至少需要指向 1 条 instance_refs",
+                                ));
+                            } else {
+                                let mut seen = BTreeSet::new();
+                                for raw in instances.into_iter().flatten() {
+                                    let Some(inst_id) =
+                                        raw.as_str().map(str::trim).filter(|s| !s.is_empty())
+                                    else {
+                                        out.push(missing("method_pattern.instance_refs[]"));
+                                        continue;
+                                    };
+                                    if !seen.insert(inst_id.to_owned()) {
+                                        out.push(fail(
+                                            id,
+                                            "duplicate_instance_ref",
+                                            format!("instance_refs 重复引用了：{inst_id}"),
+                                        ));
+                                        continue;
+                                    }
+                                    if let Some(target) =
+                                        final_map.get(inst_id).filter(|t| active(t))
+                                    {
+                                        let valid = match target.kind.as_str() {
+                                            "SemanticEntity" => {
+                                                semantic_kind_of(target) == Some("proof")
+                                            }
+                                            "SourceSemanticUnit" => matches!(
+                                                target.payload["payload"]["kind"].as_str(),
+                                                Some("proof" | "solution" | "method")
+                                            ),
+                                            _ => false,
+                                        };
+                                        if !valid {
+                                            out.push(fail(
+                                                id,
+                                                "invalid_reference_kind",
+                                                "method_pattern.instance_refs 只能指向共享 proof 或来源层的 proof / solution / method 单元",
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                            validate_exclusions(id, &mp["exclusions"], &mut out);
+                        }
+                    }
                     _ => {}
                 }
-                if (kind != "declaration" && !p["declaration"].is_null())
-                    || (kind != "problem_schema" && !p["problem_schema"].is_null())
-                {
-                    out.push(fail(
-                        id,
-                        "invalid_arg",
-                        "declaration / problem_schema 只能出现在对应 semantic_kind 上",
-                    ));
+                for body_kind in [
+                    "declaration",
+                    "problem_schema",
+                    "mathematical_object",
+                    "proof",
+                    "method_pattern",
+                ] {
+                    if kind != body_kind && !p[body_kind].is_null() {
+                        out.push(fail(
+                            id,
+                            "invalid_arg",
+                            format!("{body_kind} 只能出现在 semantic_kind = {body_kind} 上"),
+                        ));
+                    }
                 }
                 if let Some(d) = p["declaration"]["concept"].as_str()
                     && final_map
@@ -1290,7 +1734,7 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                     out.push(fail(
                         id,
                         "invalid_reference_kind",
-                        "represented_object 应指向概念、精确说法或题型，不能指向 theory",
+                        "represented_object 应指向概念、数学对象、精确说法或题型，不能指向 theory",
                     ));
                 }
             }
@@ -1344,6 +1788,118 @@ pub fn obsolete_orphaned_debts(final_map: &mut BTreeMap<String, MapEditObject>) 
         }
     }
     changed
+}
+
+/// Distinct independence keys for `method_pattern.instance_refs`.
+///
+/// Two proofs targeting the exact same declaration (or two source proof units
+/// proving/solving the exact same statement/problem unit) collapse to one key
+/// so a single theorem cannot be double-counted to trigger promotion.
+pub fn distinct_method_instance_keys(
+    final_map: &BTreeMap<String, MapEditObject>,
+    instance_refs: &[String],
+) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for raw in instance_refs {
+        let Some(target) = final_map.get(raw).filter(|t| active(t)) else {
+            continue;
+        };
+        let key = match target.kind.as_str() {
+            "SemanticEntity" => target.payload["payload"]["proof"]["target_declaration"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(|decl| format!("decl:{decl}"))
+                .unwrap_or_else(|| format!("obj:{raw}")),
+            "SourceSemanticUnit" => {
+                let rel_target = final_map.values().find_map(|o| {
+                    if o.kind != "SourceUnitRelation" || !active(o) {
+                        return None;
+                    }
+                    let rel = o.payload["payload"]["relation"].as_str()?;
+                    if !matches!(rel, "proves" | "solves") {
+                        return None;
+                    }
+                    let src = o
+                        .endpoints
+                        .iter()
+                        .find(|e| e.role().as_str() == "source")?
+                        .entity()
+                        .as_str();
+                    if src != raw {
+                        return None;
+                    }
+                    let dst = o
+                        .endpoints
+                        .iter()
+                        .find(|e| e.role().as_str() == "target")?
+                        .entity()
+                        .as_str();
+                    Some(format!("unit_target:{dst}"))
+                });
+                rel_target
+                    .or_else(|| {
+                        final_map.values().find_map(|o| {
+                            if o.kind != "Alignment" || !active(o) {
+                                return None;
+                            }
+                            if o.payload["payload"]["source"].as_str() != Some(raw.as_str()) {
+                                return None;
+                            }
+                            let aligned_id = o.payload["payload"]["target"].as_str()?;
+                            let aligned = final_map.get(aligned_id).filter(|t| active(t))?;
+                            if semantic_kind_of(aligned) != Some("proof") {
+                                return None;
+                            }
+                            aligned.payload["payload"]["proof"]["target_declaration"]
+                                .as_str()
+                                .filter(|s| !s.trim().is_empty())
+                                .map(|decl| format!("decl:{decl}"))
+                        })
+                    })
+                    .unwrap_or_else(|| format!("unit:{raw}"))
+            }
+            _ => continue,
+        };
+        keys.insert(key);
+    }
+    keys
+}
+
+/// Recomputes server-authored derived fields on active `SemanticEntity` rows
+/// (`structural_completeness` on `proof`, `promotion_status` on `method_pattern`)
+/// without disturbing unrelated objects or identical values.
+pub fn refresh_derived_semantic_fields(final_map: &mut BTreeMap<String, MapEditObject>) {
+    let mut updates: Vec<(String, &'static str, &'static str)> = Vec::new();
+    for (id, o) in final_map.iter() {
+        if o.kind != "SemanticEntity" || !active(o) {
+            continue;
+        }
+        let p = &o.payload["payload"];
+        match p["semantic_kind"].as_str() {
+            Some("proof") => {
+                if p["structural_completeness"].as_str() != Some("outline_only") {
+                    updates.push((id.clone(), "structural_completeness", "outline_only"));
+                }
+            }
+            Some("method_pattern") => {
+                let refs = strings(&p["method_pattern"]["instance_refs"]);
+                let desired = if distinct_method_instance_keys(final_map, &refs).len() >= 2 {
+                    "promoted_multi_instance"
+                } else {
+                    "candidate_single_instance"
+                };
+                if p["promotion_status"].as_str() != Some(desired) {
+                    updates.push((id.clone(), "promotion_status", desired));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (id, field, value) in updates {
+        if let Some(o) = final_map.get_mut(&id) {
+            o.payload["payload"][field] = json!(value);
+        }
+    }
 }
 
 /// Is `unit` the anchor or inside the anchor's subtree (parent chain)?
@@ -1538,8 +2094,15 @@ pub fn review_items(
             }
             "SemanticEntity" => {
                 let mut body = vec![];
-                collect_texts(&p["declaration"], &mut body);
-                collect_texts(&p["problem_schema"], &mut body);
+                for key in [
+                    "declaration",
+                    "problem_schema",
+                    "mathematical_object",
+                    "proof",
+                    "method_pattern",
+                ] {
+                    collect_texts(&p[key], &mut body);
+                }
                 let hits = book_local_references(&body);
                 if !hits.is_empty() {
                     item(
@@ -1624,7 +2187,7 @@ pub fn review_items(
                         );
                     }
                 }
-                if matches!(kind, "concept" | "declaration")
+                if matches!(kind, "concept" | "declaration" | "mathematical_object")
                     && let Some(decl) = p["mathlib_baseline"]["decl"]
                         .as_str()
                         .map(str::trim)
@@ -1650,6 +2213,17 @@ pub fn review_items(
                                 "mathlib 名称 {decl} 已被同类对象使用：{}；如果是同一个，请复用已有对象",
                                 clashes.join("、")
                             ),
+                        );
+                    }
+                }
+                if kind == "method_pattern" {
+                    let refs = strings(&p["method_pattern"]["instance_refs"]);
+                    if distinct_method_instance_keys(final_map, &refs).len() < 2 {
+                        item(
+                            "warn",
+                            "single_instance_method_pattern",
+                            id,
+                            "该方法模式目前仅覆盖 1 个独立实例，暂保持候选态（candidate_single_instance）；补充至少 1 个不同定理或习题的实例后将自动升格".into(),
                         );
                     }
                 }

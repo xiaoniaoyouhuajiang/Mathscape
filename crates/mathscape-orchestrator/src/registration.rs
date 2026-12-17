@@ -95,10 +95,13 @@ fn materialize(
                 actor,
             ))
         };
+        let entity_kind = p.try_entity_kind().ok_or(DomainError::InconsistentState {
+            field: "payload_kind",
+        })?;
         let h = EntityHeader::new(
             id.clone(),
             RevisionId::parse(revision)?,
-            p.entity_kind(),
+            entity_kind,
             SchemaVersion::parse("mathscape-source-1")?,
             serde_json::from_value(json!(o.lifecycle)).expect("checked lifecycle"),
             Timestamp::parse("unix:0")?,

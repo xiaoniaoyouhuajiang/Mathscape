@@ -21,6 +21,9 @@ pub fn semantic_kind_label(kind: &str) -> &'static str {
         "declaration" => "精确说法",
         "theory" => "理论",
         "problem_schema" => "题型",
+        "mathematical_object" => "数学对象",
+        "proof" => "共享证明",
+        "method_pattern" => "方法模式",
         "representation_core" => "表示核",
         _ => "共享对象",
     }
@@ -153,12 +156,41 @@ fn entity_summary(payload: &Value) -> String {
     if branches > 0 {
         parts.push(format!("{branches} 个分支"));
     }
-    let exclusions = ["/declaration/exclusions", "/problem_schema/exclusions"]
-        .iter()
-        .find_map(|ptr| payload.pointer(ptr).and_then(Value::as_array))
-        .map_or(0, Vec::len);
+    let exclusions = [
+        "/declaration/exclusions",
+        "/problem_schema/exclusions",
+        "/mathematical_object/exclusions",
+        "/method_pattern/exclusions",
+    ]
+    .iter()
+    .find_map(|ptr| payload.pointer(ptr).and_then(Value::as_array))
+    .map_or(0, Vec::len);
     if exclusions > 0 {
         parts.push(format!("{exclusions} 处排除边界"));
+    }
+    if text(payload, "semantic_kind") == Some("proof") {
+        let steps = payload
+            .pointer("/proof/outline_steps")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        if steps > 0 {
+            parts.push(format!("{steps} 步大纲"));
+        }
+        parts.push("大纲态".to_owned());
+    }
+    if text(payload, "semantic_kind") == Some("method_pattern") {
+        let instances = payload
+            .pointer("/method_pattern/instance_refs")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        if instances > 0 {
+            parts.push(format!("{instances} 个实例"));
+        }
+        let promo = match text(payload, "promotion_status") {
+            Some("promoted_multi_instance") => "已升格",
+            _ => "单实例候选",
+        };
+        parts.push(promo.to_owned());
     }
     if let Some(baseline) = payload.get("mathlib_baseline") {
         let status = baseline_status_label(text(baseline, "status").unwrap_or(""));
@@ -491,20 +523,132 @@ pub(crate) fn project_semantic_layer(
                 object.lifecycle,
             )?;
         }
-        if let Some(concept) = payload
-            .pointer("/declaration/concept")
+        for (ptr, role, desc) in [
+            ("/declaration/concept", "declaration", "精确说法所属的概念"),
+            (
+                "/mathematical_object/concept",
+                "object",
+                "数学对象所属的概念",
+            ),
+        ] {
+            if let Some(concept) = payload
+                .pointer(ptr)
+                .and_then(Value::as_str)
+                .and_then(|value| StableId::parse(value).ok())
+                && concept != object.stable_id
+            {
+                synthetic(
+                    "of-concept",
+                    EntityKind::SemanticEntity,
+                    ProjectionRelationKind::OfConcept,
+                    "归属概念",
+                    desc.to_owned(),
+                    (&object.stable_id, role),
+                    (&concept, "concept"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+        if let Some(decl) = payload
+            .pointer("/mathematical_object/defining_declaration")
             .and_then(Value::as_str)
             .and_then(|value| StableId::parse(value).ok())
-            && concept != object.stable_id
+            && decl != object.stable_id
         {
             synthetic(
-                "of-concept",
+                "defined-by",
                 EntityKind::SemanticEntity,
-                ProjectionRelationKind::OfConcept,
-                "归属概念",
-                "精确说法所属的概念".to_owned(),
-                (&object.stable_id, "declaration"),
-                (&concept, "concept"),
+                ProjectionRelationKind::DefinedBy,
+                "定义于",
+                "定义该数学对象的精确说法".to_owned(),
+                (&object.stable_id, "object"),
+                (&decl, "declaration"),
+                object.lifecycle,
+            )?;
+        }
+        if let Some(target_decl) = payload
+            .pointer("/proof/target_declaration")
+            .and_then(Value::as_str)
+            .and_then(|value| StableId::parse(value).ok())
+            && target_decl != object.stable_id
+        {
+            synthetic(
+                "proves-declaration",
+                EntityKind::SemanticEntity,
+                ProjectionRelationKind::ProvesDeclaration,
+                "证明",
+                "该共享证明所证的目标精确说法".to_owned(),
+                (&object.stable_id, "proof"),
+                (&target_decl, "declaration"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_methods = BTreeSet::new();
+        for method in payload
+            .pointer("/proof/method_patterns_used")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if method == object.stable_id || !seen_methods.insert(method.clone()) {
+                continue;
+            }
+            synthetic(
+                "uses-method",
+                EntityKind::SemanticEntity,
+                ProjectionRelationKind::UsesMethod,
+                "使用方法",
+                "该共享证明使用的方法模式".to_owned(),
+                (&object.stable_id, "proof"),
+                (&method, "method"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_instances = BTreeSet::new();
+        for inst in payload
+            .pointer("/method_pattern/instance_refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if inst == object.stable_id || !seen_instances.insert(inst.clone()) {
+                continue;
+            }
+            synthetic(
+                "instantiated-by",
+                EntityKind::SemanticEntity,
+                ProjectionRelationKind::InstantiatedBy,
+                "实例",
+                "该方法模式对应的具体证明或解法实例".to_owned(),
+                (&object.stable_id, "method"),
+                (&inst, "instance"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_reps = BTreeSet::new();
+        for rep in payload
+            .pointer("/method_pattern/uses_representations")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if rep == object.stable_id || !seen_reps.insert(rep.clone()) {
+                continue;
+            }
+            synthetic(
+                "uses-representation",
+                EntityKind::SemanticEntity,
+                ProjectionRelationKind::UsesRepresentation,
+                "使用表示",
+                "该方法模式依赖的表示核".to_owned(),
+                (&object.stable_id, "method"),
+                (&rep, "representation"),
                 object.lifecycle,
             )?;
         }
@@ -512,6 +656,9 @@ pub(crate) fn project_semantic_layer(
         for ptr in [
             "/declaration/uses_entities",
             "/problem_schema/uses_entities",
+            "/mathematical_object/uses_entities",
+            "/proof/uses_entities",
+            "/method_pattern/uses_entities",
         ] {
             for used in payload
                 .pointer(ptr)

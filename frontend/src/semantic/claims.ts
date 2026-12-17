@@ -83,6 +83,50 @@ export function semanticClaims(kind: string, body: Json, anchors: ProposalAnchor
         );
       }
     }
+    const mathObj = obj(body.mathematical_object);
+    if (mathObj) {
+      structured(t("semantic.e1.canonicalType"), mathObj.canonical_type);
+      for (const prop of arr(mathObj.defining_properties)) structured(t("semantic.e1.property"), prop);
+      for (const exclusion of arr(mathObj.exclusions)) {
+        const reason = str(exclusion.reason);
+        const text = str(obj(exclusion.case)?.text);
+        push(
+          `${t("semantic.claim.exclusion")}${str(exclusion.kind) ? ` · ${str(exclusion.kind)}` : ""}`,
+          text && reason ? `${text}\n\n${t("semantic.claim.reason", { reason })}` : text,
+          exclusion.case,
+          exclusion,
+        );
+      }
+    }
+    const proof = obj(body.proof);
+    if (proof) {
+      assumptions("", proof.required_assumptions);
+      for (const step of arr(proof.outline_steps)) {
+        structured(t("semantic.e1.step", { name: str(step.label) ?? str(step.step_id) ?? "?" }), step.summary, step);
+      }
+    }
+    const method = obj(body.method_pattern);
+    if (method) {
+      for (const guard of arr(method.applicability_guards)) {
+        structured(t("semantic.claim.guard", { name: str(guard.label) ?? str(guard.guard_id) ?? "?" }), guard.predicate, guard);
+      }
+      structured(t("semantic.e1.inputContract"), method.input_contract);
+      structured(t("semantic.e1.outputContract"), method.output_contract);
+      for (const step of arr(method.skeleton_steps)) {
+        structured(t("semantic.e1.step", { name: str(step.label) ?? str(step.step_id) ?? "?" }), step.summary, step);
+      }
+      for (const cue of arr(method.trigger_cues)) structured(t("semantic.e1.cue"), cue);
+      for (const exclusion of arr(method.exclusions)) {
+        const reason = str(exclusion.reason);
+        const text = str(obj(exclusion.case)?.text);
+        push(
+          `${t("semantic.claim.exclusion")}${str(exclusion.kind) ? ` · ${str(exclusion.kind)}` : ""}`,
+          text && reason ? `${text}\n\n${t("semantic.claim.reason", { reason })}` : text,
+          exclusion.case,
+          exclusion,
+        );
+      }
+    }
   } else if (kind === "debt") {
     push(t("semantic.claim.obligation"), str(body.obligation), body);
   } else if (kind === "dialect_scope") {

@@ -4382,3 +4382,584 @@ fn slice_g_shelf_search_grep_and_focused_inquiry_archiving() {
     assert_eq!(sketch_res["status"], "ok");
     assert_eq!(sketch_res["sketch"]["spec"]["inquiry_id"], inquiry_id);
 }
+
+#[test]
+fn e1_shared_semantic_subclasses_stage_validate_search_and_project() {
+    let f = fixture();
+    let span = seed_source_span(&f.root, &f.markdown);
+
+    // Seed a source-level statement unit so we can test negative cases
+    // (source_unit rejected as proof.target_declaration or method_pattern.instance_refs).
+    let (src_stage, err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e1-seed-source",
+            "rationale": "【来源锚定】用于校验局部与共享身份隔离",
+            "proposed_objects": [{
+                "local_ref": "u.stmt",
+                "kind": "source_unit",
+                "op": "create",
+                "payload": {
+                    "kind": "statement",
+                    "display_title": "原书定理",
+                    "parent": null,
+                    "source_spans": [span],
+                    "completeness": "complete"
+                }
+            }]
+        }),
+    );
+    assert!(!err, "{src_stage}");
+    assert_eq!(src_stage["status"], "staged", "{src_stage}");
+    let u_stmt_id = src_stage["staged_ids"]["u.stmt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 1. Valid E1 bundle: theory, concept, 2 declarations, mathematical_object,
+    //    representation_core, proof (outline_only), and single-instance method_pattern.
+    let (staged, err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e1-valid-bundle",
+            "rationale": "【概念/定理升格】验证 E1 三个新增共享子类与钩子 E-H2",
+            "target_object": "e.method.ogf",
+            "proposed_objects": [
+                {
+                    "local_ref": "e.theory",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "theory",
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "线性递推与母函数" },
+                            { "lang": "en", "label": "Linear recurrences and generating functions" }
+                        ],
+                        "aliases": ["OGF"]
+                    }
+                },
+                {
+                    "local_ref": "e.concept.seq",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "concept",
+                        "home_theory": "$new:e.theory",
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "递推数列" },
+                            { "lang": "en", "label": "Recurrence sequence" }
+                        ]
+                    }
+                },
+                {
+                    "local_ref": "e.decl.pow2_rec",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "declaration",
+                        "home_theory": "$new:e.theory",
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "2的幂递推定义" },
+                            { "lang": "en", "label": "Powers of two recurrence" }
+                        ],
+                        "declaration": {
+                            "declaration_kind": "definition",
+                            "definiens": { "text": "$a_0 = 1,\\ a_{n+1} = 2 a_n$" }
+                        }
+                    }
+                },
+                {
+                    "local_ref": "e.decl.pow2_closed",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "declaration",
+                        "home_theory": "$new:e.theory",
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "2的幂闭式公式" },
+                            { "lang": "en", "label": "Closed form of powers of two" }
+                        ],
+                        "declaration": {
+                            "declaration_kind": "theorem",
+                            "statement": { "text": "$\\forall n \\in \\mathbb{N},\\ a_n = 2^n$" },
+                            "uses_entities": ["$new:e.decl.pow2_rec"]
+                        }
+                    }
+                },
+                {
+                    "local_ref": "e.obj.pow2",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "mathematical_object",
+                        "home_theory": "$new:e.theory",
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "公比为2的等比数列" },
+                            { "lang": "en", "label": "Sequence of powers of two" }
+                        ],
+                        "mathematical_object": {
+                            "concept": "$new:e.concept.seq",
+                            "canonical_type": { "text": "$\\mathbb{N} \\to \\mathbb{Q}$" },
+                            "defining_declaration": "$new:e.decl.pow2_rec",
+                            "defining_properties": [{ "text": "$a_0 = 1$" }]
+                        }
+                    }
+                },
+                {
+                    "local_ref": "r.fps",
+                    "kind": "representation_core",
+                    "op": "create",
+                    "payload": {
+                        "home_theory": "$new:e.theory",
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "形式幂级数表示" },
+                            { "lang": "en", "label": "Formal power series" }
+                        ],
+                        "carrier": { "text": "$\\mathbb{Q}[[x]]$" },
+                        "represented_object": "$new:e.obj.pow2"
+                    }
+                },
+                {
+                    "local_ref": "e.proof.pow2_ogf",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "proof",
+                        "home_theory": "$new:e.theory",
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "普通母函数法证2的幂" },
+                            { "lang": "en", "label": "OGF proof for powers of two" }
+                        ],
+                        "proof": {
+                            "target_declaration": "$new:e.decl.pow2_closed",
+                            "proof_strategy_kind": "generating_function",
+                            "outline_steps": [
+                                { "step_id": "s1", "summary": { "text": "设 $A(x)=\\sum_{n\\ge 0} a_n x^n$" } },
+                                { "step_id": "s2", "summary": { "text": "移位求和得 $(1-2x)A(x)=1$" } }
+                            ],
+                            "uses_entities": ["$new:e.obj.pow2"]
+                        }
+                    }
+                },
+                {
+                    "local_ref": "e.method.ogf",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "method_pattern",
+                        "home_theory": "$new:e.theory",
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "常系数线性递推母函数法" },
+                            { "lang": "en", "label": "OGF method for linear recurrences" }
+                        ],
+                        "method_pattern": {
+                            "applicability_guards": [{
+                                "guard_id": "const_coeff",
+                                "predicate": { "text": "有限阶常系数线性递推" }
+                            }],
+                            "input_contract": { "text": "递推关系与初值" },
+                            "output_contract": { "text": "有理母函数及系数提取" },
+                            "skeleton_steps": [
+                                { "step_id": "encode", "summary": { "text": "编码为普通母函数" } }
+                            ],
+                            "instance_refs": ["$new:e.proof.pow2_ogf"],
+                            "trigger_cues": [{ "text": "离散递推移位消项特征" }],
+                            "uses_representations": ["$new:r.fps"]
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+    assert!(!err, "{staged}");
+    assert_eq!(staged["status"], "staged", "{staged}");
+    assert!(
+        codes(&staged).contains(&"single_instance_method_pattern".to_owned()),
+        "single-instance method should warn: {staged}"
+    );
+    let theory_id = staged["staged_ids"]["e.theory"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let decl_closed_id = staged["staged_ids"]["e.decl.pow2_closed"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let obj_id = staged["staged_ids"]["e.obj.pow2"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let proof_id = staged["staged_ids"]["e.proof.pow2_ogf"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let method_id = staged["staged_ids"]["e.method.ogf"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 2. Verify server-authored derived fields & synthetic edges via graph.get.
+    let (got_proof, err) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": proof_id, "scope": "investigation" }),
+    );
+    assert!(!err, "{got_proof}");
+    assert_eq!(
+        got_proof["node"]["semantic"]["structural_completeness"],
+        "outline_only"
+    );
+    assert_eq!(
+        got_proof["node"]["edge_summary"]["proves_declaration"]["out"],
+        1
+    );
+    assert_eq!(
+        got_proof["node"]["edge_summary"]["instantiated_by"]["in"],
+        1
+    );
+
+    let (got_obj, err) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": obj_id, "scope": "investigation" }),
+    );
+    assert!(!err, "{got_obj}");
+    assert_eq!(got_obj["node"]["edge_summary"]["defined_by"]["out"], 1);
+    assert_eq!(got_obj["node"]["edge_summary"]["of_concept"]["out"], 1);
+
+    let (got_method, err) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": method_id, "scope": "investigation" }),
+    );
+    assert!(!err, "{got_method}");
+    assert_eq!(
+        got_method["node"]["semantic"]["promotion_status"],
+        "candidate_single_instance"
+    );
+    assert_eq!(
+        got_method["node"]["edge_summary"]["uses_representation"]["out"],
+        1
+    );
+
+    // 3. workspace.search filters by semantic_kind and finds method_pattern by trigger_cues (E-H2).
+    let (obj_search, err) = call(
+        &f.server,
+        "workspace.search",
+        json!({
+            "query": "2的幂",
+            "kinds": ["semantic_entity"],
+            "semantic_kind": "proof",
+            "scope": "investigation"
+        }),
+    );
+    assert!(!err, "{obj_search}");
+    let hit_ids: Vec<&str> = obj_search["groups"][0]["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|h| h["id"].as_str())
+        .collect();
+    assert_eq!(hit_ids, vec![proof_id.as_str()]);
+
+    let (cue_search, err) = call(
+        &f.server,
+        "workspace.search",
+        json!({
+            "query": "移位消项",
+            "semantic_kind": "method_pattern",
+            "scope": "investigation"
+        }),
+    );
+    assert!(!err, "{cue_search}");
+    assert_eq!(cue_search["groups"][0]["hits"][0]["id"], method_id);
+
+    // 4. Two proofs targeting the SAME declaration do NOT double-count to promote.
+    let (same_decl, err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e1-same-decl-method",
+            "rationale": "【概念/定理升格】验证同定理双证不重复计入升格",
+            "proposed_objects": [
+                {
+                    "local_ref": "e.proof.pow2_alt",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "proof",
+                        "home_theory": theory_id,
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "另一母函数写法" },
+                            { "lang": "en", "label": "Alt OGF proof" }
+                        ],
+                        "proof": {
+                            "target_declaration": decl_closed_id,
+                            "proof_strategy_kind": "generating_function",
+                            "outline_steps": [{ "step_id": "s1", "summary": { "text": "形式逆展开" } }]
+                        }
+                    }
+                },
+                {
+                    "local_ref": "e.method.dup_target",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "method_pattern",
+                        "home_theory": theory_id,
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "同目标双证方法" },
+                            { "lang": "en", "label": "Same target method" }
+                        ],
+                        "method_pattern": {
+                            "applicability_guards": [{ "guard_id": "g1", "predicate": { "text": "常系数" } }],
+                            "input_contract": { "text": "in" },
+                            "output_contract": { "text": "out" },
+                            "instance_refs": [proof_id, "$new:e.proof.pow2_alt"]
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+    assert!(!err, "{same_decl}");
+    assert_eq!(same_decl["status"], "staged", "{same_decl}");
+    assert!(codes(&same_decl).contains(&"single_instance_method_pattern".to_owned()));
+    let dup_method_id = same_decl["staged_ids"]["e.method.dup_target"]
+        .as_str()
+        .unwrap();
+    let (got_dup, err) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": dup_method_id, "scope": "investigation" }),
+    );
+    assert!(!err, "{got_dup}");
+    assert_eq!(
+        got_dup["node"]["semantic"]["promotion_status"],
+        "candidate_single_instance"
+    );
+
+    // 5. Two proofs targeting DISTINCT declarations automatically promote to promoted_multi_instance.
+    let (promoted, err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e1-promoted-method",
+            "rationale": "【概念/定理升格】验证独立双实例自动升格",
+            "proposed_objects": [
+                {
+                    "local_ref": "e.decl.pow3",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "declaration",
+                        "home_theory": theory_id,
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "3的幂闭式" },
+                            { "lang": "en", "label": "Powers of three" }
+                        ],
+                        "declaration": {
+                            "declaration_kind": "theorem",
+                            "statement": { "text": "$b_n = 3^n$" }
+                        }
+                    }
+                },
+                {
+                    "local_ref": "e.proof.pow3",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "proof",
+                        "home_theory": theory_id,
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "3的幂母函数证法" },
+                            { "lang": "en", "label": "OGF proof for powers of three" }
+                        ],
+                        "proof": {
+                            "target_declaration": "$new:e.decl.pow3",
+                            "proof_strategy_kind": "generating_function",
+                            "outline_steps": [{ "step_id": "s1", "summary": { "text": "$(1-3x)B(x)=1$" } }]
+                        }
+                    }
+                },
+                {
+                    "local_ref": "e.method.promoted",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "method_pattern",
+                        "home_theory": theory_id,
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "已升格母函数法" },
+                            { "lang": "en", "label": "Promoted OGF method" }
+                        ],
+                        "method_pattern": {
+                            "applicability_guards": [{ "guard_id": "g1", "predicate": { "text": "常系数线性递推" } }],
+                            "input_contract": { "text": "in" },
+                            "output_contract": { "text": "out" },
+                            "instance_refs": [proof_id, "$new:e.proof.pow3"]
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+    assert!(!err, "{promoted}");
+    assert_eq!(promoted["status"], "staged", "{promoted}");
+    assert!(!codes(&promoted).contains(&"single_instance_method_pattern".to_owned()));
+    let promo_method_id = promoted["staged_ids"]["e.method.promoted"]
+        .as_str()
+        .unwrap();
+    let (got_promo, err) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": promo_method_id, "scope": "investigation" }),
+    );
+    assert!(!err, "{got_promo}");
+    assert_eq!(
+        got_promo["node"]["semantic"]["promotion_status"],
+        "promoted_multi_instance"
+    );
+
+    // 6. Negative cases: source_unit as target_declaration, empty outline_steps,
+    //    missing guards/instances, server-authored fields, missing body, statement unit as instance.
+    let (bad, err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e1-negatives",
+            "rationale": "【概念/定理升格】反向校验集",
+            "proposed_objects": [
+                {
+                    "local_ref": "bad.proof",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "proof",
+                        "home_theory": theory_id,
+                        "preferred_labels": [{ "lang": "zh", "label": "坏证明" }],
+                        "proof": {
+                            "target_declaration": u_stmt_id,
+                            "proof_strategy_kind": "direct",
+                            "outline_steps": []
+                        }
+                    }
+                },
+                {
+                    "local_ref": "bad.method",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "method_pattern",
+                        "home_theory": theory_id,
+                        "preferred_labels": [{ "lang": "zh", "label": "坏方法" }],
+                        "method_pattern": {
+                            "applicability_guards": [],
+                            "input_contract": { "text": "in" },
+                            "output_contract": { "text": "out" },
+                            "instance_refs": []
+                        }
+                    }
+                },
+                {
+                    "local_ref": "bad.method_inst_kind",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "method_pattern",
+                        "home_theory": theory_id,
+                        "preferred_labels": [{ "lang": "zh", "label": "错实例方法" }],
+                        "method_pattern": {
+                            "applicability_guards": [{ "guard_id": "g1", "predicate": { "text": "g" } }],
+                            "input_contract": { "text": "in" },
+                            "output_contract": { "text": "out" },
+                            "instance_refs": [u_stmt_id]
+                        }
+                    }
+                },
+                {
+                    "local_ref": "bad.obj_no_body",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "mathematical_object",
+                        "home_theory": theory_id,
+                        "preferred_labels": [{ "lang": "zh", "label": "空对象" }]
+                    }
+                }
+            ]
+        }),
+    );
+    assert!(!err, "{bad}");
+    assert_eq!(bad["status"], "blocked", "{bad}");
+    let bad_codes = codes(&bad);
+    for expected in [
+        "invalid_reference_kind",
+        "empty_outline_steps",
+        "missing_applicability_guard",
+        "missing_instance_refs",
+        "missing_required_field",
+    ] {
+        assert!(
+            bad_codes.contains(&expected.to_owned()),
+            "expected {expected} in {bad}"
+        );
+    }
+
+    let (bad_server_field, err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e1-forbidden-server",
+            "rationale": "【概念/定理升格】禁止自填服务端字段",
+            "proposed_objects": [{
+                "local_ref": "bad.promo",
+                "kind": "semantic_entity",
+                "op": "create",
+                "payload": {
+                    "semantic_kind": "method_pattern",
+                    "home_theory": theory_id,
+                    "preferred_labels": [{ "lang": "zh", "label": "自封升格" }],
+                    "promotion_status": "promoted_multi_instance",
+                    "method_pattern": {
+                        "applicability_guards": [{ "guard_id": "g1", "predicate": { "text": "g" } }],
+                        "input_contract": { "text": "in" },
+                        "output_contract": { "text": "out" },
+                        "instance_refs": [proof_id]
+                    }
+                }
+            }]
+        }),
+    );
+    assert!(!err, "{bad_server_field}");
+    assert_eq!(bad_server_field["status"], "blocked");
+    assert!(codes(&bad_server_field).contains(&"forbidden_server_field".to_owned()));
+
+    // 7. graph.neighborhood semantic_only traverses E1 synthetic edges.
+    let (hood, err) = call(
+        &f.server,
+        "graph.neighborhood",
+        json!({
+            "node_id": method_id,
+            "depth": 2,
+            "preset": "semantic_only",
+            "scope": "investigation"
+        }),
+    );
+    assert!(!err, "{hood}");
+    let edge_rels: Vec<&str> = hood["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["relation"].as_str())
+        .collect();
+    for rel in [
+        "instantiated_by",
+        "uses_representation",
+        "proves_declaration",
+    ] {
+        assert!(edge_rels.contains(&rel), "expected {rel} in {hood}");
+    }
+}

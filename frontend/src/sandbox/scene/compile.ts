@@ -642,7 +642,15 @@ function semanticVisualKind(kind: string, body: Json): ProposeVisualKind {
   if (kind === "dialect_scope") return "dialect_scope";
   if (kind === "representation_core") return "representation_core";
   const semanticKind = str(body.semantic_kind);
-  if (semanticKind === "theory" || semanticKind === "concept" || semanticKind === "declaration" || semanticKind === "problem_schema") return semanticKind;
+  if (
+    semanticKind === "theory" ||
+    semanticKind === "concept" ||
+    semanticKind === "declaration" ||
+    semanticKind === "problem_schema" ||
+    semanticKind === "mathematical_object" ||
+    semanticKind === "proof" ||
+    semanticKind === "method_pattern"
+  ) return semanticKind;
   return "concept";
 }
 
@@ -798,7 +806,27 @@ function proposeAct(args: Json, payload: Json | undefined, status: SceneStatus, 
       addSemanticRelation(relations, item, `${local}:in_theory`, "in_theory", "in_theory", self, proposeEnd(body.home_theory), undefined, blocksOf);
       const declaration = isObject(body.declaration) ? body.declaration : undefined;
       const problem = isObject(body.problem_schema) ? body.problem_schema : undefined;
-      const uses = [declaration?.concept, ...ids(declaration?.uses_entities), ...ids(problem?.uses_entities)];
+      const mathObj = isObject(body.mathematical_object) ? body.mathematical_object : undefined;
+      const proof = isObject(body.proof) ? body.proof : undefined;
+      const method = isObject(body.method_pattern) ? body.method_pattern : undefined;
+      if (mathObj?.defining_declaration) {
+        addSemanticRelation(relations, item, `${local}:defined_by`, "defined_by", "defined_by", self, proposeEnd(mathObj.defining_declaration), undefined, blocksOf);
+      }
+      if (proof?.target_declaration) {
+        addSemanticRelation(relations, item, `${local}:proves_declaration`, "proves_declaration", "proves_declaration", self, proposeEnd(proof.target_declaration), undefined, blocksOf);
+      }
+      ids(proof?.method_patterns_used).forEach((target, index) => addSemanticRelation(relations, item, `${local}:uses_method:${index}`, "uses_method", "uses_method", self, proposeEnd(target), undefined, blocksOf));
+      ids(method?.instance_refs).forEach((target, index) => addSemanticRelation(relations, item, `${local}:instantiated_by:${index}`, "instantiated_by", "instantiated_by", self, proposeEnd(target), undefined, blocksOf));
+      ids(method?.uses_representations).forEach((target, index) => addSemanticRelation(relations, item, `${local}:uses_representation:${index}`, "uses_representation", "uses_representation", self, proposeEnd(target), undefined, blocksOf));
+      const uses = [
+        declaration?.concept,
+        mathObj?.concept,
+        ...ids(declaration?.uses_entities),
+        ...ids(problem?.uses_entities),
+        ...ids(mathObj?.uses_entities),
+        ...ids(proof?.uses_entities),
+        ...ids(method?.uses_entities),
+      ];
       uses.forEach((target, index) => addSemanticRelation(relations, item, `${local}:uses_entity:${index}`, "uses_entity", "uses_entity", self, proposeEnd(target), undefined, blocksOf));
     } else if (item.kind === "debt") {
       const attached = proposeEnd(body.attached_to);

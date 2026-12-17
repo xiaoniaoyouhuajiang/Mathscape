@@ -437,16 +437,25 @@ pub struct MapEditSnapshot {
 #[derive(Clone, Debug, Serialize)]
 #[serde(transparent)]
 pub struct MapEditPayload(pub Value);
+impl MapEditPayload {
+    /// Resolves `payload_kind` without silently falling back to an unrelated kind.
+    pub fn try_entity_kind(&self) -> Option<EntityKind> {
+        match self.0["payload_kind"].as_str()? {
+            "unit_relation" => Some(EntityKind::SourceUnitRelation),
+            "span" => Some(EntityKind::SourceSpan),
+            "semantic_unit" => Some(EntityKind::SourceSemanticUnit),
+            kind => SemanticPayload::entity_kind_of(kind),
+        }
+    }
+}
 impl EntityPayload for MapEditPayload {
     fn entity_kind(&self) -> EntityKind {
-        match self.0["payload_kind"].as_str() {
-            Some("unit_relation") => EntityKind::SourceUnitRelation,
-            Some("span") => EntityKind::SourceSpan,
-            Some(kind) => {
-                SemanticPayload::entity_kind_of(kind).unwrap_or(EntityKind::SourceSemanticUnit)
-            }
-            None => EntityKind::SourceSemanticUnit,
-        }
+        self.try_entity_kind().unwrap_or_else(|| {
+            panic!(
+                "validated MapEditPayload must carry a known payload_kind, got {:?}",
+                self.0["payload_kind"]
+            )
+        })
     }
     fn payload_shape(&self) -> PayloadShape {
         if self.entity_kind() == EntityKind::SourceUnitRelation {

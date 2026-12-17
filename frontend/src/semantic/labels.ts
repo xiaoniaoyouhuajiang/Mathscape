@@ -11,6 +11,9 @@ const lookup = (table: Record<string, string>, fallback: string) => (value: stri
 
 export const semanticKindLabel = (value: string | null | undefined): string => {
   if (value === "representation_core") return t("semantic.kind.representation_core");
+  if (value === "mathematical_object") return t("semantic.kind.mathematical_object");
+  if (value === "proof") return t("semantic.kind.proof");
+  if (value === "method_pattern") return t("semantic.kind.method_pattern");
   return lookup({
     concept: "概念", declaration: "精确说法", theory: "理论", problem_schema: "题型",
   }, "共享对象")(value);
@@ -71,6 +74,7 @@ export const SEMANTIC_REVIEW_CODES = new Set([
   "label_lang_missing", "possible_duplicate_name", "duplicate_mathlib_decl",
   "branch_coverage_unspecified", "duplicate_representation_binding",
   "book_local_numbering", "branch_conclusion_without_formula", "target_expr_not_math",
+  "single_instance_method_pattern",
 ]);
 
 export const SEMANTIC_PROPOSAL_KINDS = new Set([

@@ -4518,4 +4518,191 @@ mod tests {
         assert_eq!(down_v2.dependencies.len(), 1);
         assert_eq!(down_v2.dependencies[0].change_set_id, up_cs);
     }
+
+    #[test]
+    fn e1_subclasses_accept_edit_retire_and_reopen() {
+        let fx = fixture();
+        let created = propose(
+            &fx,
+            json!({
+                "request_id": "e1-accept-1",
+                "rationale": "【概念/定理升格】验收 E1 接受、编辑、退役与重开读回",
+                "target_object": "e.method",
+                "proposed_objects": [
+                    { "local_ref": "e.theory", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "theory",
+                                   "preferred_labels": [{ "lang": "zh", "label": "母函数" }, { "lang": "en", "label": "Generating functions" }] } },
+                    { "local_ref": "e.decl", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "declaration", "home_theory": "$new:e.theory",
+                                   "preferred_labels": [{ "lang": "zh", "label": "等比递推闭式" }, { "lang": "en", "label": "Geometric closed form" }],
+                                   "declaration": { "declaration_kind": "theorem", "statement": { "text": "$a_n = 2^n$" } } } },
+                    { "local_ref": "e.obj", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "mathematical_object", "home_theory": "$new:e.theory",
+                                   "preferred_labels": [{ "lang": "zh", "label": "数列 2^n" }, { "lang": "en", "label": "Sequence 2^n" }],
+                                   "mathematical_object": {
+                                       "canonical_type": { "text": "$\\mathbb{N} \\to \\mathbb{Q}$" },
+                                       "defining_declaration": "$new:e.decl"
+                                   } } },
+                    { "local_ref": "e.proof", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "proof", "home_theory": "$new:e.theory",
+                                   "preferred_labels": [{ "lang": "zh", "label": "母函数证法" }, { "lang": "en", "label": "OGF proof" }],
+                                   "proof": {
+                                       "target_declaration": "$new:e.decl",
+                                       "proof_strategy_kind": "generating_function",
+                                       "outline_steps": [{ "step_id": "s1", "summary": { "text": "定义 $A(x)$" } }]
+                                   } } },
+                    { "local_ref": "e.method", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "method_pattern", "home_theory": "$new:e.theory",
+                                   "preferred_labels": [{ "lang": "zh", "label": "母函数方法" }, { "lang": "en", "label": "OGF method" }],
+                                   "method_pattern": {
+                                       "applicability_guards": [{ "guard_id": "g1", "predicate": { "text": "常系数" } }],
+                                       "input_contract": { "text": "递推与初值" },
+                                       "output_contract": { "text": "闭式通项" },
+                                       "instance_refs": ["$new:e.proof"]
+                                   } } }
+                ]
+            }),
+        );
+        assert_eq!(created["status"], "staged", "{created}");
+        accept(&fx, vec![sel(&created)]).unwrap();
+
+        let decl_id = staged_id(&created, "e.decl");
+        let obj_id = staged_id(&created, "e.obj");
+        let proof_id = staged_id(&created, "e.proof");
+        let method_id = staged_id(&created, "e.method");
+
+        // Reopen fresh store: acceptance never raises trust, and derived fields persist.
+        let snap = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        let proof_obj = snap
+            .objects
+            .iter()
+            .find(|o| o.object_id == proof_id)
+            .unwrap();
+        assert_eq!(proof_obj.payload["payload"]["trust"]["proof"], "none");
+        assert_eq!(
+            proof_obj.payload["payload"]["structural_completeness"],
+            "outline_only"
+        );
+        let method_obj = snap
+            .objects
+            .iter()
+            .find(|o| o.object_id == method_id)
+            .unwrap();
+        assert_eq!(
+            method_obj.payload["payload"]["promotion_status"],
+            "candidate_single_instance"
+        );
+        let detail = mathscape_orchestrator::semantic_view::semantic_object_detail(
+            &snap,
+            &method_id,
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            detail.titles.get(&proof_id).map(String::as_str),
+            Some("母函数证法")
+        );
+
+        // Identity field edit (`proof` body) is blocked; whitelist edit (`outline_steps`, `trigger_cues`) succeeds.
+        let bad_edit = propose(
+            &fx,
+            json!({
+                "request_id": "e1-bad-edit",
+                "rationale": "【纠错重连】尝试改写身份字段",
+                "proposed_objects": [{
+                    "local_ref": "ed", "kind": "semantic_entity", "op": "edit",
+                    "target_id": proof_id, "expected_revision": proof_obj.revision,
+                    "changes": { "proof": { "target_declaration": decl_id } }
+                }]
+            }),
+        );
+        assert_eq!(bad_edit["status"], "blocked", "{bad_edit}");
+        assert!(
+            bad_edit["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "identity_field_edit")
+        );
+
+        let good_edit = propose(
+            &fx,
+            json!({
+                "request_id": "e1-good-edit",
+                "rationale": "【概念/定理升格】白名单编辑",
+                "proposed_objects": [
+                    { "local_ref": "ep", "kind": "semantic_entity", "op": "edit",
+                      "target_id": proof_id, "expected_revision": proof_obj.revision,
+                      "changes": { "outline_steps": [
+                          { "step_id": "s1", "summary": { "text": "定义 $A(x)$" } },
+                          { "step_id": "s2", "summary": { "text": "求形式逆" } }
+                      ] } },
+                    { "local_ref": "em", "kind": "semantic_entity", "op": "edit",
+                      "target_id": method_id, "expected_revision": method_obj.revision,
+                      "changes": { "trigger_cues": [{ "text": "常系数递推移位" }] } }
+                ]
+            }),
+        );
+        assert_eq!(good_edit["status"], "staged", "{good_edit}");
+        accept(&fx, vec![sel(&good_edit)]).unwrap();
+
+        // Retiring `decl` alone is blocked while referenced by `obj` / `proof`; retiring all dependents together succeeds.
+        let snap2 = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        let rev = |id: &str| {
+            snap2
+                .objects
+                .iter()
+                .find(|o| o.object_id == id)
+                .unwrap()
+                .revision
+                .clone()
+        };
+        assert_eq!(
+            snap2
+                .objects
+                .iter()
+                .find(|o| o.object_id == proof_id)
+                .unwrap()
+                .payload["payload"]["proof"]["outline_steps"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let bad_retire = propose(
+            &fx,
+            json!({
+                "request_id": "e1-bad-retire",
+                "rationale": "【纠错重连】单独退役被依赖的声明",
+                "proposed_objects": [{
+                    "local_ref": "r", "kind": "semantic_entity", "op": "retire",
+                    "target_id": decl_id, "expected_revision": rev(&decl_id)
+                }]
+            }),
+        );
+        assert_eq!(bad_retire["status"], "blocked", "{bad_retire}");
+        assert!(
+            bad_retire["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "inactive_or_invalid_reference")
+        );
+
+        let ok_retire = propose(
+            &fx,
+            json!({
+                "request_id": "e1-ok-retire",
+                "rationale": "【纠错重连】连同依赖者一起退役",
+                "proposed_objects": [
+                    { "local_ref": "rm", "kind": "semantic_entity", "op": "retire", "target_id": method_id, "expected_revision": rev(&method_id) },
+                    { "local_ref": "rp", "kind": "semantic_entity", "op": "retire", "target_id": proof_id, "expected_revision": rev(&proof_id) },
+                    { "local_ref": "ro", "kind": "semantic_entity", "op": "retire", "target_id": obj_id, "expected_revision": rev(&obj_id) },
+                    { "local_ref": "rd", "kind": "semantic_entity", "op": "retire", "target_id": decl_id, "expected_revision": rev(&decl_id) }
+                ]
+            }),
+        );
+        assert_eq!(ok_retire["status"], "staged", "{ok_retire}");
+        accept(&fx, vec![sel(&ok_retire)]).unwrap();
+    }
 }

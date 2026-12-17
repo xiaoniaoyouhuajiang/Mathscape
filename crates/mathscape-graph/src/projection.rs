@@ -72,6 +72,16 @@ pub enum ProjectionRelationKind {
     PaidBy,
     /// Semantic layer: a dialect scope bound to a shared representation core.
     BindsRepresentation,
+    /// Semantic layer: a shared mathematical object defined by a declaration.
+    DefinedBy,
+    /// Semantic layer: a shared proof targeting a shared declaration.
+    ProvesDeclaration,
+    /// Semantic layer: a shared proof invoking a shared method pattern.
+    UsesMethod,
+    /// Semantic layer: a shared method pattern instantiated by a proof or source unit.
+    InstantiatedBy,
+    /// Semantic layer: a shared method pattern operating on a representation core.
+    UsesRepresentation,
     #[default]
     Unknown,
 }
@@ -133,7 +143,12 @@ impl ProjectionRelationKind {
             | Self::UsesEntity
             | Self::OfConcept
             | Self::PaidBy
-            | Self::BindsRepresentation => HopClass::SemanticBridge,
+            | Self::BindsRepresentation
+            | Self::DefinedBy
+            | Self::ProvesDeclaration
+            | Self::UsesMethod
+            | Self::InstantiatedBy
+            | Self::UsesRepresentation => HopClass::SemanticBridge,
             Self::InTheory => HopClass::ContainerHub,
             Self::Unknown => HopClass::Forbidden,
         }

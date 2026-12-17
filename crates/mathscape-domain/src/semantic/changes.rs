@@ -27,6 +27,18 @@ pub struct SemanticEntityChanges {
     pub uses_entities: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclusions: Option<Vec<ExclusionSpec>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_steps: Option<Vec<OutlineStep>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method_patterns_used: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skeleton_steps: Option<Vec<OutlineStep>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_cues: Option<Vec<StructuredText>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uses_representations: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

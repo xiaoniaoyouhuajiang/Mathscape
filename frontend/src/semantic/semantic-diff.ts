@@ -152,6 +152,15 @@ const FIELD_LABELS: Record<string, string> = {
   symbol_map: t("semantic.s3.symbolMapHeading"),
   index_and_domain_adaptations: t("semantic.s3.adaptationsHeading"),
   uses_entities: "Uses",
+  mathematical_object: t("semantic.kind.mathematical_object"),
+  proof: t("semantic.kind.proof"),
+  method_pattern: t("semantic.kind.method_pattern"),
+  outline_steps: t("semantic.e1.outlineSteps"),
+  method_patterns_used: t("semantic.e1.methodPatternsUsed"),
+  skeleton_steps: t("semantic.e1.skeletonSteps"),
+  instance_refs: t("semantic.e1.instanceRefs"),
+  trigger_cues: t("semantic.e1.triggerCues"),
+  uses_representations: t("semantic.e1.usesRepresentations"),
 };
 
 function formatBinders(binders: Json[]): string {
@@ -247,7 +256,15 @@ function formatFieldValue(
     }
     if (key === "evidence_spans") return `${value.length} 处原文范围`;
     if (key === "paid_by") return arr(value).map((r) => resolveTitle(str(r.ref))).join("、");
-    if (key === "uses_entities") return value.map(str).filter(Boolean).map((id) => resolveTitle(id!)).join(" / ");
+    if (key === "uses_entities" || key === "method_patterns_used" || key === "instance_refs" || key === "uses_representations") {
+      return value.map(str).filter(Boolean).map((id) => resolveTitle(id!)).join(" / ");
+    }
+    if (key === "outline_steps" || key === "skeleton_steps") {
+      return arr(value).map((s) => `${str(s.label) ?? str(s.step_id) ?? "?"}: ${str((s.summary as Json | undefined)?.text) ?? ""}`).join(" | ");
+    }
+    if (key === "trigger_cues") {
+      return arr(value).map((c) => str(c.text) ?? "").filter(Boolean).join(" | ");
+    }
     if (key === "target_branches") return value.map(str).filter(Boolean).join(", ");
     if (key === "local_symbols") {
       return arr(value).map((s) => `${str(s.symbol) ?? "?"}: ${str(s.meaning) ?? ""}`).join(" | ");
@@ -284,6 +301,18 @@ function formatFieldValue(
     }
     if (key === "declaration") return formatDeclarationSummary(obj);
     if (key === "problem_schema") return formatProblemSchemaSummary(obj);
+    if (key === "mathematical_object") {
+      const ct = (obj.canonical_type as Json | undefined)?.text;
+      return str(ct) ?? "-";
+    }
+    if (key === "proof") {
+      return [str(obj.proof_strategy_kind), str(obj.target_declaration) ? resolveTitle(str(obj.target_declaration)) : null].filter(Boolean).join(" | ") || "-";
+    }
+    if (key === "method_pattern") {
+      const inp = str((obj.input_contract as Json | undefined)?.text);
+      const count = Array.isArray(obj.instance_refs) ? t("semantic.e1.instanceCount", { count: obj.instance_refs.length }) : null;
+      return [inp, count].filter(Boolean).join(" | ") || "-";
+    }
     if (key === "source_context") {
       if (str(obj.dialect_scope)) return `约定卡：${resolveTitle(str(obj.dialect_scope))}`;
       return `未设约定卡（${str(obj.reason) ?? "未说明原因"}）`;
@@ -780,6 +809,140 @@ export function renderSemanticEntityCardBody(
       schemaBox.append(kvRow("涉及共享对象", uses.map((id) => resolveTitle(id)).join("、")));
     }
     wrap.append(schemaBox);
+  }
+
+  const mathObj = p.mathematical_object as Json | null | undefined;
+  if (mathObj) {
+    const objBox = textElement("section", "semantic-card semantic-declaration-card", "");
+    objBox.append(textElement("h4", "", t("semantic.e1.objectHeading")));
+    const params = arr(mathObj.parameters);
+    if (params.length) {
+      objBox.append(kvRow(t("semantic.common.binders"), renderMathNode(md, formatBinders(params), "semantic-value semantic-markdown")));
+    }
+    const ct = mathObj.canonical_type as Json | undefined;
+    if (ct && str(ct.text)) {
+      objBox.append(kvRow(t("semantic.e1.canonicalType"), renderMathNode(md, str(ct.text)!, "semantic-statement-box semantic-markdown")));
+    }
+    if (str(mathObj.concept)) {
+      objBox.append(kvRow(semanticKindLabel("concept"), resolveTitle(str(mathObj.concept))));
+    }
+    if (str(mathObj.defining_declaration)) {
+      objBox.append(kvRow(t("semantic.e1.definingDeclaration"), resolveTitle(str(mathObj.defining_declaration))));
+    }
+    const props = arr(mathObj.defining_properties);
+    if (props.length) {
+      const ul = textElement("ul", "semantic-list", "");
+      for (const prop of props) {
+        if (!str(prop.text)) continue;
+        const li = document.createElement("li");
+        li.append(renderMathNode(md, str(prop.text)!, "semantic-markdown"));
+        ul.append(li);
+      }
+      objBox.append(kvRow(t("semantic.e1.definingProperties"), ul));
+    }
+    renderSegmentedBodySections(md, mathObj, "conclusion", objBox);
+    const uses = Array.isArray(mathObj.uses_entities) ? mathObj.uses_entities.map(str).filter((v): v is string => !!v) : [];
+    if (uses.length) objBox.append(kvRow(FIELD_LABELS.uses_entities, uses.map((id) => resolveTitle(id)).join(" / ")));
+    wrap.append(objBox);
+  }
+
+  const proof = p.proof as Json | null | undefined;
+  if (proof) {
+    const proofBox = textElement("section", "semantic-card semantic-declaration-card", "");
+    const header = textElement("h4", "", t("semantic.e1.proofHeading"));
+    header.append(document.createTextNode(" "), textElement("small", "semantic-tag", t("semantic.e1.outlineOnlyBadge")));
+    proofBox.append(header);
+    if (str(proof.target_declaration)) {
+      proofBox.append(kvRow(t("semantic.e1.targetDeclaration"), resolveTitle(str(proof.target_declaration))));
+    }
+    const strategy = str(proof.proof_strategy_kind);
+    if (strategy) {
+      const skey = `semantic.e1.strategy.${strategy}`;
+      proofBox.append(kvRow(t("semantic.e1.strategyKind"), hasMessage(skey) ? t(skey) : strategy));
+    }
+    const reqs = arr(proof.required_assumptions);
+    if (reqs.length) {
+      const ul = textElement("ul", "semantic-list", "");
+      for (const req of reqs) {
+        if (!str(req.text)) continue;
+        const li = document.createElement("li");
+        li.append(renderMathNode(md, str(req.text)!, "semantic-markdown"));
+        ul.append(li);
+      }
+      proofBox.append(kvRow(FIELD_LABELS.required_assumptions, ul));
+    }
+    const steps = arr(proof.outline_steps);
+    if (steps.length) {
+      const ol = textElement("ol", "semantic-list", "");
+      for (const step of steps) {
+        const li = document.createElement("li");
+        const label = str(step.label) ?? str(step.step_id) ?? "?";
+        li.append(textElement("strong", "", `${label}: `));
+        const summary = step.summary as Json | undefined;
+        if (summary && str(summary.text)) li.append(renderMathNode(md, str(summary.text)!, "semantic-markdown"));
+        ol.append(li);
+      }
+      proofBox.append(kvRow(t("semantic.e1.outlineSteps"), ol));
+    }
+    const methods = Array.isArray(proof.method_patterns_used) ? proof.method_patterns_used.map(str).filter((v): v is string => !!v) : [];
+    if (methods.length) proofBox.append(kvRow(t("semantic.e1.methodPatternsUsed"), methods.map((id) => resolveTitle(id)).join(" / ")));
+    const uses = Array.isArray(proof.uses_entities) ? proof.uses_entities.map(str).filter((v): v is string => !!v) : [];
+    if (uses.length) proofBox.append(kvRow(FIELD_LABELS.uses_entities, uses.map((id) => resolveTitle(id)).join(" / ")));
+    wrap.append(proofBox);
+  }
+
+  const method = p.method_pattern as Json | null | undefined;
+  if (method) {
+    const methodBox = textElement("section", "semantic-card semantic-declaration-card", "");
+    const header = textElement("h4", "", t("semantic.e1.methodHeading"));
+    const promo = str(p.promotion_status) ?? "candidate_single_instance";
+    const pkey = `semantic.e1.promotion.${promo}`;
+    header.append(document.createTextNode(" "), textElement("small", "semantic-tag", hasMessage(pkey) ? t(pkey) : promo));
+    methodBox.append(header);
+    const params = arr(method.parameters);
+    if (params.length) {
+      methodBox.append(kvRow(t("semantic.common.binders"), renderMathNode(md, formatBinders(params), "semantic-value semantic-markdown")));
+    }
+    const inp = method.input_contract as Json | undefined;
+    if (inp && str(inp.text)) {
+      methodBox.append(kvRow(t("semantic.e1.inputContract"), renderMathNode(md, str(inp.text)!, "semantic-statement-box semantic-markdown")));
+    }
+    const outp = method.output_contract as Json | undefined;
+    if (outp && str(outp.text)) {
+      methodBox.append(kvRow(t("semantic.e1.outputContract"), renderMathNode(md, str(outp.text)!, "semantic-statement-box semantic-markdown")));
+    }
+    renderSegmentedBodySections(md, { guards: method.applicability_guards, exclusions: method.exclusions }, "conclusion", methodBox);
+    const steps = arr(method.skeleton_steps);
+    if (steps.length) {
+      const ol = textElement("ol", "semantic-list", "");
+      for (const step of steps) {
+        const li = document.createElement("li");
+        const label = str(step.label) ?? str(step.step_id) ?? "?";
+        li.append(textElement("strong", "", `${label}: `));
+        const summary = step.summary as Json | undefined;
+        if (summary && str(summary.text)) li.append(renderMathNode(md, str(summary.text)!, "semantic-markdown"));
+        ol.append(li);
+      }
+      methodBox.append(kvRow(t("semantic.e1.skeletonSteps"), ol));
+    }
+    const cues = arr(method.trigger_cues);
+    if (cues.length) {
+      const ul = textElement("ul", "semantic-list", "");
+      for (const cue of cues) {
+        if (!str(cue.text)) continue;
+        const li = document.createElement("li");
+        li.append(renderMathNode(md, str(cue.text)!, "semantic-markdown"));
+        ul.append(li);
+      }
+      methodBox.append(kvRow(t("semantic.e1.triggerCues"), ul));
+    }
+    const instances = Array.isArray(method.instance_refs) ? method.instance_refs.map(str).filter((v): v is string => !!v) : [];
+    if (instances.length) methodBox.append(kvRow(t("semantic.e1.instanceRefs"), instances.map((id) => resolveTitle(id)).join(" / ")));
+    const reps = Array.isArray(method.uses_representations) ? method.uses_representations.map(str).filter((v): v is string => !!v) : [];
+    if (reps.length) methodBox.append(kvRow(t("semantic.e1.usesRepresentations"), reps.map((id) => resolveTitle(id)).join(" / ")));
+    const uses = Array.isArray(method.uses_entities) ? method.uses_entities.map(str).filter((v): v is string => !!v) : [];
+    if (uses.length) methodBox.append(kvRow(FIELD_LABELS.uses_entities, uses.map((id) => resolveTitle(id)).join(" / ")));
+    wrap.append(methodBox);
   }
 
   const conventions = arr(p.conventions);

@@ -134,7 +134,12 @@ pub const SKETCH_GET: &str = "sketch.get";
 /// kind, `include_shelf`, `inquiry_id`; `material.grep` adds `shelf_paths`,
 /// `include_shelf`, `inquiry_id`; `scene.propose` and `sage.probe` accept
 /// optional `inquiry_id` for archive indexing).
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/29";
+/// `/30`: EMIR E1 shared `SemanticKind` subclasses (`mathematical_object`,
+/// `proof` outline-only, `method_pattern` with dual-instance promotion and
+/// optional `trigger_cues` hook E-H2); `workspace.search` adds optional
+/// `semantic_kind` filter; `graph.neighborhood` adds `defined_by`,
+/// `proves_declaration`, `uses_method`, `instantiated_by`, `uses_representation`.
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/30";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -384,8 +389,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/29",
-        "864ba91d081e3f952d9ff12a89628a5dbf160aa9cc6cc04d122e0b559d0f4af7",
+        "mathscape-mcp/30",
+        "3c1663b160192b8757db8d74441e86dbfc3c0444b27d5f03616776382385f4c1",
     );
 
     #[test]

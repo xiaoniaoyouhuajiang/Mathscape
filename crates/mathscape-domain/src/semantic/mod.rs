@@ -186,6 +186,9 @@ pub enum SemanticKind {
     Declaration,
     Theory,
     ProblemSchema,
+    MathematicalObject,
+    Proof,
+    MethodPattern,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -394,6 +397,111 @@ pub struct MathlibBaseline {
     pub checked: Option<BaselineCheck>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineStep {
+    pub step_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub summary: StructuredText,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_spans: Vec<String>,
+}
+
+/// Shared mathematical individual (EMIR §7.1, E1.1), distinct from both a
+/// broad `concept` family and a formal `declaration`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MathematicalObjectBody {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concept: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<Binder>,
+    pub canonical_type: StructuredText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defining_declaration: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub defining_properties: Vec<StructuredText>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclusions: Vec<ExclusionSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses_entities: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofStrategyKind {
+    Direct,
+    Induction,
+    Contradiction,
+    CaseSplit,
+    GeneratingFunction,
+    Transport,
+    Constructive,
+    Other,
+}
+
+/// Shared proof route (EMIR §7.1/§7.3, E1.2), distinct from a book-local
+/// `source_unit(kind = "proof")`. Proof-state and transition references join
+/// in E2; E1 proofs always carry server-authored `structural_completeness = outline_only`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProofBody {
+    pub target_declaration: String,
+    pub proof_strategy_kind: ProofStrategyKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_assumptions: Vec<StructuredText>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outline_steps: Vec<OutlineStep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses_entities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub method_patterns_used: Vec<String>,
+}
+
+/// Shared reusable method pattern (EMIR §7.5, E1.3), distinct from a
+/// book-local `source_unit(kind = "method")`. Expandable `macro_refs` join in
+/// E4; `promotion_status` is server-authored on [`SemanticEntity`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MethodPatternBody {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<Binder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applicability_guards: Vec<GuardSpec>,
+    pub input_contract: StructuredText,
+    pub output_contract: StructuredText,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skeleton_steps: Vec<OutlineStep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instance_refs: Vec<String>,
+    /// Optional retrieval cues (hook E-H2); never replaces `applicability_guards`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trigger_cues: Vec<StructuredText>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses_representations: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclusions: Vec<ExclusionSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses_entities: Vec<String>,
+}
+
+/// Server-authored structural completeness of a shared `proof` entity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofCompleteness {
+    OutlineOnly,
+}
+
+/// Server-authored promotion status of a shared `method_pattern` entity,
+/// derived from the number of distinct independent instances.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MethodPromotionStatus {
+    CandidateSingleInstance,
+    PromotedMultiInstance,
+}
+
 /// What an Agent or user may write for a shared object.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -414,15 +522,25 @@ pub struct SemanticEntityDraft {
     pub declaration: Option<Box<DeclarationBody>>,
     #[serde(default)]
     pub problem_schema: Option<Box<ProblemSchemaBody>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mathematical_object: Option<Box<MathematicalObjectBody>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<Box<ProofBody>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method_pattern: Option<Box<MethodPatternBody>>,
     #[serde(default)]
     pub description: Option<String>,
 }
 
-/// Stored shared object: the draft plus server-authored trust.
+/// Stored shared object: the draft plus server-authored trust and derived status.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SemanticEntity {
     #[serde(flatten)]
     pub draft: SemanticEntityDraft,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structural_completeness: Option<ProofCompleteness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promotion_status: Option<MethodPromotionStatus>,
     pub trust: TrustRecord,
 }
 

@@ -12,6 +12,8 @@ export const unitKindLabel = lookup({
   section: "章节", definition: "定义", statement: "命题", proof: "证明", problem: "习题", hint: "提示",
   solution: "解答", example: "例子", remark: "注记", method: "方法", notation: "记号", narrative: "叙述",
   concept: "共享概念", declaration: "精确说法", theory: "理论", problem_schema: "题型",
+  mathematical_object: t("semantic.kind.mathematical_object"),
+  method_pattern: t("semantic.kind.method_pattern"),
   alignment: "对齐线", debt: "一笔账", dialect_scope: "约定卡",
   representation_core: t("semantic.kind.representation_core"),
   representation_binding: t("semantic.kind.representation_binding"),
@@ -36,6 +38,11 @@ const knownRelationLabel = lookup({
   representation_of: "换一种表示", logically_equivalent: "逻辑等价", definitionally_equivalent: "定义等价",
   exact_realization: "精确实现", notation_for: "是记号", overlaps_with: "部分重合", incompatible_with: "对不上",
   binds_representation: t("semantic.relation.binds_representation"),
+  defined_by: t("semantic.relation.defined_by"),
+  proves_declaration: t("semantic.relation.proves_declaration"),
+  uses_method: t("semantic.relation.uses_method"),
+  instantiated_by: t("semantic.relation.instantiated_by"),
+  uses_representation: t("semantic.relation.uses_representation"),
   in_theory: "属于理论", debt_on: "挂账", scope_of: "约定适用于", uses_entity: "引用对象",
 });
 

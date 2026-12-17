@@ -23,6 +23,8 @@ struct SearchArgs {
     #[serde(default)]
     kinds: Vec<SearchKind>,
     #[serde(default)]
+    semantic_kind: Option<String>,
+    #[serde(default)]
     scope: Scope,
     #[serde(default)]
     include_trashed: bool,
@@ -49,6 +51,11 @@ pub(super) fn definition() -> Value {
                     "type": "array",
                     "items": { "type": "string", "enum": ["note", "source_unit", "theory", "semantic_entity", "representation_core", "material", "snapshot", "shelf"] },
                     "description": "Restrict to these kinds; empty or omitted means all formal kinds (plus shelf when include_shelf=true).",
+                },
+                "semantic_kind": {
+                    "type": "string",
+                    "enum": ["concept", "declaration", "theory", "problem_schema", "mathematical_object", "proof", "method_pattern"],
+                    "description": "Optional filter restricting semantic_entity / theory hits to one exact semantic_kind.",
                 },
                 "scope": {
                     "type": "string",
@@ -109,12 +116,31 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<Value, 
             "no investigation is bound to this session; answered with scope=accepted",
         ));
     }
-    let query = SearchQuery {
+    let mut kinds = args.kinds;
+    let semantic_kind = match args.semantic_kind.as_deref() {
+        None => None,
+        Some(
+            k @ ("concept"
+            | "declaration"
+            | "theory"
+            | "problem_schema"
+            | "mathematical_object"
+            | "proof"
+            | "method_pattern"),
+        ) => Some(k),
+        Some(other) => {
+            return Err(ToolError::new(
+                ToolErrorCode::InvalidArg,
+                format!("unsupported semantic_kind filter: {other}"),
+            ));
+        }
+    };
+    let mut query = SearchQuery {
         text: args.query,
         include_trashed: args.include_trashed,
-        kinds: args.kinds,
+        kinds: vec![],
         limit_per_group: args.limit_per_group,
-        include_shelf: args.include_shelf,
+        include_shelf: args.include_shelf && semantic_kind.is_none(),
         inquiry_id: args.inquiry_id,
     };
 
@@ -136,6 +162,25 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<Value, 
         })?;
         overlay_search_corpus(&mut corpus, &overlay);
     }
+    if let Some(want) = semantic_kind {
+        let required_group = if want == "theory" {
+            SearchKind::Theory
+        } else {
+            SearchKind::SemanticEntity
+        };
+        if !kinds.is_empty() && !kinds.contains(&required_group) {
+            corpus.semantic_entities.clear();
+            kinds = vec![required_group];
+        } else {
+            // Keep theory rows intact so SemanticEntityProvider still resolves home_theory subtitles.
+            corpus.semantic_entities.retain(|row| {
+                row.semantic_kind.as_deref() == Some("theory")
+                    || row.semantic_kind.as_deref() == Some(want)
+            });
+            kinds = vec![required_group];
+        }
+    }
+    query.kinds = kinds;
     let mut response = search(&SearchRegistry::with_defaults(), &corpus, &query);
     let index = CanonicalIndex::load(workspace)?;
     for group in &mut response.groups {
