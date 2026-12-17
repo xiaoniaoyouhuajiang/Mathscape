@@ -5,7 +5,7 @@ process.env.no_proxy = process.env.NO_PROXY;
 
 export default defineConfig({
   testDir: "./tests",
-  testIgnore: ["**/unit/**", "**/ink-lab.spec.ts", "**/ink-pad.spec.ts", "**/ink-server.test.mjs"],
+  testIgnore: ["**/unit/**", "**/ink-lab.spec.ts", "**/ink-pad.spec.ts", "**/ink-pad-resume.spec.ts", "**/ink-server.test.mjs"],
   outputDir: "../.test-runs/reader",
   use: {
     baseURL: `http://127.0.0.1:${port(1431)}`,

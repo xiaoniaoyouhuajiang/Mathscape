@@ -22,6 +22,7 @@
     "test:ink-server": "npm run ink:build && node --test tests/ink-server.test.mjs",
     "test:ink-browser": "npm run ink:build && playwright test --config playwright.ink.config.ts",
     "pad:build": "vite build --config vite.pad.config.ts",
+    "test:pad-resume": "playwright test --config playwright.pad.config.ts tests/ink-pad-resume.spec.ts",
     "test:pad-browser": "playwright test --config playwright.pad.config.ts"
   },
   "dependencies": {

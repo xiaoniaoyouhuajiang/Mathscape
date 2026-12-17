@@ -89,6 +89,29 @@ async fn main() {
                     "resume" => {
                         service.start_ink_lan(Some(port)).await.unwrap();
                     }
+                    // H0 controls are local to this fixture's disposable workspace.
+                    "move_port" => {
+                        service.shutdown_ink_lan(false).await.unwrap();
+                        let moved = service.start_ink_lan(Some(0)).await.unwrap();
+                        ready["alternate_base"] =
+                            format!("https://127.0.0.1:{}", moved.port).into();
+                    }
+                    "revoke" => {
+                        service.shutdown_ink_lan(true).await.unwrap();
+                    }
+                    "expire_device" => {
+                        // Expire the active device lease, not the single-use QR offer.
+                        let db = rusqlite::Connection::open(workspace.join("mathscape.sqlite3"))
+                            .unwrap();
+                        let changed = db
+                            .execute(
+                                "UPDATE ink_lan_devices SET expires_at=0
+                                 WHERE document_id=?1 AND revoked_at IS NULL",
+                                [&document_id],
+                            )
+                            .unwrap();
+                        assert_eq!(changed, 1);
+                    }
                     "restart" => {
                         service.shutdown_ink_lan(false).await.unwrap();
                         service = DesktopService::open_with_credential_store(
