@@ -1,10 +1,10 @@
 # EMIR 核心对象经 `propose_changes` 入图
 
-**E · 设计草案，未冻结（E0 已完稿，待负责人裁决）**　[首发路线](../roadmap.md) · [任务](../backlog.md) · [现行语义写契约](../semantic-write-contract.md) · [数据模型](../data-model.md) · [审核与拆分决定](inquiry-anchored-learning-map-v0.1.md)
+**E · 设计草案（E0 核心裁决已于 2026-12-17 拍板，按 E1 → E5 串行落地）**　[首发路线](../roadmap.md) · [任务](../backlog.md) · [现行语义写契约](../semantic-write-contract.md) · [数据模型](../data-model.md) · [审核与拆分决定](inquiry-anchored-learning-map-v0.1.md)
 
 > **核对基线**：`main@a26053e` / `chore/parallel-dev@c484f4d`，MCP 工具协议 `mathscape-mcp/29`，SQLite `map_objects` 表无 `entity_kind` 枚举约束（[0005_source_map.sql](../../migrations/0005_source_map.sql)）。  
-> **范围承诺**：首发要求 **EMIR 全部核心节点都能经 `propose_changes` 提议、审核、接受、重开与追溯**。本稿所有分类建议均标注为 `待裁决`，**不构成缩减范围的授权**；以下所有候选 `kind`、字段名、稳定 ID 与 JSON 样例均属 **E0 设计草案**，当前 `mathscape-mcp/29` 尚未实现，E5 实跑前均不计为已覆盖。  
-> **阅读提示**：如只需拍板，请先看 **§0（3 分钟裁决清单）** 与 **§4（`T` 独立 vs 派生对照）**；其余章节供 E1–E5 实现与验收逐项核销。
+> **范围承诺**：首发要求 **EMIR 全部核心节点都能经 `propose_changes` 提议、审核、接受、重开与追溯**。负责人已于 2026-12-17 确认 `E-D1 ~ E-D4` 全按推荐方案执行并纳入 3 个轻量可选结构钩子（`E-H1 ~ E-H3`）；**以下未实现批次（E1–E4）在对应代码合入且通过 E5 实跑前均不计为已覆盖**，JSON 样例仍为候选/目标契约（具体字段以各批次合入后的 [semantic-write-contract.md](../semantic-write-contract.md) 为准）。  
+> **阅读提示**：如只需查看已拍板决策，请看 **§0** 与 **§4（`T` 独立 vs 派生对照）**；其余章节供 E1–E5 实现与验收逐项核销。
 
 ---
 
@@ -18,14 +18,26 @@
 
 不需要你逐行审完 32 类细节。真正影响**数学对象身份、用户决策权与首发范围**的只有下面 **4 个裁决点**（所有其余细节均已按推荐默认值对齐仓库既有约束，且留有可逆路径）：
 
-| 编号 | 核心问题 | 推荐方案（默认值） | 备选方案 | 状态 |
+| 编号 | 核心问题 | 推荐方案（已采纳） | 备选方案 | 状态 |
 | --- | --- | --- | --- | --- |
-| **E-D1** | **`Transport`（`T`，跨表示运输）** 是独立记录，还是从 `ProofTransition` 派生？（[路线图](../roadmap.md) 首要待决项，详见 §4） | **方案 A：独立条目 `transport`**（按实体存储、投影为跨表示边，绑定可选 `witness_transitions`）。支持跨题复用、单向反转拦截、单独挂账与局部拒绝（如保留形式推导、仅拒 `x=1` 代值）。 | **方案 B：仅由 `ProofTransition` 派生视图**。无需新增实体种类，但难以跨题引用、单独挂 `Debt` 或区分“偶发跳步”与“可复用运输契约”。 | `待裁决` |
-| **E-D2** | **证明局部四元组**（`ProofContext` / `ProofState` / `ProofTransition` / `ExpressionCandidate`）的粒度与画布呈现 | **四者均设为独立条目**（`ProofContext`、`ProofState` 不可变，前者按有效上下文哈希驻留去重；`ProofTransition` 支持多输入/多输出；`ExpressionCandidate` 禁止 Agent 写 `typechecked`）。**主地图默认折叠进证明详情面板**，不平铺污染全局画布，但 `graph.get` / `graph.neighborhood` / 回执均可精确寻址。 | 把 `ExpressionCandidate` 合并进 `ProofState` 文本字段（省种类，但丧失 AST/类型检查回执与跨状态共享表达式身份）。 | `待裁决` |
-| **E-D3** | **局部符号/假设/引用、证据、操作画像与适配器** 的独立身份边界 | `LocalSymbol`、`LocalAssumption`、`LocalReference` **作为可定位内嵌字段**（分别补稳定片段键 `<scope>#sym/<id>`、`<ctx>#asm/<id>`、`<unit>#ref/<id>`）；`Evidence`、`OperationalProfile`、`TheoryAdapter` **设为独立条目**。其中 `Evidence` 仅授权 Agent **桥接引用**，计算/内核回执内容仍由系统签发。 | 把 `LocalSymbol` 升格为顶层 `local_symbol` 独立条目（一符一 `StableId`，更贴合严格图查询，但显著增加提案条目数与旧夹具迁移成本）。 | `待裁决` |
-| **E-D4** | **`Inference`（`D`）、`Macro`（`X`）的身份，与 `Alignment` / `Debt` / 失败见证边界** | `Inference`（AND 超边节点，显式区分搜索方向与证书方向）与 `Macro`（可展开招式，严格禁环，与 `method_pattern` 分工）**均设为独立条目**；`ExtensionEvent` 作为**可追溯派生**。不新增第 33 个枚举承载反例，复用 `Evidence(counterexample)`（带 `refutation_scope`）+ 扩展 `Debt.attached_to` + `ExclusionSpec`。 | `Inference` 与 `ProofTransition` 合并为同一类型（以字段区分中性步与 AND 推理），`Macro` 延迟到 `method_pattern` 稳定后再拆。 | `待裁决` |
+| **E-D1** | **`Transport`（`T`，跨表示运输）** 是独立记录，还是从 `ProofTransition` 派生？（[路线图](../roadmap.md) 首要待决项，详见 §4） | **方案 A：独立条目 `transport`**（按实体存储、投影为跨表示边，绑定可选 `witness_transitions`）。支持跨题复用、单向反转拦截、单独挂账与局部拒绝（如保留形式推导、仅拒 `x=1` 代值）。 | **方案 B：仅由 `ProofTransition` 派生视图**。无需新增实体种类，但难以跨题引用、单独挂 `Debt` 或区分“偶发跳步”与“可复用运输契约”。 | `已采纳（2026-12-17）` |
+| **E-D2** | **证明局部四元组**（`ProofContext` / `ProofState` / `ProofTransition` / `ExpressionCandidate`）的粒度与画布呈现 | **四者均设为独立条目**（`ProofContext`、`ProofState` 不可变，前者按有效上下文哈希驻留去重；`ProofTransition` 支持多输入/多输出；`ExpressionCandidate` 禁止 Agent 写 `typechecked`）。**主地图默认折叠进证明详情面板**，不平铺污染全局画布，但 `graph.get` / `graph.neighborhood` / 回执均可精确寻址。 | 把 `ExpressionCandidate` 合并进 `ProofState` 文本字段（省种类，但丧失 AST/类型检查回执与跨状态共享表达式身份）。 | `已采纳（2026-12-17）` |
+| **E-D3** | **局部符号/假设/引用、证据、操作画像与适配器** 的独立身份边界 | `LocalSymbol`、`LocalAssumption`、`LocalReference` **作为可定位内嵌字段**（分别补稳定片段键 `<scope>#sym/<id>`、`<ctx>#asm/<id>`、`<unit>#ref/<id>`）；`Evidence`、`OperationalProfile`、`TheoryAdapter` **设为独立条目**。其中 `Evidence` 仅授权 Agent **桥接引用**，计算/内核回执内容仍由系统签发。 | 把 `LocalSymbol` 升格为顶层 `local_symbol` 独立条目（一符一 `StableId`，更贴合严格图查询，但显著增加提案条目数与旧夹具迁移成本）。 | `已采纳（2026-12-17）` |
+| **E-D4** | **`Inference`（`D`）、`Macro`（`X`）的身份，与 `Alignment` / `Debt` / 失败见证边界** | `Inference`（AND 超边节点，显式区分搜索方向与证书方向）与 `Macro`（可展开招式，禁环，与 `method_pattern` 分工）**均设为独立条目**；`ExtensionEvent` 作为**可追溯派生**。不新增第 33 个枚举承载反例，复用 `Evidence(counterexample)`（带 `refutation_scope`）+ 扩展 `Debt.attached_to` + `ExclusionSpec`。 | `Inference` 与 `ProofTransition` 合并为同一类型（以字段区分中性步与 AND 推理），`Macro` 延迟到 `method_pattern` 稳定后再拆。 | `已采纳（2026-12-17）` |
 
-> 只要你对 `E-D1 ~ E-D4` 回复“全按推荐”或指出要改的编号，即可立刻按 **E1 → E2 → E3 → E4 → E5** 串行开工；未拍板项继续保持 `待裁决`，不阻塞已拍板批次或 `R3` 的推进。
+### 0.1 为后续扩图 flow 预留的 3 个轻量可选结构钩子（`已采纳，2026-12-17`）
+
+为保持 E 线领域模型的纯粹性，**挖空槽位、残缺草稿、投喂节奏、槽位闸门（`Slot Gatekeeper`）与跳过/留档交互全部留在 C（共建草稿）与 F（扩图 flow / 探索层 sidecar）**，绝不让未闭合半成品污染正式地图，也不在首发引入强制填槽、自动掌握分或 `V1–V4` 教学枚举。为使未来基于 `teach_exps` 观察（跨表征回程核对、破前提反例定位、条件化索引与单步代入诊断）的扩图 flow 能零返工对接 E 线，仅在以下位置预留 **3 个向后兼容的可选数学/检索字段**：
+
+| 编号 | 挂载位置（归属批次） | 可选字段 | 语义边界（纯结构/检索，非教学脚本） | 状态 |
+| --- | --- | --- | --- | --- |
+| **E-H1** | `Evidence(counterexample)`、`Alignment`（E3） | `broken_guards` / `target_guards: ["<guard_id>", ...]` | 与现有 `Alignment.target_branches` 对称，允许把反例或对齐精确指到目标对象内的单条 `guard_id`（而非只指到整条 `Transport` / `Declaration`）；规划期校验存在且不重复 | `已采纳（待 E3 实现）` |
+| **E-H2** | `SemanticEntity(method_pattern)`（E1）、`Macro`（E4） | `trigger_cues: StructuredText[]` | 记录面向检索与识别的障碍/触发特征（如“需将离散和转成移位消项”“两函数值域区间求交”），仅作条件化检索线索，**不替代** `applicability_guards` 与 `input_contract` | `已采纳（待 E1/E4 实现）` |
+| **E-H3** | `ProofTransition`（E2）、`RepresentationBinding.symbol_map[]`（E3） | `instantiations: [{ binder, value_expr, note }]`；`symbol_id: string` | 分别记录单步变量代入/实例化（`binder` → 表达式）与符号映射对 `DialectScope.local_symbols[].symbol_id` 的稳定键关联，便于精确寻址与局部 diff | `已采纳（待 E2/E3 实现）` |
+
+> **与 C2 的提案层衔接备忘**：[participatory-subgraph-v0.1.md](participatory-subgraph-v0.1.md) §3 要求的“草稿修订 → 提案条目 → 已接受对象”对应关系，属于 **`propose_changes` 顶层元数据**（未来在 C2/R4 阶段新增与 `serves` 并列的可选 `origin_ref`），**不写入** EMIR 实体载荷。
+
+> **决定记录（2026-12-17）**：负责人回复“全按推荐走；钩子记入提案；可以开始了”。下文中各条目的 `已裁决` 仅代表设计方向与默认边界已拍板，**不代表已实现或已通过 E5 验收**；个别标注“评估”的兼容细节（`source_unit` 的 `proof_step`、`source_relation` 的 `states/poses`、`RepresentationCore` 的 `carrier` 编辑白名单、`Debt.FailureMode` 扩展）在对应批次 PR 中按最小兼容原则拍板确认。
 
 ---
 
@@ -104,14 +116,14 @@
 | `EntityKind` | 提案 `kind` | 当前稳定 ID 前缀 | E1–E4 计划补强 | 状态 |
 | --- | --- | --- | --- | --- |
 | `SourceSpan` | `source_span` | 内容寻址（`mathscape:span/...`） | 维持只创建（原文证据不可变；仅随登记撤回治理退役） | 已开放·保留 |
-| `SourceSemanticUnit` | `source_unit` | `mathscape:source-unit/...`（由来源登记/提案生成） | E3 暴露 `local_references` 与 `ref_id`；评估开放 `DiscoveryUnitKind::ProofStep`；退役仍走登记撤回或按需另议 | `待裁决`（补强项） |
-| `SourceUnitRelation` | `source_relation` | 关系记录 ID | 评估在 E3 补开放 `states` / `poses`（`has_part` 继续由 `parent` 派生） | `待裁决`（补强项） |
-| `SemanticEntity` | `semantic_entity` | `mathscape:semantic-entity/<64-hex>` | E1 新增 3 个 `semantic_kind`（见 §3.2）；`ExclusionSpec` 增可选 `evidence_refs` | `待裁决`（E1） |
-| `DialectScope` | `dialect_scope` | `mathscape:dialect-scope/<64-hex>` | E3 开放 `parent_scope`（判环 `scope_cycle`）；`local_symbols[]` 增可选/稳定 `symbol_id` | `待裁决`（E3） |
-| `Alignment` | `alignment` | `mathscape:alignment/<64-hex>` | E3 扩展 `source` 支持 `LocalSymbol` / `ExpressionCandidate` / `SemanticEntity`；增可选 `theory_adapter`、`evidence_refs` | `待裁决`（E3） |
-| `Debt` | `debt` | `mathscape:debt/<64-hex>` | E2/E3/E4 扩展 `attached_to` 与 `paid_by[].ref` 覆盖证明局部、证据、适配器与 D/T/X；`FailureMode` 评估增 `step` / `branch` / `transport` | `待裁决`（E2–E4） |
-| `RepresentationCore` | `representation_core` | `mathscape:representation-core/<64-hex>` | `represented_object` 兼容 `mathematical_object`；增可选 `default_profile`；E4 前评估是否将 `carrier`/`binders` 移出 `edit` 白名单 | `待裁决`（E3/E4） |
-| `RepresentationBinding` | `representation_binding` | `mathscape:representation-binding/<64-hex>` | E3 增可选 `theory_adapter`、`operational_profile`、`evidence_refs` | `待裁决`（E3） |
+| `SourceSemanticUnit` | `source_unit` | `mathscape:source-unit/...`（由来源登记/提案生成） | E3 暴露 `local_references` 与 `ref_id`（已裁决）；是否开放 `DiscoveryUnitKind::ProofStep` 在 E3 PR 评估；退役仍走登记撤回 | `已裁决（待 E3 实现）` |
+| `SourceUnitRelation` | `source_relation` | 关系记录 ID | 是否在 E3 补开放 `states` / `poses`（`has_part` 继续由 `parent` 派生）在 E3 PR 评估 | `已开放（E3 评估补强）` |
+| `SemanticEntity` | `semantic_entity` | `mathscape:semantic-entity/<64-hex>` | E1 新增 3 个 `semantic_kind`（见 §3.2）；E3 为 `ExclusionSpec` 增可选 `evidence_refs` | `已裁决（待 E1 实现）` |
+| `DialectScope` | `dialect_scope` | `mathscape:dialect-scope/<64-hex>` | E3 开放 `parent_scope`（判环 `scope_cycle`）；`local_symbols[]` 增可选/稳定 `symbol_id` | `已裁决（待 E3 实现）` |
+| `Alignment` | `alignment` | `mathscape:alignment/<64-hex>` | E3 扩展 `source` 支持 `LocalSymbol` / `ExpressionCandidate` / `SemanticEntity`；增可选 `theory_adapter`、`target_guards`（`E-H1`）、`evidence_refs` | `已裁决（待 E3 实现）` |
+| `Debt` | `debt` | `mathscape:debt/<64-hex>` | E2/E3/E4 扩展 `attached_to` 与 `paid_by[].ref` 覆盖证明局部、证据、适配器与 D/T/X；`FailureMode` 是否增 `step` / `branch` / `transport` 在 E4 PR 评估 | `已裁决（待 E2–E4 实现）` |
+| `RepresentationCore` | `representation_core` | `mathscape:representation-core/<64-hex>` | `represented_object` 兼容 `mathematical_object`；增可选 `default_profile`；是否将 `carrier`/`binders` 移出 `edit` 白名单在 E4 PR 评估 | `已裁决（待 E3/E4 实现）` |
+| `RepresentationBinding` | `representation_binding` | `mathscape:representation-binding/<64-hex>` | E3 增可选 `theory_adapter`、`operational_profile`、`evidence_refs`，以及 `symbol_map[].symbol_id`（见 `E-H3`） | `已裁决（待 E3 实现）` |
 
 ---
 
@@ -123,9 +135,9 @@
 
 - **分类与理由**：`独立条目`（作为 `SemanticEntity` 的 `semantic_kind = "mathematical_object"`，对照 EMIR v0.2 §7.1）。用于承载“具体但跨来源复用的数学个体”（如 Fibonacci 数列 $(F_n)_{n\ge 0}$、群 $S_3$、常数 $\varphi$），区别于泛概念族 `concept`（“递推数列”）和命题/定义 `declaration`（“Fibonacci 递推定义”），也是 `RepresentationCore.represented_object` 的精确目标。
 - **身份与修订**：`semantic_kind` 与 `mathematical_object.canonical_type`、`defining_declaration`、`parameters`、`defining_properties` 为身份字段（不可 `edit`，同名不同域须建新对象并可挂 `incompatible_with` / `overlaps_with` 对齐）；`preferred_labels`、`aliases`、`plain_label`、`home_theory`、`conventions`、`mathlib_baseline`、`description`、`uses_entities`、`exclusions`、`evidence_refs` 支持 `edit`；支持 `retire`（仍有活动 `Alignment` 或 `RepresentationCore.represented_object` 指向时阻断或提示）。
-- **端点与引用**：`home_theory` → `SemanticEntity(theory)`（推荐）；`defining_declaration` → 可选 `SemanticEntity(declaration)`；`concept` → 可选 `SemanticEntity(concept)`；`evidence_refs` → `Evidence` / `SourceSpan`（仅作措辞与构造证据，不占有唯一页码）。
+- **端点与引用**：`home_theory` → `SemanticEntity(theory)`（除 `theory` 外按现行契约 §S2.2 必填）；`defining_declaration` → 可选 `SemanticEntity(declaration)`；`concept` → 可选 `SemanticEntity(concept)`；`evidence_refs` → `Evidence`（E3 开放）。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（合成 `in_theory` / `defined_by` / `of_concept` / `uses_entity` 边）、`workspace.search(kinds=["semantic_entity"], semantic_kind="mathematical_object")`。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E1.1 候选 JSON：有效请求 / 失败请求（<code>mathematical_object</code>）</summary>
@@ -181,11 +193,11 @@
 #### E1.2 `proof`（共享证明）
 
 - **分类与理由**：`独立条目`（`SemanticEntity` 的 `semantic_kind = "proof"`，对照 EMIR v0.2 §7.1 / §7.3）。原书一段 `source_unit(kind="proof")` 只记录“某书某页写了什么”；同一共享定理可以有多种共享证明路线（如 Binet 公式的归纳法 vs 母函数法），且不同教材的证明单元可通过 `Alignment` 指向同一共享 `proof`。
-- **身份与修订**：`proof.target_declaration`（必填）、`proof.proof_strategy_kind`（`direct | induction | contradiction | case_split | generating_function | transport | constructive | other`）、`proof.required_assumptions`、`proof.root_state`（E2 接入后可填）为身份字段；`preferred_labels`、`aliases`、`plain_label`、`home_theory`、`outline_steps`、`transition_refs`、`terminal_state_refs`、`uses_entities`、`method_patterns_used`、`formal_evidence_refs`、`description` 支持 `edit`；支持 `retire`。
+- **身份与修订**：`proof.target_declaration`（必填）、`proof.proof_strategy_kind`（`direct | induction | contradiction | case_split | generating_function | transport | constructive | other`）、`proof.required_assumptions`、`proof.root_state`（E2 接入后可填）为身份字段；`preferred_labels`、`aliases`、`plain_label`、`home_theory`、`outline_steps`、`transition_refs`、`terminal_state_refs`、`uses_entities`、`method_patterns_used`、`formal_evidence_refs`（E3）、`description` 支持 `edit`；支持 `retire`。
 - **分期边界（避免半成品冒充覆盖）**：E1 仅允许填写 `target_declaration`、结构化 `outline_steps`（自然语言+公式大纲）、`source_unit` 对齐与 `uses_entities`；**`root_state` / `transition_refs` / `inference_refs` 等到 E2/E4 落地后再开放**，且在未绑定 `transition_refs` 时服务端派生只读字段 `structural_completeness = "outline_only"`。
 - **端点与引用**：`target_declaration` → `SemanticEntity(declaration)`（必填，否则 `missing_target_declaration`；不得指向 `SourceSemanticUnit`）；`root_state` / `terminal_state_refs` → `ProofState`（E2）；`transition_refs` → `ProofTransition`（E2）；`uses_entities` → `SemanticEntity`；`method_patterns_used` → `SemanticEntity(method_pattern)`。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（合成 `proves_declaration`、`uses_method`、`uses_entity`、`has_proof_step` 边）、`workspace.search(kinds=["semantic_entity"], semantic_kind="proof")`。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E1.2 候选 JSON：有效请求 / 失败请求（<code>proof</code>）</summary>
@@ -245,13 +257,13 @@
 #### E1.3 `method_pattern`（共享方法模式）
 
 - **分类与理由**：`独立条目`（`SemanticEntity` 的 `semantic_kind = "method_pattern"`，对照 EMIR v0.2 §7.5）。“母函数法解线性递推”“放大法”“分步法”先存为来源局部 `source_unit(kind="method")`，只有在识别出稳定参数、适用前提、失败边界与多个实例后，才升格为共享 `method_pattern`；它侧重**人类理解与方法检索**，与 E4 可展开的 `Macro`（X）通过可选 `macro_refs` 关联但不互相替代。
-- **身份与修订**：`method_pattern.parameters`、`applicability_guards`、`input_contract`、`output_contract`、`promotion_status`（`candidate_single_instance | promoted_multi_instance`，服务端按去重后 `instance_refs` 数量派生，禁止 Agent 自写！）为身份/受控字段；`preferred_labels`、`aliases`、`plain_label`、`home_theory`、`skeleton_steps`、`instance_refs`、`exclusions`、`macro_refs`（E4）、`uses_entities`、`description` 支持 `edit`；支持 `retire`。
+- **身份与修订**：`method_pattern.parameters`、`applicability_guards`、`input_contract`、`output_contract`、`promotion_status`（`candidate_single_instance | promoted_multi_instance`，服务端按去重后 `instance_refs` 数量派生，禁止 Agent 自写！）为身份/受控字段；`preferred_labels`、`aliases`、`plain_label`、`home_theory`、`skeleton_steps`、`instance_refs`、`trigger_cues`（`StructuredText[]`，可选，见 `E-H2`）、`uses_representations`、`exclusions`、`macro_refs`（E4）、`uses_entities`、`description` 支持 `edit`；支持 `retire`。
 - **防“单次技巧无条件泛化”硬规则**：
   - `applicability_guards` 必须非空（否则 `missing_applicability_guard`）；
   - `instance_refs` 至少 1 条（指向 `SemanticEntity(proof)` 或 `SourceSemanticUnit(proof|solution|method)`）；**仅有 1 条实例时不得标记为已升格**，服务端强制 `promotion_status = "candidate_single_instance"` 并产出审核提醒 `warn: single_instance_method_pattern`；至少 2 条**彼此独立**的实例（不同 `target_declaration` 或不同 `problem` 单元）才可升格为 `promoted_multi_instance`。
 - **端点与引用**：`instance_refs` → `SemanticEntity(proof)` / `SourceSemanticUnit`；`macro_refs` → `Macro`（E4）；`uses_representations` → `RepresentationCore`。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（`instantiated_by`、`implemented_by_macro`、`uses_representation`）、`workspace.search(kinds=["semantic_entity"], semantic_kind="method_pattern")`。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E1.3 候选 JSON：有效请求 / 失败请求（<code>method_pattern</code>）</summary>
@@ -339,7 +351,7 @@
 - **身份与修订**：**只支持 `create` 与 `retire`，不支持 `edit`**（理由：EMIR §11.3 不变量 18 强制不可变；修改假设必须建新分支上下文）。服务端按 `(parent_context, dialect_scope, representation_binding, canonical(introduced_locals), canonical(introduced_assumptions), sorted(discharged_assumptions))` 计算 `effective_context_hash`（服务端只读，禁止 Agent 提交），用于去重提示或驻留复用；`parent_context` 环路在规划期以 `context_cycle` 阻断；`discharged_assumptions` 只能引用自身祖先链上存在的假设。
 - **端点与引用**：`parent_context` → 可选 `ProofContext`；`dialect_scope` → 必填 `DialectScope`；`representation_binding` → 可选 `RepresentationBinding`；`introduced_assumptions[].expression` → 可选 `ExpressionCandidate`。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（`child_of_context`、`in_dialect_scope`、`uses_binding`、`has_state`）；读接口附加服务端物化的 `effective_assumptions`（沿父链展开并剔除已释放项）。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 #### E2.1a `LocalAssumption`（非顶层 `EntityKind`，证明局部假设）
 
@@ -348,7 +360,7 @@
   - **独立定位**：`assumption_id` 在同一 `ProofContext` 内唯一（重复报 `duplicate_assumption_id`）；后续 `ProofTransition` 的 `used_assumptions`、`Debt` 说明及回执引用均可精确指向 `{"proof_context": "<id>", "assumption_id": "<aid>"}`；
   - **独立追溯**：每条携带 `explicitness`（`explicit | inherited | conventional | inferred`，后两者不得自动视为已确认）、可选 `expression`（`ExpressionCandidate`）与 `evidence_refs`；
   - **作用域与修订**：因 `ProofContext` 不可变，修订一条假设等价于从同一 `parent_context` 派生新 `ProofContext` 并退役旧分支；`discharged_by` 不回写旧 `ProofContext`（遵守“后提交引用先提交”），而由子 `ProofContext.discharged_assumptions` 或 `ProofTransition.discharges_assumptions` 反查。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E2.1 / E2.1a 候选 JSON：有效请求 / 失败请求（<code>proof_context</code>）</summary>
@@ -405,7 +417,7 @@
 - **身份与修订**：**只支持 `create` 与 `retire`，不支持 `edit`**（理由：状态是 `ProofTransition` 与 `Inference` 的快照端点，原地修改会破坏既有证明步和回执的语义一致）。`goals` 允许为空数组（表示该分支已闭环，但仅当有闭环过渡或显式 `state_kind = "closed"` 且不得借此宣称 `TrustRecord.proof = verified`）。
 - **端点与引用**：`context` → 必填 `ProofContext`；`goals` → 至少 1 项 `ExpressionCandidate`（`state_kind = "open"` 时）；`representation_binding` → 可选 `RepresentationBinding`；`source_unit` → 可选 `SourceSemanticUnit`。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（`in_context`、`has_goal`、`transition_in`、`transition_out`）。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E2.2 候选 JSON：有效请求 / 失败请求（<code>proof_state</code>）</summary>
@@ -448,11 +460,11 @@
 #### E2.3 `ProofTransition`（中性证明过渡）
 
 - **分类与理由**：`独立条目`（候选 `kind = "proof_transition"`，前缀 `mathscape:proof-transition/<64-hex>`）。EMIR §6.5 明确它是 **D/T/X 发现前的中性步骤记录**，支持一对一、一对多（`case_split`）和多对一（分支汇合）状态变换；也是“缺证/反例精确定位到一步”的锚点。
-- **身份与修订**：`transition_kind`（`rewrite | case_split | apply | introduce | transport_step | close | other`）、`input_states`、`output_states` 为身份字段（不可 `edit`）；`operator_label`、`used_assumptions`、`used_entities`、`discharges_assumptions`、`source_unit`、`evidence_refs`、`plain_note` 支持 `edit`；支持 `retire`。
+- **身份与修订**：`transition_kind`（`rewrite | case_split | apply | introduce | transport_step | close | other`）、`input_states`、`output_states` 为身份字段（不可 `edit`）；`operator_label`、`used_assumptions`、`instantiations`（可选 `[{ binder, value_expr, note }]`，见 `E-H3`）、`used_entities`、`discharges_assumptions`、`source_unit`、`evidence_refs`、`plain_note` 支持 `edit`；支持 `retire`。
 - **作用域硬校验（防兄弟分支偷用假设）**：`used_assumptions` 中引用的每一条 `{"proof_context": C, "assumption_id": a}`，**`C` 必须位于所有对应输入状态 `context` 的祖先链（含自身）上且未被 `discharged_assumptions` 释放**，否则规划期直接以 `assumption_out_of_scope` 阻断！
 - **端点与引用**：`input_states` → 非空 `ProofState[]`；`output_states` → `ProofState[]`（`close` 可为空）；`evidence_refs` → `Evidence[]`（无内核证书时 **允许创建**，但 `TrustRecord.proof` 保持 `none`，且不阻断——“缺证书”与“结构非法”严格分开！）。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（`from_state`、`to_state`、`supported_by`、`in_proof`、`debt_on`）。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E2.3 候选 JSON：有效请求 / 失败请求（<code>proof_transition</code>）</summary>
@@ -507,7 +519,7 @@
 - **身份与修订**：`dialect_scope`、`proof_context`、`surface_latex` 为身份字段（不可 `edit`）；`candidate_status`（Agent 仅可写 `parsed | disambiguated | rejected`；**`typechecked` 为系统签发状态，禁止 Agent 写入**）、`parsed_ast_artifact`、`source_spans`、`symbol_refs`、`plain_note` 支持 `edit`；支持 `retire`。
 - **端点与引用**：`dialect_scope` → 必填 `DialectScope`；`proof_context` → 可选 `ProofContext`；`source_spans` → 可选 `SourceSpan[]`（原书出现的公式可回链）；`symbol_refs` → 指向 `<dialect_scope>#sym/<symbol_id>` 或 `ctx` 局部变量；`typed_ast_artifact` / `typecheck_evidence` → 仅由服务端核验后写入。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（`in_dialect_scope`、`in_context`、`located_at`、`goal_of`）。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E2.4 候选 JSON：有效请求 / 失败请求（<code>expression_candidate</code>）</summary>
@@ -562,7 +574,7 @@
   - **独立修订与退役保护**：`EditDialectScope` 修改 `local_symbols` 时，服务端按 `symbol_id` 生成逐符号 diff（而非整数组覆盖）；若仍有活动 `Alignment` 或 `ExpressionCandidate` 引用某 `symbol_id`，删除该符号须在规划期报错 `referenced_local_symbol`（除非先修订/退役引用者）；
   - **升格备选**：若负责人裁决需要对单个符号直接挂 `Debt` 或跨多个 `DialectScope` 独立流转 `LifecycleStatus`，可在 E3 改为顶层 `local_symbol`（`mathscape:local-symbol/<64-hex>`）并保留 `DialectScope.local_symbols` 只读兼容视图。
 - **读回与重开**：通过所属 `DialectScope` 的 `graph.get` 读回；`graph.neighborhood` 为指向该 `symbol_id` 的 `Alignment` 保留 `source_symbol_id` 标注。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E3.1 候选 JSON：有效请求 / 失败请求（<code>DialectScope.local_symbols</code>）</summary>
@@ -632,7 +644,7 @@
 - **分类与理由**：`可定位的内嵌字段`（`SourceSemanticUnit.local_references[]`，寻址键 `<unit_id>#ref/<ref_id>`）。[unit.rs](../../crates/mathscape-domain/src/source/unit.rs) 已有 `LocalReference` 类型与严格状态不变量（`resolved` 必须恰好 1 个目标、`unresolved` 必须 0 个目标），E3 只需补 `ref_id` 并暴露到 `SourceUnitDraft` / `SourceUnitChanges`。
 - **防误判硬规则**：`status ∈ {unresolved, candidate, ambiguous, broken}` 的 `LocalReference` **绝不**投影为 `SourceUnitRelation(cites)` 依赖边；只有当用户或后续提案显式建立 `SourceUnitRelation(cites)` 时才视为书内依赖成立。
 - **等价独立性证明**：按 `ref_id` 定位与 diff；`source_span` 必须归属同一 `SourceArtifact`；修订单元时保留历史 revision。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E3.1a 候选 JSON：有效请求 / 失败请求（<code>source_unit.local_references</code>）</summary>
@@ -696,10 +708,10 @@
   - **Agent 可提议的种类**：`source_quote`（须带 `source_spans`）、`computation`（**必须**引用本地已存在的 `sage_receipt` ID，服务端校验存在性与 `exactness` 摘要）、`counterexample`（须带具体赋值/见证结构 `witness_summary`，若附计算结论须引 `sage_receipt` 或 `source_spans`；**必须**写明 `refutation_scope`：`step | branch | transport_direction | adapter | statement`）、`llm_analysis`（明确标注非证明、非证书）。
   - **服务端代填/受控种类**：`typecheck` 与 `kernel_certificate` 的 `evidence` 记录可由 Agent 提议“引用挂载”，但**必须**绑定服务端已签发的 `lean_receipt` ID 且服务端重校验其 `status == "passed"` 与目标摘要；禁止 Agent 自行捏造回执 ID 或内联伪造结果（否则 `invalid_receipt_ref` / `forbidden_evidence_kind`）。`parser_output` 与 `human_review` 仅由系统解析或用户显式审核动作签发。
   - **禁止“只剩一句说明”**：除 `llm_analysis` 外，`source_spans` 与 `receipt_refs` 至少一者非空（`counterexample` 若纯手工构造则须有非空 `witness_assignment` + `expected_vs_actual`，仍明确标记 `unverified_witness`）。
-- **身份与修订**：`evidence_kind`、`receipt_refs`、`source_spans`、`refutation_scope`、`witness_summary` 为身份字段；`summary`、`supports`（追加关联对象，或优先由被支持对象反指以保持依赖单向）、`caveats` 支持 `edit`；支持 `retire`。
+- **身份与修订**：`evidence_kind`、`receipt_refs`、`source_spans`、`refutation_scope`、`broken_guards`（可选 `["<guard_id>", ...]`，见 `E-H1`）、`witness_summary` 为身份字段；`summary`、`supports`（追加关联对象，或优先由被支持对象反指以保持依赖单向）、`caveats` 支持 `edit`；支持 `retire`。
 - **端点与引用**：`supports` → 任意活动 `SemanticEntity` / `Alignment` / `ProofTransition` / `Inference` / `Transport` / `Macro` / `TheoryAdapter` / `Debt`；`source_spans` → `SourceSpan[]`；`receipt_refs` → 系统回执 store（`mathscape:sage-receipt/...`、Lean 校验回执、`mathscape:scene/...` / `mathscape:sketch/...` 仅作 `illustration`，不得冒充 `computation` 精确结论）。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（`evidences`、`backed_by_span`、`backed_by_receipt`）；前端审核页点击可直达原 `sage.probe` / `lean.check` 回执或原文 span。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E3.2 候选 JSON：有效请求 / 失败请求（<code>evidence</code>）</summary>
@@ -757,7 +769,7 @@
 - **身份与修订**：`representation_core`、`granularity` 为身份字段；`label`、`preferred_operators`、`cost_notes`、`task_context`、`audience_kind`（`learner_intro | learner_proof | cas_probe | lean_kernel | general`）、`description` 支持 `edit`；支持 `retire`（仍有活动 `RepresentationBinding` 引用时阻断）。
 - **端点与引用**：`representation_core` → 必填 `RepresentationCore`。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（`profile_of`、`used_by_binding`）。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E3.3 候选 JSON：有效请求 / 失败请求（<code>operational_profile</code>）</summary>
@@ -807,7 +819,7 @@
   - 至少提供 `symbol_map` 或 `assumption_map` 之一非空（禁止空壳适配器冒充映射）。
 - **端点与引用**：`source` → `DialectScope` 或 `SemanticEntity(theory)`；`target_theory` → `SemanticEntity(theory)`；`evidence_refs` → `Evidence[]` / `SourceSpan[]`。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（`adapts_from`、`adapts_to`、`applied_by`）。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E3.4 候选 JSON：有效请求 / 失败请求（<code>theory_adapter</code>）</summary>
@@ -892,8 +904,8 @@
   2. 可定位 `LocalSymbol`（`{"dialect_scope": "<id>", "symbol_id": "<sid>"}`，若 E-D3 改选顶层 `LocalSymbol` 则改为 `<local-symbol id>`）；
   3. `ExpressionCandidate`；
   4. `SemanticEntity`（此时 `source_context` 填写源端 `home_theory` 或显式 `uncontextualized` 理由）。
-  同时新增可选 `theory_adapter`（指向 `TheoryAdapter`）与 `evidence_refs`（指向 `Evidence[]`）。
-- **负责人结论**：`待裁决`。
+  同时新增可选 `theory_adapter`（指向 `TheoryAdapter`）、`target_guards`（可选 `["<guard_id>", ...]`，见 `E-H1`）与 `evidence_refs`（指向 `Evidence[]`）。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E3.5 候选 JSON：有效请求 / 失败请求（<code>alignment</code> 源端扩展与适配器复用）</summary>
@@ -955,7 +967,7 @@
   - `conclusion` 出现在 `premises` 中时以 `self_cyclic_inference` 阻断；`expands_to` 成环以 `inference_expansion_cycle` 阻断。
 - **端点与引用**：`conclusion` / `premises[]` → `ProofState`；`representation` → `RepresentationCore`；`witness_transition` → 可选 `ProofTransition`；`macro_ref` → 可选 `Macro`；`expands_to[]` → `Inference`；`evidence_refs[]` → `Evidence`。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（`concludes`、`has_premise`、`in_representation`、`expands_to`、`invokes_macro`、`witnessed_by`）。前端渲染必须同时标注“搜索方向”或“证书方向”（默认箭头按 `premises → conclusion` 证书方向并带 AND 汇合标记）。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E4.1 候选 JSON：有效请求 / 失败请求（<code>inference</code>）</summary>
@@ -1011,7 +1023,7 @@
   - 服务端按 `rebuild_evidence_refs` 是否含有效 `kernel_certificate` 自动派生只读 `verification_status`（`unverified_candidate | computation_checked | verified`）；无 `kernel_certificate` 时绝不标为 `verified`（RDTX §9.4）。
 - **端点与引用**：`source_representation` / `target_representation` → `RepresentationCore`；`rebuild_evidence_refs` / `reverse_evidence_refs` → `Evidence[]`；`witness_transitions` → `ProofTransition[]`。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（投影为 `transports_from` / `transports_to` 跨表示有向边，主地图在 `RepresentationCore` 之间直接可见，并区分 `equivalence` 双向与 `one_way` 单向箭头）、`workspace.search(kinds=["transport"])`。
-- **负责人结论**：`待裁决`（见 **E-D1**）。
+- **负责人结论**：`已裁决·采纳方案 A（待 E4 实现与 E5 核销，见 E-D1）`。
 
 > `transport` 的完整有效/失败 JSON（含 `R_seq → R_fps` 与 `x = 1` 拒绝代值）直接展开在 **§4**，此处不重复占篇幅。
 
@@ -1021,14 +1033,14 @@
   - `ExtensionEvent` → **`可追溯派生`**（由创建该 `Macro` 或 `SemanticEntity` 的 `ChangeSet` 接受记录与 `EntityHeader.generation_run` 直接回溯，不另建实体）；
   - `Macro` → 独立可复用产物；
   - 调用 `Macro` 的步骤 → `Inference(level="macro_level", macro_ref=...)`。
-- **身份与修订**：`extension_kind`（`definitional | propositional | witness | interface | bridge | schema`）、`parameters`、`contract` 为身份字段；`label`、`declaration`（可选 `SemanticEntity(declaration)`）、`method_pattern`（可选 `SemanticEntity(method_pattern)`）、`expansion_refs`（`ProofTransition[]` / `Inference[]` / `Transport[]` / 外部可验证 `Evidence` 信任边界）、`trust_boundary_note`、`scope`（`local_proof | document | theory | library | global`）、`reuse_sites`（**由服务端从 `Inference.macro_ref` 反查派生，或允许可选非权威线索**）、`value_notes`（把 `validity` 与 `compression_value` / `transfer_value` / `pedagogical_value` 明确分离，不以正确性冒充压缩价值）、`evidence_refs` 支持 `edit`；支持 `retire`（仍有活动 `Inference.macro_ref` 引用时阻断或提示）。
+- **身份与修订**：`extension_kind`（`definitional | propositional | witness | interface | bridge | schema`）、`parameters`、`contract` 为身份字段；`label`、`declaration`（可选 `SemanticEntity(declaration)`）、`method_pattern`（可选 `SemanticEntity(method_pattern)`）、`expansion_refs`（`ProofTransition[]` / `Inference[]` / `Transport[]` / 外部可验证 `Evidence` 信任边界）、`trust_boundary_note`、`trigger_cues`（`StructuredText[]`，可选，见 `E-H2`）、`scope`（`local_proof | document | theory | library | global`）、`reuse_sites`（**由服务端从 `Inference.macro_ref` 反查派生，或允许可选非权威线索**）、`value_notes`（把 `validity` 与 `compression_value` / `transfer_value` / `pedagogical_value` 明确分离，不以正确性冒充压缩价值）、`evidence_refs` 支持 `edit`；支持 `retire`（仍有活动 `Inference.macro_ref` 引用时阻断或提示）。
 - **硬校验（可展开性与防无限递归）**：
   - `expansion_refs` 与 `trust_boundary_note`（须附 `evidence_refs`）不得同时为空（否则 `unexpandable_macro`）；
   - 沿 `Macro → expansion_refs(Inference) → macro_ref` 做依赖图判环，成环直接以 `macro_cycle` 阻断；
   - `validity` 轴由服务端依据 `evidence_refs` 与 `expansion_refs` 是否含未结 `Debt` / `kernel_certificate` 派生，不接受 Agent 写入。
 - **端点与引用**：`declaration` → `SemanticEntity(declaration)`；`method_pattern` → `SemanticEntity(method_pattern)`；`expansion_refs` → `ProofTransition | Inference | Transport | Evidence`；`evidence_refs` → `Evidence`。
 - **读回与重开**：`graph.get`、`graph.neighborhood`（`implements_method`、`expands_to`、`invoked_by`、`defined_by_declaration`）、`workspace.search(kinds=["macro"])`。
-- **负责人结论**：`待裁决`。
+- **负责人结论**：`已裁决·按推荐（待实现与 E5 核销）`。
 
 <details>
 <summary>E4.3 候选 JSON：有效请求 / 失败请求（<code>macro</code>）</summary>
@@ -1537,10 +1549,10 @@
 
 ### 6.2 串行落地顺序
 
-1. **E1**（待 `E-D1 ~ E-D4` 拍板或单批确认 E1）：`mathematical_object`、`proof`（`outline_only` 态）、`method_pattern`（含双实例升格与 `ExclusionSpec`）。触点最小，优先验证共享实体全链。
-2. **E2**（待 `E-D2`）：`proof_context`（含 `LocalAssumption` 与 `effective_context_hash`）、`proof_state`、`proof_transition`（含兄弟分支假设拦截）、`expression_candidate` + `Debt.attached_to` 扩展到证明局部 + `proof` 挂接 `root_state`/`transition_refs`。
-3. **E3**（待 `E-D3`）：`DialectScope.parent_scope`（判环）与 `local_symbols[].symbol_id`、`source_unit.local_references`、`evidence`（接入 `sage_receipt` / `lean_receipt` 签发校验）、`operational_profile`、`theory_adapter`、`Alignment` 源端扩展与 `adapter`/`evidence_refs`。
-4. **E4**（待 `E-D1` / `E-D4`）：`inference`、`transport`、`macro`（含防环与 `ExtensionEvent` 派生）、`Debt` 全端点与 `FailureMode` 扩展、`method_pattern.macro_refs`、以及 `RepresentationCore` 编辑白名单审查。
+1. **E1**（已拍板）：`mathematical_object`、`proof`（`outline_only` 态）、`method_pattern`（含双实例升格、`trigger_cues` 与 `ExclusionSpec`）。触点最小，优先验证共享实体全链。
+2. **E2**（已拍板 `E-D2`）：`proof_context`（含 `LocalAssumption` 与 `effective_context_hash`）、`proof_state`、`proof_transition`（含兄弟分支假设拦截与 `instantiations`）、`expression_candidate` + `Debt.attached_to` 扩展到证明局部 + `proof` 挂接 `root_state`/`transition_refs`。
+3. **E3**（已拍板 `E-D3`）：`DialectScope.parent_scope`（判环）与 `local_symbols[].symbol_id`、`source_unit.local_references`、`evidence`（接入 `sage_receipt` / `lean_receipt` 签发校验与 `broken_guards`）、`operational_profile`、`theory_adapter`、`Alignment` 源端扩展与 `adapter`/`target_guards`/`evidence_refs`、`RepresentationBinding.symbol_map[].symbol_id`。
+4. **E4**（已拍板 `E-D1` / `E-D4`）：`inference`、`transport`（方案 A）、`macro`（含防环、`trigger_cues` 与 `ExtensionEvent` 派生）、`Debt` 全端点与 `FailureMode` 扩展、`method_pattern.macro_refs`、以及 `RepresentationCore` 编辑白名单审查。
 5. **E5**（待 E1–E4 与 R3/R4）：逐类核销本矩阵并输出实跑验收记录。
 
 ### 6.3 E5 验收测试矩阵
