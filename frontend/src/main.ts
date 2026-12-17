@@ -924,6 +924,7 @@ eventBus.on("open-mounted-file", (detail) => {
       detail.mountId,
       detail.relPath,
       {
+        targetInquiryId: detail.targetInquiryId ?? null,
         title: detail.title,
         onFrozen: detail.onFrozen,
         onRegistered: detail.onRegistered,

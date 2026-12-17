@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  GROUP_FORMS, RECEIPT_GROUPS, canResolve, groupOf, lensObjects, modeHint, modeLabel, receiptCoveredObjects, modeRequirement, questionText, receiptMarkdown,
-  receiptSummary, servesLines, understoodReceipts,
+  GROUP_FORMS, RECEIPT_GROUPS, canResolve, childrenOf, focusCapsuleParts, groupOf, lensObjects, modeHint, modeLabel,
+  parentOf, receiptCoveredObjects, modeRequirement, questionText, receiptMarkdown,
+  receiptSummary, servesLines, subInquiryProgress, understoodReceipts,
 } from "../../src/inquiry/model";
 import type { InquiryReceipt } from "../../src/inquiry/api";
 
@@ -79,5 +80,62 @@ describe("inquiry model", () => {
     };
     expect(lensObjects(view).sort()).toEqual(["u1", "u2", "u3", "u9"]);
     expect(receiptCoveredObjects(view).sort()).toEqual(["u2", "u3"]);
+  });
+
+  it("supports 2-level sub-inquiry progress, parent lens aggregation, parent resolution, and capsule breadcrumbs", () => {
+    const cs = (id: string, objects: string[]) => ({ changeSetId: id, investigationId: "i", title: id, state: "staged", origin: "proposal" as const, recordedAt: "t", objects });
+    const parent = {
+      inquiry_id: "q-parent",
+      parent_id: null,
+      text: "补充完整机器视觉项目下的理论基础",
+      refined_text: null,
+      status: "open" as const,
+      serving: [cs("cs-p", ["u-p"])],
+      anchors: [{ kind: "map_object" as const, object_id: "u-anchor" }],
+      receipts: [] as InquiryReceipt[],
+    };
+    const child1 = {
+      inquiry_id: "q-c1",
+      parent_id: "q-parent",
+      text: "相机径向畸变标定",
+      refined_text: null,
+      status: "open" as const,
+      serving: [cs("cs-c1", ["u-c1"])],
+      anchors: [],
+      receipts: [receipt({ receipt_id: "r-c1", inquiry_id: "q-c1", covers: ["cs-c1"], self_assessment: "understood" })],
+    };
+    const child2 = {
+      inquiry_id: "q-c2",
+      parent_id: "q-parent",
+      text: "特征检测视角",
+      refined_text: null,
+      status: "open" as const,
+      serving: [cs("cs-c2", ["u-c2"])],
+      anchors: [],
+      receipts: [] as InquiryReceipt[],
+    };
+    const all = [parent, child1, child2];
+
+    expect(childrenOf(all, "q-parent").map(c => c.inquiry_id)).toEqual(["q-c1", "q-c2"]);
+    expect(parentOf(all, child1)?.inquiry_id).toBe("q-parent");
+    expect(parentOf(all, parent)).toBeNull();
+    expect(subInquiryProgress(all, "q-parent")).toEqual({ total: 2, answered: 0 });
+
+    // Parent cannot resolve while child1 is still open even though child1 has an understood receipt.
+    expect(canResolve(parent, all)).toBe(false);
+    // Once child1 is answered, parent becomes resolvable backed by child1's understood receipt.
+    const allAnswered = [parent, { ...child1, status: "answered" as const }, child2];
+    expect(subInquiryProgress(allAnswered, "q-parent")).toEqual({ total: 2, answered: 1 });
+    expect(canResolve(parent, allAnswered)).toBe(true);
+
+    // Map lens: parent aggregates parent + children; child stays scoped to itself.
+    expect(lensObjects(parent, all).sort()).toEqual(["u-anchor", "u-c1", "u-c2", "u-p"]);
+    expect(receiptCoveredObjects(parent, all)).toEqual(["u-c1"]);
+    expect(lensObjects(child1, all)).toEqual(["u-c1"]);
+    expect(lensObjects(child2, all)).toEqual(["u-c2"]);
+
+    // Focus capsule breadcrumbs.
+    expect(focusCapsuleParts(parent, all)).toEqual({ parentLabel: null, label: "补充完整机器视觉项目下的理论基础" });
+    expect(focusCapsuleParts(child1, all, 10)).toEqual({ parentLabel: "补充完整机器视觉项目…", label: "相机径向畸变标定" });
   });
 });

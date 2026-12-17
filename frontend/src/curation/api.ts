@@ -191,13 +191,25 @@ export const listMountedRootEntries = (
   mountId: string,
   relDir: string | null,
   investigationId: string | null,
-) => safeInvoke<MountedDirListing>("list_mounted_root_entries", { mountId, relDir, investigationId });
+  targetInquiryId?: string | null,
+) => safeInvoke<MountedDirListing>("list_mounted_root_entries", {
+  mountId,
+  relDir,
+  investigationId,
+  targetInquiryId: targetInquiryId ?? null,
+});
 
 export const readMountedFile = (
   mountId: string,
   relPath: string,
   investigationId: string | null,
-) => safeInvoke<MountedFilePreview>("read_mounted_file", { mountId, relPath, investigationId });
+  targetInquiryId?: string | null,
+) => safeInvoke<MountedFilePreview>("read_mounted_file", {
+  mountId,
+  relPath,
+  investigationId,
+  targetInquiryId: targetInquiryId ?? null,
+});
 
 export const freezeMountedFiles = (
   inquiryId: string,

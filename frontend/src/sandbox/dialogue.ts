@@ -553,7 +553,9 @@ export class SandboxDialogueDock {
         void this.sendAutomatedPrompt(prompt, request.inquiry_id ?? null);
       },
       onAskPrompt: (prompt, inquiryId) => void this.sendAutomatedPrompt(prompt, inquiryId),
-      onCreateInquiry: (question, parentInquiryId) => this.inquiries.createSubInquiry(question, parentInquiryId),
+      onCreateInquiry: async (question, parentInquiryId) => {
+        await this.inquiries.createSubInquiry(question, parentInquiryId);
+      },
       onShelfChanged: () => this.inquiries.refresh(),
       onOpenTab: () => this.setTab("curation"),
       onSummaryChange: (summary) => this.updateCurationTabBadge(summary),

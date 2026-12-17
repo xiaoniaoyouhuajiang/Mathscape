@@ -137,16 +137,25 @@ pub(crate) fn prepare(
     payload.insert("listener_rule".into(), json!(LISTENER_RULE));
     payload.insert("mode_focus".into(), json!(mode_focus(inquiry.mode)));
     payload.insert("machine_check_rule".into(), json!(MACHINE_CHECK_RULE));
-    payload.insert(
-        "inquiry".into(),
-        json!({
-            "inquiry_id": inquiry.inquiry_id,
-            "text": inquiry.text,
-            "refined_text": inquiry.refined_text,
-            "mode": inquiry.mode,
-            "status": inquiry.status,
-        }),
-    );
+    let parent = inquiry
+        .parent_id
+        .as_deref()
+        .and_then(|pid| store.get_inquiry(pid).ok().flatten());
+    let mut inquiry_json = json!({
+        "inquiry_id": inquiry.inquiry_id,
+        "text": inquiry.text,
+        "refined_text": inquiry.refined_text,
+        "mode": inquiry.mode,
+        "status": inquiry.status,
+    });
+    if let Some(parent) = parent {
+        inquiry_json["parent"] = json!({
+            "inquiry_id": parent.inquiry_id,
+            "text": parent.text,
+            "refined_text": parent.refined_text,
+        });
+    }
+    payload.insert("inquiry".into(), inquiry_json);
     let mut item = json!({
         "receipt_id": receipt.receipt_id,
         "form": receipt.form,

@@ -1424,3 +1424,29 @@ pub(crate) fn list_mounted_roots(
         ),
     }
 }
+
+/// Active mounted roots effective for `inquiry_id`: the inquiry's own active
+/// mounts followed by any active mounts inherited from its parent inquiry
+/// (deduplicated by `root_path`).
+pub(crate) fn list_effective_mounted_roots(
+    connection: &Connection,
+    inquiry_id: &str,
+) -> Result<Vec<InquiryMountedRoot>, SqliteStoreError> {
+    let mut roots = list_mounted_roots(connection, Some(inquiry_id), false)?;
+    let parent_id: Option<String> = connection
+        .query_row(
+            "SELECT parent_id FROM inquiries WHERE inquiry_id = ?1",
+            [inquiry_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(parent_id) = parent_id {
+        for mount in list_mounted_roots(connection, Some(&parent_id), false)? {
+            if !roots.iter().any(|own| own.root_path == mount.root_path) {
+                roots.push(mount);
+            }
+        }
+    }
+    Ok(roots)
+}

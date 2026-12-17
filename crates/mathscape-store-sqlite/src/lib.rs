@@ -841,6 +841,13 @@ impl SqliteArtifactStore {
         curation::list_mounted_roots(&self.connection, inquiry_id, include_detached)
     }
 
+    pub fn list_effective_inquiry_mounted_roots(
+        &self,
+        inquiry_id: &str,
+    ) -> Result<Vec<InquiryMountedRoot>, SqliteStoreError> {
+        curation::list_effective_mounted_roots(&self.connection, inquiry_id)
+    }
+
     pub fn list_inquiry_links(&self) -> Result<Vec<InquiryLink>, SqliteStoreError> {
         inquiries::list_inquiry_links(&self.connection)
     }

@@ -326,6 +326,27 @@ pub(crate) fn understood_receipt_ids(
     Ok(ids.collect::<Result<_, _>>()?)
 }
 
+/// Ids of live `understood` receipts owned by direct sub-inquiries that have
+/// already been marked `answered`. These allow an umbrella parent inquiry to
+/// resolve with an optional synthesis summary without duplicating receipts.
+pub(crate) fn answered_children_understood_receipt_ids(
+    connection: &Connection,
+    parent_inquiry_id: &str,
+) -> Result<Vec<String>, SqliteStoreError> {
+    let mut stmt = connection.prepare(
+        "SELECT r.receipt_id
+         FROM inquiry_receipts r
+         JOIN inquiries c ON c.inquiry_id = r.inquiry_id
+         WHERE c.parent_id = ?1
+           AND c.status = 'answered'
+           AND r.self_assessment = 'understood'
+           AND r.withdrawn_at IS NULL
+         ORDER BY r.created_at ASC, r.receipt_id ASC",
+    )?;
+    let ids = stmt.query_map([parent_inquiry_id], |row| row.get(0))?;
+    Ok(ids.collect::<Result<_, _>>()?)
+}
+
 fn check_covers(
     connection: &Connection,
     covers: &[String],
@@ -499,7 +520,8 @@ fn live_receipt(
 }
 
 /// An answered inquiry keeps at least one understood receipt: taking the last
-/// one away needs the user to reopen the inquiry first.
+/// one away needs the user to reopen the inquiry first. Also protects an
+/// answered parent inquiry whose resolution is backed solely by this receipt.
 fn keep_answered_backed(
     tx: &Transaction<'_>,
     receipt: &InquiryReceipt,
@@ -507,7 +529,9 @@ fn keep_answered_backed(
     if receipt.self_assessment != Some(SelfAssessment::Understood) {
         return Ok(());
     }
-    let answered = get_inquiry(tx, &receipt.inquiry_id)?
+    let owner = get_inquiry(tx, &receipt.inquiry_id)?;
+    let answered = owner
+        .as_ref()
         .is_some_and(|inquiry| inquiry.status == InquiryStatus::Answered);
     let others = understood_receipt_ids(tx, &receipt.inquiry_id)?
         .into_iter()
@@ -516,6 +540,22 @@ fn keep_answered_backed(
         return Err(invariant(
             "this is the last understood receipt of an answered inquiry; reopen the inquiry first",
         ));
+    }
+    if let Some(parent_id) = owner
+        .as_ref()
+        .and_then(|inquiry| inquiry.parent_id.as_deref())
+        && get_inquiry(tx, parent_id)?
+            .is_some_and(|parent| parent.status == InquiryStatus::Answered)
+    {
+        let parent_has_own = !understood_receipt_ids(tx, parent_id)?.is_empty();
+        let other_child_backing = answered_children_understood_receipt_ids(tx, parent_id)?
+            .into_iter()
+            .any(|id| id != receipt.receipt_id);
+        if !parent_has_own && !other_child_backing {
+            return Err(invariant(
+                "this is the last understood receipt backing the answered parent inquiry; reopen the parent inquiry first",
+            ));
+        }
     }
     Ok(())
 }

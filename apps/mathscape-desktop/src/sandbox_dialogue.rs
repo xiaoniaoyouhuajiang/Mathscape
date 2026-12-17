@@ -878,19 +878,37 @@ fn record_pi_ink_receipt(
 }
 
 /// The question the user has in focus for this message (learner layer).
-fn inquiry_focus_note(inquiry: &mathscape_store_sqlite::Inquiry) -> ContextNote {
+/// When focused on a sub-inquiry, carries lightweight parent context so the
+/// agent keeps the umbrella goal in mind while respecting the sub-inquiry's
+/// own scope and mode (D21).
+fn inquiry_focus_note(
+    inquiry: &mathscape_store_sqlite::Inquiry,
+    parent: Option<&mathscape_store_sqlite::Inquiry>,
+) -> ContextNote {
+    let mut body = json!({
+        "inquiry_id": inquiry.inquiry_id,
+        "text": inquiry.text,
+        "refined_text": inquiry.refined_text,
+        "mode": inquiry.mode,
+        "status": inquiry.status,
+    });
+    if let Some(parent) = parent {
+        body["parent"] = json!({
+            "inquiry_id": parent.inquiry_id,
+            "text": parent.text,
+            "refined_text": parent.refined_text,
+        });
+    }
+    let intro = if parent.is_some() {
+        "用户这条消息聚焦在某个总问题下的具体子问题上；回答与提案应严格围绕当前子问题的范围与主模式（提案的 serves 写当前子问题的 inquiry_id），同时把 parent 作为大局背景参考（父问题的只读挂载目录与资料区已自动向当前子问题共享）："
+    } else {
+        "用户这条消息聚焦在自己的问题上；回答和提案都应服务它（提案的 serves 写这个 inquiry_id，按主模式决定扩图深度）："
+    };
     ContextNote {
         key: "mathscape.inquiry_focus".to_owned(),
         text: format!(
-            "用户这条消息聚焦在自己的问题上；回答和提案都应服务它（提案的 serves 写这个 inquiry_id，按主模式决定扩图深度）：\n{}",
-            serde_json::to_string_pretty(&json!({
-                "inquiry_id": inquiry.inquiry_id,
-                "text": inquiry.text,
-                "refined_text": inquiry.refined_text,
-                "mode": inquiry.mode,
-                "status": inquiry.status,
-            }))
-            .unwrap_or_default()
+            "{intro}\n{}",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
         ),
     }
 }
@@ -1746,7 +1764,11 @@ impl SandboxDialogueState {
                 if let (Some(id), Some(store)) = (focus.as_deref(), store.as_ref())
                     && let Some(inquiry) = store.get_inquiry(id).map_err(|e| e.to_string())?
                 {
-                    extra_notes.push(inquiry_focus_note(&inquiry));
+                    let parent = inquiry
+                        .parent_id
+                        .as_deref()
+                        .and_then(|pid| store.get_inquiry(pid).ok().flatten());
+                    extra_notes.push(inquiry_focus_note(&inquiry, parent.as_ref()));
                 }
                 if let Some(note) = store.as_ref().and_then(|store| {
                     curation::shelf_note(store, &investigation_id, focus.as_deref())
@@ -1758,7 +1780,7 @@ impl SandboxDialogueState {
                     .and_then(|fid| {
                         store
                             .as_ref()
-                            .and_then(|s| s.list_inquiry_mounted_roots(Some(fid), false).ok())
+                            .and_then(|s| s.list_effective_inquiry_mounted_roots(fid).ok())
                     })
                     .unwrap_or_default()
                     .into_iter()

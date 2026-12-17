@@ -39,8 +39,9 @@ import {
   type InquiryStatus, type InquiryView, type ReceiptForm, type SelfAssessment,
 } from "./api";
 import {
-  GROUP_FORMS, RECEIPT_GROUPS, assessmentLabel, canResolve, formLabel, groupLabel, groupOf, isCodeForm,
-  lensObjects, modeHint, modeLabel, modeRequirement, questionText, receiptCoveredObjects, receiptMarkdown, receiptSummary, statusLabel,
+  GROUP_FORMS, RECEIPT_GROUPS, assessmentLabel, canResolve, childrenOf, focusCapsuleParts, formLabel, groupLabel, groupOf, isCodeForm,
+  lensObjects, modeHint, modeLabel, modeRequirement, parentOf, questionText, receiptCoveredObjects, receiptMarkdown, receiptSummary,
+  statusLabel, subInquiryProgress, understoodReceipts,
   type ReceiptGroup,
 } from "./model";
 import "./inline.css";
@@ -182,6 +183,12 @@ export class InquiryDock {
   private readonly mountListings = new Map<string, MountListingState>();
   private readonly freezingFiles = new Set<string>();
   private readonly browsedMountedFiles = new Map<string, Map<string, FreezeCandidate>>();
+  private readonly subDraftMode = new Map<string, InquiryMode>();
+  private readonly subDraftText = new Map<string, string>();
+
+  private mountKey(inquiryId: string, mountId: string): string {
+    return `${inquiryId}\u0000${mountId}`;
+  }
   private readonly onDocumentKeydown = (event: KeyboardEvent): void => {
     if (!this.isOpen || event.key !== "Escape" || event.defaultPrevented) return;
     for (const modal of document.querySelectorAll<HTMLElement>(".pi-lab-overlay, [role='dialog'][aria-modal='true']")) {
@@ -246,17 +253,22 @@ export class InquiryDock {
     this.setFocus(inquiryId, pulse);
   }
 
-  /** Creates a user-owned sub-question from a dossier suggestion. */
-  async createSubInquiry(question: string, parentInquiryId: string | null): Promise<void> {
+  /** Creates a user-owned sub-question (strict 2-level cap: attaches to top-level parent). */
+  async createSubInquiry(question: string, parentInquiryId: string | null, explicitMode?: InquiryMode): Promise<boolean> {
     const trimmed = question.trim();
-    if (!trimmed || !this.investigationId) return;
-    const parent = parentInquiryId ? this.board?.inquiries.find(item => item.inquiry_id === parentInquiryId) : null;
-    const mode = parent?.mode ?? this.mode;
+    if (!trimmed || !this.investigationId) return false;
+    const rawParent = parentInquiryId ? this.board?.inquiries.find(item => item.inquiry_id === parentInquiryId) : null;
+    const effectiveParentId = rawParent?.parent_id ?? parentInquiryId;
+    const effectiveParent = effectiveParentId
+      ? this.board?.inquiries.find(item => item.inquiry_id === effectiveParentId) ?? rawParent
+      : null;
+    const mode = explicitMode ?? effectiveParent?.mode ?? this.mode;
     const ok = await this.run(() =>
-      createInquiry({ text: trimmed, mode, parent_id: parentInquiryId }, this.investigationId));
+      createInquiry({ text: trimmed, mode, parent_id: effectiveParentId }, this.investigationId));
     if (ok) {
-      this.toast(t("curation.dossier.addedAsInquiry", { question: summary(trimmed) }), "success");
+      this.toast(t("inquiry.sub.addedToast", { question: summary(trimmed) }), "success");
     }
+    return ok;
   }
 
   /** Whether a dialogue message can be kept as a receipt (a question is focused). */
@@ -384,7 +396,8 @@ export class InquiryDock {
    * open lens without the empty-question hint.
    */
   private setLens(view: InquiryView | null, quiet = false): void {
-    const objects = view ? lensObjects(view) : [];
+    const all = this.board?.inquiries ?? [];
+    const objects = view ? lensObjects(view, all) : [];
     if (!view || objects.length === 0) {
       if (view && !quiet) this.toast(t("inquiry.lens.empty"), "error");
       if (this.lensId === null) return;
@@ -396,7 +409,7 @@ export class InquiryDock {
         active: true,
         question: summary(questionText(view)),
         domainIds: objects,
-        receiptDomainIds: receiptCoveredObjects(view),
+        receiptDomainIds: receiptCoveredObjects(view, all),
       });
     }
     this.renderCapsule(false);
@@ -425,9 +438,16 @@ export class InquiryDock {
     capsule.setAttribute("aria-label", t("inquiry.focus.label"));
     const main = button("", "inquiry-focus-main", () => void this.expand());
     main.title = t("inquiry.focus.switch");
+    const { parentLabel, label } = focusCapsuleParts(view, this.board?.inquiries ?? []);
+    main.append(el("span", "inquiry-focus-eyebrow", t("inquiry.focus.eyebrow")));
+    if (parentLabel) {
+      main.append(
+        el("span", "inquiry-focus-parent", parentLabel),
+        el("span", "inquiry-focus-sep", "/"),
+      );
+    }
     main.append(
-      el("span", "inquiry-focus-eyebrow", t("inquiry.focus.eyebrow")),
-      el("span", "inquiry-focus-text", summary(questionText(view))),
+      el("span", "inquiry-focus-text", summary(label)),
       el("span", `inquiry-mode-chip mode-${view.mode}`, modeLabel(view.mode)),
     );
     const lensOn = this.lensId === view.inquiry_id;
@@ -510,13 +530,26 @@ export class InquiryDock {
       return section;
     }
     section.append(el("div", "inquiry-inline-heading", t("inquiry.list.heading", { count: board.inquiries.length })));
-    for (const inquiry of [...board.inquiries].reverse()) section.append(this.questionRow(inquiry));
+    const byId = new Set(board.inquiries.map(item => item.inquiry_id));
+    const topLevel = board.inquiries.filter(item => !item.parent_id || !byId.has(item.parent_id));
+    for (const inquiry of [...topLevel].reverse()) {
+      section.append(this.questionRow(inquiry, board.inquiries, false));
+      const children = childrenOf(board.inquiries, inquiry.inquiry_id);
+      if (children.length > 0) {
+        const subList = el("div", "inquiry-sublist");
+        for (const child of children) {
+          subList.append(this.questionRow(child, board.inquiries, true));
+        }
+        section.append(subList);
+      }
+    }
     return section;
   }
 
-  private questionRow(inquiry: InquiryView): HTMLElement {
-    const row = el("div", `inquiry-row status-${inquiry.status}`);
+  private questionRow(inquiry: InquiryView, allInquiries: InquiryView[], isChild: boolean): HTMLElement {
+    const row = el("div", `inquiry-row status-${inquiry.status}${isChild ? " is-child" : ""}`);
     row.dataset.inquiryId = inquiry.inquiry_id;
+    if (inquiry.parent_id) row.dataset.parentId = inquiry.parent_id;
     const focused = inquiry.inquiry_id === this.focused;
     row.classList.toggle("is-focused", focused);
     const main = button("", "inquiry-row-main", () => {
@@ -530,6 +563,15 @@ export class InquiryDock {
       el("span", `inquiry-mode-chip mode-${inquiry.mode}`, modeLabel(inquiry.mode)),
       el("span", "inquiry-row-meta", `${statusLabel(inquiry.status)} · ${t("inquiry.field.servingShort", { count: inquiry.serving.length })}`),
     );
+    if (!isChild) {
+      const prog = subInquiryProgress(allInquiries, inquiry.inquiry_id);
+      if (prog.total > 0) {
+        const badgeText = prog.answered > 0
+          ? t("inquiry.sub.progress", { answered: prog.answered, total: prog.total })
+          : t("inquiry.sub.countShort", { count: prog.total });
+        main.append(el("span", `inquiry-sub-progress${prog.answered === prog.total ? " is-complete" : ""}`, badgeText));
+      }
+    }
     const open = this.expandedId === inquiry.inquiry_id;
     const more = button("⋯", "inquiry-row-more", () => {
       this.expandedId = open ? null : inquiry.inquiry_id;
@@ -544,6 +586,19 @@ export class InquiryDock {
 
   private questionDetails(inquiry: InquiryView): HTMLElement {
     const details = el("div", "inquiry-row-details");
+    const all = this.board?.inquiries ?? [];
+    const parent = parentOf(all, inquiry);
+    if (parent) {
+      const banner = el("div", "inquiry-parent-banner");
+      banner.append(
+        el("span", "inquiry-parent-banner-text", t("inquiry.sub.parentBanner", { parent: summary(questionText(parent)) })),
+        button(t("inquiry.sub.backToParent"), "sandbox-btn sandbox-btn-quiet inquiry-parent-back", () => {
+          this.expandedId = parent.inquiry_id;
+          this.render();
+        }),
+      );
+      details.append(banner);
+    }
     if (inquiry.refined_text && inquiry.refined_text !== inquiry.text) {
       details.append(el("p", "inquiry-inline-hint", t("inquiry.field.original", { text: inquiry.text })));
     }
@@ -569,9 +624,6 @@ export class InquiryDock {
       if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); save(); }
     });
     details.append(this.labelled(t("inquiry.action.refine"), refined, button(t("inquiry.action.save"), "sandbox-btn sandbox-btn-quiet", save)));
-    if (inquiry.mode_history.length > 1) {
-      details.append(el("p", "inquiry-inline-hint", t("inquiry.field.modeHistory", { modes: inquiry.mode_history.map(change => modeLabel(change.mode)).join(" → ") })));
-    }
     if (inquiry.serving.length > 0) {
       const list = el("ul", "inquiry-serving");
       for (const changeSet of inquiry.serving) {
@@ -612,6 +664,9 @@ export class InquiryDock {
     tools.append(lens, curate, mountBtn);
     details.append(tools);
     if (curating && this.curationDraft) details.append(this.curationForm(this.curationDraft));
+    if (!inquiry.parent_id) {
+      details.append(this.subInquiriesSection(inquiry));
+    }
     const mounted = this.mountedRootsSection(inquiry);
     if (mounted) details.append(mounted);
     const materials = this.materialsSection(inquiry);
@@ -620,6 +675,70 @@ export class InquiryDock {
     if (experiments) details.append(experiments);
     details.append(this.receiptSection(inquiry), this.resolveSection(inquiry));
     return details;
+  }
+
+  /** Sub-inquiry decomposition workbench (2-level cap, D20–D21). */
+  private subInquiriesSection(parent: InquiryView): HTMLElement {
+    const section = el("div", "inquiry-sub-section");
+    const children = childrenOf(this.board?.inquiries ?? [], parent.inquiry_id);
+    section.append(el("div", "inquiry-inline-heading", t("inquiry.sub.heading", { count: children.length })));
+    if (children.length > 0) {
+      const list = el("ul", "inquiry-sub-cards");
+      for (const child of children) {
+        const item = el("li", `inquiry-sub-card status-${child.status}`);
+        item.dataset.inquiryId = child.inquiry_id;
+        const titleBtn = button(questionText(child), "inquiry-sub-card-title", () => {
+          this.expandedId = child.inquiry_id;
+          this.render();
+        });
+        const meta = el("div", "inquiry-sub-card-meta");
+        meta.append(
+          el("span", `inquiry-mode-chip mode-${child.mode}`, modeLabel(child.mode)),
+          el("span", "inquiry-row-meta", statusLabel(child.status)),
+          button(t("inquiry.sub.focus"), "sandbox-btn sandbox-btn-quiet inquiry-sub-focus-btn", () => {
+            this.setFocus(child.inquiry_id, true);
+            this.collapse(true);
+          }),
+        );
+        item.append(titleBtn, meta);
+        list.append(item);
+      }
+      section.append(list);
+    }
+
+    const chosenMode = this.subDraftMode.get(parent.inquiry_id) ?? parent.mode;
+    const input = el("input", "sandbox-input inquiry-sub-input");
+    input.value = this.subDraftText.get(parent.inquiry_id) ?? "";
+    input.placeholder = t("inquiry.sub.placeholder");
+    input.setAttribute("aria-label", t("inquiry.sub.placeholder"));
+    input.addEventListener("input", () => {
+      this.subDraftText.set(parent.inquiry_id, input.value);
+    });
+    const submit = async () => {
+      const text = input.value.trim();
+      if (!text) return;
+      const mode = this.subDraftMode.get(parent.inquiry_id) ?? parent.mode;
+      const ok = await this.createSubInquiry(text, parent.inquiry_id, mode);
+      if (ok) {
+        this.subDraftText.delete(parent.inquiry_id);
+        input.value = "";
+        this.render();
+      }
+    };
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        void submit();
+      }
+    });
+    const modePicker = segmented<InquiryMode>(INQUIRY_MODES, chosenMode, modeLabel, value => {
+      this.subDraftMode.set(parent.inquiry_id, value);
+    }, t("inquiry.field.mode"));
+    const addBtn = button(t("inquiry.sub.add"), "sandbox-btn sandbox-btn-quiet inquiry-sub-add-btn", () => void submit());
+    const composerRow = el("div", "inquiry-inline-row inquiry-sub-composer-row");
+    composerRow.append(modePicker, el("span", "inquiry-inline-spacer"), addBtn);
+    section.append(input, composerRow, el("p", "inquiry-inline-hint", t("inquiry.sub.hint")));
+    return section;
   }
 
   private async pickAndMountRoot(inquiryId: string): Promise<void> {
@@ -655,43 +774,51 @@ export class InquiryDock {
   }
 
   private mountedRootRow(inquiry: InquiryView, mount: InquiryMountedRoot): HTMLElement {
-    const row = el("li", `inquiry-mount-row${mount.exists ? "" : " is-missing"}`);
+    const row = el("li", `inquiry-mount-row${mount.exists ? "" : " is-missing"}${mount.inherited ? " is-inherited" : ""}`);
     row.dataset.mountId = mount.mount_id;
     const baseName = mount.label?.trim() || mount.root_path.replace(/\/+$/, "").split("/").pop() || mount.root_path;
     const head = el("div", "inquiry-mount-head");
     const info = el("div", "inquiry-mount-info");
     info.append(el("span", "inquiry-mount-label", baseName));
+    if (mount.inherited) {
+      const inheritedBadge = el("span", "inquiry-mount-badge is-inherited", t("inquiry.mount.inheritedBadge"));
+      inheritedBadge.title = t("inquiry.mount.inheritedHint");
+      info.append(inheritedBadge);
+    }
     if (!mount.exists) {
       info.append(el("span", "inquiry-mount-badge is-missing", t("inquiry.mount.missing")));
     }
     const actions = el("div", "inquiry-mount-actions");
-    const expanded = this.expandedMounts.has(mount.mount_id);
+    const mKey = this.mountKey(inquiry.inquiry_id, mount.mount_id);
+    const expanded = this.expandedMounts.has(mKey);
     if (mount.exists) {
       const browseBtn = button(
         expanded ? t("inquiry.mount.collapse") : t("inquiry.mount.browse"),
         "sandbox-btn sandbox-btn-quiet inquiry-mount-browse",
         () => {
           if (expanded) {
-            this.expandedMounts.delete(mount.mount_id);
+            this.expandedMounts.delete(mKey);
             this.render();
           } else {
-            this.expandedMounts.add(mount.mount_id);
-            void this.loadMountDir(mount.mount_id, this.mountListings.get(mount.mount_id)?.relDir ?? "");
+            this.expandedMounts.add(mKey);
+            void this.loadMountDir(inquiry.inquiry_id, mount.mount_id, this.mountListings.get(mKey)?.relDir ?? "");
           }
         },
       );
       browseBtn.setAttribute("aria-expanded", String(expanded));
       actions.append(browseBtn);
     }
-    const detachBtn = button(t("inquiry.mount.detach"), "inquiry-receipt-withdraw inquiry-mount-detach", () => {
-      void this.run(async () => {
-        await detachInquiryRoot(mount.mount_id, this.investigationId);
-        this.expandedMounts.delete(mount.mount_id);
-        this.mountListings.delete(mount.mount_id);
-        this.toast(t("inquiry.mount.detachedToast", { name: baseName }), "success");
+    if (!mount.inherited) {
+      const detachBtn = button(t("inquiry.mount.detach"), "inquiry-receipt-withdraw inquiry-mount-detach", () => {
+        void this.run(async () => {
+          await detachInquiryRoot(mount.mount_id, this.investigationId);
+          this.expandedMounts.delete(mKey);
+          this.mountListings.delete(mKey);
+          this.toast(t("inquiry.mount.detachedToast", { name: baseName }), "success");
+        });
       });
-    });
-    actions.append(detachBtn);
+      actions.append(detachBtn);
+    }
     head.append(info, actions);
     row.append(head, el("code", "inquiry-material-path", mount.root_path));
     if (expanded && mount.exists) {
@@ -700,19 +827,20 @@ export class InquiryDock {
     return row;
   }
 
-  private async loadMountDir(mountId: string, relDir: string): Promise<void> {
-    this.mountListings.set(mountId, {
+  private async loadMountDir(inquiryId: string, mountId: string, relDir: string): Promise<void> {
+    const mKey = this.mountKey(inquiryId, mountId);
+    this.mountListings.set(mKey, {
       relDir,
       loading: true,
       error: null,
-      listing: this.mountListings.get(mountId)?.listing ?? null,
+      listing: this.mountListings.get(mKey)?.listing ?? null,
     });
     this.render();
     try {
-      const listing = await listMountedRootEntries(mountId, relDir || null, this.investigationId);
-      this.mountListings.set(mountId, { relDir: listing.relDir, loading: false, error: null, listing });
+      const listing = await listMountedRootEntries(mountId, relDir || null, this.investigationId, inquiryId);
+      this.mountListings.set(mKey, { relDir: listing.relDir, loading: false, error: null, listing });
     } catch (error) {
-      this.mountListings.set(mountId, {
+      this.mountListings.set(mKey, {
         relDir,
         loading: false,
         error: errorMessage(error),
@@ -724,7 +852,7 @@ export class InquiryDock {
 
   private mountBrowser(inquiry: InquiryView, mount: InquiryMountedRoot): HTMLElement {
     const box = el("div", "inquiry-mount-browser");
-    const state = this.mountListings.get(mount.mount_id);
+    const state = this.mountListings.get(this.mountKey(inquiry.inquiry_id, mount.mount_id));
     if (!state || state.loading) {
       box.append(el("p", "inquiry-inline-hint", t("inquiry.mount.loading")));
       return box;
@@ -743,7 +871,7 @@ export class InquiryDock {
         : "";
       nav.append(
         button(t("inquiry.mount.upDir"), "sandbox-btn sandbox-btn-quiet inquiry-mount-up", () => {
-          void this.loadMountDir(mount.mount_id, parentDir);
+          void this.loadMountDir(inquiry.inquiry_id, mount.mount_id, parentDir);
         }),
         el("code", "inquiry-mount-rel", listing.relDir),
       );
@@ -780,7 +908,7 @@ export class InquiryDock {
     row.dataset.relPath = entry.relPath;
     if (entry.isDir) {
       const dirBtn = button(`📁 ${entry.name}/`, "inquiry-mount-entry-name", () => {
-        void this.loadMountDir(mount.mount_id, entry.relPath);
+        void this.loadMountDir(inquiry.inquiry_id, mount.mount_id, entry.relPath);
       });
       row.append(dirBtn);
       return row;
@@ -798,7 +926,7 @@ export class InquiryDock {
     if (entry.frozenShelfPath) {
       actions.append(el("span", "curation-chip is-done", t("inquiry.mount.frozenBadge")));
     } else if (entry.supported) {
-      const key = `${mount.mount_id}\u0000${entry.relPath}`;
+      const key = `${inquiry.inquiry_id}\u0000${mount.mount_id}\u0000${entry.relPath}`;
       const busy = this.freezingFiles.has(key);
       const freezeBtn = button(
         busy ? t("inquiry.mount.freezing") : t("inquiry.mount.freeze"),
@@ -816,17 +944,19 @@ export class InquiryDock {
 
   private openMountedPreview(inquiryId: string, mountId: string, relPath: string, title?: string): void {
     this.rememberBrowsedMountedFile(inquiryId, mountId, relPath, title || relPath.split("/").pop() || relPath);
+    const mKey = this.mountKey(inquiryId, mountId);
     eventBus.emit("open-mounted-file", {
       investigationId: this.investigationId,
       sandboxSessionId: this.extras.getSessionId?.() ?? null,
       mountId,
       relPath,
+      targetInquiryId: inquiryId,
       title,
       onFrozen: () => {
         this.refresh();
         this.extras.onShelfChanged?.();
-        const cur = this.mountListings.get(mountId);
-        if (cur && this.expandedMounts.has(mountId)) void this.loadMountDir(mountId, cur.relDir);
+        const cur = this.mountListings.get(mKey);
+        if (cur && this.expandedMounts.has(mKey)) void this.loadMountDir(inquiryId, mountId, cur.relDir);
       },
       onRegistered: () => {
         this.refresh();
@@ -836,7 +966,7 @@ export class InquiryDock {
   }
 
   private async freezeOneMountedFile(inquiryId: string, mountId: string, relPath: string): Promise<void> {
-    const key = `${mountId}\u0000${relPath}`;
+    const key = `${inquiryId}\u0000${mountId}\u0000${relPath}`;
     if (this.freezingFiles.has(key)) return;
     this.freezingFiles.add(key);
     this.render();
@@ -851,8 +981,9 @@ export class InquiryDock {
       );
       await this.reload();
       this.extras.onShelfChanged?.();
-      const cur = this.mountListings.get(mountId);
-      if (cur && this.expandedMounts.has(mountId)) await this.loadMountDir(mountId, cur.relDir);
+      const mKey = this.mountKey(inquiryId, mountId);
+      const cur = this.mountListings.get(mKey);
+      if (cur && this.expandedMounts.has(mKey)) await this.loadMountDir(inquiryId, mountId, cur.relDir);
     } catch (error) {
       this.toast(errorMessage(error), "error");
     } finally {
@@ -1252,18 +1383,25 @@ export class InquiryDock {
   private availableShelfFiles(inquiry: InquiryView): Array<{ path: string; label: string }> {
     const out: Array<{ path: string; label: string }> = [];
     const seen = new Set<string>();
-    const indexPath = inquiry.materials?.indexShelfPath;
-    if (indexPath && !seen.has(indexPath)) {
-      seen.add(indexPath);
-      out.push({ path: indexPath, label: "INDEX.md" });
-    }
-    for (const item of inquiry.materials?.items ?? []) {
-      const path = item.shelf_path;
-      if (!path || seen.has(path)) continue;
-      seen.add(path);
-      const { name } = shortLocator(item);
-      out.push({ path, label: item.title || name });
-    }
+    const collect = (source: InquiryView, sharedFromParent: boolean) => {
+      const formatLabel = (raw: string) =>
+        sharedFromParent ? t("inquiry.receipt.sharedFromParent", { label: raw }) : raw;
+      const indexPath = source.materials?.indexShelfPath;
+      if (indexPath && !seen.has(indexPath)) {
+        seen.add(indexPath);
+        out.push({ path: indexPath, label: formatLabel("INDEX.md") });
+      }
+      for (const item of source.materials?.items ?? []) {
+        const path = item.shelf_path;
+        if (!path || seen.has(path)) continue;
+        seen.add(path);
+        const { name } = shortLocator(item);
+        out.push({ path, label: formatLabel(item.title || name) });
+      }
+    };
+    collect(inquiry, false);
+    const parent = parentOf(this.board?.inquiries ?? [], inquiry);
+    if (parent) collect(parent, true);
     return out;
   }
 
@@ -1535,7 +1673,7 @@ export class InquiryDock {
       }
     }
     for (const mountId of activeMountIds) {
-      const listing = this.mountListings.get(mountId)?.listing;
+      const listing = this.mountListings.get(this.mountKey(inquiry.inquiry_id, mountId))?.listing;
       if (!listing) continue;
       for (const entry of listing.entries) {
         if (entry.isDir || !entry.supported || entry.frozenShelfPath) continue;
@@ -1562,7 +1700,10 @@ export class InquiryDock {
       section.append(reopen);
       return section;
     }
-    const resolvable = canResolve(inquiry);
+    const all = this.board?.inquiries ?? [];
+    const resolvable = canResolve(inquiry, all);
+    const hasOwnUnderstood = understoodReceipts(inquiry).length > 0;
+    const prog = subInquiryProgress(all, inquiry.inquiry_id);
     if (this.resolving?.inquiryId === inquiry.inquiry_id) {
       const state = this.resolving;
       const candidates = this.unfrozenCandidatesForResolve(inquiry);
@@ -1639,9 +1780,16 @@ export class InquiryDock {
       this.inner.querySelector<HTMLInputElement>(".inquiry-resolve-summary-input")?.focus();
     });
     action.disabled = !resolvable;
-    if (!resolvable) action.title = t("inquiry.resolve.needReceipt");
+    const needMsg = !inquiry.parent_id && prog.total > 0
+      ? t("inquiry.resolve.needReceiptOrChild")
+      : t("inquiry.resolve.needReceipt");
+    if (!resolvable) action.title = needMsg;
     section.append(action);
-    if (!resolvable) section.append(el("span", "inquiry-inline-hint", t("inquiry.resolve.needReceipt")));
+    if (!resolvable) {
+      section.append(el("span", "inquiry-inline-hint", needMsg));
+    } else if (!hasOwnUnderstood && prog.answered > 0) {
+      section.append(el("span", "inquiry-inline-hint", t("inquiry.resolve.childrenBacked", { answered: prog.answered, total: prog.total })));
+    }
     return section;
   }
 

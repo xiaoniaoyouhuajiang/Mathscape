@@ -98,6 +98,9 @@ pub struct InquiryMountedRootView {
     #[serde(flatten)]
     pub mount: InquiryMountedRoot,
     pub exists: bool,
+    /// True when this read-only root is inherited from the parent inquiry (D21).
+    #[serde(default)]
+    pub inherited: bool,
 }
 
 /// Lightweight summary of a persisted declarative Math Scene (`scene.propose`)
@@ -421,7 +424,11 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
         mounted_by_inquiry
             .entry(mount.inquiry_id.clone())
             .or_default()
-            .push(InquiryMountedRootView { mount, exists });
+            .push(InquiryMountedRootView {
+                mount,
+                exists,
+                inherited: false,
+            });
     }
     let sketch_store = MathSketchStore::for_workspace(root);
     let all_scenes = MathSceneStore::for_workspace(root)
@@ -453,9 +460,26 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
             let materials = materials_by_inquiry
                 .remove(&inquiry.inquiry_id)
                 .unwrap_or_default();
-            let mounted_roots = mounted_by_inquiry
-                .remove(&inquiry.inquiry_id)
+            let mut mounted_roots = mounted_by_inquiry
+                .get(&inquiry.inquiry_id)
+                .cloned()
                 .unwrap_or_default();
+            if let Some(parent_id) = inquiry.parent_id.as_deref()
+                && let Some(parent_mounts) = mounted_by_inquiry.get(parent_id)
+            {
+                for pm in parent_mounts {
+                    if !mounted_roots
+                        .iter()
+                        .any(|own| own.mount.root_path == pm.mount.root_path)
+                    {
+                        mounted_roots.push(InquiryMountedRootView {
+                            mount: pm.mount.clone(),
+                            exists: pm.exists,
+                            inherited: true,
+                        });
+                    }
+                }
+            }
             let sketches: Vec<InquirySketchSummary> = sketch_store
                 .list_for_inquiry(&inquiry.inquiry_id)
                 .unwrap_or_default()
@@ -776,6 +800,7 @@ pub fn mount_root(
     Ok(InquiryMountedRootView {
         mount,
         exists: true,
+        inherited: false,
     })
 }
 
@@ -1333,5 +1358,124 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn sub_inquiry_inherits_parent_mounts_and_freezes_into_own_shelf() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("ws");
+        let repo = dir.path().join("industrial_capture");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(
+            repo.join("src/calib.py"),
+            "def distort(r, k1): return r * (1 + k1 * r * r)\n",
+        )
+        .unwrap();
+        SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
+
+        let parent = create(
+            &workspace,
+            &NewInquiry {
+                text: "补充完整机器视觉项目下的理论基础".into(),
+                refined_text: None,
+                mode: InquiryMode::Mastery,
+                parent_id: None,
+                anchors: vec![],
+            },
+        )
+        .unwrap();
+        let child = create(
+            &workspace,
+            &NewInquiry {
+                text: "相机径向畸变标定推导".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: Some(parent.inquiry_id.clone()),
+                anchors: vec![],
+            },
+        )
+        .unwrap();
+        let unrelated = create(
+            &workspace,
+            &NewInquiry {
+                text: "无关问题".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+        )
+        .unwrap();
+
+        let mounted = mount_root(
+            &workspace,
+            &parent.inquiry_id,
+            &repo.display().to_string(),
+            Some("industrial_capture"),
+        )
+        .unwrap();
+        assert!(!mounted.inherited);
+
+        let b = board(&workspace).unwrap();
+        let child_view = b
+            .inquiries
+            .iter()
+            .find(|v| v.inquiry.inquiry_id == child.inquiry_id)
+            .expect("child view");
+        assert_eq!(child_view.mounted_roots.len(), 1);
+        assert!(child_view.mounted_roots[0].inherited);
+        assert_eq!(
+            child_view.mounted_roots[0].mount.mount_id,
+            mounted.mount.mount_id
+        );
+
+        // Preview from child attributes inquiry_id to child; unrelated inquiry is rejected.
+        let preview = crate::curation_import::read_mounted_file_for_inquiry(
+            &workspace,
+            &mounted.mount.mount_id,
+            "src/calib.py",
+            Some(&child.inquiry_id),
+        )
+        .unwrap();
+        assert_eq!(preview.inquiry_id, child.inquiry_id);
+        assert!(
+            crate::curation_import::read_mounted_file_for_inquiry(
+                &workspace,
+                &mounted.mount.mount_id,
+                "src/calib.py",
+                Some(&unrelated.inquiry_id),
+            )
+            .is_err()
+        );
+
+        // Freezing from child using parent's mount writes strictly into child's shelf.
+        let frozen = crate::curation_import::freeze_mounted_files_at(
+            &workspace,
+            "sandbox:s",
+            &child.inquiry_id,
+            &[crate::curation_import::FreezeFileInput {
+                mount_id: mounted.mount.mount_id.clone(),
+                rel_path: "src/calib.py".into(),
+                reason: None,
+            }],
+        )
+        .unwrap();
+        assert_eq!(frozen.inquiry_id, child.inquiry_id);
+        assert_eq!(frozen.frozen.len(), 1);
+        assert!(workspace.join(&frozen.frozen[0].shelf_path).is_file());
+        let b2 = board(&workspace).unwrap();
+        let child_after = b2
+            .inquiries
+            .iter()
+            .find(|v| v.inquiry.inquiry_id == child.inquiry_id)
+            .unwrap();
+        let parent_after = b2
+            .inquiries
+            .iter()
+            .find(|v| v.inquiry.inquiry_id == parent.inquiry_id)
+            .unwrap();
+        assert_eq!(child_after.materials.items.len(), 1);
+        assert!(parent_after.materials.items.is_empty());
     }
 }

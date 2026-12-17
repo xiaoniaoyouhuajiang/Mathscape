@@ -201,16 +201,28 @@ fn curation_note(store: &SqliteArtifactStore, request: &CurationRequest) -> Cont
         .as_deref()
         .and_then(|id| store.get_inquiry(id).ok().flatten())
         .map(|inquiry| {
-            json!({
+            let mut body = json!({
                 "inquiry_id": inquiry.inquiry_id,
                 "text": inquiry.text,
                 "refined_text": inquiry.refined_text,
                 "mode": inquiry.mode,
-            })
+            });
+            if let Some(parent) = inquiry
+                .parent_id
+                .as_deref()
+                .and_then(|pid| store.get_inquiry(pid).ok().flatten())
+            {
+                body["parent"] = json!({
+                    "inquiry_id": parent.inquiry_id,
+                    "text": parent.text,
+                    "refined_text": parent.refined_text,
+                });
+            }
+            body
         });
     let mut approved_directories = request.roots.clone();
     if let Some(inquiry_id) = request.inquiry_id.as_deref()
-        && let Ok(mounted) = store.list_inquiry_mounted_roots(Some(inquiry_id), false)
+        && let Ok(mounted) = store.list_effective_inquiry_mounted_roots(inquiry_id)
     {
         for m in mounted {
             if Path::new(&m.root_path).is_dir() && !approved_directories.contains(&m.root_path) {
@@ -500,7 +512,7 @@ impl SandboxDialogueState {
             let roots: Vec<PathBuf> = request
                 .inquiry_id
                 .as_deref()
-                .and_then(|fid| store.list_inquiry_mounted_roots(Some(fid), false).ok())
+                .and_then(|fid| store.list_effective_inquiry_mounted_roots(fid).ok())
                 .unwrap_or_default()
                 .into_iter()
                 .filter_map(|m| {
@@ -755,16 +767,21 @@ pub(crate) fn shelf_note(
     focused_inquiry_id: Option<&str>,
 ) -> Option<ContextNote> {
     let entries = store.list_curation_shelf(investigation_id).ok()?;
+    let parent_inquiry_id = focused_inquiry_id
+        .and_then(|fid| store.get_inquiry(fid).ok().flatten())
+        .and_then(|inquiry| inquiry.parent_id);
     let mounted_roots: Vec<Value> = focused_inquiry_id
-        .and_then(|fid| store.list_inquiry_mounted_roots(Some(fid), false).ok())
+        .and_then(|fid| store.list_effective_inquiry_mounted_roots(fid).ok())
         .unwrap_or_default()
         .into_iter()
         .filter(|m| Path::new(&m.root_path).is_dir())
         .map(|m| {
+            let inherited = focused_inquiry_id.is_some_and(|fid| m.inquiry_id != fid);
             json!({
                 "mount_id": m.mount_id,
                 "root_path": m.root_path,
                 "label": m.label,
+                "inherited": inherited,
             })
         })
         .collect();
@@ -772,35 +789,48 @@ pub(crate) fn shelf_note(
         return None;
     }
     let requests = store.list_curation_requests(investigation_id).ok()?;
-    let focused_req = focused_inquiry_id.and_then(|fid| {
+    let find_req = |target_id: &str| {
         requests
             .iter()
             .rev()
-            .find(|r| r.inquiry_id.as_deref() == Some(fid) && r.index_shelf_path.is_some())
+            .find(|r| r.inquiry_id.as_deref() == Some(target_id) && r.index_shelf_path.is_some())
             .or_else(|| {
                 requests
                     .iter()
                     .rev()
-                    .find(|r| r.inquiry_id.as_deref() == Some(fid))
+                    .find(|r| r.inquiry_id.as_deref() == Some(target_id))
             })
-    });
+    };
+    let focused_req = focused_inquiry_id.and_then(find_req);
     let focused_index_path = focused_req.and_then(|r| r.index_shelf_path.clone());
     let focused_premise_note = focused_req
+        .and_then(|r| r.dossier.as_ref())
+        .and_then(|d| d.premise_note.clone());
+    let parent_req = parent_inquiry_id.as_deref().and_then(find_req);
+    let parent_index_path = parent_req.and_then(|r| r.index_shelf_path.clone());
+    let parent_premise_note = parent_req
         .and_then(|r| r.dossier.as_ref())
         .and_then(|d| d.premise_note.clone());
 
     let mut ordered: Vec<&mathscape_store_sqlite::ShelfEntry> = Vec::with_capacity(entries.len());
     if let Some(fid) = focused_inquiry_id {
+        let pid = parent_inquiry_id.as_deref();
         ordered.extend(
             entries
                 .iter()
                 .filter(|e| e.inquiry_id.as_deref() == Some(fid)),
         );
-        ordered.extend(
-            entries
-                .iter()
-                .filter(|e| e.inquiry_id.as_deref() != Some(fid)),
-        );
+        if let Some(pid) = pid {
+            ordered.extend(
+                entries
+                    .iter()
+                    .filter(|e| e.inquiry_id.as_deref() == Some(pid)),
+            );
+        }
+        ordered.extend(entries.iter().filter(|e| {
+            e.inquiry_id.as_deref() != Some(fid)
+                && (pid.is_none() || e.inquiry_id.as_deref() != pid)
+        }));
     } else {
         ordered.extend(entries.iter());
     }
@@ -826,9 +856,11 @@ pub(crate) fn shelf_note(
         "total": entries.len(),
         "focused_index_path": focused_index_path,
         "focused_premise_note": focused_premise_note,
+        "parent_index_path": parent_index_path,
+        "parent_premise_note": parent_premise_note,
         "focused_mounted_roots": mounted_roots,
         "items": items,
-        "rule": "取材区里的文件在工作区的 shelf/ 下；focused_mounted_roots 列出了当前聚焦问题以严格只读方式挂载的本地目录（不可写入，也不可修改其文件）。若 focused_index_path 非空，回答前请先用原生只读文件工具（read / grep / glob / list，或在当前后端允许时用只读 shell）或 material.grep(include_shelf=true) 阅读该 INDEX.md 导览，再按需精读 shelf/ 或挂载目录中的具体文件。它们都不是来源层材料：不能作为提案证据引用；需要沉淀到长期档案时可请用户冻结到 shelf/，需要锚定正式地图证据时请用户登记为来源材料（registered_as 非空的已登记，可用 material.read 读取）。",
+        "rule": "取材区里的文件在工作区的 shelf/ 下；focused_mounted_roots 列出了当前聚焦问题（含 inherited=true 继承自父问题）以严格只读方式挂载的本地目录（不可写入，也不可修改其文件）。若 focused_index_path 或 parent_index_path 非空，回答前请先用原生只读文件工具（read / grep / glob / list，或在当前后端允许时用只读 shell）或 material.grep(include_shelf=true) 阅读该 INDEX.md 导览，再按需精读 shelf/ 或挂载目录中的具体文件。它们都不是来源层材料：不能作为提案证据引用；需要沉淀到长期档案时可请用户冻结到 shelf/，需要锚定正式地图证据时请用户登记为来源材料（registered_as 非空的已登记，可用 material.read 读取）。",
     });
     Some(ContextNote {
         key: "mathscape.shelf".into(),
@@ -1029,5 +1061,28 @@ mod tests {
         assert_eq!(note.key, "mathscape.shelf");
         assert!(note.text.contains("focused_mounted_roots"), "{}", note.text);
         assert!(note.text.contains("实验代码"), "{}", note.text);
+
+        // Sub-inquiry inherits parent's mounted root with inherited=true even when its own shelf is empty.
+        let child = store
+            .create_inquiry(
+                "mathscape:inquiry/mnt-child",
+                &NewInquiry {
+                    text: "聚焦其中某段标定代码".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Mastery,
+                    parent_id: Some(inq.inquiry_id.clone()),
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "t2",
+            )
+            .unwrap();
+        let child_note =
+            shelf_note(&store, "sandbox:s", Some(&child.inquiry_id)).expect("child shelf note");
+        let parsed: Value = serde_json::from_str(&child_note.text).unwrap();
+        let roots = parsed["focused_mounted_roots"].as_array().unwrap();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0]["label"], "实验代码");
+        assert_eq!(roots[0]["inherited"], true);
     }
 }

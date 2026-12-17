@@ -12,8 +12,8 @@ import type { StoredMathSketch } from "../sandbox/sketch-card";
 export type InquiryMode = "mastery" | "unblock" | "perspective";
 export type InquiryStatus = "open" | "narrowed" | "answered" | "dormant" | "dropped";
 export const INQUIRY_MODES: InquiryMode[] = ["mastery", "unblock", "perspective"];
-/** Statuses set directly; `answered` only through `resolveInquiry` (needs an understood receipt). */
-export const SETTABLE_STATUSES: InquiryStatus[] = ["open", "narrowed", "dormant", "dropped"];
+/** Lifecycle statuses set directly; `answered` only through `resolveInquiry` (D22 retires daily `narrowed`). */
+export const SETTABLE_STATUSES: InquiryStatus[] = ["open", "dormant", "dropped"];
 
 export type InquiryAnchor =
   | { kind: "map_object"; object_id: string }
@@ -145,6 +145,8 @@ export interface InquiryMountedRoot {
   created_at: string;
   detached_at?: string | null;
   exists: boolean;
+  /** True when inherited read-only from the parent inquiry (D21). */
+  inherited?: boolean;
 }
 
 export interface InquirySceneSummary {

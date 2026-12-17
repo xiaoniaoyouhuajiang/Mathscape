@@ -498,6 +498,7 @@ export class ArtifactReader {
     mountId: string,
     relPath: string,
     options: {
+      targetInquiryId?: string | null;
       title?: string;
       onFrozen?: () => void;
       onRegistered?: () => void;
@@ -539,7 +540,12 @@ export class ArtifactReader {
     this.host.append(mainPane);
 
     try {
-      const preview = await readMountedFile(mountId, relPath, investigationId);
+      const preview = await readMountedFile(
+        mountId,
+        relPath,
+        investigationId,
+        options.targetInquiryId ?? null,
+      );
       if (generation !== this.generation) return false;
       heading.textContent = preview.filename || fallbackTitle;
       this.mountMountedHeaderControls(actions, preview, investigationId, sandboxSessionId, options);
