@@ -8,7 +8,7 @@
 
 R 是表示，D 是固定表示内推理，T 是跨表示运输，X 是图扩展与宏。它们应从语义、对齐与证明状态派生，不能取代来源证据。完整证明、R/D/T/X 构建及 Lean 编排仍未形成端到端实现；首条语义写路径见 [契约](semantic-write-contract.md)。研究依据是外部 [EMIR](../../docs/rdtx/emir-source-semantics-alignment.md) 与 [R/D/T/X](../../docs/rdtx/rdtx-map-construction-spec.md)，不是当前数据库的完整实现说明。
 
-EMIR 区分来源方言 DialectScope、连接方言与共享表示的 RepresentationBinding，以及证明局部 ProofContext/ProofState。单个证明步骤不应复制整套方言环境；当前已实现最小 DialectScope；RepresentationBinding、ProofContext/ProofState 仍是后续设计范围，来源登记可保留未上下文化状态。
+EMIR 区分来源方言 DialectScope、连接方言与共享表示的 RepresentationBinding，以及证明局部 ProofContext/ProofState。单个证明步骤不应复制整套方言环境；当前已实现 DialectScope、局部符号表、RepresentationCore 和 RepresentationBinding（见[语义写契约 §S14](semantic-write-contract.md)）。ProofContext/ProofState 仍待设计接入，来源登记可保留未上下文化状态。
 
 ## 身份与修订
 

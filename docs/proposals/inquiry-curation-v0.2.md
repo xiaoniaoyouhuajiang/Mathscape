@@ -1,6 +1,6 @@
 # 以问题为锚的资料工作台与理解档案：取材演进设计 v0.2
 
-状态：Slice E + F 已合入主干；Slice G 已实现并完成桌面回归（2026-12-16）。承接 [以问题为起点的取材 v0.1](inquiry-curation-v0.1.md)（特别是 §9 取材区修订）、[以问题为锚的学习地图 v0.1](inquiry-anchored-learning-map-v0.1.md) 以及普通工作区原生小π（`workspace:main`）。
+状态：Slice E + F（#118）和 Slice G（#121）已合入主干。G 于 2026-12-16 完成桌面回归，#123 追加两层问题下的只读继承与子级冻结。承接 [以问题为起点的取材 v0.1](inquiry-curation-v0.1.md)（特别是 §9 取材区修订）、[以问题为锚的学习地图 v0.1](inquiry-anchored-learning-map-v0.1.md) 以及普通工作区原生小π（`workspace:main`）。
 
 ---
 

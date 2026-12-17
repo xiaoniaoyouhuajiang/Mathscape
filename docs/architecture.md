@@ -84,4 +84,4 @@ P3 的 Axum HTTPS/WSS 服务属于 DesktopService，静态画板随应用打包�
 - 语义路径：[领域对象](../crates/mathscape-domain/src/semantic/mod.rs)、[提案编译](../crates/mathscape-mcp/src/tools/propose/semantic.rs)、[语义投影](../crates/mathscape-query/src/semantic_graph.rs)、[Desktop 详情与学习视图](../apps/mathscape-desktop/src/semantic.rs)。
 - 版本化任务：[prompts](../prompts/README.md)。单阶段 v3 留作离线回放与比较，非 Desktop 默认路径。
 
-共享数学实体、对齐线、Debt 和最小 DialectScope 已接通首条应用路径；完整证明状态编排、RepresentationBinding / ProofContext、R/D/T/X 构建及 Lean 联动验证仍未形成端到端应用能力。当前 A/B 流程是来源发现的实现现状，不是未来数学理解必须遵循的顺序。
+共享数学实体、对齐线、Debt、DialectScope、RepresentationCore 和 RepresentationBinding 已接通提案路径（见[语义写契约 §S14](semantic-write-contract.md)）。ProofContext 与完整证明状态编排、完整 R/D/T/X 构建及 Lean 联动验证仍未形成端到端应用能力。当前 A/B 流程是来源发现的实现现状，不是未来数学理解必须遵循的顺序。

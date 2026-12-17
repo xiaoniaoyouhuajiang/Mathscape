@@ -1,6 +1,6 @@
 # SageMath 计算探针与声明式交互数学场景提案 v0.1
 
-状态：开发提案草案（Slice 1 `sage.docs` / `sage.probe`、Slice 2a `matrix_stepper`、Slice 2b `vector_space_3d` / `composite` /「问小π这一步」均已合入主干；2026-12-11 修订：基于真实 Astra 博客工作区对话复盘，增补 §9「工程到数学的交互图解桥接」与 Skill/姿态联动修复，规划为阶段 1 补充 PR / 阶段 2 前评估项）。本文面向 Mathscape 的**中间层数学计算验证**与**高审美交互式可视化/动画渲染**提出架构与契约草案；不直接替代 [Lean 工具契约 v0](../lean-tool-contract.md) 或 EMIR/RDTX 核心规范，实施前需结合本文第 8 节待决项冻结版本化接口。
+状态：Slice 1（`sage.docs` / `sage.probe`）、Slice 2a（`matrix_stepper`）、Slice 2b（`vector_space_3d` / `composite` /「问小π这一步」）均已合入主干。§9 的首轮 `sketch.propose` 工程图解及姿态引导修复已随 #119 合入。后续原语与导出仍为提案。本文面向 Mathscape 的**中间层数学计算验证**与**高审美交互式可视化/动画渲染**提出架构与契约草案；不直接替代 [Lean 工具契约 v0](../lean-tool-contract.md) 或 EMIR/RDTX 核心规范，实施前需结合本文第 8 节待决项冻结版本化接口。
 
 参考基础：[架构](../architecture.md)、[Lean 工具契约 v0](../lean-tool-contract.md)、[Phase 0 契约](../phase0-contract.md)、[核心工作流基础设施扩展草案 v0.1](core-workflow-foundations-extension-v0.1.md)、外部调研《“解释展开”的引导设计 · 内置数学动画引擎》（2026-10-27）、外部调研 `VeryMath/AI4Math-Sagemath-skill`（2026-12-06）以及与本文配对的[手稿驱动费曼演绎对齐提案 v0.1](ink-feynman-alignment-and-external-ingest-v0.1.md)。
 
