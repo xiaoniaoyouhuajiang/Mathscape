@@ -63,6 +63,24 @@ fn interchange_replays_edits_and_preserves_cancelled_and_interrupted_samples() {
 }
 
 #[test]
+fn tablet_coordinates_survive_the_desktop_json_round_trip_bit_for_bit() {
+    // H0: the tablet compares queued strokes with desktop history exactly after a lost ACK.
+    let mut value: Value = serde_json::from_str(TRACE).unwrap();
+    let samples = [996.8106995884773_f64, 930.9670781893003];
+    value["operations"][1]["stroke"]["points"][0]["y"] = samples[0].into();
+    value["operations"][1]["stroke"]["points"][0]["x"] = samples[1].into();
+    let sent = serde_json::to_string(&value).unwrap();
+    let document: InkLabDocument = serde_json::from_str(&sent).unwrap();
+    let InkLabOperation::Stroke { stroke, .. } = &document.operations[1] else {
+        panic!("fixture operation 1 must be a stroke");
+    };
+    assert_eq!(
+        [stroke.points[0].y, stroke.points[0].x].map(f64::to_bits),
+        samples.map(f64::to_bits)
+    );
+}
+
+#[test]
 fn rust_rejects_the_shared_invalid_interchange_cases() {
     let cases: Vec<Value> = serde_json::from_str(INVALID).unwrap();
     for case in cases {
