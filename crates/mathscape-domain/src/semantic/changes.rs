@@ -30,6 +30,10 @@ pub struct SemanticEntityChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline_steps: Option<Vec<OutlineStep>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_state_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method_patterns_used: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skeleton_steps: Option<Vec<OutlineStep>>,
@@ -143,6 +147,47 @@ pub struct RepresentationBindingChanges {
     pub status: Option<AlignmentReviewStatus>,
     #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
     pub map_label: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub plain_note: FieldChange<String>,
+}
+
+/// Editable whitelist of [`ProofTransition`]. `transition_kind`,
+/// `input_states`, and `output_states` are identity fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProofTransitionChanges {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_assumptions: Option<Vec<LocalAssumptionRef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instantiations: Option<Vec<InstantiationEntry>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_entities: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discharges_assumptions: Option<Vec<LocalAssumptionRef>>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub source_unit: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub plain_note: FieldChange<String>,
+}
+
+/// Editable whitelist of [`ExpressionCandidate`]. `dialect_scope`,
+/// `proof_context`, and `surface_latex` are identity fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExpressionCandidateChanges {
+    /// Only `parsed | disambiguated | rejected` through an edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_status: Option<ExpressionCandidateStatus>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub parsed_ast_artifact: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_spans: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_refs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
     pub plain_note: FieldChange<String>,
 }

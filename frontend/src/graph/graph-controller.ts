@@ -77,6 +77,27 @@ export const SEMANTIC_RELATION_KINDS: ReadonlySet<string> = new Set([
   "DialectScope",
 ]);
 
+/** E-D2: proof-local nodes and edges stay collapsed off the main canvas by default. */
+export const PROOF_LOCAL_NODE_KINDS: ReadonlySet<string> = new Set([
+  "ProofContext",
+  "ProofState",
+  "ProofTransition",
+  "ExpressionCandidate",
+]);
+export const PROOF_LOCAL_EDGE_KINDS: ReadonlySet<string> = new Set([
+  "has_proof_root",
+  "has_proof_step",
+  "has_terminal_state",
+  "child_of_context",
+  "in_dialect_scope",
+  "in_context",
+  "has_goal",
+  "from_state",
+  "to_state",
+  "located_at",
+  "uses_expression",
+]);
+
 /** 语义层上线前保存的过滤设置：没有 SemanticEntity 时补上，保持原预设。 */
 function migrateSavedFilter(saved: Set<string>): Set<string> {
   const legacy: string[][] = [
@@ -850,7 +871,9 @@ export class GraphController {
       "SourceUnitRelation",
       "Evidence",
       ...SEMANTIC_RELATION_KINDS,
+      ...PROOF_LOCAL_NODE_KINDS,
     ]);
+    const showProofLocal = [...PROOF_LOCAL_NODE_KINDS].some((kind) => this.visibleNodeKinds.has(kind));
     const allowUnknownKinds = this.activePreset === "overview";
     const showSpans = this.visibleNodeKinds.has("SourceSpan");
     const showArtifacts = this.visibleNodeKinds.has("SourceArtifact");
@@ -860,11 +883,15 @@ export class GraphController {
     if (showUnits || showSpans) relationKinds.add("SourceUnitRelation");
     if (showSpans && showArtifacts) relationKinds.add("Evidence");
     if (this.visibleNodeKinds.has("SemanticEntity")) SEMANTIC_RELATION_KINDS.forEach((kind) => relationKinds.add(kind));
+    if (showProofLocal) PROOF_LOCAL_NODE_KINDS.forEach((kind) => relationKinds.add(kind));
 
     let nodes = graph.nodes.filter((node) => {
       if (node.element_kind === "group") return true;
       if (node.element_kind === "relation") {
         if (node.domain_kind === null) return false;
+        if (!showProofLocal && node.relation_kind !== null && PROOF_LOCAL_EDGE_KINDS.has(node.relation_kind)) {
+          return false;
+        }
         return (
           (allowUnknownKinds && !knownRelationKinds.has(node.domain_kind)) ||
           relationKinds.has(node.domain_kind)
@@ -890,7 +917,13 @@ export class GraphController {
     if (isAuxiliaryArtifactNode(node) && this.activePreset !== "overview") {
       return false;
     }
-    const knownNodeKinds = new Set(["SourceArtifact", "SourceSemanticUnit", "SourceSpan", ...SEMANTIC_NODE_KINDS]);
+    const knownNodeKinds = new Set([
+      "SourceArtifact",
+      "SourceSemanticUnit",
+      "SourceSpan",
+      ...SEMANTIC_NODE_KINDS,
+      ...PROOF_LOCAL_NODE_KINDS,
+    ]);
     if (SEMANTIC_NODE_KINDS.has(node.domain_kind)) return this.visibleNodeKinds.has("SemanticEntity");
     return (
       (this.activePreset === "overview" && !knownNodeKinds.has(node.domain_kind)) ||

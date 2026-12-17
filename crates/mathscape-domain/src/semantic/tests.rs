@@ -155,13 +155,13 @@ fn e1_subclasses_round_trip_and_reject_deferred_fields() {
         let decoded: SemanticPayload = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded.entity_kind(), EntityKind::SemanticEntity);
     }
-    // Deferred E2/E4 fields stay rejected until their slices land.
+    // Deferred E3/E4 fields stay rejected until their slices land.
     assert!(
         serde_json::from_value::<ProofBody>(json!({
             "target_declaration": "mathscape:semantic-entity/d",
             "proof_strategy_kind": "direct",
             "outline_steps": [],
-            "root_state": "mathscape:proof-state/x"
+            "formal_evidence_refs": ["mathscape:evidence/x"]
         }))
         .is_err()
     );
@@ -207,4 +207,123 @@ fn edit_changes_have_no_identity_fields() {
     .unwrap();
     assert_eq!(changes.relation, Some(AlignmentRelation::OverlapsWith));
     assert!(matches!(changes.map_label, crate::FieldChange::Clear));
+}
+
+#[test]
+fn e2_proof_local_types_round_trip_and_reject_server_fields() {
+    let ctx_draft: ProofContextDraft = serde_json::from_value(json!({
+        "parent_context": null,
+        "dialect_scope": "mathscape:dialect-scope/s",
+        "branch_label": "a != 0",
+        "introduced_locals": [{ "name": "a", "type": "ℝ", "role": "parameter" }],
+        "introduced_assumptions": [{
+            "assumption_id": "a_ne_0",
+            "surface_statement": { "text": "$a \\ne 0$" },
+            "explicitness": "explicit"
+        }]
+    }))
+    .unwrap();
+    assert!(
+        serde_json::from_value::<ProofContextDraft>(json!({
+            "dialect_scope": "mathscape:dialect-scope/s",
+            "effective_context_hash": "sha256:fake"
+        }))
+        .is_err()
+    );
+    let expr_draft: ExpressionCandidateDraft = serde_json::from_value(json!({
+        "surface_latex": "x = b / a",
+        "dialect_scope": "mathscape:dialect-scope/s",
+        "proof_context": "mathscape:proof-context/c",
+        "candidate_status": "disambiguated"
+    }))
+    .unwrap();
+    assert!(expr_draft.candidate_status.agent_writable());
+    assert!(!ExpressionCandidateStatus::Typechecked.agent_writable());
+    assert!(
+        serde_json::from_value::<ExpressionCandidateDraft>(json!({
+            "surface_latex": "x = b / a",
+            "dialect_scope": "mathscape:dialect-scope/s",
+            "candidate_status": "parsed",
+            "typed_ast_artifact": "mathscape:artifact/fake"
+        }))
+        .is_err()
+    );
+    let state_draft: ProofStateDraft = serde_json::from_value(json!({
+        "context": "mathscape:proof-context/c",
+        "state_kind": "open",
+        "goals": ["mathscape:expression-candidate/e"]
+    }))
+    .unwrap();
+    let tr_draft: ProofTransitionDraft = serde_json::from_value(json!({
+        "transition_kind": "apply",
+        "input_states": ["mathscape:proof-state/s1"],
+        "output_states": ["mathscape:proof-state/s2"],
+        "operator_label": "同除以 a",
+        "used_assumptions": [{ "proof_context": "mathscape:proof-context/c", "assumption_id": "a_ne_0" }],
+        "instantiations": [{ "binder": "c", "value_expr": "a^{-1}", "note": "左乘逆元" }],
+        "evidence_refs": []
+    }))
+    .unwrap();
+    assert_eq!(tr_draft.instantiations.len(), 1);
+    for (payload, expected) in [
+        (
+            SemanticPayload::ProofContext(ProofContext {
+                draft: ctx_draft,
+                effective_context_hash: format!("sha256:{}", "0".repeat(64)),
+            }),
+            EntityKind::ProofContext,
+        ),
+        (
+            SemanticPayload::ProofState(ProofState {
+                draft: state_draft,
+                trust: semantic_trust(AlignmentStatus::Unmatched, &actor()),
+            }),
+            EntityKind::ProofState,
+        ),
+        (
+            SemanticPayload::ProofTransition(ProofTransition {
+                draft: tr_draft,
+                trust: semantic_trust(AlignmentStatus::Unmatched, &actor()),
+            }),
+            EntityKind::ProofTransition,
+        ),
+        (
+            SemanticPayload::ExpressionCandidate(ExpressionCandidate {
+                draft: expr_draft,
+                typed_ast_artifact: None,
+                typecheck_evidence: None,
+                trust: semantic_trust(AlignmentStatus::Unmatched, &actor()),
+            }),
+            EntityKind::ExpressionCandidate,
+        ),
+    ] {
+        let encoded = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            crate::MapEditPayload(encoded.clone()).try_entity_kind(),
+            Some(expected)
+        );
+        let decoded: SemanticPayload = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded.entity_kind(), expected);
+        assert_eq!(
+            DomainPayload::Semantic(decoded).payload_shape(),
+            PayloadShape::Entity
+        );
+    }
+    // ProofTransitionChanges / ExpressionCandidateChanges reject identity fields.
+    assert!(
+        serde_json::from_value::<ProofTransitionChanges>(json!({ "input_states": [] })).is_err()
+    );
+    assert!(
+        serde_json::from_value::<ExpressionCandidateChanges>(json!({ "surface_latex": "x" }))
+            .is_err()
+    );
+    // SemanticEntityChanges rejects immutable `root_state` and accepts `transition_refs`.
+    assert!(serde_json::from_value::<SemanticEntityChanges>(json!({ "root_state": "x" })).is_err());
+    assert!(
+        serde_json::from_value::<SemanticEntityChanges>(json!({
+            "transition_refs": ["mathscape:proof-transition/t1"],
+            "terminal_state_refs": ["mathscape:proof-state/s2"]
+        }))
+        .is_ok()
+    );
 }

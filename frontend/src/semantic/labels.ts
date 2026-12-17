@@ -74,19 +74,30 @@ export const SEMANTIC_REVIEW_CODES = new Set([
   "label_lang_missing", "possible_duplicate_name", "duplicate_mathlib_decl",
   "branch_coverage_unspecified", "duplicate_representation_binding",
   "book_local_numbering", "branch_conclusion_without_formula", "target_expr_not_math",
-  "single_instance_method_pattern",
+  "single_instance_method_pattern", "duplicate_proof_context", "inferred_assumption",
+  "proof_transition_cycle",
 ]);
 
 export const SEMANTIC_PROPOSAL_KINDS = new Set([
   "semantic_entity", "alignment", "debt", "dialect_scope", "representation_core", "representation_binding",
+  "proof_context", "proof_state", "proof_transition", "expression_candidate",
 ]);
 export const SEMANTIC_DOMAIN_KINDS = new Set([
   "SemanticEntity", "Alignment", "Debt", "DialectScope", "RepresentationCore", "RepresentationBinding",
+  "ProofContext", "ProofState", "ProofTransition", "ExpressionCandidate",
+]);
+
+export const PROOF_LOCAL_PROPOSAL_KINDS = new Set([
+  "proof_context", "proof_state", "proof_transition", "expression_candidate",
 ]);
 
 export const semanticObjectNoun = (value: string | null | undefined): string => {
   if (value === "representation_core" || value === "RepresentationCore") return t("semantic.kind.representation_core");
   if (value === "representation_binding" || value === "RepresentationBinding") return t("semantic.kind.representation_binding");
+  if (value === "proof_context" || value === "ProofContext") return t("semantic.kind.proof_context");
+  if (value === "proof_state" || value === "ProofState") return t("semantic.kind.proof_state");
+  if (value === "proof_transition" || value === "ProofTransition") return t("semantic.kind.proof_transition");
+  if (value === "expression_candidate" || value === "ExpressionCandidate") return t("semantic.kind.expression_candidate");
   return lookup({
     semantic_entity: "共享对象", alignment: "对齐线", debt: "一笔账", dialect_scope: "约定卡",
     SemanticEntity: "共享对象", Alignment: "对齐线", Debt: "一笔账", DialectScope: "约定卡",
@@ -174,4 +185,24 @@ export function semanticDisplayLabel(payload: Json, lang: DisplayLang | null = d
 /** 共享对象的显示名。 */
 export function entityPlainLabel(payload: Json): string {
   return semanticDisplayLabel(payload) ?? t("semantic.entity_fallback");
+}
+
+export function proofLocalPlainLabel(kind: string, payload: Json): string {
+  if (kind === "proof_context" || kind === "ProofContext") {
+    return str(payload.branch_label)?.trim() || t("semantic.kind.proof_context");
+  }
+  if (kind === "proof_state" || kind === "ProofState") {
+    const label = str(payload.label)?.trim();
+    if (label) return label;
+    if (str(payload.state_kind) === "closed") return `${t("semantic.kind.proof_state")} · ${t("semantic.e2.state.closed")}`;
+    const count = Array.isArray(payload.goals) ? payload.goals.length : 0;
+    return `${t("semantic.kind.proof_state")} · ${t("semantic.e2.goalCount", { count })}`;
+  }
+  if (kind === "proof_transition" || kind === "ProofTransition") {
+    return str(payload.operator_label)?.trim() || t("semantic.kind.proof_transition");
+  }
+  if (kind === "expression_candidate" || kind === "ExpressionCandidate") {
+    return str(payload.surface_latex)?.trim() || t("semantic.kind.expression_candidate");
+  }
+  return semanticObjectNoun(kind);
 }

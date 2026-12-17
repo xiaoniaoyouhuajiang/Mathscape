@@ -10,28 +10,34 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mathscape_domain::{
     AlignmentChanges, AlignmentDraft, AlignmentRelation, DebtChanges, DebtDraft,
-    DialectScopeChanges, DialectScopeDraft, MapEditObject, MapEditSnapshot,
-    RepresentationBindingChanges, RepresentationBindingDraft, RepresentationCoreChanges,
-    RepresentationCoreDraft, SemanticEntityChanges, SemanticEntityDraft, UserChangeOperation,
+    DialectScopeChanges, DialectScopeDraft, ExpressionCandidateChanges, ExpressionCandidateDraft,
+    MapEditObject, MapEditSnapshot, ProofContextDraft, ProofStateDraft, ProofTransitionChanges,
+    ProofTransitionDraft, RepresentationBindingChanges, RepresentationBindingDraft,
+    RepresentationCoreChanges, RepresentationCoreDraft, SemanticEntityChanges, SemanticEntityDraft,
+    UserChangeOperation,
 };
 use serde_json::Value;
 
 use super::{Diagnostic, Level, ProposeArgs, ProposedObject};
 
-pub(super) const SEMANTIC_KINDS: [&str; 6] = [
+pub(super) const SEMANTIC_KINDS: [&str; 10] = [
     "semantic_entity",
     "alignment",
     "debt",
     "dialect_scope",
     "representation_core",
     "representation_binding",
+    "proof_context",
+    "proof_state",
+    "proof_transition",
+    "expression_candidate",
 ];
 
 pub(super) fn is_semantic(kind: &str) -> bool {
     SEMANTIC_KINDS.contains(&kind)
 }
 
-/// Stable-id kind segment of a newly created object (contract S3 & S14).
+/// Stable-id kind segment of a newly created object (contract S3, S14 & S16).
 pub(super) fn id_kind(kind: &str) -> &'static str {
     match kind {
         "semantic_entity" => mathscape_domain::SEMANTIC_ENTITY_ID_KIND,
@@ -39,6 +45,10 @@ pub(super) fn id_kind(kind: &str) -> &'static str {
         "debt" => mathscape_domain::DEBT_ID_KIND,
         "representation_core" => mathscape_domain::REPRESENTATION_CORE_ID_KIND,
         "representation_binding" => mathscape_domain::REPRESENTATION_BINDING_ID_KIND,
+        "proof_context" => mathscape_domain::PROOF_CONTEXT_ID_KIND,
+        "proof_state" => mathscape_domain::PROOF_STATE_ID_KIND,
+        "proof_transition" => mathscape_domain::PROOF_TRANSITION_ID_KIND,
+        "expression_candidate" => mathscape_domain::EXPRESSION_CANDIDATE_ID_KIND,
         _ => mathscape_domain::DIALECT_SCOPE_ID_KIND,
     }
 }
@@ -51,25 +61,43 @@ fn entity_kind(kind: &str) -> &'static str {
         "debt" => "Debt",
         "representation_core" => "RepresentationCore",
         "representation_binding" => "RepresentationBinding",
+        "proof_context" => "ProofContext",
+        "proof_state" => "ProofState",
+        "proof_transition" => "ProofTransition",
+        "expression_candidate" => "ExpressionCandidate",
         _ => "DialectScope",
     }
 }
 
 /// Keys whose string values (or arrays of strings) are object references
-/// in semantic payloads (contract S4.5 & S14).
-pub(super) const REFERENCE_KEYS: [&str; 19] = [
+/// in semantic payloads (contract S4.5, S14 & S16).
+pub(super) const REFERENCE_KEYS: [&str; 33] = [
     "home_theory",
     "uses_entities",
     "concept",
     "defining_declaration",
     "target_declaration",
+    "root_state",
+    "transition_refs",
+    "terminal_state_refs",
     "method_patterns_used",
     "instance_refs",
     "uses_representations",
     "represented_object",
     "representation",
+    "representation_binding",
     "target_context",
     "dialect_scope",
+    "parent_context",
+    "proof_context",
+    "context",
+    "goals",
+    "input_states",
+    "output_states",
+    "expression",
+    "evidence_refs",
+    "source_unit",
+    "source_spans",
     "debt",
     "see_also",
     "attached_to",
@@ -79,7 +107,7 @@ pub(super) const REFERENCE_KEYS: [&str; 19] = [
     "parent_scope",
 ];
 
-const EDITABLE: [(&str, &[&str]); 6] = [
+const EDITABLE: [(&str, &[&str]); 8] = [
     (
         "semantic_entity",
         &[
@@ -93,6 +121,8 @@ const EDITABLE: [(&str, &[&str]); 6] = [
             "uses_entities",
             "exclusions",
             "outline_steps",
+            "transition_refs",
+            "terminal_state_refs",
             "method_patterns_used",
             "skeleton_steps",
             "instance_refs",
@@ -158,6 +188,29 @@ const EDITABLE: [(&str, &[&str]); 6] = [
             "plain_note",
         ],
     ),
+    (
+        "proof_transition",
+        &[
+            "operator_label",
+            "used_assumptions",
+            "instantiations",
+            "used_entities",
+            "discharges_assumptions",
+            "source_unit",
+            "evidence_refs",
+            "plain_note",
+        ],
+    ),
+    (
+        "expression_candidate",
+        &[
+            "candidate_status",
+            "parsed_ast_artifact",
+            "source_spans",
+            "symbol_refs",
+            "plain_note",
+        ],
+    ),
 ];
 
 fn error(code: &str, message: impl Into<String>, local_ref: &str) -> Diagnostic {
@@ -181,6 +234,17 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
         out.push(error(
             "operation_not_supported",
             "semantic items support create, edit and retire",
+            lr,
+        ));
+        return out;
+    }
+    if object.op == "edit" && matches!(object.kind.as_str(), "proof_context" | "proof_state") {
+        out.push(error(
+            "operation_not_supported",
+            format!(
+                "{} is immutable (only create and retire are supported); propose a new {} instead",
+                object.kind, object.kind
+            ),
             lr,
         ));
         return out;
@@ -221,7 +285,14 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
             lr,
         ));
     }
-    for reserved in ["promotion_status", "structural_completeness"] {
+    for reserved in [
+        "promotion_status",
+        "structural_completeness",
+        "effective_context_hash",
+        "effective_assumptions",
+        "typed_ast_artifact",
+        "typecheck_evidence",
+    ] {
         if contains_key(body, reserved) {
             out.push(error(
                 "forbidden_server_field",
@@ -301,6 +372,15 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
             lr,
         ));
     }
+    if object.kind == "expression_candidate"
+        && body.get("candidate_status").and_then(Value::as_str) == Some("typechecked")
+    {
+        out.push(error(
+            "forbidden_candidate_status",
+            "candidate_status cannot be set to typechecked by a proposal; only server-side typechecking writes it",
+            lr,
+        ));
+    }
     if matches!(
         object.kind.as_str(),
         "semantic_entity" | "representation_core"
@@ -367,7 +447,22 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
         ("representation_binding", "create") => {
             serde_json::from_value::<RepresentationBindingDraft>(resolved).err()
         }
-        _ => serde_json::from_value::<RepresentationBindingChanges>(resolved).err(),
+        ("representation_binding", _) => {
+            serde_json::from_value::<RepresentationBindingChanges>(resolved).err()
+        }
+        ("proof_context", "create") => serde_json::from_value::<ProofContextDraft>(resolved).err(),
+        ("proof_state", "create") => serde_json::from_value::<ProofStateDraft>(resolved).err(),
+        ("proof_transition", "create") => {
+            serde_json::from_value::<ProofTransitionDraft>(resolved).err()
+        }
+        ("proof_transition", _) => serde_json::from_value::<ProofTransitionChanges>(resolved).err(),
+        ("expression_candidate", "create") => {
+            serde_json::from_value::<ExpressionCandidateDraft>(resolved).err()
+        }
+        ("expression_candidate", _) => {
+            serde_json::from_value::<ExpressionCandidateChanges>(resolved).err()
+        }
+        _ => None,
     };
     if let Some(e) = parsed {
         let code = if e.to_string().contains("same_as") {
@@ -494,6 +589,32 @@ pub(super) fn compile(
             draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
         },
         ("representation_binding", "edit") => UserChangeOperation::EditRepresentationBinding {
+            object_id,
+            expected_revision: expected()?,
+            changes: serde_json::from_value(body(&object.changes)?).map_err(parse)?,
+        },
+        ("proof_context", "create") => UserChangeOperation::CreateProofContext {
+            object_id,
+            draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
+        },
+        ("proof_state", "create") => UserChangeOperation::CreateProofState {
+            object_id,
+            draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
+        },
+        ("proof_transition", "create") => UserChangeOperation::CreateProofTransition {
+            object_id,
+            draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
+        },
+        ("proof_transition", "edit") => UserChangeOperation::EditProofTransition {
+            object_id,
+            expected_revision: expected()?,
+            changes: serde_json::from_value(body(&object.changes)?).map_err(parse)?,
+        },
+        ("expression_candidate", "create") => UserChangeOperation::CreateExpressionCandidate {
+            object_id,
+            draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
+        },
+        ("expression_candidate", "edit") => UserChangeOperation::EditExpressionCandidate {
             object_id,
             expected_revision: expected()?,
             changes: serde_json::from_value(body(&object.changes)?).map_err(parse)?,

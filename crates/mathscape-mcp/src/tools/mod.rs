@@ -139,7 +139,16 @@ pub const SKETCH_GET: &str = "sketch.get";
 /// optional `trigger_cues` hook E-H2); `workspace.search` adds optional
 /// `semantic_kind` filter; `graph.neighborhood` adds `defined_by`,
 /// `proves_declaration`, `uses_method`, `instantiated_by`, `uses_representation`.
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/30";
+/// `/31`: EMIR E2 proof-local layer (`proof_context`, `proof_state`,
+/// `proof_transition` with optional `instantiations` hook E-H3,
+/// `expression_candidate`, embedded `LocalAssumption`, `Debt.attached_to`
+/// extension, `proof` `root_state`/`transition_refs`/`terminal_state_refs`,
+/// and `structural_completeness` = `outline_only | transition_partial |
+/// transition_closed`); `graph.get` attaches read-time `effective_assumptions`
+/// on `proof_context`; `graph.neighborhood` adds the 4 node kinds, 11
+/// proof-local relation types, and `proof_local` preset (collapsed out of
+/// `heuristic` / `semantic_only` by default).
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/31";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -389,8 +398,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/30",
-        "3c1663b160192b8757db8d74441e86dbfc3c0444b27d5f03616776382385f4c1",
+        "mathscape-mcp/31",
+        "81dc903dc031ba82162765a2c4b4c597b5da542eddee2920ca23210ebb0ccb82",
     );
 
     #[test]

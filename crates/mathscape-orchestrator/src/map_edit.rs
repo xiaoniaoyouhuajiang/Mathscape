@@ -930,18 +930,10 @@ pub fn get_edit_context(snapshot: &MapEditSnapshot, id: &str) -> Result<EditCont
             .collect(),
         evidence_spans,
         can_retire: active(o)
-            && matches!(
+            && (matches!(
                 o.kind.as_str(),
-                "SourceSemanticUnit"
-                    | "SourceUnitRelation"
-                    | "SourceSpan"
-                    | "SemanticEntity"
-                    | "Alignment"
-                    | "Debt"
-                    | "DialectScope"
-                    | "RepresentationCore"
-                    | "RepresentationBinding"
-            ),
+                "SourceSemanticUnit" | "SourceUnitRelation" | "SourceSpan"
+            ) || crate::semantic_plan::is_semantic_kind(&o.kind)),
     })
 }
 

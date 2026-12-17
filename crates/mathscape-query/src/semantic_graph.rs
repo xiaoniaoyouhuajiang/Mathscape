@@ -176,7 +176,19 @@ fn entity_summary(payload: &Value) -> String {
         if steps > 0 {
             parts.push(format!("{steps} 步大纲"));
         }
-        parts.push("大纲态".to_owned());
+        let transitions = payload
+            .pointer("/proof/transition_refs")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        if transitions > 0 {
+            parts.push(format!("{transitions} 步证明过渡"));
+        }
+        let completeness = match text(payload, "structural_completeness") {
+            Some("transition_closed") => "步骤已闭环（未形式校验）",
+            Some("transition_partial") => "含部分证明步骤",
+            _ => "大纲态",
+        };
+        parts.push(completeness.to_owned());
     }
     if text(payload, "semantic_kind") == Some("method_pattern") {
         let instances = payload
@@ -357,6 +369,123 @@ pub(crate) fn project_semantic_layer(
                 debt_status_label(text(payload, "status").unwrap_or("")),
                 obligation
             ))?
+            .lifecycle(object.lifecycle),
+        );
+    }
+    for object in of_kind(EntityKind::ProofContext) {
+        let payload = object_payload(object);
+        let label = text(payload, "branch_label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("证明上下文");
+        let locals = payload
+            .get("introduced_locals")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let assumptions = payload
+            .get("introduced_assumptions")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let discharged = payload
+            .get("discharged_assumptions")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let mut summary = format!("证明上下文 · {locals} 个局部量 · {assumptions} 条假设");
+        if discharged > 0 {
+            summary.push_str(&format!(" · 释放 {discharged} 条"));
+        }
+        nodes.push(
+            ProjectionNode::new(
+                object.stable_id.clone(),
+                object.kind,
+                ViewLayer::LocalSemantic,
+                shorten(label, 32),
+            )?
+            .group(group.clone())
+            .summary(summary)?
+            .lifecycle(object.lifecycle),
+        );
+    }
+    for object in of_kind(EntityKind::ProofState) {
+        let payload = object_payload(object);
+        let goals = payload
+            .get("goals")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let closed = text(payload, "state_kind") == Some("closed");
+        let default_label = if closed {
+            "证明状态（已闭环）".to_owned()
+        } else {
+            format!("证明状态（{goals} 个目标）")
+        };
+        let label = text(payload, "label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_label.as_str());
+        let state_text = if closed { "已闭环" } else { "待证" };
+        nodes.push(
+            ProjectionNode::new(
+                object.stable_id.clone(),
+                object.kind,
+                ViewLayer::LocalSemantic,
+                shorten(label, 32),
+            )?
+            .group(group.clone())
+            .summary(format!(
+                "证明状态 · {state_text} · {goals} 个目标 · 未形式校验"
+            ))?
+            .lifecycle(object.lifecycle),
+        );
+    }
+    for object in of_kind(EntityKind::ProofTransition) {
+        let payload = object_payload(object);
+        let label = text(payload, "operator_label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("证明步骤");
+        let kind_label = match text(payload, "transition_kind") {
+            Some("rewrite") => "改写",
+            Some("case_split") => "分情况",
+            Some("apply") => "应用",
+            Some("introduce") => "引入",
+            Some("transport_step") => "运输步",
+            Some("close") => "闭环",
+            _ => "其他",
+        };
+        nodes.push(
+            ProjectionNode::new(
+                object.stable_id.clone(),
+                object.kind,
+                ViewLayer::LocalSemantic,
+                shorten(label, 32),
+            )?
+            .group(group.clone())
+            .summary(format!("证明步骤 · {kind_label} · 未形式校验"))?
+            .lifecycle(object.lifecycle),
+        );
+    }
+    for object in of_kind(EntityKind::ExpressionCandidate) {
+        let payload = object_payload(object);
+        let latex = text(payload, "surface_latex")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("表达式候选");
+        let status_label = match text(payload, "candidate_status") {
+            Some("parsed") => "已解析（未类型检查）",
+            Some("disambiguated") => "已消歧（未类型检查）",
+            Some("typechecked") => "已类型检查",
+            Some("rejected") => "已弃用",
+            _ => "未类型检查",
+        };
+        nodes.push(
+            ProjectionNode::new(
+                object.stable_id.clone(),
+                object.kind,
+                ViewLayer::LocalSemantic,
+                shorten(latex, 32),
+            )?
+            .group(group.clone())
+            .summary(format!("表达式候选 · {status_label}"))?
             .lifecycle(object.lifecycle),
         );
     }
@@ -583,6 +712,69 @@ pub(crate) fn project_semantic_layer(
                 object.lifecycle,
             )?;
         }
+        if let Some(root_state) = payload
+            .pointer("/proof/root_state")
+            .and_then(Value::as_str)
+            .and_then(|value| StableId::parse(value).ok())
+            && root_state != object.stable_id
+        {
+            synthetic(
+                "has-proof-root",
+                EntityKind::SemanticEntity,
+                ProjectionRelationKind::HasProofRoot,
+                "起始状态",
+                "该共享证明的起始证明状态".to_owned(),
+                (&object.stable_id, "proof"),
+                (&root_state, "root_state"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_steps = BTreeSet::new();
+        for step in payload
+            .pointer("/proof/transition_refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if step == object.stable_id || !seen_steps.insert(step.clone()) {
+                continue;
+            }
+            synthetic(
+                "has-proof-step",
+                EntityKind::SemanticEntity,
+                ProjectionRelationKind::HasProofStep,
+                "包含步骤",
+                "该共享证明包含的证明过渡".to_owned(),
+                (&object.stable_id, "proof"),
+                (&step, "transition"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_terminals = BTreeSet::new();
+        for term in payload
+            .pointer("/proof/terminal_state_refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if term == object.stable_id || !seen_terminals.insert(term.clone()) {
+                continue;
+            }
+            synthetic(
+                "has-terminal-state",
+                EntityKind::SemanticEntity,
+                ProjectionRelationKind::HasTerminalState,
+                "终止状态",
+                "该共享证明的终止证明状态".to_owned(),
+                (&object.stable_id, "proof"),
+                (&term, "terminal_state"),
+                object.lifecycle,
+            )?;
+        }
         let mut seen_methods = BTreeSet::new();
         for method in payload
             .pointer("/proof/method_patterns_used")
@@ -799,6 +991,237 @@ pub(crate) fn project_semantic_layer(
                 (&payer, "payer"),
                 object.lifecycle,
             )?;
+        }
+    }
+    for object in of_kind(EntityKind::ProofContext) {
+        let payload = object_payload(object);
+        if let Some(parent) = id_at(payload, "parent_context")
+            && parent != object.stable_id
+        {
+            synthetic(
+                "child-of-context",
+                EntityKind::ProofContext,
+                ProjectionRelationKind::ChildOfContext,
+                "父上下文",
+                "该证明上下文继承的父上下文".to_owned(),
+                (&object.stable_id, "child"),
+                (&parent, "parent"),
+                object.lifecycle,
+            )?;
+        }
+        if let Some(scope) = id_at(payload, "dialect_scope") {
+            synthetic(
+                "in-dialect-scope",
+                EntityKind::ProofContext,
+                ProjectionRelationKind::InDialectScope,
+                "所属约定卡",
+                "该证明上下文使用的约定卡".to_owned(),
+                (&object.stable_id, "context"),
+                (&scope, "dialect_scope"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_exprs = BTreeSet::new();
+        for asm in payload
+            .get("introduced_assumptions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(expr) = id_at(asm, "expression")
+                && expr != object.stable_id
+                && seen_exprs.insert(expr.clone())
+            {
+                synthetic(
+                    "uses-expression",
+                    EntityKind::ProofContext,
+                    ProjectionRelationKind::UsesExpression,
+                    "假设表达式",
+                    "该上下文局部假设对应的表达式候选".to_owned(),
+                    (&object.stable_id, "context"),
+                    (&expr, "expression"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+    }
+    for object in of_kind(EntityKind::ProofState) {
+        let payload = object_payload(object);
+        if let Some(ctx) = id_at(payload, "context") {
+            synthetic(
+                "in-context",
+                EntityKind::ProofState,
+                ProjectionRelationKind::InContext,
+                "所在上下文",
+                "该证明状态所在的证明上下文".to_owned(),
+                (&object.stable_id, "state"),
+                (&ctx, "context"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_goals = BTreeSet::new();
+        for goal in payload
+            .get("goals")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if goal != object.stable_id && seen_goals.insert(goal.clone()) {
+                synthetic(
+                    "has-goal",
+                    EntityKind::ProofState,
+                    ProjectionRelationKind::HasGoal,
+                    "待证目标",
+                    "该证明状态的待证目标表达式".to_owned(),
+                    (&object.stable_id, "state"),
+                    (&goal, "goal"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+        if let Some(unit) = id_at(payload, "source_unit") {
+            synthetic(
+                "located-at",
+                EntityKind::ProofState,
+                ProjectionRelationKind::LocatedAt,
+                "对应来源",
+                "该证明状态对应的来源单元".to_owned(),
+                (&object.stable_id, "state"),
+                (&unit, "source"),
+                object.lifecycle,
+            )?;
+        }
+    }
+    for object in of_kind(EntityKind::ProofTransition) {
+        let payload = object_payload(object);
+        let mut seen_in = BTreeSet::new();
+        for state in payload
+            .get("input_states")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if state != object.stable_id && seen_in.insert(state.clone()) {
+                synthetic(
+                    "from-state",
+                    EntityKind::ProofTransition,
+                    ProjectionRelationKind::FromState,
+                    "输入状态",
+                    "该证明过渡的输入证明状态".to_owned(),
+                    (&object.stable_id, "transition"),
+                    (&state, "input_state"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+        let mut seen_out = BTreeSet::new();
+        for state in payload
+            .get("output_states")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if state != object.stable_id && seen_out.insert(state.clone()) {
+                synthetic(
+                    "to-state",
+                    EntityKind::ProofTransition,
+                    ProjectionRelationKind::ToState,
+                    "输出状态",
+                    "该证明过渡的输出证明状态".to_owned(),
+                    (&object.stable_id, "transition"),
+                    (&state, "output_state"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+        let mut seen_used = BTreeSet::new();
+        for used in payload
+            .get("used_entities")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if used != object.stable_id && seen_used.insert(used.clone()) {
+                synthetic(
+                    "uses-entity",
+                    EntityKind::ProofTransition,
+                    ProjectionRelationKind::UsesEntity,
+                    "引用对象",
+                    "该证明过渡引用的共享对象".to_owned(),
+                    (&object.stable_id, "transition"),
+                    (&used, "used"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+        if let Some(unit) = id_at(payload, "source_unit") {
+            synthetic(
+                "located-at",
+                EntityKind::ProofTransition,
+                ProjectionRelationKind::LocatedAt,
+                "对应来源",
+                "该证明过渡对应的来源单元".to_owned(),
+                (&object.stable_id, "transition"),
+                (&unit, "source"),
+                object.lifecycle,
+            )?;
+        }
+    }
+    for object in of_kind(EntityKind::ExpressionCandidate) {
+        let payload = object_payload(object);
+        if let Some(scope) = id_at(payload, "dialect_scope") {
+            synthetic(
+                "in-dialect-scope",
+                EntityKind::ExpressionCandidate,
+                ProjectionRelationKind::InDialectScope,
+                "所属约定卡",
+                "该表达式候选所在的约定卡".to_owned(),
+                (&object.stable_id, "expression"),
+                (&scope, "dialect_scope"),
+                object.lifecycle,
+            )?;
+        }
+        if let Some(ctx) = id_at(payload, "proof_context") {
+            synthetic(
+                "in-context",
+                EntityKind::ExpressionCandidate,
+                ProjectionRelationKind::InContext,
+                "所在上下文",
+                "该表达式候选所在的证明上下文".to_owned(),
+                (&object.stable_id, "expression"),
+                (&ctx, "context"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_spans = BTreeSet::new();
+        for span in payload
+            .get("source_spans")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if span != object.stable_id && seen_spans.insert(span.clone()) {
+                synthetic(
+                    "located-at",
+                    EntityKind::ExpressionCandidate,
+                    ProjectionRelationKind::LocatedAt,
+                    "位于原文",
+                    "该表达式候选对应的原文片段".to_owned(),
+                    (&object.stable_id, "expression"),
+                    (&span, "source_span"),
+                    object.lifecycle,
+                )?;
+            }
         }
     }
     Ok(())

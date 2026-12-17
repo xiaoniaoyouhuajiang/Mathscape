@@ -13,6 +13,8 @@ import {
   entityPlainLabel,
   failureModeLabel,
   lostDirectionLabel,
+  PROOF_LOCAL_PROPOSAL_KINDS,
+  proofLocalPlainLabel,
   representationBindingPlainLabel,
   reviewItemLabel,
   SEMANTIC_PROPOSAL_KINDS,
@@ -90,6 +92,7 @@ export function refTitle(item: PendingChangeSet, ref: string | null): string {
     const body = bodyOf(item, object);
     if (object.kind === "semantic_entity" || object.kind === "representation_core") return cleanPlain(entityPlainLabel(body), 60);
     if (object.kind === "representation_binding") return cleanPlain(representationBindingPlainLabel(body), 60);
+    if (PROOF_LOCAL_PROPOSAL_KINDS.has(object.kind)) return cleanPlain(proofLocalPlainLabel(object.kind, body), 60);
     const named = str(body.display_title) ?? str(body.label) ?? str(body.obligation);
     return named ? cleanPlain(named, 60) : local;
   }
@@ -144,6 +147,8 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
           if (str(proof.target_declaration)) lines.push(`${t("semantic.e1.targetDeclaration")}: ${refTitle(item, str(proof.target_declaration))}`);
           const steps = arr(proof.outline_steps);
           if (steps.length > 0) lines.push(t("semantic.e1.stepCount", { count: steps.length }));
+          const transitions = Array.isArray(proof.transition_refs) ? proof.transition_refs.length : 0;
+          if (transitions > 0) lines.push(t("semantic.e2.transitionCount", { count: transitions }));
         }
         const method = body.method_pattern as Json | undefined;
         if (method) {
@@ -256,6 +261,51 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
         object.op === "create"
           ? `${refTitle(item, str(body.dialect_scope))} —${plain}→ ${refTitle(item, str(body.representation))}`
           : refTitle(item, object.target_id ?? null);
+      return { title, lines };
+    }
+    case "proof_context": {
+      if (object.op === "create") {
+        lines.push(t("semantic.e2.immutableBadge"));
+        const locals = arr(body.introduced_locals).length;
+        const asms = arr(body.introduced_assumptions).length;
+        if (locals > 0) lines.push(t("semantic.e2.localCount", { count: locals }));
+        if (asms > 0) lines.push(t("semantic.e2.assumptionCount", { count: asms }));
+        if (str(body.parent_context)) lines.push(`${t("semantic.e2.parentContext")}: ${refTitle(item, str(body.parent_context))}`);
+      }
+      const title = object.op === "create" ? cleanPlain(proofLocalPlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
+      return { title, lines };
+    }
+    case "proof_state": {
+      if (object.op === "create") {
+        const sk = str(body.state_kind) === "closed" ? "semantic.e2.state.closed" : "semantic.e2.state.open";
+        lines.push(`${t(sk)} · ${t("semantic.e2.unverifiedBadge")}`);
+        const goals = Array.isArray(body.goals) ? body.goals.length : 0;
+        if (goals > 0) lines.push(t("semantic.e2.goalCount", { count: goals }));
+        if (str(body.context)) lines.push(`${t("semantic.e2.context")}: ${refTitle(item, str(body.context))}`);
+      }
+      const title = object.op === "create" ? cleanPlain(proofLocalPlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
+      return { title, lines };
+    }
+    case "proof_transition": {
+      if (object.op === "create") {
+        const tk = str(body.transition_kind) ?? "other";
+        lines.push(`${tk} · ${t("semantic.e2.unverifiedBadge")}`);
+        const ins = Array.isArray(body.input_states) ? body.input_states.map(str).filter((v): v is string => !!v) : [];
+        const outs = Array.isArray(body.output_states) ? body.output_states.map(str).filter((v): v is string => !!v) : [];
+        if (ins.length > 0 || outs.length > 0) {
+          lines.push(`${ins.map((r) => refTitle(item, r)).join(", ")} -> ${outs.map((r) => refTitle(item, r)).join(", ") || "∅"}`);
+        }
+      }
+      const title = object.op === "create" ? cleanPlain(proofLocalPlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
+      return { title, lines };
+    }
+    case "expression_candidate": {
+      if (object.op === "create") {
+        const status = str(body.candidate_status) ?? "parsed";
+        lines.push(t(`semantic.e2.exprStatus.${status}` as Parameters<typeof t>[0]));
+        if (str(body.proof_context)) lines.push(`${t("semantic.e2.context")}: ${refTitle(item, str(body.proof_context))}`);
+      }
+      const title = object.op === "create" ? cleanPlain(proofLocalPlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
       return { title, lines };
     }
     default: {

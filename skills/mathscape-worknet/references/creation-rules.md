@@ -2,7 +2,7 @@
 
 # 逐类创建、调整与废弃规则
 
-以下“创建”都表示提出草案，实际写入走 `propose_changes` → `staged/blocked` → 用户 `accept/discard`。已开放写入的包括来源层（`source_span`、`source_unit`、`source_relation`）、语义层（`semantic_entity` 含内聚 `guards`/`branches`/`exclusions`、`alignment` 含 `target_branches`、`debt`、`dialect_scope` 含 `local_symbols`）与表示层前半（`representation_core`、`representation_binding`）；其余证明网级 D/T/X 与证明状态工具仍标为【假定】。任何 `edit` / `retire` 都带 `target_id` 和 `expected_revision`；不要自带正式 id。
+以下“创建”都表示提出草案，实际写入走 `propose_changes` → `staged/blocked` → 用户 `accept/discard`。已开放写入的包括来源层（`source_span`、`source_unit`、`source_relation`）、语义层（`semantic_entity` 含内聚 `guards`/`branches`/`exclusions`、`alignment` 含 `target_branches`、`debt`、`dialect_scope` 含 `local_symbols`）与表示层前半（`representation_core`、`representation_binding`）与证明局部层（`proof_context`、`proof_state`、`proof_transition`、`expression_candidate`）；其余 E3/E4 对象（`evidence`、`theory_adapter`、`operational_profile` 与 D/T/X）仍标为【假定】。任何 `edit` / `retire` 都带 `target_id` 和 `expected_revision`；不要自带正式 id。
 
 ## 通用前置
 

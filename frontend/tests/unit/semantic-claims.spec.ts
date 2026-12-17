@@ -104,4 +104,30 @@ describe("semantic claims (逐条对照)", () => {
       "守卫 · 常系数", "输入契约", "输出契约", "步骤 · encode", "触发线索",
     ]);
   });
+
+  it("extracts checkable claims for E2 proof-local objects and resolves source_spans", () => {
+    const ctxClaims = semanticClaims("proof_context", {
+      introduced_assumptions: [
+        { assumption_id: "a_ne_0", surface_statement: { text: "$a \\neq 0$", evidence_spans: ["s1"] } },
+      ],
+    }, [anchor("s1", "a != 0")]);
+    expect(ctxClaims.map((c) => c.label)).toEqual(["局部假设 · a_ne_0"]);
+    expect(ctxClaims[0].anchors).toHaveLength(1);
+
+    const trClaims = semanticClaims("proof_transition", {
+      transition_kind: "apply",
+      operator_label: "同除以 a",
+      plain_note: "由非零元逆元",
+    });
+    expect(trClaims).toHaveLength(1);
+    expect(trClaims[0].label).toBe("证明步骤 · apply");
+
+    const exprClaims = semanticClaims("expression_candidate", {
+      surface_latex: "x = b / a",
+      source_spans: ["$new:s2"],
+    }, [anchor("s2", "x = b / a")]);
+    expect(exprClaims).toHaveLength(1);
+    expect(exprClaims[0].text).toBe("$x = b / a$");
+    expect(exprClaims[0].anchors).toHaveLength(1);
+  });
 });

@@ -4963,3 +4963,817 @@ fn e1_shared_semantic_subclasses_stage_validate_search_and_project() {
         assert!(edge_rels.contains(&rel), "expected {rel} in {hood}");
     }
 }
+
+#[test]
+fn e2_proof_local_branches_scope_isolation_and_readback() {
+    let f = fixture();
+    let span = seed_source_span(&f.root, &f.markdown);
+    let diag_codes = |resp: &Value| -> Vec<String> {
+        resp["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d["code"].as_str().map(str::to_owned))
+            .collect()
+    };
+
+    // 1. Stage base source section + dialect_scope + theory + declaration.
+    let (base, err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e2-base",
+            "rationale": "【来源锚定】为 ax=b 分支证明准备约定卡与目标声明",
+            "proposed_objects": [
+                {
+                    "local_ref": "u.sec",
+                    "kind": "source_unit",
+                    "op": "create",
+                    "payload": {
+                        "kind": "section",
+                        "display_title": "§1 一次方程",
+                        "parent": null,
+                        "source_spans": [span],
+                        "completeness": "complete"
+                    }
+                },
+                {
+                    "local_ref": "ds.real",
+                    "kind": "dialect_scope",
+                    "op": "create",
+                    "payload": {
+                        "label": "实数域一次方程约定",
+                        "anchor_unit": "$new:u.sec",
+                        "applies_to": "anchor_subtree",
+                        "parent_scope": null,
+                        "conventions": [{
+                            "key": "notation",
+                            "subject": "R",
+                            "value": "field",
+                            "text": "a, b, x 均取自实数域 R",
+                            "explicitness": "explicit",
+                            "evidence_spans": [span]
+                        }]
+                    }
+                },
+                {
+                    "local_ref": "e.theory",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "theory",
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "线性方程" },
+                            { "lang": "en", "label": "Linear equations" }
+                        ],
+                        "aliases": ["linear equations"]
+                    }
+                },
+                {
+                    "local_ref": "e.decl.axb",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "declaration",
+                        "home_theory": "$new:e.theory",
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "一次方程 ax = b 的解集" },
+                            { "lang": "en", "label": "Solution set of ax = b" }
+                        ],
+                        "declaration": {
+                            "declaration_kind": "theorem",
+                            "statement": { "text": "对 $a, b \\in \\mathbb{R}$，按 $a=0$ 与 $a \\ne 0$ 刻画 $ax=b$ 的解集。" }
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+    assert!(!err, "{base}");
+    assert_eq!(base["status"], "staged", "{base}");
+    let ds_id = base["staged_ids"]["ds.real"].as_str().unwrap().to_owned();
+    let theory_id = base["staged_ids"]["e.theory"].as_str().unwrap().to_owned();
+    let decl_id = base["staged_ids"]["e.decl.axb"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 2. Stage full ax = b two-branch proof bundle (plus an inline source_span used
+    //    only by expression_candidate.source_spans to prove no `unused_span` false positive).
+    let inline_quote = "Every bounded monotone sequence converges.";
+    let inline_start = f.markdown_body.find(inline_quote).unwrap() as u64;
+    let inline_end = inline_start + inline_quote.len() as u64;
+    let (bundle, err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e2-ax-eq-b",
+            "rationale": "【证明结构】以两分支证明重建 ax = b，含假设隔离、E-H3 instantiations 与挂账",
+            "target_object": "e.proof.axb",
+            "proposed_objects": [
+                {
+                    "local_ref": "sp.inline",
+                    "kind": "source_span",
+                    "op": "create",
+                    "payload": {
+                        "artifact_id": f.markdown,
+                        "md_byte_range": { "start": inline_start, "end": inline_end },
+                        "granularity": "inline",
+                        "quote": inline_quote
+                    }
+                },
+                {
+                    "local_ref": "ctx.root",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": {
+                        "parent_context": null,
+                        "dialect_scope": ds_id,
+                        "branch_label": "root",
+                        "introduced_locals": [
+                            { "name": "a", "type": "ℝ", "role": "parameter" },
+                            { "name": "b", "type": "ℝ", "role": "parameter" },
+                            { "name": "x", "type": "ℝ", "role": "universal" }
+                        ],
+                        "introduced_assumptions": [],
+                        "discharged_assumptions": []
+                    }
+                },
+                {
+                    "local_ref": "expr.a_ne_0",
+                    "kind": "expression_candidate",
+                    "op": "create",
+                    "payload": {
+                        "surface_latex": "a \\neq 0",
+                        "dialect_scope": ds_id,
+                        "proof_context": "$new:ctx.root",
+                        "source_spans": ["$new:sp.inline"],
+                        "candidate_status": "disambiguated",
+                        "plain_note": "系数非零"
+                    }
+                },
+                {
+                    "local_ref": "ctx.zero",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": {
+                        "parent_context": "$new:ctx.root",
+                        "dialect_scope": ds_id,
+                        "branch_label": "a = 0",
+                        "introduced_assumptions": [{
+                            "assumption_id": "a_eq_0",
+                            "surface_statement": { "text": "$a = 0$" },
+                            "explicitness": "explicit"
+                        }]
+                    }
+                },
+                {
+                    "local_ref": "ctx.nonzero",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": {
+                        "parent_context": "$new:ctx.root",
+                        "dialect_scope": ds_id,
+                        "branch_label": "a != 0",
+                        "introduced_assumptions": [{
+                            "assumption_id": "a_ne_0",
+                            "surface_statement": { "text": "$a \\neq 0$" },
+                            "expression": "$new:expr.a_ne_0",
+                            "explicitness": "explicit"
+                        }]
+                    }
+                },
+                {
+                    "local_ref": "ctx.nonzero_discharged",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": {
+                        "parent_context": "$new:ctx.nonzero",
+                        "dialect_scope": ds_id,
+                        "branch_label": "after discharging a != 0",
+                        "discharged_assumptions": [
+                            { "proof_context": "$new:ctx.nonzero", "assumption_id": "a_ne_0" }
+                        ]
+                    }
+                },
+                {
+                    "local_ref": "expr.goal_root",
+                    "kind": "expression_candidate",
+                    "op": "create",
+                    "payload": {
+                        "surface_latex": "ax = b",
+                        "dialect_scope": ds_id,
+                        "proof_context": "$new:ctx.root",
+                        "candidate_status": "disambiguated"
+                    }
+                },
+                {
+                    "local_ref": "expr.goal_zero",
+                    "kind": "expression_candidate",
+                    "op": "create",
+                    "payload": {
+                        "surface_latex": "0 = b",
+                        "dialect_scope": ds_id,
+                        "proof_context": "$new:ctx.zero",
+                        "candidate_status": "parsed"
+                    }
+                },
+                {
+                    "local_ref": "expr.goal_nonzero",
+                    "kind": "expression_candidate",
+                    "op": "create",
+                    "payload": {
+                        "surface_latex": "x = b / a",
+                        "dialect_scope": ds_id,
+                        "proof_context": "$new:ctx.nonzero",
+                        "candidate_status": "disambiguated"
+                    }
+                },
+                {
+                    "local_ref": "st.root",
+                    "kind": "proof_state",
+                    "op": "create",
+                    "payload": { "context": "$new:ctx.root", "state_kind": "open", "goals": ["$new:expr.goal_root"], "label": "初始目标" }
+                },
+                {
+                    "local_ref": "st.zero",
+                    "kind": "proof_state",
+                    "op": "create",
+                    "payload": { "context": "$new:ctx.zero", "state_kind": "open", "goals": ["$new:expr.goal_zero"] }
+                },
+                {
+                    "local_ref": "st.zero_closed",
+                    "kind": "proof_state",
+                    "op": "create",
+                    "payload": { "context": "$new:ctx.zero", "state_kind": "closed", "goals": [] }
+                },
+                {
+                    "local_ref": "st.nonzero_in",
+                    "kind": "proof_state",
+                    "op": "create",
+                    "payload": { "context": "$new:ctx.nonzero", "state_kind": "open", "goals": ["$new:expr.goal_root"] }
+                },
+                {
+                    "local_ref": "st.nonzero_out",
+                    "kind": "proof_state",
+                    "op": "create",
+                    "payload": { "context": "$new:ctx.nonzero", "state_kind": "open", "goals": ["$new:expr.goal_nonzero"] }
+                },
+                {
+                    "local_ref": "tr.split_a",
+                    "kind": "proof_transition",
+                    "op": "create",
+                    "payload": {
+                        "transition_kind": "case_split",
+                        "input_states": ["$new:st.root"],
+                        "output_states": ["$new:st.zero", "$new:st.nonzero_in"],
+                        "operator_label": "按 a = 0 / a != 0 分情况"
+                    }
+                },
+                {
+                    "local_ref": "tr.div_a",
+                    "kind": "proof_transition",
+                    "op": "create",
+                    "payload": {
+                        "transition_kind": "apply",
+                        "input_states": ["$new:st.nonzero_in"],
+                        "output_states": ["$new:st.nonzero_out"],
+                        "operator_label": "两边同除以非零元素 a",
+                        "used_assumptions": [{ "proof_context": "$new:ctx.nonzero", "assumption_id": "a_ne_0" }],
+                        "instantiations": [{ "binder": "c", "value_expr": "a^{-1}", "note": "左乘逆元" }],
+                        "evidence_refs": []
+                    }
+                },
+                {
+                    "local_ref": "tr.close_zero",
+                    "kind": "proof_transition",
+                    "op": "create",
+                    "payload": {
+                        "transition_kind": "close",
+                        "input_states": ["$new:st.zero"],
+                        "output_states": ["$new:st.zero_closed"],
+                        "operator_label": "退化情形分 b=0 与 b!=0 结案",
+                        "used_assumptions": [{ "proof_context": "$new:ctx.zero", "assumption_id": "a_eq_0" }]
+                    }
+                },
+                {
+                    "local_ref": "debt.inv",
+                    "kind": "debt",
+                    "op": "create",
+                    "payload": {
+                        "debt_kind": "assumption_debt",
+                        "attached_to": "$new:tr.div_a",
+                        "status": "open",
+                        "obligation": "确认实数域中非零元存在乘法逆元",
+                        "quantifier": "∀ a ∈ ℝ, a ≠ 0",
+                        "failure_mode": "route"
+                    }
+                },
+                {
+                    "local_ref": "e.proof.axb",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "proof",
+                        "home_theory": theory_id,
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "一次方程分情况证明" },
+                            { "lang": "en", "label": "Case-split proof for ax = b" }
+                        ],
+                        "proof": {
+                            "target_declaration": decl_id,
+                            "proof_strategy_kind": "case_split",
+                            "root_state": "$new:st.root",
+                            "transition_refs": ["$new:tr.split_a", "$new:tr.div_a", "$new:tr.close_zero"],
+                            "terminal_state_refs": ["$new:st.zero_closed", "$new:st.nonzero_out"]
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+    assert!(!err, "{bundle}");
+    assert_eq!(bundle["status"], "staged", "{bundle}");
+    let codes = diag_codes(&bundle);
+    assert!(!codes.iter().any(|c| c == "unused_span"), "{codes:?}");
+
+    let sid = |k: &str| bundle["staged_ids"][k].as_str().unwrap().to_owned();
+    let ctx_root_id = sid("ctx.root");
+    let ctx_zero_id = sid("ctx.zero");
+    let ctx_nonzero_id = sid("ctx.nonzero");
+    let ctx_discharged_id = sid("ctx.nonzero_discharged");
+    let expr_nonzero_id = sid("expr.goal_nonzero");
+    let st_zero_id = sid("st.zero");
+    let st_nonzero_out_id = sid("st.nonzero_out");
+    let st_zero_closed_id = sid("st.zero_closed");
+    let tr_div_id = sid("tr.div_a");
+    let proof_id = sid("e.proof.axb");
+
+    // 3. graph.get materializes effective_assumptions and keeps trust.proof = none.
+    let (got_nz, err) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": ctx_nonzero_id, "scope": "investigation" }),
+    );
+    assert!(!err, "{got_nz}");
+    assert_eq!(got_nz["node"]["kind"], "proof_context");
+    assert!(
+        got_nz["node"]["semantic"]["effective_context_hash"]
+            .as_str()
+            .is_some_and(|h| h.starts_with("sha256:"))
+    );
+    let eff_nz = got_nz["node"]["effective_assumptions"].as_array().unwrap();
+    assert_eq!(eff_nz.len(), 1, "{got_nz}");
+    assert_eq!(
+        eff_nz[0]["fragment"],
+        format!("{ctx_nonzero_id}#asm/a_ne_0")
+    );
+
+    let (got_discharged, err) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": ctx_discharged_id, "scope": "investigation" }),
+    );
+    assert!(!err, "{got_discharged}");
+    assert_eq!(
+        got_discharged["node"]["effective_assumptions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0,
+        "discharged assumption must vanish from effective_assumptions"
+    );
+
+    let (got_closed, err) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": st_zero_closed_id, "scope": "investigation" }),
+    );
+    assert!(!err, "{got_closed}");
+    assert_eq!(got_closed["node"]["semantic"]["trust"]["proof"], "none");
+
+    let (got_proof, err) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": proof_id, "scope": "investigation" }),
+    );
+    assert!(!err, "{got_proof}");
+    assert_eq!(
+        got_proof["node"]["semantic"]["structural_completeness"],
+        "transition_partial"
+    );
+    assert_eq!(got_proof["node"]["semantic"]["trust"]["proof"], "none");
+
+    let (got_tr, err) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": tr_div_id, "scope": "investigation" }),
+    );
+    assert!(!err, "{got_tr}");
+    assert_eq!(
+        got_tr["node"]["semantic"]["instantiations"][0]["value_expr"],
+        "a^{-1}"
+    );
+
+    // 4. Default-collapsed in heuristic & semantic_only; visible in proof_local.
+    for preset in ["heuristic", "semantic_only"] {
+        let (hood, err) = call(
+            &f.server,
+            "graph.neighborhood",
+            json!({ "node_id": proof_id, "depth": 3, "preset": preset, "scope": "investigation" }),
+        );
+        assert!(!err, "{hood}");
+        let kinds: Vec<&str> = hood["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|n| n["kind"].as_str())
+            .collect();
+        for hidden in [
+            "proof_context",
+            "proof_state",
+            "proof_transition",
+            "expression_candidate",
+        ] {
+            assert!(
+                !kinds.contains(&hidden),
+                "preset {preset} must not expand {hidden}: {kinds:?}"
+            );
+        }
+    }
+    let (pl_hood, err) = call(
+        &f.server,
+        "graph.neighborhood",
+        json!({ "node_id": proof_id, "depth": 3, "preset": "proof_local", "scope": "investigation" }),
+    );
+    assert!(!err, "{pl_hood}");
+    let pl_kinds: Vec<&str> = pl_hood["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["kind"].as_str())
+        .collect();
+    for expected in [
+        "proof_state",
+        "proof_transition",
+        "proof_context",
+        "expression_candidate",
+        "debt",
+    ] {
+        assert!(
+            pl_kinds.contains(&expected),
+            "preset proof_local should include {expected}: {pl_kinds:?}"
+        );
+    }
+
+    // 5. Duplicate ProofContext (reordered locals + different branch_label) gets same hash & warn.
+    //    Put the duplicate pair together (and also reference ctx.root to bring e2-ax-eq-b into dependency closure).
+    let (dup_ctx, err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e2-dup-ctx",
+            "rationale": "【证明结构】验证同哈希上下文去重提醒",
+            "proposed_objects": [
+                {
+                    "local_ref": "ctx.pair_a",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": {
+                        "parent_context": null,
+                        "dialect_scope": ds_id,
+                        "branch_label": "first",
+                        "introduced_locals": [
+                            { "name": "a", "type": "ℝ", "role": "parameter" },
+                            { "name": "b", "type": "ℝ", "role": "parameter" }
+                        ]
+                    }
+                },
+                {
+                    "local_ref": "ctx.pair_b",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": {
+                        "parent_context": null,
+                        "dialect_scope": ds_id,
+                        "branch_label": "renamed second",
+                        "introduced_locals": [
+                            { "name": "b", "type": "ℝ", "role": "parameter" },
+                            { "name": "a", "type": "ℝ", "role": "parameter" }
+                        ]
+                    }
+                }
+            ]
+        }),
+    );
+    assert!(!err, "{dup_ctx}");
+    assert_eq!(dup_ctx["status"], "staged", "{dup_ctx}");
+    assert!(
+        diag_codes(&dup_ctx).contains(&"duplicate_proof_context".to_owned()),
+        "{dup_ctx}"
+    );
+    let pair_a_id = dup_ctx["staged_ids"]["ctx.pair_a"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pair_b_id = dup_ctx["staged_ids"]["ctx.pair_b"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (got_a, _) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": pair_a_id, "scope": "investigation" }),
+    );
+    let (got_b, _) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": pair_b_id, "scope": "investigation" }),
+    );
+    assert_eq!(
+        got_a["node"]["semantic"]["effective_context_hash"],
+        got_b["node"]["semantic"]["effective_context_hash"]
+    );
+
+    // 6. Negative / blocking cases.
+    let (steal, _) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e2-bad-steal",
+            "rationale": "反向：在 a=0 分支偷用 a!=0 假设",
+            "proposed_objects": [{
+                "local_ref": "tr.steal",
+                "kind": "proof_transition",
+                "op": "create",
+                "payload": {
+                    "transition_kind": "apply",
+                    "input_states": [st_zero_id],
+                    "output_states": [st_zero_closed_id],
+                    "operator_label": "非法除以 a",
+                    "used_assumptions": [{ "proof_context": ctx_nonzero_id, "assumption_id": "a_ne_0" }]
+                }
+            }]
+        }),
+    );
+    assert_eq!(steal["status"], "blocked", "{steal}");
+    assert!(
+        diag_codes(&steal).contains(&"assumption_out_of_scope".to_owned()),
+        "{steal}"
+    );
+
+    let (use_discharged, _) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e2-bad-discharged",
+            "rationale": "反向：使用已被释放的假设",
+            "proposed_objects": [
+                {
+                    "local_ref": "st.d",
+                    "kind": "proof_state",
+                    "op": "create",
+                    "payload": { "context": ctx_discharged_id, "state_kind": "open", "goals": [bundle["staged_ids"]["expr.goal_root"]] }
+                },
+                {
+                    "local_ref": "tr.d",
+                    "kind": "proof_transition",
+                    "op": "create",
+                    "payload": {
+                        "transition_kind": "close",
+                        "input_states": ["$new:st.d"],
+                        "output_states": [],
+                        "operator_label": "使用已释放假设",
+                        "used_assumptions": [{ "proof_context": ctx_nonzero_id, "assumption_id": "a_ne_0" }]
+                    }
+                }
+            ]
+        }),
+    );
+    assert_eq!(use_discharged["status"], "blocked", "{use_discharged}");
+    assert!(
+        diag_codes(&use_discharged).contains(&"assumption_out_of_scope".to_owned()),
+        "{use_discharged}"
+    );
+
+    let (bad_expr_scope, _) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e2-bad-expr-scope",
+            "rationale": "反向：状态引用兄弟分支表达式",
+            "proposed_objects": [{
+                "local_ref": "st.leak",
+                "kind": "proof_state",
+                "op": "create",
+                "payload": { "context": ctx_zero_id, "state_kind": "open", "goals": [expr_nonzero_id] }
+            }]
+        }),
+    );
+    assert_eq!(bad_expr_scope["status"], "blocked", "{bad_expr_scope}");
+    assert!(
+        diag_codes(&bad_expr_scope).contains(&"expression_out_of_scope".to_owned()),
+        "{bad_expr_scope}"
+    );
+
+    let (cycle, _) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e2-bad-cycle",
+            "rationale": "反向：自环与双节点环上下文",
+            "proposed_objects": [
+                {
+                    "local_ref": "ctx.self",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": { "parent_context": "$new:ctx.self", "dialect_scope": ds_id }
+                },
+                {
+                    "local_ref": "ctx.c1",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": { "parent_context": "$new:ctx.c2", "dialect_scope": ds_id }
+                },
+                {
+                    "local_ref": "ctx.c2",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": { "parent_context": "$new:ctx.c1", "dialect_scope": ds_id }
+                }
+            ]
+        }),
+    );
+    assert_eq!(cycle["status"], "blocked", "{cycle}");
+    assert!(
+        diag_codes(&cycle).contains(&"context_cycle".to_owned()),
+        "{cycle}"
+    );
+
+    let (misc_bad, _) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e2-bad-misc",
+            "rationale": "反向：空目标、空输入、空输出、重复假设、非法释放、typechecked 与保留字段",
+            "proposed_objects": [
+                {
+                    "local_ref": "ctx.dup_asm",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": {
+                        "dialect_scope": ds_id,
+                        "introduced_assumptions": [
+                            { "assumption_id": "h", "surface_statement": { "text": "$p$" } },
+                            { "assumption_id": "h", "surface_statement": { "text": "$q$" } }
+                        ],
+                        "discharged_assumptions": [{ "proof_context": ctx_zero_id, "assumption_id": "a_eq_0" }]
+                    }
+                },
+                {
+                    "local_ref": "st.empty",
+                    "kind": "proof_state",
+                    "op": "create",
+                    "payload": { "context": ctx_root_id, "state_kind": "open", "goals": [] }
+                },
+                {
+                    "local_ref": "tr.empty",
+                    "kind": "proof_transition",
+                    "op": "create",
+                    "payload": { "transition_kind": "rewrite", "input_states": [], "output_states": [], "operator_label": "空步" }
+                },
+                {
+                    "local_ref": "expr.tc",
+                    "kind": "expression_candidate",
+                    "op": "create",
+                    "payload": { "surface_latex": "1=1", "dialect_scope": ds_id, "candidate_status": "typechecked" }
+                },
+                {
+                    "local_ref": "ctx.hash",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": { "dialect_scope": ds_id, "effective_context_hash": "sha256:fake" }
+                }
+            ]
+        }),
+    );
+    assert_eq!(misc_bad["status"], "blocked", "{misc_bad}");
+    let mc = diag_codes(&misc_bad);
+    for expected in ["forbidden_candidate_status", "forbidden_server_field"] {
+        assert!(
+            mc.contains(&expected.to_owned()),
+            "missing {expected} in {mc:?}"
+        );
+    }
+
+    let (graph_bad, _) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e2-bad-graph",
+            "rationale": "反向：规划期确定性校验码",
+            "proposed_objects": [
+                {
+                    "local_ref": "ctx.dup_asm",
+                    "kind": "proof_context",
+                    "op": "create",
+                    "payload": {
+                        "dialect_scope": ds_id,
+                        "introduced_assumptions": [
+                            { "assumption_id": "h", "surface_statement": { "text": "$p$" } },
+                            { "assumption_id": "h", "surface_statement": { "text": "$q$" } }
+                        ],
+                        "discharged_assumptions": [{ "proof_context": ctx_zero_id, "assumption_id": "a_eq_0" }]
+                    }
+                },
+                {
+                    "local_ref": "st.empty",
+                    "kind": "proof_state",
+                    "op": "create",
+                    "payload": { "context": ctx_root_id, "state_kind": "open", "goals": [] }
+                },
+                {
+                    "local_ref": "tr.empty",
+                    "kind": "proof_transition",
+                    "op": "create",
+                    "payload": { "transition_kind": "rewrite", "input_states": [], "output_states": [], "operator_label": "空步" }
+                }
+            ]
+        }),
+    );
+    assert_eq!(graph_bad["status"], "blocked", "{graph_bad}");
+    let gc = diag_codes(&graph_bad);
+    for expected in [
+        "duplicate_assumption_id",
+        "assumption_out_of_scope",
+        "empty_open_goals",
+        "empty_input_states",
+        "empty_output_states",
+    ] {
+        assert!(
+            gc.contains(&expected.to_owned()),
+            "missing {expected} in {gc:?}"
+        );
+    }
+
+    // 7. Transition cycle warns (non-blocking) and never falsely marks proof as transition_closed.
+    let (tr_cyc, err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e2-tr-cycle",
+            "rationale": "【证明结构】验证证明过渡环路告警与不误判闭环",
+            "proposed_objects": [
+                {
+                    "local_ref": "tr.back",
+                    "kind": "proof_transition",
+                    "op": "create",
+                    "payload": {
+                        "transition_kind": "rewrite",
+                        "input_states": [st_nonzero_out_id],
+                        "output_states": [bundle["staged_ids"]["st.nonzero_in"]],
+                        "operator_label": "回乘 a"
+                    }
+                },
+                {
+                    "local_ref": "e.proof.cyc",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "proof",
+                        "home_theory": theory_id,
+                        "preferred_labels": [
+                            { "lang": "zh", "label": "含环路证明" },
+                            { "lang": "en", "label": "Cyclic proof" }
+                        ],
+                        "proof": {
+                            "target_declaration": decl_id,
+                            "proof_strategy_kind": "other",
+                            "root_state": bundle["staged_ids"]["st.nonzero_in"],
+                            "transition_refs": [tr_div_id, "$new:tr.back"]
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+    assert!(!err, "{tr_cyc}");
+    assert_eq!(tr_cyc["status"], "staged", "{tr_cyc}");
+    assert!(
+        diag_codes(&tr_cyc).contains(&"proof_transition_cycle".to_owned()),
+        "{tr_cyc}"
+    );
+    let cyc_proof_id = tr_cyc["staged_ids"]["e.proof.cyc"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (got_cyc_proof, _) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": cyc_proof_id, "scope": "investigation" }),
+    );
+    assert_eq!(
+        got_cyc_proof["node"]["semantic"]["structural_completeness"], "transition_partial",
+        "cyclic proof without closed leaves must never report transition_closed"
+    );
+}

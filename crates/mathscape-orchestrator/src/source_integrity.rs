@@ -32,6 +32,41 @@ pub fn object_title(o: &MapEditObject) -> Option<String> {
             .as_str()
             .map(|text| format!("一笔账：{text}")),
         "DialectScope" => p["label"].as_str().map(|label| format!("约定卡：{label}")),
+        "ProofContext" => Some(
+            p["branch_label"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(|label| format!("证明上下文：{label}"))
+                .unwrap_or_else(|| "证明上下文".into()),
+        ),
+        "ProofState" => Some(
+            p["label"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(|label| format!("证明状态：{label}"))
+                .unwrap_or_else(|| {
+                    if p["state_kind"].as_str() == Some("closed") {
+                        "证明状态（已闭环）".into()
+                    } else {
+                        "证明状态（待证）".into()
+                    }
+                }),
+        ),
+        "ProofTransition" => Some(
+            p["operator_label"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(|label| format!("证明步骤：{label}"))
+                .unwrap_or_else(|| "证明步骤".into()),
+        ),
+        "ExpressionCandidate" => Some(
+            p["surface_latex"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|latex| format!("表达式：{latex}"))
+                .unwrap_or_else(|| "表达式候选".into()),
+        ),
         _ => None,
     };
     if semantic.is_some() {

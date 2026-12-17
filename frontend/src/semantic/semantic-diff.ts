@@ -20,6 +20,8 @@ import {
   entityPlainLabel,
   failureModeLabel,
   lostDirectionLabel,
+  PROOF_LOCAL_PROPOSAL_KINDS,
+  proofLocalPlainLabel,
   relationLabel,
   representationBindingPlainLabel,
   semanticKindLabel,
@@ -161,6 +163,34 @@ const FIELD_LABELS: Record<string, string> = {
   instance_refs: t("semantic.e1.instanceRefs"),
   trigger_cues: t("semantic.e1.triggerCues"),
   uses_representations: t("semantic.e1.usesRepresentations"),
+  root_state: t("semantic.e2.rootState"),
+  transition_refs: t("semantic.e2.transitionRefs"),
+  terminal_state_refs: t("semantic.e2.terminalStateRefs"),
+  parent_context: t("semantic.e2.parentContext"),
+  branch_label: t("semantic.e2.branchLabel"),
+  introduced_locals: t("semantic.e2.introducedLocals"),
+  introduced_assumptions: t("semantic.e2.introducedAssumptions"),
+  discharged_assumptions: t("semantic.e2.dischargedAssumptions"),
+  effective_context_hash: t("semantic.e2.effectiveContextHash"),
+  context: t("semantic.e2.context"),
+  state_kind: t("semantic.e2.stateKind"),
+  goals: t("semantic.e2.goals"),
+  representation_binding: t("semantic.e2.representationBinding"),
+  source_unit: t("semantic.e2.sourceUnit"),
+  transition_kind: t("semantic.e2.transitionKind"),
+  input_states: t("semantic.e2.inputStates"),
+  output_states: t("semantic.e2.outputStates"),
+  operator_label: t("semantic.e2.operatorLabel"),
+  used_assumptions: t("semantic.e2.usedAssumptions"),
+  discharges_assumptions: t("semantic.e2.dischargesAssumptions"),
+  instantiations: t("semantic.e2.instantiations"),
+  evidence_refs: t("semantic.e2.evidenceRefs"),
+  surface_latex: t("semantic.e2.surfaceLatex"),
+  proof_context: t("semantic.e2.context"),
+  candidate_status: t("semantic.e2.candidateStatus"),
+  symbol_refs: t("semantic.e2.symbolRefs"),
+  parsed_ast_artifact: t("semantic.e2.parsedAstArtifact"),
+  source_spans: t("semantic.e2.sourceSpans"),
 };
 
 function formatBinders(binders: Json[]): string {
@@ -256,8 +286,25 @@ function formatFieldValue(
     }
     if (key === "evidence_spans") return `${value.length} 处原文范围`;
     if (key === "paid_by") return arr(value).map((r) => resolveTitle(str(r.ref))).join("、");
-    if (key === "uses_entities" || key === "method_patterns_used" || key === "instance_refs" || key === "uses_representations") {
+    if (
+      key === "uses_entities" ||
+      key === "method_patterns_used" ||
+      key === "instance_refs" ||
+      key === "uses_representations" ||
+      key === "transition_refs" ||
+      key === "terminal_state_refs" ||
+      key === "goals" ||
+      key === "input_states" ||
+      key === "output_states" ||
+      key === "evidence_refs"
+    ) {
       return value.map(str).filter(Boolean).map((id) => resolveTitle(id!)).join(" / ");
+    }
+    if (key === "used_assumptions" || key === "discharges_assumptions" || key === "discharged_assumptions") {
+      return arr(value).map((r) => `${resolveTitle(str(r.proof_context))}#asm/${str(r.assumption_id) ?? "?"}`).join(" | ");
+    }
+    if (key === "instantiations") {
+      return arr(value).map((i) => `${str(i.binder) ?? "?"} := ${str(i.value_expr) ?? "?"}`).join(" | ");
     }
     if (key === "outline_steps" || key === "skeleton_steps") {
       return arr(value).map((s) => `${str(s.label) ?? str(s.step_id) ?? "?"}: ${str((s.summary as Json | undefined)?.text) ?? ""}`).join(" | ");
@@ -395,6 +442,7 @@ function objectDisplayName(obj: ProposedObject, resolveTitle: (ref: string | nul
   if (obj.kind === "semantic_entity" || obj.kind === "representation_core") return entityPlainLabel(body);
   if (obj.kind === "alignment") return alignmentPlainLabel(body);
   if (obj.kind === "representation_binding") return representationBindingPlainLabel(body);
+  if (PROOF_LOCAL_PROPOSAL_KINDS.has(obj.kind)) return proofLocalPlainLabel(obj.kind, body);
   return str(body.display_title) ?? str(body.label) ?? str(body.obligation) ?? resolveTitle(obj.target_id ?? null) ?? obj.local_ref;
 }
 
@@ -617,6 +665,104 @@ export function renderLocalSymbolsCard(md: MarkdownRenderer, symbols: Json[]): H
   }
   card.append(table);
   return card;
+}
+
+export function renderProofLocalCardBody(
+  md: MarkdownRenderer,
+  kind: string,
+  p: Json,
+  resolveTitle: (ref: string | null) => string,
+  effectiveAssumptions?: Json[],
+): HTMLElement {
+  const wrap = textElement("div", "semantic-entity-body", "");
+  const badges = textElement("div", "semantic-badges", "");
+  if (kind === "proof_context" || kind === "proof_state") {
+    badges.append(textElement("small", "semantic-tag", t("semantic.e2.immutableBadge")));
+  }
+  if (kind === "proof_state" || kind === "proof_transition") {
+    badges.append(textElement("small", "semantic-tag", t("semantic.e2.unverifiedBadge")));
+  }
+  if (badges.childElementCount > 0) wrap.append(badges);
+
+  if (kind === "proof_context") {
+    if (str(p.parent_context)) wrap.append(kvRow(t("semantic.e2.parentContext"), resolveTitle(str(p.parent_context))));
+    if (str(p.dialect_scope)) wrap.append(kvRow(t("semantic.s3.dialectScope"), resolveTitle(str(p.dialect_scope))));
+    if (str(p.representation_binding)) wrap.append(kvRow(t("semantic.e2.representationBinding"), resolveTitle(str(p.representation_binding))));
+    const locals = arr(p.introduced_locals);
+    if (locals.length) {
+      wrap.append(kvRow(t("semantic.e2.introducedLocals"), renderMathNode(md, formatBinders(locals), "semantic-value semantic-markdown")));
+    }
+    const renderAssumptions = (heading: string, list: Json[]) => {
+      if (!list.length) return;
+      const ul = textElement("ul", "semantic-list", "");
+      for (const asm of list) {
+        const li = document.createElement("li");
+        const aid = str(asm.assumption_id) ?? "?";
+        const expl = str(asm.explicitness);
+        li.append(textElement("strong", "", expl && expl !== "explicit" ? `${aid} (${expl}): ` : `${aid}: `));
+        const stmt = asm.surface_statement as Json | undefined;
+        if (stmt && str(stmt.text)) li.append(renderMathNode(md, str(stmt.text)!, "semantic-markdown"));
+        if (str(asm.expression)) li.append(textElement("small", "semantic-muted", ` → ${resolveTitle(str(asm.expression))}`));
+        ul.append(li);
+      }
+      wrap.append(kvRow(heading, ul));
+    };
+    renderAssumptions(t("semantic.e2.introducedAssumptions"), arr(p.introduced_assumptions));
+    const discharged = arr(p.discharged_assumptions);
+    if (discharged.length) {
+      wrap.append(kvRow(t("semantic.e2.dischargedAssumptions"), discharged.map((r) => `${resolveTitle(str(r.proof_context))}#asm/${str(r.assumption_id) ?? "?"}`).join(" / ")));
+    }
+    if (effectiveAssumptions && effectiveAssumptions.length) {
+      renderAssumptions(t("semantic.e2.effectiveAssumptions"), effectiveAssumptions);
+    }
+    if (str(p.effective_context_hash)) {
+      const h = str(p.effective_context_hash)!;
+      wrap.append(kvRow(t("semantic.e2.effectiveContextHash"), h.length > 24 ? `${h.slice(0, 20)}…` : h));
+    }
+  } else if (kind === "proof_state") {
+    const sk = str(p.state_kind) === "closed" ? "semantic.e2.state.closed" : "semantic.e2.state.open";
+    wrap.append(kvRow(t("semantic.e2.stateKind"), t(sk)));
+    if (str(p.context)) wrap.append(kvRow(t("semantic.e2.context"), resolveTitle(str(p.context))));
+    const goals = Array.isArray(p.goals) ? p.goals.map(str).filter((v): v is string => !!v) : [];
+    wrap.append(kvRow(t("semantic.e2.goals"), goals.length ? goals.map((id) => resolveTitle(id)).join(" / ") : "∅"));
+    if (str(p.representation_binding)) wrap.append(kvRow(t("semantic.e2.representationBinding"), resolveTitle(str(p.representation_binding))));
+    if (str(p.source_unit)) wrap.append(kvRow(t("semantic.e2.sourceUnit"), resolveTitle(str(p.source_unit))));
+  } else if (kind === "proof_transition") {
+    const tk = str(p.transition_kind) ?? "other";
+    const tkey = `semantic.e2.transition.${tk}`;
+    wrap.append(kvRow(t("semantic.e2.transitionKind"), hasMessage(tkey) ? t(tkey) : tk));
+    if (str(p.operator_label)) wrap.append(kvRow(t("semantic.e2.operatorLabel"), str(p.operator_label)!));
+    const ins = Array.isArray(p.input_states) ? p.input_states.map(str).filter((v): v is string => !!v) : [];
+    const outs = Array.isArray(p.output_states) ? p.output_states.map(str).filter((v): v is string => !!v) : [];
+    wrap.append(kvRow(t("semantic.e2.inputStates"), ins.map((id) => resolveTitle(id)).join(" / ") || "∅"));
+    wrap.append(kvRow(t("semantic.e2.outputStates"), outs.map((id) => resolveTitle(id)).join(" / ") || "∅"));
+    const used = arr(p.used_assumptions);
+    if (used.length) wrap.append(kvRow(t("semantic.e2.usedAssumptions"), used.map((r) => `${resolveTitle(str(r.proof_context))}#asm/${str(r.assumption_id) ?? "?"}`).join(" / ")));
+    const insts = arr(p.instantiations);
+    if (insts.length) {
+      wrap.append(kvRow(t("semantic.e2.instantiations"), insts.map((i) => `${str(i.binder) ?? "?"} := ${str(i.value_expr) ?? "?"}${str(i.note) ? ` (${str(i.note)})` : ""}`).join(" | ")));
+    }
+    const dis = arr(p.discharges_assumptions);
+    if (dis.length) wrap.append(kvRow(t("semantic.e2.dischargesAssumptions"), dis.map((r) => `${resolveTitle(str(r.proof_context))}#asm/${str(r.assumption_id) ?? "?"}`).join(" / ")));
+    const uses = Array.isArray(p.used_entities) ? p.used_entities.map(str).filter((v): v is string => !!v) : [];
+    if (uses.length) wrap.append(kvRow(FIELD_LABELS.uses_entities, uses.map((id) => resolveTitle(id)).join(" / ")));
+    if (str(p.source_unit)) wrap.append(kvRow(t("semantic.e2.sourceUnit"), resolveTitle(str(p.source_unit))));
+  } else if (kind === "expression_candidate") {
+    const status = str(p.candidate_status) ?? "parsed";
+    const skey = `semantic.e2.exprStatus.${status}`;
+    wrap.append(kvRow(t("semantic.e2.candidateStatus"), hasMessage(skey) ? t(skey) : status));
+    if (str(p.surface_latex)) {
+      wrap.append(kvRow(t("semantic.e2.surfaceLatex"), renderMathNode(md, `$${str(p.surface_latex)!}$`, "semantic-statement-box semantic-markdown")));
+    }
+    if (str(p.dialect_scope)) wrap.append(kvRow(t("semantic.s3.dialectScope"), resolveTitle(str(p.dialect_scope))));
+    if (str(p.proof_context)) wrap.append(kvRow(t("semantic.e2.context"), resolveTitle(str(p.proof_context))));
+    const syms = Array.isArray(p.symbol_refs) ? p.symbol_refs.map(str).filter((v): v is string => !!v) : [];
+    if (syms.length) wrap.append(kvRow(t("semantic.e2.symbolRefs"), syms.join(", ")));
+  }
+  if (str(p.plain_note)) {
+    wrap.append(kvRow(t("semantic.s3.noteCol"), renderMathNode(md, str(p.plain_note)!, "semantic-value semantic-markdown")));
+  }
+  return wrap;
 }
 
 export function renderRepresentationCoreCardBody(
@@ -850,7 +996,9 @@ export function renderSemanticEntityCardBody(
   if (proof) {
     const proofBox = textElement("section", "semantic-card semantic-declaration-card", "");
     const header = textElement("h4", "", t("semantic.e1.proofHeading"));
-    header.append(document.createTextNode(" "), textElement("small", "semantic-tag", t("semantic.e1.outlineOnlyBadge")));
+    const comp = str(p.structural_completeness) ?? "outline_only";
+    const ckey = `semantic.e2.completeness.${comp}`;
+    header.append(document.createTextNode(" "), textElement("small", "semantic-tag", hasMessage(ckey) ? t(ckey) : comp));
     proofBox.append(header);
     if (str(proof.target_declaration)) {
       proofBox.append(kvRow(t("semantic.e1.targetDeclaration"), resolveTitle(str(proof.target_declaration))));
@@ -886,6 +1034,17 @@ export function renderSemanticEntityCardBody(
     }
     const methods = Array.isArray(proof.method_patterns_used) ? proof.method_patterns_used.map(str).filter((v): v is string => !!v) : [];
     if (methods.length) proofBox.append(kvRow(t("semantic.e1.methodPatternsUsed"), methods.map((id) => resolveTitle(id)).join(" / ")));
+    if (str(proof.root_state)) {
+      proofBox.append(kvRow(t("semantic.e2.rootState"), resolveTitle(str(proof.root_state))));
+    }
+    const transitions = Array.isArray(proof.transition_refs) ? proof.transition_refs.map(str).filter((v): v is string => !!v) : [];
+    if (transitions.length) {
+      proofBox.append(kvRow(t("semantic.e2.transitionRefs"), transitions.map((id) => resolveTitle(id)).join(" -> ")));
+    }
+    const terminals = Array.isArray(proof.terminal_state_refs) ? proof.terminal_state_refs.map(str).filter((v): v is string => !!v) : [];
+    if (terminals.length) {
+      proofBox.append(kvRow(t("semantic.e2.terminalStateRefs"), terminals.map((id) => resolveTitle(id)).join(" / ")));
+    }
     const uses = Array.isArray(proof.uses_entities) ? proof.uses_entities.map(str).filter((v): v is string => !!v) : [];
     if (uses.length) proofBox.append(kvRow(FIELD_LABELS.uses_entities, uses.map((id) => resolveTitle(id)).join(" / ")));
     wrap.append(proofBox);
@@ -1010,6 +1169,7 @@ function resolveAnyRefTitle(item: PendingChangeSet, rawRef: string | null): stri
     if (proposed.kind === "semantic_entity" || proposed.kind === "representation_core") return entityPlainLabel(p);
     if (proposed.kind === "alignment") return alignmentPlainLabel(p);
     if (proposed.kind === "representation_binding") return representationBindingPlainLabel(p);
+    if (PROOF_LOCAL_PROPOSAL_KINDS.has(proposed.kind)) return proofLocalPlainLabel(proposed.kind, p);
     return str(p.display_title) ?? str(p.label) ?? str(p.obligation) ?? item.targetTitles?.[proposed.target_id ?? ""] ?? local;
   }
   return item.targetTitles?.[rawRef] ?? (rawRef.length > 32 ? `${rawRef.slice(0, 24)}…` : rawRef);
@@ -1354,6 +1514,18 @@ export function renderSemanticComparisonPanel(
       renderRepresentationCoreCardBody(md, p, resolveTitle),
     );
     panel.append(card);
+    return panel;
+  }
+
+  if (PROOF_LOCAL_PROPOSAL_KINDS.has(object.kind)) {
+    const card = textElement("section", "semantic-card", "");
+    card.append(
+      textElement("h4", "", `${semanticObjectNoun(object.kind)} · ${proofLocalPlainLabel(object.kind, p)}`),
+      renderProofLocalCardBody(md, object.kind, p, resolveTitle),
+    );
+    panel.append(card);
+    const claims = object.op === "retire" ? null : renderClaimEvidence(md, item, object.kind, p);
+    if (claims) panel.append(claims);
     return panel;
   }
 

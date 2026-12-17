@@ -37,9 +37,9 @@ use super::{GRAPH_GET, GRAPH_NEIGHBORHOOD, diagnostic, parse_args};
 use crate::McpWorkspace;
 use crate::investigation::{InvestigationMarks, investigation_landscape};
 
-const GET_DESCRIPTION: &str = "Resolve one id from the material & semantic landscape graph (artifacts, source units, source spans, ink snapshots, notes, plus semantic_entity, representation_core, alignment, representation_binding, debt and dialect_scope) without expanding neighbors. Accepts any workspace.search hit id as-is (a snapshot_id is canonicalized to its snapshot artifact id; use canonical_id afterwards) and any graph id (source-span, source-relation, semantic-entity, representation-core, alignment, representation-binding, debt, dialect-scope, projection-relation, conversion run). Returns kind (artifact|source_span|source_unit|semantic_entity|representation_core|debt|dialect_scope|snapshot|note|relation|unsupported), entity_kind, label, lifecycle, parent_artifact_id, content_ref, semantic payload details (`semantic` for semantic_entity/representation_core/debt/dialect_scope/alignment/representation_binding), plus edge_summary counts per relation and direction. No source body text: when content_ref is not null, call material.read with content_ref.artifact_id and content_ref.locator unchanged (md_byte_range, or pdf_pages 1-based). Notes, snapshots and ink spans get content_ref.type=ink_page (tool ink.page_image, node_id, page_id, stroke_ids for spans): pass content_ref.node_id and page_id to ink.page_image. content_ref is null with a content_unavailable diagnostic for units without located spans (no_span_locator; do not guess byte ranges), semantic objects (semantic_node), unsupported media, and relations. A missing id is status not_found with node null; an existing id of an unsupported kind is status ok with kind unsupported. Read-only.";
+const GET_DESCRIPTION: &str = "Resolve one id from the material & semantic landscape graph (artifacts, source units, source spans, ink snapshots, notes, plus semantic_entity, representation_core, alignment, representation_binding, debt, dialect_scope, and proof-local proof_context, proof_state, proof_transition, expression_candidate) without expanding neighbors. Accepts any workspace.search hit id as-is (a snapshot_id is canonicalized to its snapshot artifact id; use canonical_id afterwards) and any graph id (source-span, source-relation, semantic-entity, representation-core, alignment, representation-binding, debt, dialect-scope, proof-context, proof-state, proof-transition, expression-candidate, projection-relation, conversion run). Returns kind (artifact|source_span|source_unit|semantic_entity|representation_core|debt|dialect_scope|proof_context|proof_state|proof_transition|expression_candidate|snapshot|note|relation|unsupported), entity_kind, label, lifecycle, parent_artifact_id, content_ref, semantic payload details (`semantic` for semantic/proof-local objects, plus read-time `effective_assumptions` for proof_context), plus edge_summary counts per relation and direction. No source body text: when content_ref is not null, call material.read with content_ref.artifact_id and content_ref.locator unchanged (md_byte_range, or pdf_pages 1-based). Notes, snapshots and ink spans get content_ref.type=ink_page (tool ink.page_image, node_id, page_id, stroke_ids for spans): pass content_ref.node_id and page_id to ink.page_image. content_ref is null with a content_unavailable diagnostic for units without located spans (no_span_locator; do not guess byte ranges), semantic objects (semantic_node), unsupported media, and relations. A missing id is status not_found with node null; an existing id of an unsupported kind is status ok with kind unsupported. Read-only.";
 
-const NEIGHBORHOOD_DESCRIPTION: &str = "Bounded typed-hop exploration from one node_id or 1-8 seed_ids over the material & semantic landscape graph (synthetic bridges: contains_span unit->span, has_part parent->child, located_in span->artifact, conversion pdf->markdown, has_snapshot note->ink snapshot, in_theory entity/rep_core->theory, debt_on debt->holder, scope_of dialect_scope->anchor_unit, uses_entity entity/rep_core->used, of_concept declaration/object/rep_core->concept, defined_by object->declaration, proves_declaration proof->declaration, uses_method proof->method_pattern, instantiated_by method_pattern->proof/source_unit, uses_representation method_pattern->rep_core, paid_by debt->payer, note_link note->linked target; plus aligns unit->semantic_entity, binds_representation dialect_scope->representation_core, and source relations). `preset` selects the typed-hop lens when `edge_types` is omitted: `heuristic` (default: 0-cost provenance & context attachment for conventions/debts, 1-cost intra-source reasoning and cross-book semantic/representation bridges, and hub-sink boundary on non-seed Theory shelves and foreign Artifacts so depth=2 crosses shared objects or representation cores to other books/lemmas without hub explosion), `structural` (single-source hierarchy & reasoning only), `semantic_only` (shared semantic & representation web only), or `raw` (legacy 1-relation-1-hop structural five [conversion, located_in, contains_span, has_part, has_snapshot]). Passing explicit `edge_types` without `preset` runs `raw` over those exact relation types; [] walks no edges. `depth` defaults to 1 (max 3; 0 = seeds only). `direction` defaults to both (out: from->to; in: to->from). `node_kinds` filters returned nodes only; traversal is not cut. `max_nodes` defaults to 40 (max 100), `max_edges` to 80 (max 200); over a cap returns status truncated, shallower layers first, never a dangling edge. Retired and trashed objects are hidden unless include_trashed; include_virtual must be false. Nodes carry depth, via_edge, parent_artifact_id and content_ref for material.read, never body text. Any missing seed makes the whole result not_found. Read-only.";
+const NEIGHBORHOOD_DESCRIPTION: &str = "Bounded typed-hop exploration from one node_id or 1-8 seed_ids over the material & semantic landscape graph (synthetic bridges: contains_span unit->span, has_part parent->child, located_in span->artifact, conversion pdf->markdown, has_snapshot note->ink snapshot, in_theory entity/rep_core->theory, debt_on debt->holder, scope_of dialect_scope->anchor_unit, uses_entity entity/rep_core/transition->used, of_concept declaration/object/rep_core->concept, defined_by object->declaration, proves_declaration proof->declaration, uses_method proof->method_pattern, instantiated_by method_pattern->proof/source_unit, uses_representation method_pattern->rep_core, paid_by debt->payer, note_link note->linked target; proof-local bridges collapsed out of heuristic/semantic_only by default: has_proof_root, has_proof_step, has_terminal_state, child_of_context, in_dialect_scope, in_context, has_goal, from_state, to_state, located_at, uses_expression; plus aligns unit->semantic_entity, binds_representation dialect_scope->representation_core, and source relations). `preset` selects the typed-hop lens when `edge_types` is omitted: `heuristic` (default: 0-cost provenance & context attachment for conventions/debts, 1-cost intra-source reasoning and cross-book semantic/representation bridges, and hub-sink boundary on non-seed Theory shelves and foreign Artifacts; excludes proof-local internals), `structural` (single-source hierarchy & reasoning only), `semantic_only` (shared semantic & representation web only; excludes proof-local internals), `proof_local` (expands proof-local contexts, states, transitions, expression candidates and attached debts while sinking shared declarations/scopes/sources), or `raw` (legacy 1-relation-1-hop structural five [conversion, located_in, contains_span, has_part, has_snapshot]). Passing explicit `edge_types` without `preset` runs `raw` over those exact relation types; [] walks no edges. `depth` defaults to 1 (max 3; 0 = seeds only). `direction` defaults to both (out: from->to; in: to->from). `node_kinds` filters returned nodes only; traversal is not cut. `max_nodes` defaults to 40 (max 100), `max_edges` to 80 (max 200); over a cap returns status truncated, shallower layers first, never a dangling edge. Retired and trashed objects are hidden unless include_trashed; include_virtual must be false. Nodes carry depth, via_edge, parent_artifact_id and content_ref for material.read, never body text. Any missing seed makes the whole result not_found. Read-only.";
 
 const SNAPSHOT_MEDIA_TYPE: &str = "application/vnd.mathscape.ink-snapshot+json";
 const SYNTHETIC_PREFIX: &str = "mathscape:projection-relation/";
@@ -59,8 +59,8 @@ const ARTIFACT_HEAD_BYTES: u64 = 32 * 1024;
 /// Most dangling-endpoint items listed in one diagnostic.
 const MAX_DANGLING_LISTED: usize = 20;
 
-/// Closed relation enum (contract §7 + semantic extensions), in contract order.
-pub const RELATION_TYPES: [&str; 27] = [
+/// Closed relation enum (contract §7 + semantic & E2 proof-local extensions), in contract order.
+pub const RELATION_TYPES: [&str; 38] = [
     "conversion",
     "located_in",
     "contains_span",
@@ -88,6 +88,63 @@ pub const RELATION_TYPES: [&str; 27] = [
     "uses_method",
     "instantiated_by",
     "uses_representation",
+    "has_proof_root",
+    "has_proof_step",
+    "has_terminal_state",
+    "child_of_context",
+    "in_dialect_scope",
+    "in_context",
+    "has_goal",
+    "from_state",
+    "to_state",
+    "located_at",
+    "uses_expression",
+];
+/// Default edges walked by `preset = "heuristic"` (excludes proof-local internals per E-D2).
+const HEURISTIC_EDGE_TYPES: [&str; 27] = [
+    "conversion",
+    "located_in",
+    "contains_span",
+    "has_part",
+    "has_snapshot",
+    "note_link",
+    "states",
+    "proves",
+    "poses",
+    "hints",
+    "solves",
+    "explains",
+    "applies_method",
+    "cites",
+    "aligns",
+    "binds_representation",
+    "in_theory",
+    "debt_on",
+    "scope_of",
+    "uses_entity",
+    "of_concept",
+    "paid_by",
+    "defined_by",
+    "proves_declaration",
+    "uses_method",
+    "instantiated_by",
+    "uses_representation",
+];
+/// Default edges walked by `preset = "proof_local"`.
+const PROOF_LOCAL_EDGE_TYPES: [&str; 13] = [
+    "has_proof_root",
+    "has_proof_step",
+    "has_terminal_state",
+    "child_of_context",
+    "in_dialect_scope",
+    "in_context",
+    "has_goal",
+    "from_state",
+    "to_state",
+    "located_at",
+    "uses_expression",
+    "debt_on",
+    "uses_entity",
 ];
 pub const DEFAULT_EDGE_TYPES: [&str; 5] = [
     "conversion",
@@ -128,12 +185,18 @@ const SEMANTIC_ONLY_EDGE_TYPES: [&str; 13] = [
     "paid_by",
     "scope_of",
 ];
-const PRESETS: [&str; 4] = ["heuristic", "structural", "semantic_only", "raw"];
+const PRESETS: [&str; 5] = [
+    "heuristic",
+    "structural",
+    "semantic_only",
+    "proof_local",
+    "raw",
+];
 /// Tool that renders `ink_page` content refs (Phase1d-b).
 const INK_PAGE_TOOL: &str = "ink.page_image";
 /// Most stroke ids carried by one `ink_page` content ref.
 const MAX_CONTENT_STROKE_IDS: usize = 50;
-const NODE_KINDS: [&str; 9] = [
+const NODE_KINDS: [&str; 13] = [
     "artifact",
     "source_span",
     "source_unit",
@@ -141,9 +204,20 @@ const NODE_KINDS: [&str; 9] = [
     "representation_core",
     "debt",
     "dialect_scope",
+    "proof_context",
+    "proof_state",
+    "proof_transition",
+    "expression_candidate",
     "snapshot",
     "note",
 ];
+
+fn is_proof_local_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "proof_context" | "proof_state" | "proof_transition" | "expression_candidate"
+    )
+}
 const DIRECTIONS: [&str; 3] = ["both", "in", "out"];
 
 // ---------------------------------------------------------------------------
@@ -201,7 +275,7 @@ pub(super) fn neighborhood_definition() -> Value {
                     "type": "string",
                     "enum": PRESETS,
                     "default": "heuristic",
-                    "description": "Typed-hop lens: heuristic (default when edge_types omitted; cross-book semantic bridge + 0-cost provenance + hub-sink guard), structural (intra-source only), semantic_only (shared semantic web), or raw (legacy 1-relation-1-hop).",
+                    "description": "Typed-hop lens: heuristic (default when edge_types omitted; cross-book semantic bridge + 0-cost provenance + hub-sink guard; excludes proof-local internals), structural (intra-source only), semantic_only (shared semantic web; excludes proof-local internals), proof_local (proof-local contexts/states/transitions/expressions and attached debts), or raw (legacy 1-relation-1-hop).",
                 },
                 "depth": {
                     "type": "integer",
@@ -218,7 +292,7 @@ pub(super) fn neighborhood_definition() -> Value {
                 },
                 "edge_types": {
                     "type": "array",
-                    "items": { "type": "string", "enum": RELATION_TYPES },
+                    "items": { "type": "string", "enum": RELATION_TYPES.as_slice() },
                     "description": "Optional explicit relation filter. When passed without preset, runs raw 1-hop-per-relation over these types; [] = no edges.",
                 },
                 "node_kinds": {
@@ -805,6 +879,10 @@ impl Graph {
             EntityKind::RepresentationCore => "representation_core",
             EntityKind::Debt => "debt",
             EntityKind::DialectScope => "dialect_scope",
+            EntityKind::ProofContext => "proof_context",
+            EntityKind::ProofState => "proof_state",
+            EntityKind::ProofTransition => "proof_transition",
+            EntityKind::ExpressionCandidate => "expression_candidate",
             _ => "unsupported",
         }
     }
@@ -1139,7 +1217,14 @@ impl Graph {
                             Err(r) => reason = Some(r),
                         }
                     }
-                    "semantic_entity" | "representation_core" | "debt" | "dialect_scope" => {
+                    "semantic_entity"
+                    | "representation_core"
+                    | "debt"
+                    | "dialect_scope"
+                    | "proof_context"
+                    | "proof_state"
+                    | "proof_transition"
+                    | "expression_candidate" => {
                         node.insert("lifecycle".into(), json!(projected.lifecycle_status()));
                         if let Some(object) = self.objects.get(canonical) {
                             let inner = inner_payload(&object.payload);
@@ -1149,6 +1234,27 @@ impl Graph {
                                 node.insert("semantic_kind".into(), json!(semantic_kind));
                             }
                             node.insert("semantic".into(), inner.clone());
+                            if kind == "proof_context" {
+                                let contexts: BTreeMap<&str, (&Value, bool)> = self
+                                    .objects
+                                    .iter()
+                                    .filter(|(_, obj)| obj.kind == EntityKind::ProofContext)
+                                    .map(|(id, obj)| {
+                                        (
+                                            id.as_str(),
+                                            (
+                                                inner_payload(&obj.payload),
+                                                !lifecycle_retired(Some(obj.lifecycle)),
+                                            ),
+                                        )
+                                    })
+                                    .collect();
+                                let eff = mathscape_orchestrator::semantic_plan::materialize_effective_assumptions_from_map(
+                                    &contexts,
+                                    canonical,
+                                );
+                                node.insert("effective_assumptions".into(), json!(eff));
+                            }
                         }
                         reason = Some("semantic_node");
                     }
@@ -1663,6 +1769,7 @@ enum Preset {
     Heuristic,
     Structural,
     SemanticOnly,
+    ProofLocal,
     Raw,
 }
 
@@ -1672,15 +1779,17 @@ impl Preset {
             Self::Heuristic => "heuristic",
             Self::Structural => "structural",
             Self::SemanticOnly => "semantic_only",
+            Self::ProofLocal => "proof_local",
             Self::Raw => "raw",
         }
     }
 
     fn default_edge_types(self) -> &'static [&'static str] {
         match self {
-            Self::Heuristic => &RELATION_TYPES,
+            Self::Heuristic => &HEURISTIC_EDGE_TYPES,
             Self::Structural => &STRUCTURAL_EDGE_TYPES,
             Self::SemanticOnly => &SEMANTIC_ONLY_EDGE_TYPES,
+            Self::ProofLocal => &PROOF_LOCAL_EDGE_TYPES,
             Self::Raw => &DEFAULT_EDGE_TYPES,
         }
     }
@@ -1799,11 +1908,12 @@ fn validate(args: NeighborhoodArgs) -> Result<Applied, ToolError> {
         Some("heuristic") => Preset::Heuristic,
         Some("structural") => Preset::Structural,
         Some("semantic_only") => Preset::SemanticOnly,
+        Some("proof_local") => Preset::ProofLocal,
         Some("raw") => Preset::Raw,
         Some(other) => {
             return Err(invalid(
                 format!(
-                    "preset must be one of heuristic, structural, semantic_only, raw; got `{other}`"
+                    "preset must be one of heuristic, structural, semantic_only, proof_local, raw; got `{other}`"
                 ),
                 json!({ "field": "preset", "value": other, "allowed": PRESETS }),
             ));
@@ -1935,129 +2045,151 @@ fn evaluate_typed_hop(
         },
         NodeMode::Full => match preset {
             Preset::Raw => Some((1, NodeMode::Full)),
-            Preset::SemanticOnly => match hop_class {
-                HopClass::SemanticBridge => {
-                    // Only allow entering semantic web from a seed source_unit; never drop back out to textbooks.
-                    if (rel_kind == "aligns" && target_kind == "source_unit")
-                        || (current_kind == "source_unit" && !current_is_seed)
-                    {
-                        None
-                    } else {
-                        Some((1, NodeMode::Full))
-                    }
+            Preset::ProofLocal => {
+                let next = if is_proof_local_kind(target_kind) || target_kind == "debt" {
+                    NodeMode::Full
+                } else {
+                    NodeMode::Sink
+                };
+                Some((1, next))
+            }
+            Preset::SemanticOnly => {
+                if hop_class == HopClass::ProofLocal || is_proof_local_kind(target_kind) {
+                    return None;
                 }
-                HopClass::ContextAttach if rel_kind == "debt_on" => {
-                    let next = if target_is_theory {
-                        NodeMode::Sink
-                    } else {
-                        NodeMode::Full
-                    };
-                    Some((0, next))
-                }
-                HopClass::ContainerHub => {
-                    if forward && target_is_theory {
-                        Some((0, NodeMode::Sink))
-                    } else if backward && current_is_seed {
-                        Some((1, NodeMode::Full))
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            },
-            Preset::Heuristic | Preset::Structural => match hop_class {
-                HopClass::Plumbing => match rel_kind {
-                    // Downward from an artifact/snapshot/note seed into content
-                    "conversion" if forward && matches!(current_kind, "artifact" | "snapshot") => {
-                        Some((0, NodeMode::PlumbingDown))
-                    }
-                    "located_in" if backward && matches!(current_kind, "artifact" | "snapshot") => {
-                        Some((0, NodeMode::PlumbingDown))
-                    }
-                    "contains_span" if backward && current_kind == "source_span" => {
-                        Some((1, NodeMode::Full))
-                    }
-                    "has_snapshot" => {
-                        if current_is_seed {
-                            Some((0, NodeMode::PlumbingDown))
-                        } else {
-                            Some((0, NodeMode::Sink))
-                        }
-                    }
-                    // Upward provenance from a content unit or span
-                    "contains_span" if forward => Some((0, NodeMode::ProvenanceUp)),
-                    "located_in" if forward => Some((0, NodeMode::ProvenanceUp)),
-                    "conversion" if backward => Some((0, NodeMode::Sink)),
-                    _ => None,
-                },
-                HopClass::ContextAttach => match rel_kind {
-                    // scope --scope_of--> anchor_unit
-                    "scope_of" => {
-                        if backward {
-                            Some((
-                                0,
-                                if preset == Preset::Heuristic {
-                                    NodeMode::Full
-                                } else {
-                                    NodeMode::Sink
-                                },
-                            ))
-                        } else if current_is_seed {
-                            Some((1, NodeMode::Full))
-                        } else if preset == Preset::Heuristic && forward {
-                            Some((0, NodeMode::SectionContext))
-                        } else {
+                match hop_class {
+                    HopClass::SemanticBridge => {
+                        // Only allow entering semantic web from a seed source_unit; never drop back out to textbooks.
+                        if (rel_kind == "aligns" && target_kind == "source_unit")
+                            || (current_kind == "source_unit" && !current_is_seed)
+                        {
                             None
+                        } else {
+                            Some((1, NodeMode::Full))
                         }
                     }
-                    // debt --debt_on--> holder
-                    "debt_on" if preset == Preset::Heuristic => {
-                        let cost = if backward { 0 } else { 1 };
+                    HopClass::ContextAttach if rel_kind == "debt_on" => {
                         let next = if target_is_theory {
                             NodeMode::Sink
                         } else {
                             NodeMode::Full
                         };
-                        Some((cost, next))
+                        Some((0, next))
                     }
-                    _ => None,
-                },
-                HopClass::Hierarchy => match rel_kind {
-                    "has_part" => {
-                        if forward {
+                    HopClass::ContainerHub => {
+                        if forward && target_is_theory {
+                            Some((0, NodeMode::Sink))
+                        } else if backward && current_is_seed {
                             Some((1, NodeMode::Full))
-                        } else if backward {
-                            // Ascending into parent section: attach section & its conventions without sibling explosion
-                            Some((0, NodeMode::SectionContext))
                         } else {
                             None
                         }
                     }
-                    "note_link" => Some((1, NodeMode::Full)),
                     _ => None,
-                },
-                HopClass::SourceReasoning => Some((1, NodeMode::Full)),
-                HopClass::SemanticBridge if preset == Preset::Heuristic => {
-                    let next = if target_is_theory {
-                        NodeMode::Sink
-                    } else {
-                        NodeMode::Full
-                    };
-                    Some((1, next))
                 }
-                HopClass::ContainerHub if preset == Preset::Heuristic => {
-                    if forward && target_is_theory {
-                        // Entering a Theory shelf: 0-cost context sink, never bounces out to unrelated shelf-mates
-                        Some((0, NodeMode::Sink))
-                    } else if backward && current_is_seed {
-                        // Starting directly on a Theory shelf: list its members at cost 1
-                        Some((1, NodeMode::Full))
-                    } else {
-                        None
+            }
+            Preset::Heuristic | Preset::Structural => {
+                if hop_class == HopClass::ProofLocal || is_proof_local_kind(target_kind) {
+                    return None;
+                }
+                match hop_class {
+                    HopClass::Plumbing => match rel_kind {
+                        // Downward from an artifact/snapshot/note seed into content
+                        "conversion"
+                            if forward && matches!(current_kind, "artifact" | "snapshot") =>
+                        {
+                            Some((0, NodeMode::PlumbingDown))
+                        }
+                        "located_in"
+                            if backward && matches!(current_kind, "artifact" | "snapshot") =>
+                        {
+                            Some((0, NodeMode::PlumbingDown))
+                        }
+                        "contains_span" if backward && current_kind == "source_span" => {
+                            Some((1, NodeMode::Full))
+                        }
+                        "has_snapshot" => {
+                            if current_is_seed {
+                                Some((0, NodeMode::PlumbingDown))
+                            } else {
+                                Some((0, NodeMode::Sink))
+                            }
+                        }
+                        // Upward provenance from a content unit or span
+                        "contains_span" if forward => Some((0, NodeMode::ProvenanceUp)),
+                        "located_in" if forward => Some((0, NodeMode::ProvenanceUp)),
+                        "conversion" if backward => Some((0, NodeMode::Sink)),
+                        _ => None,
+                    },
+                    HopClass::ContextAttach => match rel_kind {
+                        // scope --scope_of--> anchor_unit
+                        "scope_of" => {
+                            if backward {
+                                Some((
+                                    0,
+                                    if preset == Preset::Heuristic {
+                                        NodeMode::Full
+                                    } else {
+                                        NodeMode::Sink
+                                    },
+                                ))
+                            } else if current_is_seed {
+                                Some((1, NodeMode::Full))
+                            } else if preset == Preset::Heuristic && forward {
+                                Some((0, NodeMode::SectionContext))
+                            } else {
+                                None
+                            }
+                        }
+                        // debt --debt_on--> holder
+                        "debt_on" if preset == Preset::Heuristic => {
+                            let cost = if backward { 0 } else { 1 };
+                            let next = if target_is_theory {
+                                NodeMode::Sink
+                            } else {
+                                NodeMode::Full
+                            };
+                            Some((cost, next))
+                        }
+                        _ => None,
+                    },
+                    HopClass::Hierarchy => match rel_kind {
+                        "has_part" => {
+                            if forward {
+                                Some((1, NodeMode::Full))
+                            } else if backward {
+                                // Ascending into parent section: attach section & its conventions without sibling explosion
+                                Some((0, NodeMode::SectionContext))
+                            } else {
+                                None
+                            }
+                        }
+                        "note_link" => Some((1, NodeMode::Full)),
+                        _ => None,
+                    },
+                    HopClass::SourceReasoning => Some((1, NodeMode::Full)),
+                    HopClass::SemanticBridge if preset == Preset::Heuristic => {
+                        let next = if target_is_theory {
+                            NodeMode::Sink
+                        } else {
+                            NodeMode::Full
+                        };
+                        Some((1, next))
                     }
+                    HopClass::ContainerHub if preset == Preset::Heuristic => {
+                        if forward && target_is_theory {
+                            // Entering a Theory shelf: 0-cost context sink, never bounces out to unrelated shelf-mates
+                            Some((0, NodeMode::Sink))
+                        } else if backward && current_is_seed {
+                            // Starting directly on a Theory shelf: list its members at cost 1
+                            Some((1, NodeMode::Full))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
         },
     }
 }

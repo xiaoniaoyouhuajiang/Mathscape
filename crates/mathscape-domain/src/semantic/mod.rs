@@ -38,6 +38,10 @@ pub const DEBT_ID_KIND: &str = "debt";
 pub const DIALECT_SCOPE_ID_KIND: &str = "dialect-scope";
 pub const REPRESENTATION_CORE_ID_KIND: &str = "representation-core";
 pub const REPRESENTATION_BINDING_ID_KIND: &str = "representation-binding";
+pub const PROOF_CONTEXT_ID_KIND: &str = "proof-context";
+pub const PROOF_STATE_ID_KIND: &str = "proof-state";
+pub const PROOF_TRANSITION_ID_KIND: &str = "proof-transition";
+pub const EXPRESSION_CANDIDATE_ID_KIND: &str = "expression-candidate";
 
 /// Either layer's payload. Untagged: both inner enums carry their own
 /// `payload_kind` and their value spaces are disjoint.
@@ -74,6 +78,10 @@ pub enum SemanticPayload {
     DialectScope(DialectScope),
     RepresentationCore(RepresentationCore),
     RepresentationBinding(RepresentationBinding),
+    ProofContext(ProofContext),
+    ProofState(ProofState),
+    ProofTransition(ProofTransition),
+    ExpressionCandidate(ExpressionCandidate),
 }
 
 impl SemanticPayload {
@@ -86,6 +94,10 @@ impl SemanticPayload {
             "dialect_scope" => EntityKind::DialectScope,
             "representation_core" => EntityKind::RepresentationCore,
             "representation_binding" => EntityKind::RepresentationBinding,
+            "proof_context" => EntityKind::ProofContext,
+            "proof_state" => EntityKind::ProofState,
+            "proof_transition" => EntityKind::ProofTransition,
+            "expression_candidate" => EntityKind::ExpressionCandidate,
             _ => return None,
         })
     }
@@ -100,6 +112,10 @@ impl EntityPayload for SemanticPayload {
             Self::DialectScope(_) => EntityKind::DialectScope,
             Self::RepresentationCore(_) => EntityKind::RepresentationCore,
             Self::RepresentationBinding(_) => EntityKind::RepresentationBinding,
+            Self::ProofContext(_) => EntityKind::ProofContext,
+            Self::ProofState(_) => EntityKind::ProofState,
+            Self::ProofTransition(_) => EntityKind::ProofTransition,
+            Self::ExpressionCandidate(_) => EntityKind::ExpressionCandidate,
         }
     }
     // Alignments and representation bindings are revisable entities that the
@@ -441,9 +457,9 @@ pub enum ProofStrategyKind {
     Other,
 }
 
-/// Shared proof route (EMIR §7.1/§7.3, E1.2), distinct from a book-local
-/// `source_unit(kind = "proof")`. Proof-state and transition references join
-/// in E2; E1 proofs always carry server-authored `structural_completeness = outline_only`.
+/// Shared proof route (EMIR §7.1/§7.3, E1.2 + E2), distinct from a book-local
+/// `source_unit(kind = "proof")`. `formal_evidence_refs` joins in E3.
+/// `structural_completeness` is server-authored on [`SemanticEntity`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProofBody {
@@ -453,6 +469,15 @@ pub struct ProofBody {
     pub required_assumptions: Vec<StructuredText>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outline_steps: Vec<OutlineStep>,
+    /// Optional entry `ProofState` (identity field; immutable after creation).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_state: Option<String>,
+    /// Ordered/referenced `ProofTransition` steps belonging to this proof.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transition_refs: Vec<String>,
+    /// Optional terminal `ProofState` endpoints (e.g. closed leaves or open frontiers).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal_state_refs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses_entities: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -487,10 +512,13 @@ pub struct MethodPatternBody {
 }
 
 /// Server-authored structural completeness of a shared `proof` entity.
+/// Structural closure never implies `TrustRecord.proof = verified`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProofCompleteness {
     OutlineOnly,
+    TransitionPartial,
+    TransitionClosed,
 }
 
 /// Server-authored promotion status of a shared `method_pattern` entity,
@@ -964,6 +992,210 @@ pub struct RepresentationBinding {
     pub draft: RepresentationBindingDraft,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewed: Option<ReviewMark>,
+    pub trust: TrustRecord,
+}
+
+// ------------------------------------------------ Proof-local layer (E2)
+
+fn default_explicitness() -> Explicitness {
+    Explicitness::Explicit
+}
+
+/// Stable reference to one embedded `LocalAssumption` (`<proof_context>#asm/<assumption_id>`).
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct LocalAssumptionRef {
+    pub proof_context: String,
+    pub assumption_id: String,
+}
+
+/// Addressable assumption embedded in [`ProofContextDraft::introduced_assumptions`]
+/// (E2.1a, EMIR §6.5). Never leaks across sibling branches.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalAssumption {
+    pub assumption_id: String,
+    pub surface_statement: StructuredText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
+    #[serde(default = "default_explicitness")]
+    pub explicitness: Explicitness,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_refs: Vec<String>,
+}
+
+/// Immutable proof-context delta (E2.1, EMIR §6.5 / §11.3 invariant 18).
+/// Only `create` and `retire` are permitted; modifying assumptions spawns a new
+/// branch context.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProofContextDraft {
+    #[serde(default)]
+    pub parent_context: Option<String>,
+    pub dialect_scope: String,
+    #[serde(default)]
+    pub representation_binding: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub introduced_locals: Vec<Binder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub introduced_assumptions: Vec<LocalAssumption>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discharged_assumptions: Vec<LocalAssumptionRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_note: Option<String>,
+}
+
+/// Stored proof context: the immutable delta plus server-authored canonical hash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProofContext {
+    #[serde(flatten)]
+    pub draft: ProofContextDraft,
+    pub effective_context_hash: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofStateKind {
+    Open,
+    Closed,
+}
+
+/// Immutable proof state binding a [`ProofContext`] to its current goal list
+/// (E2.2, EMIR §6.6). Only `create` and `retire` are permitted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProofStateDraft {
+    pub context: String,
+    pub state_kind: ProofStateKind,
+    #[serde(default)]
+    pub goals: Vec<String>,
+    #[serde(default)]
+    pub representation_binding: Option<String>,
+    #[serde(default)]
+    pub source_unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_note: Option<String>,
+}
+
+/// Stored proof state. Even `state_kind = "closed"` keeps server-authored
+/// `trust.proof = none` until a formal checker writes a verification record.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProofState {
+    #[serde(flatten)]
+    pub draft: ProofStateDraft,
+    pub trust: TrustRecord,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofTransitionKind {
+    Rewrite,
+    CaseSplit,
+    Apply,
+    Introduce,
+    TransportStep,
+    Close,
+    Other,
+}
+
+/// Single-step variable instantiation record (optional structural hook E-H3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstantiationEntry {
+    pub binder: String,
+    pub value_expr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Neutral proof transition prior to D/T/X classification (E2.3, EMIR §6.5).
+/// `transition_kind`, `input_states`, and `output_states` are identity fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProofTransitionDraft {
+    pub transition_kind: ProofTransitionKind,
+    pub input_states: Vec<String>,
+    #[serde(default)]
+    pub output_states: Vec<String>,
+    pub operator_label: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_assumptions: Vec<LocalAssumptionRef>,
+    /// Optional single-step binder instantiations (hook E-H3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instantiations: Vec<InstantiationEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_entities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discharges_assumptions: Vec<LocalAssumptionRef>,
+    #[serde(default)]
+    pub source_unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_note: Option<String>,
+}
+
+/// Stored proof transition. Missing formal certificates never block creation;
+/// `trust.proof` stays `none`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProofTransition {
+    #[serde(flatten)]
+    pub draft: ProofTransitionDraft,
+    pub trust: TrustRecord,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExpressionCandidateStatus {
+    Parsed,
+    Disambiguated,
+    /// Server-issued only after formal typechecking; forbidden in Agent drafts.
+    Typechecked,
+    Rejected,
+}
+
+impl ExpressionCandidateStatus {
+    pub fn agent_writable(self) -> bool {
+        matches!(self, Self::Parsed | Self::Disambiguated | Self::Rejected)
+    }
+}
+
+/// Expression candidate with dialect/context provenance (E2.4, EMIR §6.7).
+/// `dialect_scope`, `proof_context`, and `surface_latex` are identity fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExpressionCandidateDraft {
+    pub surface_latex: String,
+    pub dialect_scope: String,
+    #[serde(default)]
+    pub proof_context: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_spans: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbol_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parsed_ast_artifact: Option<String>,
+    pub candidate_status: ExpressionCandidateStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_note: Option<String>,
+}
+
+/// Stored expression candidate; `typed_ast_artifact` and `typecheck_evidence`
+/// are server-authored only.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExpressionCandidate {
+    #[serde(flatten)]
+    pub draft: ExpressionCandidateDraft,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed_ast_artifact: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typecheck_evidence: Option<String>,
     pub trust: TrustRecord,
 }
 
