@@ -22,6 +22,10 @@ fn publish(path: &std::path::Path, value: &Value) {
 #[tokio::main]
 async fn main() {
     let output = PathBuf::from(std::env::args().nth(1).expect("test output directory"));
+    let port: u16 = std::env::args()
+        .nth(2)
+        .map(|value| value.parse().expect("invalid InkPad fixture port"))
+        .unwrap_or(1453);
     fs::create_dir_all(&output).unwrap();
     let workspace = output.join(format!(
         "workspace-{}",
@@ -35,8 +39,8 @@ async fn main() {
         Arc::new(MemoryCredentialResolver::default()),
     )
     .unwrap();
-    service.start_ink_lan(Some(1453)).await.unwrap();
-    let mut ready = json!({"base":"https://127.0.0.1:1453","workspace":workspace});
+    service.start_ink_lan(Some(port)).await.unwrap();
+    let mut ready = json!({"base":format!("https://127.0.0.1:{port}"),"workspace":workspace});
     let mut document_id = String::new();
     let mut last = 0;
     publish(&output.join("ready.json"), &ready);
@@ -83,7 +87,7 @@ async fn main() {
                         service.shutdown_ink_lan(false).await.unwrap();
                     }
                     "resume" => {
-                        service.start_ink_lan(Some(1453)).await.unwrap();
+                        service.start_ink_lan(Some(port)).await.unwrap();
                     }
                     "restart" => {
                         service.shutdown_ink_lan(false).await.unwrap();
@@ -92,7 +96,7 @@ async fn main() {
                             Arc::new(MemoryCredentialResolver::default()),
                         )
                         .unwrap();
-                        service.start_ink_lan(Some(1453)).await.unwrap();
+                        service.start_ink_lan(Some(port)).await.unwrap();
                     }
                     "reclaim" => {
                         let view = service

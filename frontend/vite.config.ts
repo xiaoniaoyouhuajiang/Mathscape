@@ -1,3 +1,4 @@
+import { port } from "./scripts/dev-instance.mjs";
 import { defineConfig, searchForWorkspaceRoot } from "vite";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -44,6 +45,7 @@ export default defineConfig({
     },
   }],
   server: {
+    port: port(1420),
     strictPort: true,
     // 教程投影和桌面／前端共用的品牌资源位于 frontend 之外。
     fs: { allow: [

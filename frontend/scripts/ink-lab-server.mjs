@@ -1,3 +1,4 @@
+import { port as devPort } from "./dev-instance.mjs";
 import { createServer } from "node:http";
 import { randomBytes, createHash } from "node:crypto";
 import { networkInterfaces } from "node:os";
@@ -128,7 +129,7 @@ export async function startInkLab(options = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const rawPort = process.env.INK_LAB_PORT ?? "1440";
+  const rawPort = process.env.INK_LAB_PORT ?? String(devPort(1440));
   if (!/^\d+$/.test(rawPort) || Number(rawPort) < 1 || Number(rawPort) > 65535) throw new Error("INK_LAB_PORT 必须为 1–65535");
   const lab = await startInkLab({ port: Number(rawPort), host: process.env.INK_LAB_BIND ?? "0.0.0.0" });
   console.log(`\nMathscape Ink Lab P0\n桌面实验页面：${lab.hostUrl}\n文件目录：${lab.outputDir}\n打开桌面页面，选择与平板同一局域网的地址并扫码。Ctrl+C 关闭实验服务。\n`);
