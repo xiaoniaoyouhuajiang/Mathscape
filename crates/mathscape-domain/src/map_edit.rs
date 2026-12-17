@@ -98,6 +98,33 @@ pub enum UserChangeOperation {
         expected_revision: String,
         changes: RepresentationBindingChanges,
     },
+    // ---- proof-local layer (EMIR E2; ProofContext and ProofState are immutable)
+    CreateProofContext {
+        object_id: String,
+        draft: ProofContextDraft,
+    },
+    CreateProofState {
+        object_id: String,
+        draft: ProofStateDraft,
+    },
+    CreateProofTransition {
+        object_id: String,
+        draft: ProofTransitionDraft,
+    },
+    EditProofTransition {
+        object_id: String,
+        expected_revision: String,
+        changes: ProofTransitionChanges,
+    },
+    CreateExpressionCandidate {
+        object_id: String,
+        draft: ExpressionCandidateDraft,
+    },
+    EditExpressionCandidate {
+        object_id: String,
+        expected_revision: String,
+        changes: ExpressionCandidateChanges,
+    },
     /// User-only: explicit alignment review on the review page. Never the
     /// side effect of accepting a proposal; no proposal compiles to it.
     SetAlignmentReview {
@@ -152,6 +179,12 @@ impl UserChangeOperation {
             | Self::EditRepresentationCore { object_id, .. }
             | Self::CreateRepresentationBinding { object_id, .. }
             | Self::EditRepresentationBinding { object_id, .. }
+            | Self::CreateProofContext { object_id, .. }
+            | Self::CreateProofState { object_id, .. }
+            | Self::CreateProofTransition { object_id, .. }
+            | Self::EditProofTransition { object_id, .. }
+            | Self::CreateExpressionCandidate { object_id, .. }
+            | Self::EditExpressionCandidate { object_id, .. }
             | Self::SetAlignmentReview { object_id, .. }
             | Self::SetRepresentationBindingReview { object_id, .. }
             | Self::SetDebtSettlement { object_id, .. }
@@ -183,7 +216,11 @@ impl UserChangeOperation {
             | Self::CreateDebt { object_id, .. }
             | Self::CreateDialectScope { object_id, .. }
             | Self::CreateRepresentationCore { object_id, .. }
-            | Self::CreateRepresentationBinding { object_id, .. } => Some(object_id),
+            | Self::CreateRepresentationBinding { object_id, .. }
+            | Self::CreateProofContext { object_id, .. }
+            | Self::CreateProofState { object_id, .. }
+            | Self::CreateProofTransition { object_id, .. }
+            | Self::CreateExpressionCandidate { object_id, .. } => Some(object_id),
             _ => None,
         }
     }
@@ -214,6 +251,12 @@ impl UserChangeOperation {
                 expected_revision, ..
             }
             | Self::EditRepresentationBinding {
+                expected_revision, ..
+            }
+            | Self::EditProofTransition {
+                expected_revision, ..
+            }
+            | Self::EditExpressionCandidate {
                 expected_revision, ..
             }
             | Self::SetAlignmentReview {

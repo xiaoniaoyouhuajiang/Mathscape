@@ -82,6 +82,28 @@ pub enum ProjectionRelationKind {
     InstantiatedBy,
     /// Semantic layer: a shared method pattern operating on a representation core.
     UsesRepresentation,
+    /// Proof-local layer (E2): a shared proof's entry `ProofState`.
+    HasProofRoot,
+    /// Proof-local layer (E2): a shared proof referencing a `ProofTransition`.
+    HasProofStep,
+    /// Proof-local layer (E2): a shared proof's terminal `ProofState`.
+    HasTerminalState,
+    /// Proof-local layer (E2): a child `ProofContext` pointing to its parent.
+    ChildOfContext,
+    /// Proof-local layer (E2): a `ProofContext` or `ExpressionCandidate` scoped to a `DialectScope`.
+    InDialectScope,
+    /// Proof-local layer (E2): a `ProofState` or `ExpressionCandidate` inside a `ProofContext`.
+    InContext,
+    /// Proof-local layer (E2): a `ProofState` pointing to one of its goal `ExpressionCandidate`s.
+    HasGoal,
+    /// Proof-local layer (E2): a `ProofTransition` pointing to an input `ProofState`.
+    FromState,
+    /// Proof-local layer (E2): a `ProofTransition` pointing to an output `ProofState`.
+    ToState,
+    /// Proof-local layer (E2): a proof-local node anchored to a `SourceSpan` or `SourceSemanticUnit`.
+    LocatedAt,
+    /// Proof-local layer (E2): a `ProofContext` referencing an assumption's `ExpressionCandidate`.
+    UsesExpression,
     #[default]
     Unknown,
 }
@@ -103,6 +125,9 @@ pub enum HopClass {
     SemanticBridge,
     /// High-fanout categorical topic shelf (`in_theory`).
     ContainerHub,
+    /// Proof-local derivation details (`has_proof_step`, `in_context`, `from_state`, ...);
+    /// collapsed out of default `heuristic` / `semantic_only` traversals.
+    ProofLocal,
     /// Untraversable (`unknown` or future unrecognized kinds).
     Forbidden,
 }
@@ -150,6 +175,17 @@ impl ProjectionRelationKind {
             | Self::InstantiatedBy
             | Self::UsesRepresentation => HopClass::SemanticBridge,
             Self::InTheory => HopClass::ContainerHub,
+            Self::HasProofRoot
+            | Self::HasProofStep
+            | Self::HasTerminalState
+            | Self::ChildOfContext
+            | Self::InDialectScope
+            | Self::InContext
+            | Self::HasGoal
+            | Self::FromState
+            | Self::ToState
+            | Self::LocatedAt
+            | Self::UsesExpression => HopClass::ProofLocal,
             Self::Unknown => HopClass::Forbidden,
         }
     }
