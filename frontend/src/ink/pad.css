@@ -35,3 +35,47 @@
 #pad-connection.is-standby::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#1fa876;margin-right:6px;vertical-align:middle}
 .pad-clean-stale{font-size:12px;padding:6px 10px;border:1px solid #d5c5a8;border-radius:8px;background:#fffaf0;color:#7a5314;cursor:pointer}
 .pad-clean-stale[hidden]{display:none}
+
+/* H2: persistent guidance lives outside the drawing surface and transient status. */
+#pad-recovery {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px; margin-bottom: 8px; border-radius: 8px;
+  border: 1px solid #d9c394; border-left: 4px solid #996725;
+  background: #fff6df; color: #513d23; font-size: 13px; line-height: 1.5;
+}
+#pad-recovery[hidden], #pad-recovery details[hidden] { display: none; }
+#pad-recovery > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#pad-recovery strong { display: block; font-size: 14px; }
+#pad-recovery summary { cursor: pointer; color: #245f55; font-weight: 600; padding-top: 3px; }
+#pad-recovery p { margin: 3px 0 0; }
+#pad-recovery button {
+  flex: none; min-height: 44px; border-color: #245f55; color: white; background: #245f55;
+}
+#pad-recovery button:hover { background: #194d44; }
+#pad-recovery[data-reason="unreachable"] { background: #edf6f1; border-color: #99bdae; color: #204e44; }
+@media(max-width: 720px) {
+  #pad-recovery { padding: 7px 8px; font-size: 12px; gap: 6px; }
+  #pad-recovery button { max-width: 100px; padding: 7px; }
+}
+
+/* Without an open document, put recovery where the paper normally appears. */
+.is-pad-empty .ink-toolbar, .is-pad-empty #pad-board, .is-pad-empty #pad-rename,
+.is-pad-empty .pad-save-state, .is-pad-empty .ink-file-actions button,
+.is-pad-empty #pad-drafts:empty, .is-pad-empty #pad-recovery[data-reason="missing"] ~ #pad-status {
+  display: none;
+}
+.is-pad-empty .pad-footer {
+  flex: 1; display: flex; flex-direction: column; align-items: center;
+  justify-content: safe center; overflow-y: auto; background: #f4f1eb;
+  padding: 28px 18px; border: 0;
+}
+.is-pad-empty #pad-recovery {
+  box-sizing: border-box; width: min(100%, 500px); padding: clamp(20px, 4vw, 36px);
+  background: #fffdfa; border: 1px solid #d8dfd9; color: #334942; font-size: 15px;
+  border-radius: 16px; box-shadow: 0 8px 28px #25443a0a; line-height: 1.7;
+}
+.is-pad-empty #pad-recovery strong { color: #213c34; font-size: 20px; margin-bottom: 10px; }
+.is-pad-empty #pad-recovery .pad-recovery-after { margin-top: 12px; }
+.is-pad-empty #pad-recovery details { font-size: 14px; margin-top: 18px; padding-top: 10px; border-top: 1px solid #dce4df; }
+.is-pad-empty #pad-recovery details p { margin-top: 8px; }
+.is-pad-empty #pad-drafts { width: auto; max-width: 85vw; margin: 12px 0; }

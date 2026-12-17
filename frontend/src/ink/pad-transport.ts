@@ -98,7 +98,7 @@ export class InkPadTransport {
     this.liveness.probe(socket,this.ready&&socket.readyState===WebSocket.OPEN,timeoutMs);
   }
   private async receive(socket:WebSocket,input:unknown):Promise<void> {
-    if(this.socket!==socket||typeof input!=="string")return;
+    if(this.closed||this.socket!==socket||typeof input!=="string")return;
     this.liveness.heard=Date.now();
     let message:Record<string,unknown>;
     try{message=JSON.parse(input);}catch{return;}
@@ -111,7 +111,12 @@ export class InkPadTransport {
         this.ready=true;this.attempts=0;this.status("ready","电脑已连接 · 自动同步");this.onReady();
         if(this.heartbeat)clearInterval(this.heartbeat);
         this.heartbeat=setInterval(()=>this.probe(HEARTBEAT_GRACE_MS),HEARTBEAT_MS);
-      }catch(error){this.fence(error instanceof Error?error.message:String(error),error instanceof PadTransportError?error.code:"local_storage_failed");}
+      }catch(error){
+        if(this.socket!==socket||this.closed)return;
+        const code=error instanceof PadTransportError?error.code:
+          error instanceof DOMException&&error.name==="QuotaExceededError"?"quota":"local_storage_failed";
+        this.fence(error instanceof Error?error.message:String(error),code);
+      }
       return;
     }
     if(message.type==="operation_ack") {
@@ -259,7 +264,7 @@ export class InkPadStandbyTransport {
     this.liveness.probe(socket,this.ready&&socket.readyState===WebSocket.OPEN,timeoutMs);
   }
   private receive(socket:WebSocket,input:unknown):void {
-    if(this.socket!==socket||typeof input!=="string")return;
+    if(this.closed||this.socket!==socket||typeof input!=="string")return;
     this.liveness.heard=Date.now();
     let message:Record<string,unknown>;
     try{message=JSON.parse(input);}catch{return;}

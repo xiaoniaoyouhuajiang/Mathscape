@@ -499,12 +499,12 @@ test("Slice 1a drag-to-Pi captures clip without moving original strokes and Xiao
   await expect(tray).toBeHidden();
   await expect(badge.locator(".ink-pi-count")).toHaveText("2");
 
-  // Direct-send `[ 直发小π ]` attempts immediate WSS submission; since the
-  // fixture PC is in the mother workspace, it is refused and opens the tray
-  // with the refusal reason while preserving both staged clips.
+  // This desktop fixture has no dialogue handler. Both send paths must
+  // report the same refusal and preserve the staged clips.
+  const unavailable = "电脑端小π对话尚未就绪，请稍后重试，草稿已保留。";
   await page.locator("#pad-board .ink-lasso-menu").getByRole("button",{name:"直发小π",exact:true}).click();
   await expect(tray).toBeVisible();
-  await expect(tray.locator(".ink-pi-feedback")).toContainText("请先在电脑上进入目标沙箱");
+  await expect(tray.locator(".ink-pi-feedback")).toHaveText(unavailable);
   await expect(tray.locator(".ink-clip-card")).toHaveCount(2);
   const firstThumbSrc=await tray.locator(".ink-clip-thumb").first().getAttribute("src");
   expect(firstThumbSrc).toMatch(/^data:image\/png;base64,/);
@@ -518,7 +518,7 @@ test("Slice 1a drag-to-Pi captures clip without moving original strokes and Xiao
   await tray.locator(".ink-pi-note-input").fill("这一步奇异值分解怎么对应到权重");
 
   await tray.locator('[data-action="submit-pi"]').click();
-  await expect(tray.locator(".ink-pi-feedback")).toContainText("请先在电脑上进入目标沙箱");
+  await expect(tray.locator(".ink-pi-feedback")).toHaveText(unavailable);
   await expect(tray.locator(".ink-clip-card")).toHaveCount(2);
   await expect(tray.locator(".ink-pi-note-input")).toHaveValue("这一步奇异值分解怎么对应到权重");
   await expect(page.locator("#pad-board .ink-pi-dock")).not.toHaveClass(/is-busy/);
