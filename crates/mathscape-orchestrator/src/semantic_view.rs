@@ -628,8 +628,11 @@ pub struct SemanticObjectDetail {
     pub payload: Value,
     /// payload 里出现的对象 id → 标题。
     pub titles: BTreeMap<String, String>,
-    /// 挂在它上面的账（对齐线、共享对象）。
+    /// 挂在它上面的账（对齐线、共享对象、证明局部对象）。
     pub debts: Vec<Value>,
+    /// `ProofContext` 专用：读时沿父链展开并剔除已释放项后的有效假设列表（不持久化）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_assumptions: Option<Vec<Value>>,
     /// 若该对象来自当前调查的未审批提案，附带暂存归属与已接受旧版本。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub staged: Option<StagedSemanticMeta>,
@@ -641,19 +644,22 @@ pub fn semantic_object_detail(
     lang: mathscape_domain::DisplayLang,
 ) -> Option<SemanticObjectDetail> {
     let o = snapshot.objects.iter().find(|o| o.object_id == object_id)?;
-    if !matches!(
-        o.kind.as_str(),
-        "SemanticEntity"
-            | "Alignment"
-            | "Debt"
-            | "DialectScope"
-            | "RepresentationCore"
-            | "RepresentationBinding"
-    ) {
+    if !crate::semantic_plan::is_semantic_kind(&o.kind) {
         return None;
     }
     let mut ids = BTreeSet::new();
     collect_ids(payload(o), &mut ids);
+    let effective_assumptions = if o.kind == "ProofContext" {
+        let contexts: BTreeMap<&str, (&Value, bool)> = snapshot
+            .objects
+            .iter()
+            .filter(|obj| obj.kind == "ProofContext")
+            .map(|obj| (obj.object_id.as_str(), (payload(obj), live(obj))))
+            .collect();
+        Some(crate::semantic_plan::materialize_effective_assumptions_from_map(&contexts, object_id))
+    } else {
+        None
+    };
     let debts: Vec<Value> = snapshot
         .objects
         .iter()
@@ -668,6 +674,11 @@ pub fn semantic_object_detail(
             value
         })
         .collect();
+    if let Some(ref eff) = effective_assumptions {
+        for entry in eff {
+            collect_ids(entry, &mut ids);
+        }
+    }
     let titles = snapshot
         .objects
         .iter()
@@ -687,6 +698,7 @@ pub fn semantic_object_detail(
         payload: payload(o).clone(),
         titles,
         debts,
+        effective_assumptions,
         staged: None,
     })
 }
@@ -776,6 +788,36 @@ fn title(o: &MapEditObject, lang: mathscape_domain::DisplayLang) -> String {
         "RepresentationBinding" => text(p, "map_label").unwrap_or("表示绑定").to_owned(),
         "DialectScope" => text(p, "label").unwrap_or("约定卡").to_owned(),
         "Debt" => text(p, "obligation").unwrap_or("一笔账").to_owned(),
+        "ProofContext" => text(p, "branch_label")
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "证明上下文".to_owned()),
+        "ProofState" => text(p, "label")
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if text(p, "state_kind") == Some("closed") {
+                    "证明状态（已闭环）".to_owned()
+                } else {
+                    let count = p.get("goals").and_then(Value::as_array).map_or(0, Vec::len);
+                    format!("证明状态（{count} 个目标）")
+                }
+            }),
+        "ProofTransition" => text(p, "operator_label")
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "证明步骤".to_owned()),
+        "ExpressionCandidate" => text(p, "surface_latex")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                if s.chars().count() <= 40 {
+                    s.to_owned()
+                } else {
+                    format!("{}…", s.chars().take(40).collect::<String>())
+                }
+            })
+            .unwrap_or_else(|| "表达式候选".to_owned()),
         "SourceSpan" => text(p, "quote")
             .or_else(|| p.pointer("/markdown/quote").and_then(Value::as_str))
             .unwrap_or("原文证据")

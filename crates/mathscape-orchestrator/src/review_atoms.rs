@@ -29,13 +29,17 @@ use sha2::{Digest, Sha256};
 pub const SYSTEM_SPLIT_ACTOR: &str = "system:split";
 
 /// Semantic / representation proposal item kinds (always require explicit review per D19).
-const SEMANTIC_KINDS: [&str; 6] = [
+const SEMANTIC_KINDS: [&str; 10] = [
     "semantic_entity",
     "alignment",
     "debt",
     "dialect_scope",
     "representation_core",
     "representation_binding",
+    "proof_context",
+    "proof_state",
+    "proof_transition",
+    "expression_candidate",
 ];
 
 /// Keys whose string values (or arrays of strings) can carry bare local refs in

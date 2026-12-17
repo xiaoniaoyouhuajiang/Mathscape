@@ -5,6 +5,7 @@
 //! mathematical judgement becomes a map debt or a non-blocking review item.
 use mathscape_domain::*;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Blocking diagnostic with a contract failure code (S5.1).
@@ -16,13 +17,17 @@ fn fail(id: &str, code: &str, message: impl Into<String>) -> ImpactDiagnostic {
     }
 }
 
-pub const SEMANTIC_KINDS: [&str; 6] = [
+pub const SEMANTIC_KINDS: [&str; 10] = [
     "SemanticEntity",
     "Alignment",
     "Debt",
     "DialectScope",
     "RepresentationCore",
     "RepresentationBinding",
+    "ProofContext",
+    "ProofState",
+    "ProofTransition",
+    "ExpressionCandidate",
 ];
 
 pub fn is_semantic_kind(kind: &str) -> bool {
@@ -46,6 +51,182 @@ fn baseline_is_agent_writable(baseline: &Option<MathlibBaseline>) -> bool {
     baseline
         .as_ref()
         .is_none_or(|b| b.status == BaselineStatus::Unchecked && b.checked.is_none())
+}
+
+fn sorted_json(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<_> = map.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k.clone(), sorted_json(v)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.iter().map(sorted_json).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Canonical hash of one `ProofContext` delta (E2.1).
+/// `branch_label` and `plain_note` are deliberately excluded so structurally
+/// identical contexts hash identically regardless of wording or entry order.
+pub fn compute_effective_context_hash(draft: &ProofContextDraft) -> String {
+    let mut locals: Vec<Value> = draft
+        .introduced_locals
+        .iter()
+        .map(|b| sorted_json(&serde_json::to_value(b).expect("binder serializes")))
+        .collect();
+    locals.sort_by_key(|v| serde_json::to_string(v).expect("sorted json serializes"));
+    let mut assumptions: Vec<Value> = draft
+        .introduced_assumptions
+        .iter()
+        .map(|a| sorted_json(&serde_json::to_value(a).expect("assumption serializes")))
+        .collect();
+    assumptions.sort_by_key(|v| serde_json::to_string(v).expect("sorted json serializes"));
+    let mut discharged: Vec<(&str, &str)> = draft
+        .discharged_assumptions
+        .iter()
+        .map(|r| (r.proof_context.as_str(), r.assumption_id.as_str()))
+        .collect();
+    discharged.sort();
+    discharged.dedup();
+    let tuple = json!([
+        "proof-context-v1",
+        draft.parent_context,
+        draft.dialect_scope,
+        draft.representation_binding,
+        locals,
+        assumptions,
+        discharged,
+    ]);
+    format!(
+        "sha256:{:x}",
+        Sha256::digest(serde_json::to_vec(&tuple).expect("context tuple serializes"))
+    )
+}
+
+/// Walks the `parent_context` chain starting at `context_id` (inclusive).
+/// Returns `(chain_from_root_to_self, has_cycle)`.
+fn context_chain<'a>(
+    contexts: &BTreeMap<&'a str, (&'a Value, bool)>,
+    context_id: &'a str,
+) -> (Vec<&'a str>, bool) {
+    let mut reversed = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut current = Some(context_id);
+    while let Some(cid) = current {
+        if !seen.insert(cid) {
+            return (Vec::new(), true);
+        }
+        let Some((payload, is_live)) = contexts.get(cid) else {
+            break;
+        };
+        if !*is_live {
+            break;
+        }
+        reversed.push(cid);
+        current = payload["parent_context"].as_str();
+    }
+    reversed.reverse();
+    (reversed, false)
+}
+
+/// Materializes active assumptions of `context_id` along its ancestor chain
+/// (root → self), excluding items discharged by `discharged_assumptions`.
+/// Returns an empty vector if `context_id` is absent or part of a cycle.
+pub fn materialize_effective_assumptions_from_map<'a>(
+    contexts: &BTreeMap<&'a str, (&'a Value, bool)>,
+    context_id: &'a str,
+) -> Vec<Value> {
+    let (chain, cyclic) = context_chain(contexts, context_id);
+    if cyclic {
+        return Vec::new();
+    }
+    let mut active_list: Vec<((String, String), Value)> = Vec::new();
+    for cid in chain {
+        let Some((payload, _)) = contexts.get(cid) else {
+            continue;
+        };
+        for item in payload["introduced_assumptions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let Some(aid) = item["assumption_id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let key = (cid.to_owned(), aid.to_owned());
+            if active_list.iter().any(|(existing, _)| existing == &key) {
+                continue;
+            }
+            let mut entry = serde_json::Map::new();
+            entry.insert("proof_context".into(), json!(cid));
+            entry.insert("assumption_id".into(), json!(aid));
+            entry.insert("fragment".into(), json!(format!("{cid}#asm/{aid}")));
+            entry.insert(
+                "surface_statement".into(),
+                item["surface_statement"].clone(),
+            );
+            entry.insert(
+                "explicitness".into(),
+                item.get("explicitness")
+                    .cloned()
+                    .filter(|v| !v.is_null())
+                    .unwrap_or_else(|| json!("explicit")),
+            );
+            if let Some(expr) = item.get("expression").filter(|v| !v.is_null()) {
+                entry.insert("expression".into(), expr.clone());
+            }
+            if let Some(evs) = item
+                .get("evidence_refs")
+                .and_then(Value::as_array)
+                .filter(|v| !v.is_empty())
+            {
+                entry.insert("evidence_refs".into(), Value::Array(evs.clone()));
+            }
+            active_list.push((key, Value::Object(entry)));
+        }
+        for discharged in payload["discharged_assumptions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let Some(dc) = discharged["proof_context"].as_str() else {
+                continue;
+            };
+            let Some(da) = discharged["assumption_id"].as_str() else {
+                continue;
+            };
+            active_list.retain(|((pc, aid), _)| !(pc == dc && aid == da));
+        }
+    }
+    active_list.into_iter().map(|(_, entry)| entry).collect()
+}
+
+fn proof_context_map(
+    final_map: &BTreeMap<String, MapEditObject>,
+) -> BTreeMap<&str, (&Value, bool)> {
+    final_map
+        .iter()
+        .filter(|(_, o)| o.kind == "ProofContext")
+        .map(|(id, o)| (id.as_str(), (&o.payload["payload"], active(o))))
+        .collect()
+}
+
+/// Materializes effective assumptions from a `MapEditObject` snapshot map.
+pub fn materialize_effective_assumptions(
+    final_map: &BTreeMap<String, MapEditObject>,
+    context_id: &str,
+) -> Vec<Value> {
+    let contexts = proof_context_map(final_map);
+    materialize_effective_assumptions_from_map(&contexts, context_id)
 }
 
 /// Applies one semantic operation to `out` (the current object, or an empty
@@ -207,6 +388,22 @@ pub fn apply(
                         return Err(fail(&id, "invalid_arg", "只有 proof 有 outline_steps"));
                     };
                     pr.outline_steps = steps.clone();
+                }
+                if let Some(transitions) = &changes.transition_refs {
+                    let Some(pr) = entity.draft.proof.as_mut() else {
+                        return Err(fail(&id, "invalid_arg", "只有 proof 有 transition_refs"));
+                    };
+                    pr.transition_refs = transitions.clone();
+                }
+                if let Some(terminals) = &changes.terminal_state_refs {
+                    let Some(pr) = entity.draft.proof.as_mut() else {
+                        return Err(fail(
+                            &id,
+                            "invalid_arg",
+                            "只有 proof 有 terminal_state_refs",
+                        ));
+                    };
+                    pr.terminal_state_refs = terminals.clone();
                 }
                 if let Some(methods) = &changes.method_patterns_used {
                     let Some(pr) = entity.draft.proof.as_mut() else {
@@ -573,6 +770,114 @@ pub fn apply(
                     SemanticPayload::RepresentationBinding(b),
                 );
             }
+            UserChangeOperation::CreateProofContext { draft, .. } => {
+                let effective_context_hash = compute_effective_context_hash(draft);
+                store(
+                    out,
+                    "ProofContext",
+                    SemanticPayload::ProofContext(ProofContext {
+                        draft: draft.clone(),
+                        effective_context_hash,
+                    }),
+                );
+            }
+            UserChangeOperation::CreateProofState { draft, .. } => {
+                store(
+                    out,
+                    "ProofState",
+                    SemanticPayload::ProofState(ProofState {
+                        draft: draft.clone(),
+                        trust: semantic_trust(AlignmentStatus::Unmatched, actor),
+                    }),
+                );
+            }
+            UserChangeOperation::CreateProofTransition { draft, .. } => {
+                store(
+                    out,
+                    "ProofTransition",
+                    SemanticPayload::ProofTransition(ProofTransition {
+                        draft: draft.clone(),
+                        trust: semantic_trust(AlignmentStatus::Unmatched, actor),
+                    }),
+                );
+            }
+            UserChangeOperation::EditProofTransition { changes, .. } => {
+                expect_kind(out, "ProofTransition")?;
+                let mut tr: ProofTransition =
+                    semantic(out).map_err(|e| fail(&id, "invalid_object", e))?;
+                if let Some(v) = &changes.operator_label {
+                    tr.draft.operator_label = v.clone();
+                }
+                if let Some(v) = &changes.used_assumptions {
+                    tr.draft.used_assumptions = v.clone();
+                }
+                if let Some(v) = &changes.instantiations {
+                    tr.draft.instantiations = v.clone();
+                }
+                if let Some(v) = &changes.used_entities {
+                    tr.draft.used_entities = v.clone();
+                }
+                if let Some(v) = &changes.discharges_assumptions {
+                    tr.draft.discharges_assumptions = v.clone();
+                }
+                changes.source_unit.apply_to(&mut tr.draft.source_unit);
+                if let Some(v) = &changes.evidence_refs {
+                    tr.draft.evidence_refs = v.clone();
+                }
+                changes.plain_note.apply_to(&mut tr.draft.plain_note);
+                tr.trust = semantic_trust(AlignmentStatus::Unmatched, actor);
+                store(out, "ProofTransition", SemanticPayload::ProofTransition(tr));
+            }
+            UserChangeOperation::CreateExpressionCandidate { draft, .. } => {
+                if !draft.candidate_status.agent_writable() {
+                    return Err(fail(
+                        &id,
+                        "forbidden_candidate_status",
+                        "candidate_status 不能直接写成 typechecked；该状态只由服务端类型检查后写入",
+                    ));
+                }
+                store(
+                    out,
+                    "ExpressionCandidate",
+                    SemanticPayload::ExpressionCandidate(ExpressionCandidate {
+                        draft: draft.clone(),
+                        typed_ast_artifact: None,
+                        typecheck_evidence: None,
+                        trust: semantic_trust(AlignmentStatus::Unmatched, actor),
+                    }),
+                );
+            }
+            UserChangeOperation::EditExpressionCandidate { changes, .. } => {
+                expect_kind(out, "ExpressionCandidate")?;
+                let mut expr: ExpressionCandidate =
+                    semantic(out).map_err(|e| fail(&id, "invalid_object", e))?;
+                if let Some(status) = changes.candidate_status {
+                    if !status.agent_writable() {
+                        return Err(fail(
+                            &id,
+                            "forbidden_candidate_status",
+                            "edit 不能把 candidate_status 改成 typechecked；该状态只由服务端写入",
+                        ));
+                    }
+                    expr.draft.candidate_status = status;
+                }
+                changes
+                    .parsed_ast_artifact
+                    .apply_to(&mut expr.draft.parsed_ast_artifact);
+                if let Some(v) = &changes.source_spans {
+                    expr.draft.source_spans = v.clone();
+                }
+                if let Some(v) = &changes.symbol_refs {
+                    expr.draft.symbol_refs = v.clone();
+                }
+                changes.plain_note.apply_to(&mut expr.draft.plain_note);
+                expr.trust = semantic_trust(AlignmentStatus::Unmatched, actor);
+                store(
+                    out,
+                    "ExpressionCandidate",
+                    SemanticPayload::ExpressionCandidate(expr),
+                );
+            }
             UserChangeOperation::SetAlignmentReview { status, note, .. } => {
                 expect_kind(out, "Alignment")?;
                 if !status.user_reviewable() {
@@ -786,9 +1091,50 @@ pub fn write_rank(final_map: &BTreeMap<String, MapEditObject>, o: &MapEditObject
             (4, depth)
         }
         "Alignment" | "RepresentationBinding" => (5, 0),
-        "Debt" => (6, 0),
-        _ => (7, 0),
+        "ProofContext" | "ExpressionCandidate" | "ProofState" | "ProofTransition" => {
+            let mut depth = 0;
+            let mut seen = BTreeSet::from([o.object_id.clone()]);
+            let mut frontier = proof_local_dependencies(o);
+            while !frontier.is_empty() && depth < 64 {
+                depth += 1;
+                frontier = frontier
+                    .into_iter()
+                    .filter(|id| seen.insert(id.clone()))
+                    .filter_map(|id| final_map.get(&id))
+                    .flat_map(proof_local_dependencies)
+                    .collect();
+            }
+            (6, depth)
+        }
+        "Debt" => (7, 0),
+        _ => (8, 0),
     }
+}
+
+fn proof_local_dependencies(o: &MapEditObject) -> Vec<String> {
+    let p = &o.payload["payload"];
+    let mut out = Vec::new();
+    match o.kind.as_str() {
+        "ProofContext" => {
+            out.extend(p["parent_context"].as_str().map(str::to_owned));
+            for a in p["introduced_assumptions"].as_array().into_iter().flatten() {
+                out.extend(a["expression"].as_str().map(str::to_owned));
+            }
+        }
+        "ExpressionCandidate" => {
+            out.extend(p["proof_context"].as_str().map(str::to_owned));
+        }
+        "ProofState" => {
+            out.extend(p["context"].as_str().map(str::to_owned));
+            out.extend(strings(&p["goals"]));
+        }
+        "ProofTransition" => {
+            out.extend(strings(&p["input_states"]));
+            out.extend(strings(&p["output_states"]));
+        }
+        _ => {}
+    }
+    out
 }
 
 fn entity_dependencies(o: &MapEditObject) -> Vec<String> {
@@ -820,6 +1166,9 @@ fn entity_dependencies(o: &MapEditObject) -> Vec<String> {
             .map(str::to_owned),
     );
     out.extend(p["proof"]["target_declaration"].as_str().map(str::to_owned));
+    out.extend(p["proof"]["root_state"].as_str().map(str::to_owned));
+    out.extend(strings(&p["proof"]["transition_refs"]));
+    out.extend(strings(&p["proof"]["terminal_state_refs"]));
     out.extend(strings(&p["proof"]["method_patterns_used"]));
     out.extend(strings(&p["method_pattern"]["instance_refs"]));
     out.extend(strings(&p["method_pattern"]["uses_representations"]));
@@ -872,6 +1221,21 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
                 "defining_declaration",
             );
             add(&p["proof"]["target_declaration"], "target_declaration");
+            add(&p["proof"]["root_state"], "proof_state");
+            for v in p["proof"]["transition_refs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                add(v, "proof_transition");
+            }
+            for v in p["proof"]["terminal_state_refs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                add(v, "proof_state");
+            }
             for v in p["proof"]["method_patterns_used"]
                 .as_array()
                 .into_iter()
@@ -1069,6 +1433,61 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
                 text_spans(t, &mut out);
             }
         }
+        "ProofContext" => {
+            add(&p["parent_context"], "proof_context");
+            add(&p["dialect_scope"], "dialect_scope");
+            add(&p["representation_binding"], "representation_binding");
+            let mut texts = Vec::new();
+            for a in p["introduced_assumptions"].as_array().into_iter().flatten() {
+                texts.push(a["surface_statement"].clone());
+                add(&a["expression"], "expression_candidate");
+                for v in a["evidence_refs"].as_array().into_iter().flatten() {
+                    add(v, "evidence_ref");
+                }
+            }
+            for d in p["discharged_assumptions"].as_array().into_iter().flatten() {
+                add(&d["proof_context"], "proof_context");
+            }
+            for t in &texts {
+                text_spans(t, &mut out);
+            }
+        }
+        "ProofState" => {
+            add(&p["context"], "proof_context");
+            for v in p["goals"].as_array().into_iter().flatten() {
+                add(v, "expression_candidate");
+            }
+            add(&p["representation_binding"], "representation_binding");
+            add(&p["source_unit"], "source_unit");
+        }
+        "ProofTransition" => {
+            for v in p["input_states"].as_array().into_iter().flatten() {
+                add(v, "proof_state");
+            }
+            for v in p["output_states"].as_array().into_iter().flatten() {
+                add(v, "proof_state");
+            }
+            for a in p["used_assumptions"].as_array().into_iter().flatten() {
+                add(&a["proof_context"], "proof_context");
+            }
+            for a in p["discharges_assumptions"].as_array().into_iter().flatten() {
+                add(&a["proof_context"], "proof_context");
+            }
+            for v in p["used_entities"].as_array().into_iter().flatten() {
+                add(v, "uses_entity");
+            }
+            add(&p["source_unit"], "source_unit");
+            for v in p["evidence_refs"].as_array().into_iter().flatten() {
+                add(v, "evidence_ref");
+            }
+        }
+        "ExpressionCandidate" => {
+            add(&p["dialect_scope"], "dialect_scope");
+            add(&p["proof_context"], "proof_context");
+            for v in p["source_spans"].as_array().into_iter().flatten() {
+                add(v, "evidence_span");
+            }
+        }
         _ => {}
     }
     out
@@ -1089,7 +1508,15 @@ pub fn expected_kinds(role: &str) -> &'static [&'static str] {
         | "target_context" => &["SemanticEntity"],
         "method_instance" => &["SemanticEntity", "SourceSemanticUnit"],
         "representation_target" => &["RepresentationCore"],
-        "alignment_source" | "anchor_unit" | "introduced_by_unit" => &["SourceSemanticUnit"],
+        "representation_binding" => &["RepresentationBinding"],
+        "proof_context" => &["ProofContext"],
+        "proof_state" => &["ProofState"],
+        "proof_transition" => &["ProofTransition"],
+        "expression_candidate" => &["ExpressionCandidate"],
+        "evidence_ref" => &["Evidence"],
+        "alignment_source" | "anchor_unit" | "introduced_by_unit" | "source_unit" => {
+            &["SourceSemanticUnit"]
+        }
         "wording_span" | "evidence_span" => &["SourceSpan"],
         "dialect_scope" | "parent_scope" => &["DialectScope"],
         "required_debt" => &["Debt"],
@@ -1098,6 +1525,10 @@ pub fn expected_kinds(role: &str) -> &'static [&'static str] {
             "SemanticEntity",
             "RepresentationCore",
             "RepresentationBinding",
+            "ProofContext",
+            "ProofState",
+            "ProofTransition",
+            "ExpressionCandidate",
         ],
         _ => &[],
     }
@@ -1457,19 +1888,57 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                             {
                                 out.push(missing("proof.required_assumptions[].text"));
                             }
-                            if pr["outline_steps"].as_array().is_none_or(Vec::is_empty) {
+                            let has_outline = pr["outline_steps"]
+                                .as_array()
+                                .is_some_and(|items| !items.is_empty());
+                            let has_transitions = pr["transition_refs"]
+                                .as_array()
+                                .is_some_and(|items| !items.is_empty());
+                            if !has_outline && !has_transitions {
                                 out.push(fail(
                                     id,
                                     "empty_outline_steps",
-                                    "共享证明（proof）在 E1 阶段至少需要一条 outline_steps",
+                                    "共享证明（proof）至少需要一条 outline_steps 或 transition_refs",
                                 ));
-                            } else {
+                            } else if has_outline {
                                 validate_outline_steps(
                                     id,
                                     &pr["outline_steps"],
                                     "proof.outline_steps",
                                     &mut out,
                                 );
+                            }
+                            let mut seen_transitions = BTreeSet::new();
+                            for raw in pr["transition_refs"].as_array().into_iter().flatten() {
+                                let Some(tid) =
+                                    raw.as_str().map(str::trim).filter(|s| !s.is_empty())
+                                else {
+                                    out.push(missing("proof.transition_refs[]"));
+                                    continue;
+                                };
+                                if !seen_transitions.insert(tid.to_owned()) {
+                                    out.push(fail(
+                                        id,
+                                        "invalid_arg",
+                                        format!("proof.transition_refs 重复引用了：{tid}"),
+                                    ));
+                                }
+                            }
+                            let mut seen_terminals = BTreeSet::new();
+                            for raw in pr["terminal_state_refs"].as_array().into_iter().flatten() {
+                                let Some(sid) =
+                                    raw.as_str().map(str::trim).filter(|s| !s.is_empty())
+                                else {
+                                    out.push(missing("proof.terminal_state_refs[]"));
+                                    continue;
+                                };
+                                if !seen_terminals.insert(sid.to_owned()) {
+                                    out.push(fail(
+                                        id,
+                                        "invalid_arg",
+                                        format!("proof.terminal_state_refs 重复引用了：{sid}"),
+                                    ));
+                                }
                             }
                             for mp_id in pr["method_patterns_used"]
                                 .as_array()
@@ -1760,6 +2229,341 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                     out.push(missing("evidence_spans（每条表示绑定至少 1 条原文证据）"));
                 }
             }
+            "ProofContext" => {
+                if blank(&p["dialect_scope"]) {
+                    out.push(missing("dialect_scope"));
+                }
+                let mut seen_locals = BTreeSet::new();
+                for local in p["introduced_locals"].as_array().into_iter().flatten() {
+                    let Some(name) = local["name"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        out.push(missing("introduced_locals[].name"));
+                        continue;
+                    };
+                    if !seen_locals.insert(name.to_owned()) {
+                        out.push(fail(
+                            id,
+                            "duplicate_local_symbol",
+                            format!("同一证明上下文内重复声明了局部量：{name}"),
+                        ));
+                    }
+                    if blank(&local["type"]) {
+                        out.push(missing("introduced_locals[].type"));
+                    }
+                }
+                let contexts = proof_context_map(final_map);
+                let (ancestors, cyclic) = context_chain(&contexts, id);
+                if cyclic {
+                    out.push(fail(
+                        id,
+                        "context_cycle",
+                        "ProofContext 的 parent_context 链形成环，必须保持无环树结构",
+                    ));
+                }
+                let ancestor_set: BTreeSet<&str> = ancestors.into_iter().collect();
+                let mut seen_assumptions = BTreeSet::new();
+                for asm in p["introduced_assumptions"].as_array().into_iter().flatten() {
+                    let Some(aid) = asm["assumption_id"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        out.push(missing("introduced_assumptions[].assumption_id"));
+                        continue;
+                    };
+                    if !seen_assumptions.insert(aid.to_owned()) {
+                        out.push(fail(
+                            id,
+                            "duplicate_assumption_id",
+                            format!("同一证明上下文内重复声明了 assumption_id：{aid}"),
+                        ));
+                    }
+                    if blank(&asm["surface_statement"]["text"]) {
+                        out.push(missing("introduced_assumptions[].surface_statement.text"));
+                    }
+                    if !cyclic
+                        && let Some(expr_id) = asm["expression"].as_str()
+                        && let Some(expr_obj) = final_map
+                            .get(expr_id)
+                            .filter(|t| active(t) && t.kind == "ExpressionCandidate")
+                        && let Some(expr_ctx) =
+                            expr_obj.payload["payload"]["proof_context"].as_str()
+                        && !ancestor_set.contains(expr_ctx)
+                    {
+                        out.push(fail(
+                            id,
+                            "expression_out_of_scope",
+                            format!(
+                                "假设 {aid} 引用的表达式 {expr_id} 属于非祖先上下文 {expr_ctx}，禁止跨兄弟分支引用"
+                            ),
+                        ));
+                    }
+                }
+                let discharged = p["discharged_assumptions"].as_array();
+                if let Some(items) = discharged {
+                    let parent_id = p["parent_context"].as_str();
+                    let parent_active = parent_id.is_some_and(|pid| {
+                        final_map
+                            .get(pid)
+                            .is_some_and(|t| active(t) && t.kind == "ProofContext")
+                    });
+                    let parent_effective: BTreeSet<(String, String)> = if !cyclic && parent_active {
+                        materialize_effective_assumptions_from_map(
+                            &contexts,
+                            parent_id.expect("checked"),
+                        )
+                        .into_iter()
+                        .filter_map(|v| {
+                            Some((
+                                v["proof_context"].as_str()?.to_owned(),
+                                v["assumption_id"].as_str()?.to_owned(),
+                            ))
+                        })
+                        .collect()
+                    } else {
+                        BTreeSet::new()
+                    };
+                    let mut seen_discharged = BTreeSet::new();
+                    for item in items {
+                        let Some(pc) = item["proof_context"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        else {
+                            out.push(missing("discharged_assumptions[].proof_context"));
+                            continue;
+                        };
+                        let Some(aid) = item["assumption_id"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        else {
+                            out.push(missing("discharged_assumptions[].assumption_id"));
+                            continue;
+                        };
+                        if !seen_discharged.insert((pc.to_owned(), aid.to_owned())) {
+                            out.push(fail(
+                                id,
+                                "duplicate_assumption_id",
+                                format!("discharged_assumptions 重复释放了 {pc}#asm/{aid}"),
+                            ));
+                            continue;
+                        }
+                        if !cyclic
+                            && (parent_id.is_none()
+                                || (parent_active
+                                    && !parent_effective
+                                        .contains(&(pc.to_owned(), aid.to_owned()))))
+                        {
+                            out.push(fail(
+                                id,
+                                "assumption_out_of_scope",
+                                format!("不能释放不在父上下文有效假设链上的假设：{pc}#asm/{aid}"),
+                            ));
+                        }
+                    }
+                }
+            }
+            "ProofState" => {
+                if blank(&p["context"]) {
+                    out.push(missing("context"));
+                }
+                let goals = p["goals"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                match p["state_kind"].as_str() {
+                    Some("open") if goals.is_empty() => {
+                        out.push(fail(
+                            id,
+                            "empty_open_goals",
+                            "待证状态（state_kind = open）至少需要一个目标（goals）",
+                        ));
+                    }
+                    Some("closed") if !goals.is_empty() => {
+                        out.push(fail(
+                            id,
+                            "invalid_arg",
+                            "已闭环状态（state_kind = closed）不能保留未证目标（goals）",
+                        ));
+                    }
+                    _ => {}
+                }
+                if let Some(ctx_id) = p["context"].as_str()
+                    && final_map
+                        .get(ctx_id)
+                        .is_some_and(|t| active(t) && t.kind == "ProofContext")
+                {
+                    let contexts = proof_context_map(final_map);
+                    let (ancestors, cyclic) = context_chain(&contexts, ctx_id);
+                    if !cyclic {
+                        let ancestor_set: BTreeSet<&str> = ancestors.into_iter().collect();
+                        for goal in goals.iter().filter_map(Value::as_str) {
+                            if let Some(expr_obj) = final_map
+                                .get(goal)
+                                .filter(|t| active(t) && t.kind == "ExpressionCandidate")
+                                && let Some(expr_ctx) =
+                                    expr_obj.payload["payload"]["proof_context"].as_str()
+                                && !ancestor_set.contains(expr_ctx)
+                            {
+                                out.push(fail(
+                                    id,
+                                    "expression_out_of_scope",
+                                    format!(
+                                        "目标表达式 {goal} 属于非祖先上下文 {expr_ctx}，与状态上下文 {ctx_id} 不兼容"
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            "ProofTransition" => {
+                let inputs = p["input_states"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let outputs = p["output_states"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                if inputs.is_empty() {
+                    out.push(fail(
+                        id,
+                        "empty_input_states",
+                        "证明过渡（proof_transition）至少需要一个 input_states",
+                    ));
+                }
+                if p["transition_kind"].as_str() != Some("close") && outputs.is_empty() {
+                    out.push(fail(
+                        id,
+                        "empty_output_states",
+                        "非 close 类型的证明过渡至少需要一个 output_states",
+                    ));
+                }
+                if blank(&p["operator_label"]) {
+                    out.push(missing("operator_label"));
+                }
+                for inst in p["instantiations"].as_array().into_iter().flatten() {
+                    if blank(&inst["binder"]) || blank(&inst["value_expr"]) {
+                        out.push(missing(
+                            "instantiations[].binder 与 instantiations[].value_expr",
+                        ));
+                    }
+                }
+                let used = p["used_assumptions"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let discharged = p["discharges_assumptions"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                if !used.is_empty() || !discharged.is_empty() {
+                    let contexts = proof_context_map(final_map);
+                    let input_effective: Vec<(&str, &str, BTreeSet<(String, String)>)> = inputs
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter_map(|sid| {
+                            let st = final_map
+                                .get(sid)
+                                .filter(|t| active(t) && t.kind == "ProofState")?;
+                            let cid = st.payload["payload"]["context"].as_str()?;
+                            let ctx = final_map
+                                .get(cid)
+                                .filter(|t| active(t) && t.kind == "ProofContext")?;
+                            let (_, cyclic) = context_chain(&contexts, cid);
+                            if cyclic {
+                                return None;
+                            }
+                            let eff = materialize_effective_assumptions_from_map(
+                                &contexts,
+                                ctx.object_id.as_str(),
+                            )
+                            .into_iter()
+                            .filter_map(|v| {
+                                Some((
+                                    v["proof_context"].as_str()?.to_owned(),
+                                    v["assumption_id"].as_str()?.to_owned(),
+                                ))
+                            })
+                            .collect();
+                            Some((sid, cid, eff))
+                        })
+                        .collect();
+                    for (field, list) in [
+                        ("used_assumptions", used),
+                        ("discharges_assumptions", discharged),
+                    ] {
+                        for item in list {
+                            let Some(pc) = item["proof_context"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            else {
+                                out.push(missing(&format!("{field}[].proof_context")));
+                                continue;
+                            };
+                            let Some(aid) = item["assumption_id"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            else {
+                                out.push(missing(&format!("{field}[].assumption_id")));
+                                continue;
+                            };
+                            let key = (pc.to_owned(), aid.to_owned());
+                            if let Some((bad_state, bad_ctx, _)) = input_effective
+                                .iter()
+                                .find(|(_, _, eff)| !eff.contains(&key))
+                            {
+                                out.push(fail(
+                                    id,
+                                    "assumption_out_of_scope",
+                                    format!(
+                                        "{field} 引用的假设 {pc}#asm/{aid} 不在输入状态 {bad_state}（上下文 {bad_ctx}）的有效假设链内或已被释放"
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            "ExpressionCandidate" => {
+                if blank(&p["surface_latex"]) {
+                    out.push(missing("surface_latex"));
+                }
+                if blank(&p["dialect_scope"]) {
+                    out.push(missing("dialect_scope"));
+                }
+                if p["symbol_refs"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(blank))
+                {
+                    out.push(fail(id, "invalid_arg", "symbol_refs 不能包含空字符串"));
+                }
+                if let Some(art) = p["parsed_ast_artifact"].as_str()
+                    && StableId::parse(art).is_err()
+                {
+                    out.push(fail(
+                        id,
+                        "invalid_arg",
+                        format!("parsed_ast_artifact 不是有效的稳定 ID：{art}"),
+                    ));
+                }
+                let mut seen_spans = BTreeSet::new();
+                for raw in p["source_spans"].as_array().into_iter().flatten() {
+                    if let Some(sid) = raw.as_str()
+                        && !seen_spans.insert(sid)
+                    {
+                        out.push(fail(
+                            id,
+                            "invalid_evidence",
+                            format!("source_spans 重复引用了：{sid}"),
+                        ));
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1877,8 +2681,9 @@ pub fn refresh_derived_semantic_fields(final_map: &mut BTreeMap<String, MapEditO
         let p = &o.payload["payload"];
         match p["semantic_kind"].as_str() {
             Some("proof") => {
-                if p["structural_completeness"].as_str() != Some("outline_only") {
-                    updates.push((id.clone(), "structural_completeness", "outline_only"));
+                let desired = derive_proof_completeness(final_map, &p["proof"]);
+                if p["structural_completeness"].as_str() != Some(desired) {
+                    updates.push((id.clone(), "structural_completeness", desired));
                 }
             }
             Some("method_pattern") => {
@@ -1900,6 +2705,137 @@ pub fn refresh_derived_semantic_fields(final_map: &mut BTreeMap<String, MapEditO
             o.payload["payload"][field] = json!(value);
         }
     }
+}
+
+fn derive_proof_completeness(
+    final_map: &BTreeMap<String, MapEditObject>,
+    proof: &Value,
+) -> &'static str {
+    let transition_ids = strings(&proof["transition_refs"]);
+    if transition_ids.is_empty() {
+        return "outline_only";
+    }
+    let Some(root_state) = proof["root_state"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return "transition_partial";
+    };
+    let mut inputs = BTreeSet::new();
+    let mut outputs = BTreeSet::new();
+    let mut has_active_transition = false;
+    let mut has_empty_close = false;
+    let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for tid in &transition_ids {
+        let Some(tr) = final_map
+            .get(tid)
+            .filter(|o| active(o) && o.kind == "ProofTransition")
+        else {
+            return "transition_partial";
+        };
+        has_active_transition = true;
+        let tp = &tr.payload["payload"];
+        let ins = strings(&tp["input_states"]);
+        let outs = strings(&tp["output_states"]);
+        if tp["transition_kind"].as_str() == Some("close") && outs.is_empty() {
+            has_empty_close = true;
+        }
+        for inp in &ins {
+            adj.entry(inp.clone())
+                .or_default()
+                .extend(outs.iter().cloned());
+        }
+        inputs.extend(ins);
+        outputs.extend(outs);
+    }
+    if !has_active_transition {
+        return "outline_only";
+    }
+    let is_closed_state = |sid: &str| {
+        final_map.get(sid).is_some_and(|o| {
+            active(o)
+                && o.kind == "ProofState"
+                && o.payload["payload"]["state_kind"].as_str() == Some("closed")
+        })
+    };
+    if !inputs.contains(root_state) && !is_closed_state(root_state) {
+        return "transition_partial";
+    }
+    // Any state cycle among the proof's own transitions cannot count as closed.
+    let mut color: BTreeMap<&str, u8> = BTreeMap::new();
+    fn has_cycle<'a>(
+        node: &'a str,
+        adj: &'a BTreeMap<String, Vec<String>>,
+        color: &mut BTreeMap<&'a str, u8>,
+    ) -> bool {
+        color.insert(node, 1);
+        if let Some(nexts) = adj.get(node) {
+            for next in nexts {
+                match color.get(next.as_str()).copied().unwrap_or(0) {
+                    1 => return true,
+                    0 if has_cycle(next.as_str(), adj, color) => return true,
+                    _ => {}
+                }
+            }
+        }
+        color.insert(node, 2);
+        false
+    }
+    for node in inputs.iter().chain(outputs.iter()) {
+        if color.get(node.as_str()).copied().unwrap_or(0) == 0
+            && has_cycle(node.as_str(), &adj, &mut color)
+        {
+            return "transition_partial";
+        }
+    }
+    let leaves: Vec<&String> = outputs.difference(&inputs).collect();
+    let leaves_closed = leaves.iter().all(|sid| is_closed_state(sid));
+    let terminals_closed = strings(&proof["terminal_state_refs"])
+        .iter()
+        .all(|sid| is_closed_state(sid));
+    if (has_empty_close || !leaves.is_empty()) && leaves_closed && terminals_closed {
+        "transition_closed"
+    } else {
+        "transition_partial"
+    }
+}
+
+/// Returns true when any `output_state` of `tr` can reach one of its own
+/// `input_states` through active `ProofTransition` edges in `final_map`.
+fn proof_transition_in_cycle(
+    final_map: &BTreeMap<String, MapEditObject>,
+    tr: &MapEditObject,
+) -> bool {
+    let tp = &tr.payload["payload"];
+    let targets: BTreeSet<String> = strings(&tp["input_states"]).into_iter().collect();
+    if targets.is_empty() {
+        return false;
+    }
+    let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for o in final_map
+        .values()
+        .filter(|o| active(o) && o.kind == "ProofTransition")
+    {
+        let op = &o.payload["payload"];
+        let outs = strings(&op["output_states"]);
+        for inp in strings(&op["input_states"]) {
+            adj.entry(inp).or_default().extend(outs.iter().cloned());
+        }
+    }
+    let mut visited = BTreeSet::new();
+    let mut stack = strings(&tp["output_states"]);
+    while let Some(state) = stack.pop() {
+        if targets.contains(&state) {
+            return true;
+        }
+        if !visited.insert(state.clone()) {
+            continue;
+        }
+        if let Some(nexts) = adj.get(&state) {
+            stack.extend(nexts.iter().cloned());
+        }
+    }
+    false
 }
 
 /// Is `unit` the anchor or inside the anchor's subtree (parent chain)?
@@ -2361,6 +3297,56 @@ pub fn review_items(
                         "同一张约定卡对同一表示核已有另一条活动表示绑定".into(),
                     );
                 }
+            }
+            "ProofContext" => {
+                if let Some(hash) = p["effective_context_hash"].as_str() {
+                    let clashes: Vec<&str> = final_map
+                        .values()
+                        .filter(|other| {
+                            other.object_id != id
+                                && other.kind == "ProofContext"
+                                && active(other)
+                                && other.payload["payload"]["effective_context_hash"].as_str()
+                                    == Some(hash)
+                        })
+                        .map(|other| other.object_id.as_str())
+                        .collect();
+                    if !clashes.is_empty() {
+                        item(
+                            "warn",
+                            "duplicate_proof_context",
+                            id,
+                            format!(
+                                "该证明上下文与已有上下文有效哈希（{hash}）完全一致：{}；建议直接复用已有上下文",
+                                clashes.join("、")
+                            ),
+                        );
+                    }
+                }
+                if p["introduced_assumptions"].as_array().is_some_and(|list| {
+                    list.iter().any(|a| {
+                        matches!(
+                            a["explicitness"].as_str(),
+                            Some("inferred" | "conventional")
+                        )
+                    })
+                }) {
+                    item(
+                        "info",
+                        "inferred_assumption",
+                        id,
+                        "证明上下文含推断或惯例假设，不会自动视为已确认前提".into(),
+                    );
+                }
+            }
+            "ProofTransition" if proof_transition_in_cycle(final_map, o) => {
+                item(
+                    "warn",
+                    "proof_transition_cycle",
+                    id,
+                    "该证明过渡位于状态环路中（输出状态可回到输入状态），请核对是否存在循环论证"
+                        .into(),
+                );
             }
             _ => {}
         }

@@ -234,6 +234,10 @@ pub(crate) fn write_patch(
                 | "DialectScope"
                 | "RepresentationCore"
                 | "RepresentationBinding"
+                | "ProofContext"
+                | "ProofState"
+                | "ProofTransition"
+                | "ExpressionCandidate"
         ) {
             return Err(invalid("unsupported edit kind"));
         }

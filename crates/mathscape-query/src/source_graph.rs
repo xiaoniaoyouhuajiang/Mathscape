@@ -124,6 +124,10 @@ fn project_source_map_internal(
                 | EntityKind::DialectScope
                 | EntityKind::RepresentationCore
                 | EntityKind::RepresentationBinding
+                | EntityKind::ProofContext
+                | EntityKind::ProofState
+                | EntityKind::ProofTransition
+                | EntityKind::ExpressionCandidate
         ) {
             objects.insert(object.stable_id.clone(), object);
         }
