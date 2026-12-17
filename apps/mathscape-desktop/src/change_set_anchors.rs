@@ -425,6 +425,10 @@ impl<'a> AnchorContext<'a> {
             "representation_binding" | "RepresentationBinding" => "representation_binding",
             "debt" | "Debt" => "debt",
             "dialect_scope" | "DialectScope" => "dialect_scope",
+            "proof_context" | "ProofContext" => "proof_context",
+            "proof_state" | "ProofState" => "proof_state",
+            "proof_transition" | "ProofTransition" => "proof_transition",
+            "expression_candidate" | "ExpressionCandidate" => "expression_candidate",
             "source_span" | "SourceSpan" => "source_span",
             other => other,
         }

@@ -555,6 +555,9 @@ fn payload_short_title(payload: &Value, lang: mathscape_domain::DisplayLang) -> 
         .or_else(|| mathscape_domain::semantic_display_label(payload, lang))
         .or_else(|| str_at("label"))
         .or_else(|| str_at("map_label"))
+        .or_else(|| str_at("operator_label"))
+        .or_else(|| str_at("branch_label"))
+        .or_else(|| str_at("surface_latex"))
         .or_else(|| str_at("obligation"))
 }
 
@@ -835,11 +838,15 @@ fn resolve_target_object_title(
     }
     // Fallback when `target_object` is omitted: pick the primary non-span proposed object.
     let priority = |kind: &str| match kind {
-        "semantic_entity" => 0,
-        "alignment" => 1,
+        "semantic_entity" | "representation_core" => 0,
+        "alignment" | "representation_binding" => 1,
         "dialect_scope" => 2,
         "debt" => 3,
         "source_unit" => 4,
+        "proof_transition" => 5,
+        "proof_state" => 6,
+        "proof_context" => 7,
+        "expression_candidate" => 8,
         _ => 9,
     };
     objects
@@ -4704,5 +4711,264 @@ mod tests {
         );
         assert_eq!(ok_retire["status"], "staged", "{ok_retire}");
         accept(&fx, vec![sel(&ok_retire)]).unwrap();
+    }
+
+    #[test]
+    fn e2_proof_local_accept_edit_retire_and_reopen() {
+        let fx = fixture();
+        let quote = "第一段内容。";
+        let start = MD.find(quote).unwrap() as u64;
+        let end = start + quote.len() as u64;
+        let created = propose(
+            &fx,
+            json!({
+                "request_id": "e2-accept-1",
+                "rationale": "【证明结构】验收 E2 接受、详情、不可变阻断、白名单编辑、退役级联与重开",
+                "target_object": "e.proof",
+                "proposed_objects": [
+                    { "local_ref": "sp.1", "kind": "source_span", "op": "create",
+                      "payload": { "artifact_id": fx.md, "md_byte_range": { "start": start, "end": end }, "granularity": "inline", "quote": quote } },
+                    { "local_ref": "u.sec", "kind": "source_unit", "op": "create",
+                      "payload": { "kind": "section", "display_title": "§1 方程", "parent": null, "source_spans": ["$new:sp.1"], "completeness": "complete" } },
+                    { "local_ref": "ds.1", "kind": "dialect_scope", "op": "create",
+                      "payload": { "label": "方程约定", "anchor_unit": "$new:u.sec", "applies_to": "anchor_subtree",
+                                   "conventions": [{ "key": "notation", "subject": "a", "value": "real", "text": "a 为实数", "evidence_spans": ["$new:sp.1"] }] } },
+                    { "local_ref": "e.theory", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "theory",
+                                   "preferred_labels": [{ "lang": "zh", "label": "代数方程" }, { "lang": "en", "label": "Algebraic equations" }] } },
+                    { "local_ref": "e.decl", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "declaration", "home_theory": "$new:e.theory",
+                                   "preferred_labels": [{ "lang": "zh", "label": "非零一次方程" }, { "lang": "en", "label": "Nonzero linear equation" }],
+                                   "declaration": { "declaration_kind": "theorem", "statement": { "text": "$a \\ne 0 \\Rightarrow (ax=b \\iff x=b/a)$" } } } },
+                    { "local_ref": "ctx.root", "kind": "proof_context", "op": "create",
+                      "payload": { "dialect_scope": "$new:ds.1", "branch_label": "root",
+                                   "introduced_locals": [{ "name": "a", "type": "ℝ", "role": "parameter" }] } },
+                    { "local_ref": "ctx.nz", "kind": "proof_context", "op": "create",
+                      "payload": { "parent_context": "$new:ctx.root", "dialect_scope": "$new:ds.1", "branch_label": "a != 0",
+                                   "introduced_assumptions": [{ "assumption_id": "a_ne_0", "surface_statement": { "text": "$a \\ne 0$" } }] } },
+                    { "local_ref": "expr.g1", "kind": "expression_candidate", "op": "create",
+                      "payload": { "surface_latex": "ax = b", "dialect_scope": "$new:ds.1", "proof_context": "$new:ctx.root", "candidate_status": "disambiguated" } },
+                    { "local_ref": "st.1", "kind": "proof_state", "op": "create",
+                      "payload": { "context": "$new:ctx.nz", "state_kind": "open", "goals": ["$new:expr.g1"], "label": "初始" } },
+                    { "local_ref": "st.done", "kind": "proof_state", "op": "create",
+                      "payload": { "context": "$new:ctx.nz", "state_kind": "closed", "goals": [], "label": "已结案" } },
+                    { "local_ref": "tr.1", "kind": "proof_transition", "op": "create",
+                      "payload": { "transition_kind": "close", "input_states": ["$new:st.1"], "output_states": ["$new:st.done"],
+                                   "operator_label": "同除以 a", "used_assumptions": [{ "proof_context": "$new:ctx.nz", "assumption_id": "a_ne_0" }] } },
+                    { "local_ref": "d.1", "kind": "debt", "op": "create",
+                      "payload": { "debt_kind": "proof_debt", "attached_to": "$new:tr.1", "status": "open",
+                                   "obligation": "补全逆元存在性", "quantifier": "∀ a ≠ 0", "failure_mode": "route" } },
+                    { "local_ref": "e.proof", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "proof", "home_theory": "$new:e.theory",
+                                   "preferred_labels": [{ "lang": "zh", "label": "直接除法证明" }, { "lang": "en", "label": "Direct division proof" }],
+                                   "proof": { "target_declaration": "$new:e.decl", "proof_strategy_kind": "direct",
+                                              "outline_steps": [{ "step_id": "s1", "summary": { "text": "同除以 $a$" } }],
+                                              "root_state": "$new:st.1", "transition_refs": ["$new:tr.1"], "terminal_state_refs": ["$new:st.done"] } } }
+                ]
+            }),
+        );
+        assert_eq!(created["status"], "staged", "{created}");
+
+        // D19: all 4 proof-local kinds require explicit review (never default_selected).
+        let queue = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let entry = queue
+            .items
+            .iter()
+            .find(|i| i.change_set_id == created["change_set_id"].as_str().unwrap())
+            .unwrap();
+        for kind in [
+            "proof_context",
+            "proof_state",
+            "proof_transition",
+            "expression_candidate",
+        ] {
+            let atom = entry.atoms.iter().find(|a| a.kind == kind).unwrap();
+            assert!(
+                !atom.default_selected,
+                "{kind} must not be default_selected"
+            );
+        }
+
+        accept(&fx, vec![sel(&created)]).unwrap();
+        let ctx_id = staged_id(&created, "ctx.nz");
+        let expr_id = staged_id(&created, "expr.g1");
+        let st1_id = staged_id(&created, "st.1");
+        let tr_id = staged_id(&created, "tr.1");
+        let debt_id = staged_id(&created, "d.1");
+        let proof_id = staged_id(&created, "e.proof");
+
+        // Reopen fresh store: verify persistence, structural_completeness, trust = none, detail & debts.
+        let snap = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        let obj = |s: &mathscape_domain::MapEditSnapshot, id: &str| {
+            s.objects
+                .iter()
+                .find(|o| o.object_id == id)
+                .unwrap()
+                .clone()
+        };
+        let proof_obj = obj(&snap, &proof_id);
+        assert_eq!(
+            proof_obj.payload["payload"]["structural_completeness"],
+            "transition_closed"
+        );
+        assert_eq!(proof_obj.payload["payload"]["trust"]["proof"], "none");
+
+        let ctx_detail = mathscape_orchestrator::semantic_view::semantic_object_detail(
+            &snap,
+            &ctx_id,
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(ctx_detail.effective_assumptions.as_ref().unwrap().len(), 1);
+        for id in [&ctx_id, &expr_id, &st1_id, &tr_id] {
+            assert!(
+                mathscape_orchestrator::map_edit::get_edit_context(&snap, id)
+                    .unwrap()
+                    .can_retire,
+                "{id} must report can_retire"
+            );
+        }
+        let tr_detail = mathscape_orchestrator::semantic_view::semantic_object_detail(
+            &snap,
+            &tr_id,
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(tr_detail.debts.len(), 1);
+        assert_eq!(
+            tr_detail.titles.get(&st1_id).map(String::as_str),
+            Some("初始")
+        );
+
+        // Immutable edits on proof_context & proof_state -> operation_not_supported.
+        let bad_immut = propose(
+            &fx,
+            json!({
+                "request_id": "e2-bad-immut",
+                "rationale": "反向：编辑不可变上下文与状态",
+                "proposed_objects": [
+                    { "local_ref": "ec", "kind": "proof_context", "op": "edit",
+                      "target_id": ctx_id, "expected_revision": obj(&snap, &ctx_id).revision,
+                      "changes": { "branch_label": "hack" } },
+                    { "local_ref": "es", "kind": "proof_state", "op": "edit",
+                      "target_id": st1_id, "expected_revision": obj(&snap, &st1_id).revision,
+                      "changes": { "label": "hack" } }
+                ]
+            }),
+        );
+        assert_eq!(bad_immut["status"], "blocked", "{bad_immut}");
+        assert_eq!(
+            bad_immut["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|d| d["code"] == "operation_not_supported")
+                .count(),
+            2,
+            "{bad_immut}"
+        );
+
+        // Identity-field edits on proof_transition / expression_candidate / proof.root_state -> identity_field_edit.
+        let bad_ident = propose(
+            &fx,
+            json!({
+                "request_id": "e2-bad-ident",
+                "rationale": "反向：编辑身份字段",
+                "proposed_objects": [
+                    { "local_ref": "et", "kind": "proof_transition", "op": "edit",
+                      "target_id": tr_id, "expected_revision": obj(&snap, &tr_id).revision,
+                      "changes": { "input_states": [st1_id] } },
+                    { "local_ref": "ee", "kind": "expression_candidate", "op": "edit",
+                      "target_id": expr_id, "expected_revision": obj(&snap, &expr_id).revision,
+                      "changes": { "surface_latex": "changed" } },
+                    { "local_ref": "ep", "kind": "semantic_entity", "op": "edit",
+                      "target_id": proof_id, "expected_revision": proof_obj.revision,
+                      "changes": { "root_state": st1_id } }
+                ]
+            }),
+        );
+        assert_eq!(bad_ident["status"], "blocked", "{bad_ident}");
+        assert_eq!(
+            bad_ident["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|d| d["code"] == "identity_field_edit")
+                .count(),
+            3,
+            "{bad_ident}"
+        );
+
+        // Whitelist edits succeed (and detaching transition_refs returns proof to outline_only).
+        let good_edit = propose(
+            &fx,
+            json!({
+                "request_id": "e2-good-edit",
+                "rationale": "【证明结构】白名单编辑并卸下过渡以便退役",
+                "proposed_objects": [
+                    { "local_ref": "et", "kind": "proof_transition", "op": "edit",
+                      "target_id": tr_id, "expected_revision": obj(&snap, &tr_id).revision,
+                      "changes": { "instantiations": [{ "binder": "k", "value_expr": "a^{-1}" }] } },
+                    { "local_ref": "ee", "kind": "expression_candidate", "op": "edit",
+                      "target_id": expr_id, "expected_revision": obj(&snap, &expr_id).revision,
+                      "changes": { "candidate_status": "parsed" } },
+                    { "local_ref": "ep", "kind": "semantic_entity", "op": "edit",
+                      "target_id": proof_id, "expected_revision": proof_obj.revision,
+                      "changes": { "transition_refs": [], "terminal_state_refs": [] } }
+                ]
+            }),
+        );
+        assert_eq!(good_edit["status"], "staged", "{good_edit}");
+        accept(&fx, vec![sel(&good_edit)]).unwrap();
+
+        let snap2 = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        assert_eq!(
+            obj(&snap2, &proof_id).payload["payload"]["structural_completeness"],
+            "outline_only"
+        );
+        assert_eq!(
+            obj(&snap2, &tr_id).payload["payload"]["instantiations"][0]["value_expr"],
+            "a^{-1}"
+        );
+        assert_eq!(
+            obj(&snap2, &expr_id).payload["payload"]["candidate_status"],
+            "parsed"
+        );
+
+        // Retiring tr.1 cascades attached debt to obsolete/deprecated; retiring ctx.nz alone is blocked.
+        let bad_retire = propose(
+            &fx,
+            json!({
+                "request_id": "e2-bad-retire",
+                "rationale": "反向：退役仍被引用的上下文",
+                "proposed_objects": [{ "local_ref": "rc", "kind": "proof_context", "op": "retire",
+                                       "target_id": ctx_id, "expected_revision": obj(&snap2, &ctx_id).revision }]
+            }),
+        );
+        assert_eq!(bad_retire["status"], "blocked", "{bad_retire}");
+        assert!(
+            bad_retire["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "inactive_or_invalid_reference")
+        );
+
+        let ok_retire = propose(
+            &fx,
+            json!({
+                "request_id": "e2-ok-retire",
+                "rationale": "【纠错重连】退役过渡并级联账目",
+                "proposed_objects": [{ "local_ref": "rt", "kind": "proof_transition", "op": "retire",
+                                       "target_id": tr_id, "expected_revision": obj(&snap2, &tr_id).revision }]
+            }),
+        );
+        assert_eq!(ok_retire["status"], "staged", "{ok_retire}");
+        accept(&fx, vec![sel(&ok_retire)]).unwrap();
+
+        let snap3 = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        let debt_after = obj(&snap3, &debt_id);
+        assert_eq!(debt_after.lifecycle, "deprecated");
+        assert_eq!(debt_after.payload["payload"]["status"], "obsolete");
     }
 }
