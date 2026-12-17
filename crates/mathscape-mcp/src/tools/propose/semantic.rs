@@ -57,10 +57,15 @@ fn entity_kind(kind: &str) -> &'static str {
 
 /// Keys whose string values (or arrays of strings) are object references
 /// in semantic payloads (contract S4.5 & S14).
-pub(super) const REFERENCE_KEYS: [&str; 14] = [
+pub(super) const REFERENCE_KEYS: [&str; 19] = [
     "home_theory",
     "uses_entities",
     "concept",
+    "defining_declaration",
+    "target_declaration",
+    "method_patterns_used",
+    "instance_refs",
+    "uses_representations",
     "represented_object",
     "representation",
     "target_context",
@@ -87,6 +92,12 @@ const EDITABLE: [(&str, &[&str]); 6] = [
             "description",
             "uses_entities",
             "exclusions",
+            "outline_steps",
+            "method_patterns_used",
+            "skeleton_steps",
+            "instance_refs",
+            "trigger_cues",
+            "uses_representations",
         ],
     ),
     (
@@ -210,6 +221,15 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
             lr,
         ));
     }
+    for reserved in ["promotion_status", "structural_completeness"] {
+        if contains_key(body, reserved) {
+            out.push(error(
+                "forbidden_server_field",
+                format!("{reserved} is server-authored; proposals never set it"),
+                lr,
+            ));
+        }
+    }
     match body.get("relation").and_then(Value::as_str) {
         Some("same_as") => out.push(error(
             "same_as_forbidden",
@@ -235,12 +255,18 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
         && let Some(kind) = body.get("semantic_kind").and_then(Value::as_str)
         && !matches!(
             kind,
-            "concept" | "declaration" | "theory" | "problem_schema"
+            "concept"
+                | "declaration"
+                | "theory"
+                | "problem_schema"
+                | "mathematical_object"
+                | "proof"
+                | "method_pattern"
         )
     {
         out.push(error(
             "kind_not_supported",
-            format!("semantic_kind {kind} is not open yet (concept, declaration, theory, problem_schema)"),
+            format!("semantic_kind {kind} is not open yet (concept, declaration, theory, problem_schema, mathematical_object, proof, method_pattern)"),
             lr,
         ));
     }
