@@ -51,6 +51,17 @@ export type RelationKind =
   | "uses_method"
   | "instantiated_by"
   | "uses_representation"
+  | "has_proof_root"
+  | "has_proof_step"
+  | "has_terminal_state"
+  | "child_of_context"
+  | "in_dialect_scope"
+  | "in_context"
+  | "has_goal"
+  | "from_state"
+  | "to_state"
+  | "located_at"
+  | "uses_expression"
   | "paid_by"
   | "unknown";
 
@@ -61,6 +72,7 @@ export type HopClass =
   | "source_reasoning"
   | "semantic_bridge"
   | "container_hub"
+  | "proof_local"
   | "forbidden";
 
 export function relationHopClass(kind: RelationKind | null): HopClass {
@@ -96,6 +108,18 @@ export function relationHopClass(kind: RelationKind | null): HopClass {
       return "semantic_bridge";
     case "in_theory":
       return "container_hub";
+    case "has_proof_root":
+    case "has_proof_step":
+    case "has_terminal_state":
+    case "child_of_context":
+    case "in_dialect_scope":
+    case "in_context":
+    case "has_goal":
+    case "from_state":
+    case "to_state":
+    case "located_at":
+    case "uses_expression":
+      return "proof_local";
     default:
       return "forbidden";
   }

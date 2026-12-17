@@ -298,6 +298,21 @@ const SEMANTIC_ATOM_KINDS = new Set([
   "dialect_scope",
   "representation_core",
   "representation_binding",
+  "proof_context",
+  "proof_state",
+  "proof_transition",
+  "expression_candidate",
+]);
+
+const SEMANTIC_NODE_PROPOSAL_KINDS = new Set([
+  "semantic_entity",
+  "representation_core",
+  "dialect_scope",
+  "debt",
+  "proof_context",
+  "proof_state",
+  "proof_transition",
+  "expression_candidate",
 ]);
 
 const SOURCE_REF_KEYS = new Set(["parent", "source", "target", "source_spans", "evidence_spans"]);
@@ -806,6 +821,10 @@ function semanticNodeTitle(object: ProposedObject, fields: Record<string, unknow
   if (object.kind === "semantic_entity" || object.kind === "representation_core") return entityPlainLabel(fields);
   if (object.kind === "dialect_scope") return typeof fields.label === "string" ? fields.label : object.local_ref;
   if (object.kind === "debt") return typeof fields.obligation === "string" ? fields.obligation : object.local_ref;
+  if (object.kind === "proof_context") return typeof fields.branch_label === "string" && fields.branch_label.trim() ? fields.branch_label : object.local_ref;
+  if (object.kind === "proof_state") return typeof fields.label === "string" && fields.label.trim() ? fields.label : object.local_ref;
+  if (object.kind === "proof_transition") return typeof fields.operator_label === "string" && fields.operator_label.trim() ? fields.operator_label : object.local_ref;
+  if (object.kind === "expression_candidate") return typeof fields.surface_latex === "string" && fields.surface_latex.trim() ? fields.surface_latex : object.local_ref;
   return object.local_ref;
 }
 
@@ -1103,7 +1122,7 @@ export function proposalReviewProjection(item: PendingChangeSet): ProposalReview
     set.add(artifact);
   };
   for (const object of objects) {
-    if (!["semantic_entity", "representation_core", "dialect_scope", "debt", "alignment", "representation_binding"].includes(object.kind)) continue;
+    if (!SEMANTIC_ATOM_KINDS.has(object.kind)) continue;
     const fields = (object.op === "edit" ? object.changes : object.payload) ?? {};
     const semAnchors = collectSemanticSpanRefs(fields).flatMap(ref => anchors.get(ref) ?? []);
     if (semAnchors[0]?.artifact) objectArtifact.set(object.local_ref, semAnchors[0].artifact);
@@ -1187,7 +1206,7 @@ export function proposalReviewProjection(item: PendingChangeSet): ProposalReview
   }
   const semanticObjectsByRef = new Map(
     objects
-      .filter(o => ["semantic_entity", "representation_core", "dialect_scope", "debt"].includes(o.kind))
+      .filter(o => SEMANTIC_NODE_PROPOSAL_KINDS.has(o.kind))
       .map(o => [o.op === "create" ? o.local_ref : (o.target_id ?? o.local_ref), o]),
   );
   const ensureSemanticNodeInGroup = (group: ProposalReviewProjection, ref: string) => {
@@ -1338,7 +1357,7 @@ export function proposalOverview(item: PendingChangeSet, groups: ProposalReviewP
     titles.set(unit.unit_ref, unit.display_title ?? unit.unit_ref);
   }));
   for (const object of objects) {
-    if (!["semantic_entity", "representation_core", "dialect_scope", "debt"].includes(object.kind)) continue;
+    if (!SEMANTIC_NODE_PROPOSAL_KINDS.has(object.kind)) continue;
     const fields = (object.op === "edit" ? object.changes : object.payload) ?? {};
     const key = object.op === "create" ? object.local_ref : (object.target_id ?? object.local_ref);
     if (!titles.has(key)) titles.set(key, semanticNodeTitle(object, fields, item.targetTitles));
@@ -1382,7 +1401,7 @@ export function proposalOverview(item: PendingChangeSet, groups: ProposalReviewP
     const best = overviewGroups[defaultGroup];
     if (group.units + group.relations > best.units + best.relations) defaultGroup = group.index;
   });
-  const semanticNodes = objects.filter(object => ["semantic_entity", "representation_core", "dialect_scope", "debt"].includes(object.kind)).length;
+  const semanticNodes = objects.filter(object => SEMANTIC_NODE_PROPOSAL_KINDS.has(object.kind)).length;
   return {
     units: objects.filter(object => object.kind === "source_unit").length,
     semanticNodes,

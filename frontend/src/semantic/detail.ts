@@ -21,6 +21,8 @@ import {
   entityPlainLabel,
   failureModeLabel,
   lostDirectionLabel,
+  PROOF_LOCAL_PROPOSAL_KINDS,
+  proofLocalPlainLabel,
   relationLabel,
   representationBindingPlainLabel,
   semanticObjectNoun,
@@ -31,6 +33,7 @@ import {
   renderFieldDiffTable,
   renderLocalSymbolsCard,
   renderMathNode,
+  renderProofLocalCardBody,
   renderRepresentationCoreCardBody,
   renderSemanticEntityCardBody,
   renderSymbolMapTable,
@@ -455,6 +458,27 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
       root.append(textElement("p", "semantic-muted", t("semantic.s3.stagedBindingHint")));
     }
     root.append(feedback(str(p.map_label) ?? plain, plain));
+  }
+
+  if (
+    detail.kind === "ProofContext" ||
+    detail.kind === "ProofState" ||
+    detail.kind === "ProofTransition" ||
+    detail.kind === "ExpressionCandidate"
+  ) {
+    const label = proofLocalPlainLabel(detail.kind, p);
+    const snake =
+      detail.kind === "ProofContext"
+        ? "proof_context"
+        : detail.kind === "ProofState"
+          ? "proof_state"
+          : detail.kind === "ProofTransition"
+            ? "proof_transition"
+            : "expression_candidate";
+    root.append(renderProofLocalCardBody(sharedMd, snake, p, resolveTitle, detail.effective_assumptions ?? undefined));
+    if (PROOF_LOCAL_PROPOSAL_KINDS.has(snake)) {
+      root.append(feedback(label));
+    }
   }
 
   if (detail.debts.length) {

@@ -17,6 +17,10 @@ export const unitKindLabel = lookup({
   alignment: "对齐线", debt: "一笔账", dialect_scope: "约定卡",
   representation_core: t("semantic.kind.representation_core"),
   representation_binding: t("semantic.kind.representation_binding"),
+  proof_context: t("semantic.kind.proof_context"),
+  proof_state: t("semantic.kind.proof_state"),
+  proof_transition: t("semantic.kind.proof_transition"),
+  expression_candidate: t("semantic.kind.expression_candidate"),
 });
 
 export const completenessLabel = lookup({
@@ -43,6 +47,17 @@ const knownRelationLabel = lookup({
   uses_method: t("semantic.relation.uses_method"),
   instantiated_by: t("semantic.relation.instantiated_by"),
   uses_representation: t("semantic.relation.uses_representation"),
+  has_proof_root: t("semantic.relation.has_proof_root"),
+  has_proof_step: t("semantic.relation.has_proof_step"),
+  has_terminal_state: t("semantic.relation.has_terminal_state"),
+  child_of_context: t("semantic.relation.child_of_context"),
+  in_dialect_scope: t("semantic.relation.in_dialect_scope"),
+  in_context: t("semantic.relation.in_context"),
+  has_goal: t("semantic.relation.has_goal"),
+  from_state: t("semantic.relation.from_state"),
+  to_state: t("semantic.relation.to_state"),
+  located_at: t("semantic.relation.located_at"),
+  uses_expression: t("semantic.relation.uses_expression"),
   in_theory: "属于理论", debt_on: "挂账", scope_of: "约定适用于", uses_entity: "引用对象",
 });
 

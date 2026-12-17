@@ -28,7 +28,13 @@ export interface SemanticClaim {
 
 function spanRefs(...sources: unknown[]): string[] {
   for (const source of sources) {
-    const refs = (Array.isArray(obj(source)?.evidence_spans) ? (obj(source)!.evidence_spans as unknown[]) : [])
+    const rec = obj(source);
+    const raw = Array.isArray(rec?.evidence_spans)
+      ? (rec.evidence_spans as unknown[])
+      : Array.isArray(rec?.source_spans)
+        ? (rec.source_spans as unknown[])
+        : [];
+    const refs = raw
       .map(str)
       .filter((ref): ref is string => !!ref)
       .map(ref => ref.replace(/^\$new:/, ""));
@@ -137,6 +143,18 @@ export function semanticClaims(kind: string, body: Json, anchors: ProposalAnchor
       const meaning = str(symbol.meaning);
       push(t("semantic.claim.symbol", { symbol: str(symbol.symbol) ?? "?" }), meaning ? `${str(symbol.symbol) ?? ""}: ${meaning}` : null, symbol);
     }
+  } else if (kind === "proof_context") {
+    for (const asm of arr(body.introduced_assumptions)) {
+      structured(t("semantic.e2.claimAssumption", { id: str(asm.assumption_id) ?? "?" }), asm.surface_statement, asm);
+    }
+  } else if (kind === "proof_transition") {
+    const tk = str(body.transition_kind) ?? "other";
+    const op = str(body.operator_label);
+    const note = str(body.plain_note);
+    push(t("semantic.e2.claimStep", { kind: tk }), op && note ? `${op}\n\n${note}` : op, body);
+  } else if (kind === "expression_candidate") {
+    const latex = str(body.surface_latex)?.trim();
+    push(t("semantic.e2.claimExpression"), latex ? `$${latex}$` : null, body);
   }
   return claims;
 }

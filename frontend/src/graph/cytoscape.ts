@@ -390,6 +390,10 @@ export function semanticLayerClass(domainKind: string | null): string {
     case "SemanticEntity":
     case "RepresentationCore":
     case "DialectScope":
+    case "ProofContext":
+    case "ProofState":
+    case "ProofTransition":
+    case "ExpressionCandidate":
       return " semantic-link-edge";
     default:
       return "";

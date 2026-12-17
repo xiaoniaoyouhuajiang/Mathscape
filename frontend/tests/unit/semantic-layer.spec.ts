@@ -17,11 +17,11 @@ import { filterOutlineUnits, formatMergedUnitDetail, materialSummary, mergeLearn
 import { recheckSummary } from "../../src/semantic/api";
 import { nodeTypeKey, NODE_TYPES } from "../../src/graph/taxonomy";
 import { semanticLayerClass } from "../../src/graph/cytoscape";
-import { SEMANTIC_NODE_KINDS, SEMANTIC_RELATION_KINDS } from "../../src/graph/graph-controller";
+import { PROOF_LOCAL_NODE_KINDS, SEMANTIC_NODE_KINDS, SEMANTIC_RELATION_KINDS } from "../../src/graph/graph-controller";
 import { focusSubgraph } from "../../src/graph/focus";
 import { buildStudySpinePosture } from "../../src/graph/study-posture";
 import { eventBus } from "../../src/core/events";
-import type { IncidenceGraph, IncidenceNode } from "../../src/graph/projection";
+import { relationHopClass, type IncidenceGraph, type IncidenceNode } from "../../src/graph/projection";
 import type { PendingChangeSet } from "../../src/review/proposal-model";
 
 const BANNED = ["平移", "错开", "滑动"];
@@ -366,6 +366,29 @@ describe("semantic taxonomy", () => {
     expect(SEMANTIC_NODE_KINDS.has("RepresentationCore")).toBe(true);
     expect(SEMANTIC_RELATION_KINDS.has("RepresentationCore")).toBe(true);
     expect(SEMANTIC_RELATION_KINDS.has("RepresentationBinding")).toBe(true);
+    // E2 proof-local kinds have visuals & labels, and stay outside default canvas SEMANTIC_NODE_KINDS.
+    for (const [domain, key] of [
+      ["ProofContext", "proof_context"],
+      ["ProofState", "proof_state"],
+      ["ProofTransition", "proof_transition"],
+      ["ExpressionCandidate", "expression_candidate"],
+    ] as const) {
+      expect(nodeTypeKey(node(domain))).toBe(key);
+      expect(PROOF_LOCAL_NODE_KINDS.has(domain)).toBe(true);
+      expect(SEMANTIC_NODE_KINDS.has(domain)).toBe(false);
+    }
+    expect(relationHopClass("has_proof_step")).toBe("proof_local");
+    expect(relationHopClass("from_state")).toBe("proof_local");
+    expect(semanticObjectNoun("ProofContext")).toBe("证明上下文");
+    expect(reviewItemLabel("duplicate_proof_context")).toContain("哈希");
+    expect(reviewItemLabel("proof_transition_cycle")).toContain("环路");
+    setLocale("en");
+    try {
+      expect(semanticObjectNoun("ProofTransition")).toBe("Proof transition");
+      expect(reviewItemLabel("duplicate_proof_context")).toContain("hash");
+    } finally {
+      setLocale("zh-CN");
+    }
   });
 
   it("covers Stage 2 S2 branches/guards/exclusions and S3 representation core/binding cards, diffs, focus, and study posture", () => {

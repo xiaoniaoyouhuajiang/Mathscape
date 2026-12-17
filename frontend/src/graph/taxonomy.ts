@@ -27,6 +27,10 @@ export type NodeTypeKey =
   | "representation_core"
   | "dialect_scope"
   | "debt"
+  | "proof_context"
+  | "proof_state"
+  | "proof_transition"
+  | "expression_candidate"
   | "alignment_relation"
   | "representation_binding"
   | "semantic_link"
@@ -253,6 +257,50 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     backgroundOpacity: 0.08,
     fontSize: 9,
   },
+  proof_context: {
+    label: t("semantic.kind.proof_context"),
+    shape: "tag",
+    width: 22,
+    height: 15,
+    background: "var(--ms-accent)",
+    border: "var(--ms-accent)",
+    borderStyle: "dashed",
+    backgroundOpacity: 0.14,
+    fontSize: 9,
+  },
+  proof_state: {
+    label: t("semantic.kind.proof_state"),
+    shape: "round-rectangle",
+    width: 20,
+    height: 14,
+    background: "var(--ms-candidate)",
+    border: "var(--ms-candidate)",
+    borderStyle: "dashed",
+    backgroundOpacity: 0.16,
+    fontSize: 9,
+  },
+  proof_transition: {
+    label: t("semantic.kind.proof_transition"),
+    shape: "diamond",
+    width: 18,
+    height: 18,
+    background: "var(--ms-candidate)",
+    border: "var(--ms-candidate)",
+    borderStyle: "solid",
+    backgroundOpacity: 0.2,
+    fontSize: 9,
+  },
+  expression_candidate: {
+    label: t("semantic.kind.expression_candidate"),
+    shape: "round-octagon",
+    width: 20,
+    height: 14,
+    background: "var(--ms-text-muted)",
+    border: "var(--ms-text-muted)",
+    borderStyle: "dashed",
+    backgroundOpacity: 0.14,
+    fontSize: 9,
+  },
   alignment_relation: {
     label: "对齐线",
     shape: "diamond",
@@ -357,6 +405,10 @@ const DOMAIN_KIND_LABELS: Record<string, string> = {
   RepresentationBinding: t("semantic.kind.representation_binding"),
   Debt: "一笔账",
   DialectScope: "约定卡",
+  ProofContext: t("semantic.kind.proof_context"),
+  ProofState: t("semantic.kind.proof_state"),
+  ProofTransition: t("semantic.kind.proof_transition"),
+  ExpressionCandidate: t("semantic.kind.expression_candidate"),
   InkNote: "手稿",
 };
 
@@ -384,6 +436,10 @@ export function nodeTypeKey(node: IncidenceNode): NodeTypeKey {
       case "RepresentationCore":
       case "Debt":
       case "DialectScope":
+      case "ProofContext":
+      case "ProofState":
+      case "ProofTransition":
+      case "ExpressionCandidate":
         return "semantic_link";
       default:
         return "unknown_relation";
@@ -404,6 +460,14 @@ export function nodeTypeKey(node: IncidenceNode): NodeTypeKey {
       return "dialect_scope";
     case "Debt":
       return "debt";
+    case "ProofContext":
+      return "proof_context";
+    case "ProofState":
+      return "proof_state";
+    case "ProofTransition":
+      return "proof_transition";
+    case "ExpressionCandidate":
+      return "expression_candidate";
     default:
       return "unknown_entity";
   }
