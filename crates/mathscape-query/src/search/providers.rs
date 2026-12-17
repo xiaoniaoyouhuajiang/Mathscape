@@ -379,7 +379,8 @@ impl SearchProvider for TheoryProvider {
     }
 }
 
-/// Shared objects other than theories (`concept`, `declaration`, `problem_schema`).
+/// Shared objects other than theories (`concept`, `declaration`, `problem_schema`,
+/// `mathematical_object`, `proof`, `method_pattern`).
 pub struct SemanticEntityProvider;
 
 impl SearchProvider for SemanticEntityProvider {

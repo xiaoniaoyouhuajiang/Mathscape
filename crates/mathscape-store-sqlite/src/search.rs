@@ -270,7 +270,7 @@ pub fn search_semantic_entity_row_from_payload(
     // Display-language labels first, so search titles match map display.
     let preferred_labels = mathscape_domain::preferred_labels_for(inner, lang);
     let display_label = mathscape_domain::semantic_display_label(inner, lang);
-    let aliases = inner
+    let mut aliases: Vec<String> = inner
         .get("aliases")
         .and_then(Value::as_array)
         .map(|items| {
@@ -283,6 +283,24 @@ pub fn search_semantic_entity_row_from_payload(
                 .collect()
         })
         .unwrap_or_default();
+    // Hook E-H2: index method_pattern trigger_cues as retrieval aliases without
+    // changing the SearchCorpus schema.
+    if let Some(cues) = inner
+        .pointer("/method_pattern/trigger_cues")
+        .and_then(Value::as_array)
+    {
+        for cue in cues {
+            if let Some(text) = cue
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                && !aliases.iter().any(|existing| existing == text)
+            {
+                aliases.push(text.to_owned());
+            }
+        }
+    }
     let mathlib_decl = inner
         .get("mathlib_baseline")
         .and_then(|baseline| baseline.get("decl"))

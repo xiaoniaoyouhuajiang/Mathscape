@@ -601,6 +601,9 @@ fn plan(
     // Debts attached to a retired alignment or shared object become
     // obsolete (system transition) and retire with it.
     crate::semantic_plan::obsolete_orphaned_debts(&mut final_map);
+    // Recompute server-authored derived fields (proof completeness, method
+    // pattern promotion status) over the final graph before revision hashing.
+    crate::semantic_plan::refresh_derived_semantic_fields(&mut final_map);
     // Check final graph, including dependent objects not explicitly edited.
     diagnostics.extend(final_graph_diagnostics(&final_map, &retired));
     let mut operations = vec![];
@@ -670,10 +673,15 @@ fn plan(
         let make = (|| -> Result<MapOperation<MapEditPayload>, DomainError> {
             let stable = StableId::parse(id)?;
             let payload = MapEditPayload(o.payload.clone());
+            let entity_kind = payload
+                .try_entity_kind()
+                .ok_or(DomainError::InconsistentState {
+                    field: "payload_kind",
+                })?;
             let h = EntityHeader::new(
                 stable.clone(),
                 RevisionId::parse(&o.revision)?,
-                payload.entity_kind(),
+                entity_kind,
                 SchemaVersion::parse(if crate::semantic_plan::is_semantic_kind(&o.kind) {
                     SEMANTIC_SCHEMA_VERSION
                 } else {
