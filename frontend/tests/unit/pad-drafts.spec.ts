@@ -85,6 +85,16 @@ describe("reconcilePadDrafts", () => {
     expect(plan.cleanableStaleKeys.sort()).toEqual(["b:2", "c:1"]);
   });
 
+  it("protects conflicts even after a new session supersedes an empty outbox", () => {
+    const plan = reconcilePadDrafts([
+      draft({ key: "new", documentId: "a", title: "A", writerEpoch: 2 }),
+      draft({ key: "old", documentId: "a", title: "A", historyConflict: true, needsReauth: true }),
+    ], "new");
+    expect(plan.pruneKeys).toEqual([]);
+    expect(plan.cleanableStaleKeys).toEqual([]);
+    expect(plan.readonlyHistory.map(entry => entry.key)).toEqual(["old"]);
+  });
+
   it("formats clear Chinese labels preserving 最近手稿 for active entries", () => {
     expect(formatPadDraftLabel(draft({ key: "a:1", documentId: "a", title: "尝试证明" }))).toBe("尝试证明 · 最近手稿");
     expect(formatPadDraftLabel(draft({ key: "a:1", documentId: "a", title: "尝试证明", pendingCount: 2 }))).toBe("尝试证明 · 最近手稿（待同步 2）");

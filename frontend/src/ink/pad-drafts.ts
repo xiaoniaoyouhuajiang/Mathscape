@@ -2,6 +2,7 @@
  *
  * Safety invariants:
  * - Any draft with `pendingCount > 0` is NEVER auto-pruned and NEVER included in `cleanableStaleKeys`.
+ * - A divergent local history is protected even if it has no queued rows.
  * - The currently mounted `activeKey` is NEVER auto-pruned and NEVER included in `cleanableStaleKeys`.
  * - For a given `documentId`, older `writerEpoch` duplicates with `pendingCount === 0` are marked
  *   for safe auto-pruning once superseded by a newer epoch.
@@ -15,6 +16,7 @@ export interface PadDraftSummary {
   updatedAt: string;
   pendingCount: number;
   needsReauth: boolean;
+  historyConflict?: boolean;
 }
 
 export interface PadDraftReconciliation {
@@ -65,7 +67,7 @@ export function reconcilePadDrafts(
     kept.push(canonical);
     for (let i = 1; i < group.length; i++) {
       const older = group[i];
-      if (older.pendingCount === 0 && older.key !== activeKey) {
+      if (!older.historyConflict && older.pendingCount === 0 && older.key !== activeKey) {
         pruneKeys.push(older.key);
       } else {
         kept.push(older);
@@ -85,7 +87,7 @@ export function reconcilePadDrafts(
       pendingOffline.push(entry);
     } else {
       readonlyHistory.push(entry);
-      if (entry.key !== activeKey) {
+      if (!entry.historyConflict && entry.key !== activeKey) {
         cleanableStaleKeys.push(entry.key);
       }
     }

@@ -6,12 +6,15 @@ export interface PadBinding { key:string;credential:string;lease:PadLease }
 export interface PadDraft { key:string;binding:PadBinding;document:InkDocument;confirmed_head:number;page_id:string;updated_at:string }
 export interface PadPairing { token:string;credential:string }
 const QUEUE_LIMIT=64*1024*1024;
+export function hasHistoryConflict(reason: unknown): boolean {
+  return reason === "sequence_conflict" || reason === "idempotency_conflict" || reason === "invalid_ack";
+}
 
 /** One transaction stores the draft and its unconfirmed operation. Reading a
  * draft never removes queue entries; only validated durable ACKs do that. */
 export class InkPadStore {
   private constructor(private readonly database:IDBDatabase) {}
-  static async open():Promise<InkPadStore> {
+  static async open(checkWritable = true):Promise<InkPadStore> {
     if (!globalThis.isSecureContext || !globalThis.indexedDB) throw new Error("此画板需要受信任的 HTTPS 和可用的本机存储，请先安装电脑导出的设备信任证书。");
     const database=await new Promise<IDBDatabase>((resolve,reject)=>{
       const request=indexedDB.open("mathscape-inkpad-p3",1);
@@ -24,9 +27,12 @@ export class InkPadStore {
       request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new Error("请关闭其他 InkPad 页面后重试。"));
     });
     const store=new InkPadStore(database);
-    await store.write("meta",()=>["probe",true]);
+    if(checkWritable)await store.checkWritable();
     return store;
   }
+  // A full device can still have readable drafts. Let the UI mount those before
+  // refusing further edits, without taking a new lease or pruning old history.
+  async checkWritable(): Promise<void> { await this.metaPut("probe",true); }
   private async read<T>(name:string,key:IDBValidKey):Promise<T|undefined> {
     return new Promise((resolve,reject)=>{const transaction=this.database.transaction(name,"readonly");const request=transaction.objectStore(name).get(key);request.onsuccess=()=>resolve(request.result as T);request.onerror=()=>reject(request.error);});
   }
@@ -60,9 +66,12 @@ export class InkPadStore {
   async drafts():Promise<PadDraft[]> {return (await this.all<PadDraft>("drafts")).sort((a,b)=>b.updated_at.localeCompare(a.updated_at));}
   /** N3a: drafts whose hello/auth failed need a fresh desktop push or QR. */
   authStatusKey(key:string):string {return "auth:"+key;}
-  async markNeedsReauth(key:string):Promise<void> {await this.metaPut(this.authStatusKey(key),"needs_reauth");}
+  async markNeedsReauth(key:string,reason:string):Promise<void> {await this.metaPut(this.authStatusKey(key),reason);}
   async clearNeedsReauth(key:string):Promise<void> {await this.metaDelete(this.authStatusKey(key));}
-  async needsReauth(key:string):Promise<boolean> {return (await this.metaGet<string>(this.authStatusKey(key)))==="needs_reauth";}
+  async blockedReason(key:string):Promise<string|undefined> {
+    const reason = await this.metaGet<string>(this.authStatusKey(key));
+    return reason === "needs_reauth" ? "writer_revoked" : reason;
+  }
   /** Workspace-scoped standby push token (stored in existing meta store; zero schema bump). */
   async getStandbyToken():Promise<string|undefined> {return this.metaGet<string>("standby-token");}
   async setStandbyToken(token:string):Promise<void> {if(/^[0-9a-f]{64}$/.test(token))await this.metaPut("standby-token",token);}
@@ -72,10 +81,12 @@ export class InkPadStore {
     return new Promise((resolve,reject)=>{
       const tx=this.database.transaction(["drafts","operations","history","meta"],"readwrite");
       let deleted=false;
+      // A rollback can leave a conflicting local history with no queued rows.
+      const blocked = tx.objectStore("meta").get(this.authStatusKey(key));
       const activeReq=tx.objectStore("meta").get("active");
       activeReq.onsuccess=()=>{
         const active=activeReq.result as PadBinding|undefined;
-        if(active?.key===key)return;
+        if(active?.key===key || hasHistoryConflict(blocked.result))return;
         const draftReq=tx.objectStore("drafts").get(key);
         draftReq.onsuccess=()=>{
           const draft=draftReq.result as PadDraft|undefined;
@@ -113,7 +124,7 @@ export class InkPadStore {
         const size=tx.objectStore("meta").get("queue-bytes");
         size.onsuccess=()=>{
           const next=(Number(size.result)||0)-(Number(existing.result?.byte_size)||0)+bytes;
-          if(next>QUEUE_LIMIT){failure=new Error("待同步队列达到上限，请恢复电脑连接或导出恢复草稿。");tx.abort();return;}
+          if(next>QUEUE_LIMIT){failure=new DOMException("待同步队列达到上限，请恢复电脑连接或导出恢复草稿。","QuotaExceededError");tx.abort();return;}
           tx.objectStore("meta").put(next,"queue-bytes");
           tx.objectStore("drafts").put({...draft,document:{...draft.document,operations:[]}});
           tx.objectStore("operations").put({...item,byte_size:bytes});

@@ -229,9 +229,24 @@ for (const reason of ["expire_device", "revoke", "transfer", "trash"] as const) 
     await context.setOffline(false);
     await expect(page.locator("#pad-pen")).toBeDisabled({ timeout: 15_000 });
     await pending(page, 1);
+    const reasonCode = { expire_device: "credential_expired", revoke: "writer_revoked",
+      transfer: "writer_revoked", trash: "document_trashed" }[reason];
+    const banner = page.locator("#pad-recovery");
+    await expect(banner).toHaveAttribute("data-reason", reasonCode);
+    await expect(banner.locator("button")).toHaveCount(1);
+    await expect(banner.locator("#pad-export")).toBeVisible();
+    await expect(banner).toContainText("导入恢复草稿");
     expect(await localInk(page)).toEqual(saved);
     expect(await exportedInk(page)).toEqual(saved.operations);
     expect(await serverInk()).toEqual(successor);
+    // A stale lease must not become editable during an offline reload.
+    await expect(page.locator("#pad-drafts option:checked")).toContainText("需导出恢复");
+    await context.setOffline(true);
+    await page.reload();
+    await expect(banner).toHaveAttribute("data-reason", reasonCode);
+    await expect(page.locator("#pad-pen")).toBeDisabled();
+    expect(await localInk(page)).toEqual(saved);
+    expect(await exportedInk(page)).toEqual(saved.operations);
     await record(info, { oldQueue: 1, oldWritesAccepted: 0, exported: 1, serverCount: successor.length });
   });
 }
@@ -245,7 +260,16 @@ test("address change leaves the original queue on its own origin", async ({ page
     await second.goto(moved.alternate_base + "/pad/#doc=" + moved.document_id);
     await expect(second.locator("#pad-status")).toContainText("没有这份手稿的书写授权");
     await expect(second.locator("#pad-pen")).toBeDisabled();
+    await expect(second.locator("#pad-recovery")).toHaveAttribute("data-reason", "missing");
+    await expect(second.locator("#pad-recovery")).toContainText("旧地址");
     await second.close();
+    const banner = page.locator("#pad-recovery");
+    await expect(banner).toHaveAttribute("data-reason", "unreachable", { timeout: 10_000 });
+    await expect(banner.locator("#pad-export")).toBeVisible();
+    await banner.locator("summary").click();
+    await expect(banner).toContainText(new URL(page.url()).host);
+    await expect(banner).toContainText("若浏览器提示证书");
+    await expect(banner).not.toContainText("#pair=");
     expect(await localInk(page)).toEqual(saved);
     expect(await exportedInk(page)).toEqual(saved.operations);
     expect(await serverInk()).toHaveLength(0);
@@ -254,6 +278,7 @@ test("address change leaves the original queue on its own origin", async ({ page
   }
   await page.locator("#pad-retry").click();
   await drained(page, saved.operations);
+  await expect(page.locator("#pad-recovery")).toBeHidden();
   await record(info, { newOriginAuthorized: false, recoveredAtOriginalOrigin: 1, manualRetries: 1 });
 });
 
@@ -263,6 +288,8 @@ test("second tab cannot write through the first tab's active lease", async ({ pa
   await expect(second.locator("#pad-connection")).not.toContainText(connected);
   await expect(second.locator("#pad-pen")).toBeDisabled();
   await expect(second.locator("#pad-connection")).toContainText(/占用|标签|其他|另一/);
+  await expect(second.locator("#pad-recovery #pad-retry")).toBeVisible();
+  await expect(second.locator("#pad-recovery")).toHaveAttribute("data-reason", "device_busy");
   await second.close();
   await writeLine(page);
   await expect(page.locator("#pad-desktop-status")).toContainText("head 1");
@@ -283,4 +310,198 @@ test("Pi submission interrupted before delivery queries status once, no second s
   expect(probe.piSubmits).toBe(1);
   expect(await serverInk()).toHaveLength(1);
   await record(info, { attempts: probe.piSubmits, statusQueries: probe.piQueries, modelCalls: 0 });
+});
+
+test("H2 quota failure keeps the memory-only stroke exportable until a successful retry", async ({ page }) => {
+  await page.evaluate(() => {
+    const original = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args: Parameters<typeof original>) {
+      if (args[1] === "readwrite" && Array.isArray(args[0]) && args[0].includes("operations")) {
+        IDBDatabase.prototype.transaction = original;
+        throw new DOMException("simulated quota", "QuotaExceededError");
+      }
+      return original.apply(this, args);
+    };
+  });
+  await writeLine(page, 60);
+  const banner = page.locator("#pad-recovery");
+  await expect(banner).toHaveAttribute("data-reason", "quota");
+  await expect(banner).toContainText("请勿关闭或刷新");
+  await expect(banner.locator("#pad-export")).toBeVisible();
+  await expect(page.locator("#pad-pen")).toBeDisabled();
+  expect(await localInk(page)).toEqual({ operations: [], pending: [] });
+  expect(await serverInk()).toHaveLength(0);
+  const copy = await exportedInk(page);
+  expect(copy).toHaveLength(1);
+  await expect(banner).toBeVisible();
+  await page.locator("#pad-sync").click();
+  await drained(page, copy);
+  await expect(banner).toBeHidden();
+  await expect(page.locator("#pad-pen")).toBeEnabled();
+});
+
+test("H2 a failed local ACK transaction retries the original request exactly once", async ({ page }) => {
+  await page.evaluate(() => {
+    const original = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args: Parameters<typeof original>) {
+      const tx = original.apply(this, args);
+      if (args[1] === "readwrite" && tx.objectStoreNames.contains("operations")
+          && tx.objectStoreNames.contains("drafts") && !tx.objectStoreNames.contains("history")) {
+        IDBDatabase.prototype.transaction = original;
+        queueMicrotask(() => tx.abort());
+      }
+      return tx;
+    };
+  });
+  await writeLine(page);
+  await expect(page.locator("#pad-recovery #pad-sync")).toBeVisible();
+  const saved = await localInk(page);
+  expect(saved.pending).toHaveLength(1);
+  expect(await serverInk()).toEqual(saved.operations);
+  await page.locator("#pad-sync").click();
+  await drained(page, saved.operations);
+  await expect(page.locator("#pad-recovery")).toBeHidden();
+});
+
+test("H2 read-only startup still offers the cached draft when the write probe fails", async ({ page }) => {
+  const saved = await offlineStroke(page);
+  await page.addInitScript(() => {
+    const original = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args: Parameters<typeof original>) {
+      if (this.name === "mathscape-inkpad-p3" && args[1] === "readwrite") {
+        throw new DOMException("simulated quota", "QuotaExceededError");
+      }
+      return original.apply(this, args);
+    };
+  });
+  await page.reload();
+  await expect(page.locator("#pad-recovery")).toHaveAttribute("data-reason", "storage_boot");
+  await expect(page.locator("#pad-pen")).toBeDisabled();
+  await expect(page.locator("#pad-recovery #pad-export")).toBeVisible();
+  expect(await exportedInk(page)).toEqual(saved.operations);
+  expect(await localInk(page)).toEqual(saved);
+});
+
+test("H2 cleared site data cannot be mistaken for a new empty copy", async ({ page, context }) => {
+  await writeLine(page);
+  await pending(page, 0);
+  const fixture = await control("status");
+  const saved = await serverInk();
+  const session = await context.newCDPSession(page);
+  await page.goto("about:blank");
+  // Only the throwaway browser context and the fixture origin are affected.
+  await session.send("Storage.clearDataForOrigin", {
+    origin: fixture.base, storageTypes: "indexeddb,cache_storage,service_workers,local_storage",
+  });
+  await page.goto(fixture.base + "/pad/#doc=" + fixture.document_id);
+  await expect(page.locator("#pad-recovery")).toHaveAttribute("data-reason", "missing");
+  await expect(page.locator("#pad-recovery")).toContainText("电脑已确认");
+  await expect(page.locator("#pad-pen")).toBeDisabled();
+  await expect(page.locator("#pad-export")).toBeDisabled();
+  expect(await serverInk()).toEqual(saved);
+});
+
+// Only change the test client's next view of the desktop, never the database.
+async function injectDesktopHistory(page: Page, change: "rounded" | "rollback") {
+  await page.evaluate(mode => {
+    const Native = WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        this.addEventListener("message", event => {
+          const frame = JSON.parse(event.data);
+          if (frame.type !== "session_context") return;
+          if (mode === "rounded") {
+            // Emulate a one-ULP change at the Y coordinate in this fixture.
+            frame.document.operations[0].stroke.points[0].y -= 2 ** -43;
+          } else {
+            frame.document.operations = [];
+            frame.head_seq = 0;
+          }
+          Object.defineProperty(event, "data", { value: JSON.stringify(frame) });
+        }, true);
+      }
+    };
+  }, change);
+}
+
+test("H2 a rounded legacy coordinate blocks replay without overwriting either history", async ({ page, context }) => {
+  await page.evaluate(() => { window.resumeProbe.dropAck = 1; });
+  await writeLine(page, 60);
+  await expect.poll(() => page.evaluate(() => window.resumeProbe.dropped)).toBe(1);
+  const committed = await serverInk();
+  await control("pause");
+  await context.setOffline(true);
+  await writeLine(page, -40);
+  await pending(page, 2);
+  const saved = await localInk(page);
+  await injectDesktopHistory(page, "rounded");
+  await control("resume");
+  await context.setOffline(false);
+  await expect(page.locator("#pad-recovery")).toHaveAttribute("data-reason", "sequence_conflict");
+  await expect(page.locator("#pad-pen")).toBeDisabled();
+  await expect(page.locator("#pad-recovery #pad-export")).toBeVisible();
+  expect(await exportedInk(page)).toEqual(saved.operations);
+  expect(await localInk(page)).toEqual(saved);
+  expect(await serverInk()).toEqual(committed);
+});
+
+test("H2 pairing again keeps the revoked queue separate from the new writer", async ({ page, context }) => {
+  const oldKey = await page.locator("#pad-drafts").inputValue();
+  const saved = await offlineStroke(page);
+  await control("resume");
+  await control("reclaim");
+  await context.setOffline(false);
+  await expect(page.locator("#pad-recovery #pad-export")).toBeVisible();
+  await expect(page.locator("#pad-connection")).toContainText("已在线待命");
+  page.once("dialog", dialog => dialog.accept());
+  const push = await control("push_current");
+  expect(push.push.pushed).toBe(true);
+  await expect(page.locator("#pad-connection")).toContainText(connected);
+  await expect(page.locator("#pad-recovery")).toBeHidden();
+  await expect(page.locator("#pad-drafts option:checked")).toContainText("最近手稿");
+  const freshKey = await page.locator("#pad-drafts").inputValue();
+  expect(freshKey).not.toBe(oldKey);
+  await writeLine(page, -60);
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 1");
+  const active = await serverInk();
+  expect(active).toHaveLength(1);
+  expect(active[0].command_id).not.toBe(saved.operations[0].command_id);
+  expect((await localInk(page)).pending).toEqual(saved.pending);
+  await expect(page.locator("#pad-clean-stale")).toBeHidden();
+  await page.locator("#pad-drafts").selectOption(oldKey);
+  await expect(page.locator("#pad-recovery #pad-export")).toBeVisible();
+  await expect(page.locator("#pad-pen")).toBeDisabled();
+  expect(await exportedInk(page)).toEqual(saved.operations);
+  await page.locator("#pad-drafts").selectOption(freshKey);
+  await expect(page.locator("#pad-connection")).toContainText(connected);
+  await expect(page.locator("#pad-recovery")).toBeHidden();
+  expect(await serverInk()).toEqual(active);
+  expect((await localInk(page)).pending).toEqual(saved.pending);
+});
+
+test("H2 storage denial on a secure origin does not direct users to change trust", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "indexedDB", { value: undefined });
+  });
+  await page.reload();
+  await expect(page.locator("#pad-recovery")).toHaveAttribute("data-reason", "storage_boot");
+  await expect(page.locator("#pad-recovery")).toContainText("不要清除本站数据");
+  await expect(page.locator("#pad-status")).not.toContainText("证书");
+  await expect(page.locator("#pad-pen")).toBeDisabled();
+  expect(await serverInk()).toHaveLength(0);
+});
+
+test("H2 a desktop rollback cannot replace an already acknowledged local history", async ({ page }) => {
+  await writeLine(page);
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 1");
+  const before = await localInk(page);
+  expect(before.pending).toHaveLength(0);
+  await injectDesktopHistory(page, "rollback");
+  await page.locator("#pad-retry").click();
+  await expect(page.locator("#pad-recovery")).toHaveAttribute("data-reason", "sequence_conflict");
+  await expect(page.locator("#pad-pen")).toBeDisabled();
+  expect(await exportedInk(page)).toEqual(before.operations);
+  expect(await localInk(page)).toEqual(before);
+  expect(await serverInk()).toEqual(before.operations);
 });

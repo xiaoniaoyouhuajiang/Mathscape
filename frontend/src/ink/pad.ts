@@ -1,7 +1,7 @@
 import { InkCanvas,type CanvasMetrics,type InkTool } from "./canvas";
 import { appendInk,encodeInk,inkId,inkMetadata,normalizeInkTitle,INK_TITLE_MAX,parseInkDocument,projectInk,type InkDocument,type InkStroke,type InkBrush,type CaptureSegment,type InkPage,type InkProjection } from "./model";
 import { formatPadDraftLabel,reconcilePadDrafts,type PadDraftSummary } from "./pad-drafts";
-import { InkPadStore,type PadBinding,type PadDraft } from "./pad-store";
+import { InkPadStore,hasHistoryConflict,type PadBinding,type PadDraft } from "./pad-store";
 import { InkPadStandbyTransport,InkPadTransport,PadTransportError,TRASHED_REASON,type PadContext,type PadNote,type PadProblemCard,type PadSwitchOffer,type StandbyCredentials } from "./pad-transport";
 /** Keep role labels here so the pad bundle does not pull Tauri IPC via links.ts. */
 const PAD_ROLE_LABELS:Record<string,string>={attempt:"尝试",alt_proof:"另证",check:"验算",study:"学习笔记",question:"疑问",reference:"参考"};
@@ -14,6 +14,7 @@ import { LOCALE_CHANGED,t } from "../i18n/core";
 import { buildInkClip,InkClipTrayStore,PAD_CLIPS_KEY,piTurnPayload,piTurnStateMessage,postureLabel,type InkClip,type PiSubmissionDraft,type PiTurnStatus } from "./clips";
 import { InkLassoMenu } from "./lasso-menu";
 import { InkPiDock } from "./pi-dock";
+import { PadRecoveryPanel } from "./pad-recovery";
 import "./lab.css";
 import "./pad.css";
 import "./pi-clip-ui.css";
@@ -27,6 +28,9 @@ interface RenameIntent { request_id:string;document_id:string;title:string;expec
 function canonical(value:unknown):string {function ordered(value:unknown):unknown {if(Array.isArray(value))return value.map(ordered);if(value!==null&&typeof value==="object")return Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,value])=>[key,ordered(value)]));return value;}return JSON.stringify(ordered(value));}
 
 class InkPad {
+  private recovery!: PadRecoveryPanel;
+  private startupIssue?: string;
+  private disconnectedAt?: number;
   private database:InkPadStore|undefined;
   private binding:PadBinding|undefined;
   private document:InkDocument|undefined;
@@ -81,36 +85,90 @@ class InkPad {
       <footer class="pad-footer"><div class="pad-save-state"><span id="pad-local-status">尚未打开手稿</span><span id="pad-desktop-status">尚未连接电脑</span></div><div class="ink-file-actions"><button id="pad-sync">立即同步</button><button id="pad-snapshot">保存快照</button><button id="pad-export">导出恢复草稿</button><button id="pad-png">导出 PNG</button><button id="pad-retry">重试连接</button><select id="pad-drafts" aria-label="最近手稿"></select><button id="pad-clean-stale" type="button" class="pad-clean-stale" hidden title="仅清理已完全同步且失去写入权的旧缓存，绝不删除任何未同步笔迹">清理旧缓存</button></div><p id="pad-status" class="lab-status" role="status">请使用 Mathscape 中展示的二维码配对。</p><details class="ink-diagnostics"><summary>输入与恢复诊断</summary><div id="pad-diagnostics"></div></details></footer></main>`;
     // N3.0: shared presets + custom colour; the tablet remembers its own choice.
     this.palette=createInkPalette({storageKey:PAD_COLOR_KEY,idPrefix:"pad"});element("#pad-palette-host").replaceWith(this.palette.element);
+    this.recovery = new PadRecoveryPanel(element(".pad-footer"));
     this.initPiWidgets();
     this.events();this.controls();this.initProblemCard();
+    let pairing = false;
     try{
-      this.database=await InkPadStore.open();
+      this.database=await InkPadStore.open(false);
+      // Preserve access to existing IndexedDB rows when writes fail at startup.
+      try { await this.database.checkWritable(); }
+      catch { this.startupIssue = "storage_boot"; }
       const target=new URLSearchParams(location.hash.slice(1));
       let missingDocument=false;
       if(target.has("doc")&&!target.has("pair")){
         // Resume links carry no credential; they select one already stored on this device.
         const id=target.get("doc")!;
         const match=(await this.database.drafts()).filter(draft=>draft.binding.lease.document_id===id).sort((a,b)=>b.binding.lease.writer_epoch-a.binding.lease.writer_epoch)[0];
-        if(match)await this.database.activate(match.binding);else missingDocument=true;
+        if(match){
+          this.binding=match.binding;
+          if(!this.startupIssue)await this.database.activate(match.binding);
+        }else missingDocument=true;
         history.replaceState(null,"",location.pathname);
       }
-      this.binding=missingDocument?undefined:await this.database.active();
-      if(this.binding){const cached=await this.database.draft(this.binding.key);if(cached){this.confirmed=cached.confirmed_head;this.mount(parseInkDocument(cached.document),cached.page_id);this.pending=(await this.database.pending(this.binding)).length;}}
+      if(!missingDocument)this.binding ??= await this.database.active();
+      if(this.binding){
+        const cached=await this.database.draft(this.binding.key);
+        if(cached)await this.mountCached(cached);
+      }
+      if(this.startupIssue){
+        element("#pad-connection").textContent=t("ink.recovery.storage");
+        this.summary();
+        return;
+      }
       await this.refreshDrafts();
       const token=new URLSearchParams(location.hash.slice(1)).get("pair");
       if(token){
         await this.enqueueTail;this.clearSurface();
         this.message("正在配对当前手稿…");
+        pairing=true;
         await this.acceptPairing(token,"qr");
+        pairing=false;
         history.replaceState(null,"",location.pathname);
       }
+      if(!this.binding)this.startupIssue=missingDocument?"missing":"unpaired";
       if(this.binding)this.connect();else{element("#pad-connection").textContent="尚未配对";this.connectStandby();}
-      const quiet=this.fenced||missingDocument;
-      if("serviceWorker" in navigator){try{if(!navigator.serviceWorker.controller)await navigator.serviceWorker.register("/pad/sw.js",{scope:"/pad/"});await navigator.serviceWorker.ready;if(!quiet&&!this.fenced)this.message("画板已准备离线恢复；书写会自动同步到电脑。");}catch{if(!quiet&&!this.fenced)this.message("操作队列可恢复，离线页面缓存未完成；保持本页打开或先导出恢复草稿。");}}
-      if(missingDocument)this.message("这台设备没有这份手稿的书写授权。请在电脑的“平板书写”中选择“换一台设备书写”，再扫码。");
+      this.summary();
+      if(missingDocument)this.message(t("ink.recovery.missingAccess"));
       setInterval(()=>{this.transport?.report(this.pending,this.persisted,this.page);this.summary();},1000);
-    }catch(error){this.message(error instanceof Error?error.message:String(error));element("#pad-connection").textContent="配对或本机恢复存储不可用";}
+      const quiet=this.fenced||!this.binding;
+      if("serviceWorker" in navigator){try{if(!navigator.serviceWorker.controller)await navigator.serviceWorker.register("/pad/sw.js",{scope:"/pad/"});await navigator.serviceWorker.ready;if(!quiet&&!this.fenced&&this.binding)this.message("画板已准备离线恢复；书写会自动同步到电脑。");}catch{if(!quiet&&!this.fenced&&this.binding)this.message("操作队列可恢复，离线页面缓存未完成；保持本页打开或先导出恢复草稿。");}}
+    }catch(error){
+      this.startupIssue=!window.isSecureContext?"insecure":pairing&&!(error instanceof DOMException)?"pairing":"storage_boot";
+      this.fenced=true;
+      if(this.document)this.mount(this.document,this.page);
+      this.controls();
+      this.summary();
+      if(this.startupIssue==="storage_boot")this.message(t("ink.recovery.checkStorage"));
+      else if(this.startupIssue==="insecure")this.message(t("ink.recovery.trust"));
+      else this.message(error instanceof Error ? error.message : t("ink.recovery.pairAgain"));
+      element("#pad-connection").textContent="配对或本机恢复存储不可用";
+    }
   }
+  private async mountCached(draft: PadDraft): Promise<void> {
+    const [reason, pending] = await Promise.all([
+      this.database!.blockedReason(draft.key), this.database!.pending(draft.binding),
+    ]);
+    if(this.binding?.key !== draft.key)return;
+    this.confirmed = draft.confirmed_head;
+    this.pending = pending.length;
+    this.fenceCode = this.startupIssue ?? reason;
+    this.fenced = !!this.fenceCode;
+    this.mount(parseInkDocument(draft.document),draft.page_id);
+    this.summary();
+  }
+
+  private showRecovery(): void {
+    // Do not resize the drawing surface in the middle of a pen gesture.
+    if(this.gestureActive)return;
+    const delayed = this.disconnectedAt !== undefined && Date.now() - this.disconnectedAt >= 5000;
+    const code = this.startupIssue ?? (this.fenced ? this.fenceCode : delayed ? "unreachable" : undefined);
+    this.recovery.render(code ? {
+      code, document: !!this.document, pending: this.pending, buffered: this.buffered.size,
+      standby: this.standbyReady, host: location.host,
+    } : null);
+  }
+
   private events():void {
     const form=element<HTMLFormElement>("#pad-rename-form"),input=element<HTMLInputElement>("#pad-rename-input");
     element<HTMLButtonElement>("#pad-rename").onclick=()=>{if(!this.document||this.fenced)return;element("#pad-title-choice").hidden=true;form.hidden=false;input.value=this.document.title;input.focus();input.select();};
@@ -127,10 +185,30 @@ class InkPad {
     element<HTMLButtonElement>("#pad-add-page").onclick=()=>{if(!this.document||this.fenced)return;this.board?.resetTransientInteraction();const page:InkPage={id:inkId(),width:1200,height:1600};this.document.pages.push(page);this.commit({kind:"page_add",page});this.page=page.id;this.pages();this.board?.setSelection([]);this.board?.fit();};
     element<HTMLSelectElement>("#pad-page").onchange=()=>{this.board?.resetTransientInteraction();this.page=element<HTMLSelectElement>("#pad-page").value;this.board?.setSelection([]);this.board?.fit();this.summary();};
     element<HTMLButtonElement>("#pad-fit").onclick=()=>this.board?.fit();element<HTMLButtonElement>("#pad-zoom-in").onclick=()=>this.board?.zoom(1.3);element<HTMLButtonElement>("#pad-zoom-out").onclick=()=>this.board?.zoom(1/1.3);
-    element<HTMLButtonElement>("#pad-sync").onclick=()=>{this.board?.finish();void this.retryBuffered().then(()=>{if(this.fenceCode==="local_storage_failed"&&!this.buffered.size)this.connect();else void this.flush();});};
-    element<HTMLButtonElement>("#pad-retry").onclick=()=>{void this.retryBuffered().then(()=>{if(this.fenced&&!["device_busy","local_storage_failed"].includes(this.fenceCode??"")){if(InkPad.STANDBY_FENCE_CODES.has(this.fenceCode??""))this.connectStandby();this.message(this.pending>0?"会话已经失效，原队列不会写入新会话。请先导出恢复草稿，再在电脑创建恢复手稿。":"当前手稿已失去写入权；正在保持待命连接，可直接在电脑点击“推送到平板”。");}else{this.transport?.close();this.connect();}});};
+    element<HTMLButtonElement>("#pad-sync").onclick=()=>{this.board?.finish();void this.retryBuffered().then(()=>{if(this.storageBlocked()&&!this.buffered.size)this.connect();else void this.flush();});};
+    element<HTMLButtonElement>("#pad-retry").onclick=async()=>{
+      await this.retryBuffered();
+      if(this.buffered.size)return;
+      if(this.fenced && this.fenceCode!=="device_busy" && !this.storageBlocked()){
+        if(InkPad.STANDBY_FENCE_CODES.has(this.fenceCode??""))this.connectStandby();
+        this.message(t(this.pending ? "ink.recovery.downloadFirst" : "ink.recovery.paused"));
+        return;
+      }
+      this.connect();
+    };
     element<HTMLButtonElement>("#pad-snapshot").onclick=()=>void this.snapshot();
-    element<HTMLButtonElement>("#pad-export").onclick=()=>{if(!this.document)return;try{this.board?.finish();let json:string;try{json=encodeInk(this.document);}catch{json=JSON.stringify(this.document);}download(new Blob([json],{type:"application/json"}),`mathscape-ink-recovery-${this.document.document_id}.json`);this.message("完整笔迹及编辑历史已生成恢复文件，请确认设备保存成功。");}catch(error){this.message(String(error));}};
+    element<HTMLButtonElement>("#pad-export").onclick=()=>{
+      if(!this.document)return;
+      try {
+        this.board?.finish();
+        let json:string;
+        let validated=true;
+        try { json=encodeInk(this.document); }
+        catch { json=JSON.stringify(this.document); validated=false; }
+        download(new Blob([json],{type:"application/json"}),`mathscape-ink-recovery-${this.document.document_id}.json`);
+        this.message(t(validated ? "ink.recovery.savedFile" : "ink.recovery.rawFile"));
+      } catch(error){ this.message(String(error)); }
+    };
     element<HTMLButtonElement>("#pad-png").onclick=()=>{try{this.board?.png().toBlob(blob=>{if(blob)download(blob,"mathscape-ink-page.png");});}catch(error){this.message(String(error));}};
     element<HTMLSelectElement>("#pad-drafts").onchange=()=>void this.openDraft(element<HTMLSelectElement>("#pad-drafts").value);
     element<HTMLButtonElement>("#pad-clean-stale").onclick=()=>void this.cleanStaleDrafts();
@@ -255,6 +333,7 @@ class InkPad {
     this.summary();
   }
   private mount(document:InkDocument,pageId?:string):void {
+    this.recovery.render(null);
     this.board?.dispose();this.gestureActive=false;this.lassoMenu?.hide();this.piDock?.setReceiving(false);this.document=document;this.page=document.pages.some(page=>page.id===pageId)?pageId!:document.pages[0].id;this.segment=undefined;
     this.board=new InkCanvas(element("#pad-board"),{document:()=>this.document!,page:()=>this.document!.pages.find(page=>page.id===this.page)!,segmentId:()=>this.segmentId(),brush:()=>this.brush(),tool:()=>this.tool,fingerWriting:()=>element<HTMLInputElement>("#pad-finger").checked,readOnly:this.fenced,refitOnResize:true,
       onStroke:stroke=>this.commit({kind:"stroke",stroke}),onErase:stroke_ids=>this.commit({kind:"erase",stroke_ids}),onPartialErase:(source_stroke_id,fragments)=>this.commit(fragments.length?{kind:"partial_erase",source_stroke_id,fragments}:{kind:"erase",stroke_ids:[source_stroke_id]}),onTransform:(stroke_ids,matrix)=>this.commit({kind:"transform",stroke_ids,matrix}),onSelection:()=>{this.lassoMenu?.update();this.summary();},onViewportChange:()=>this.lassoMenu?.update(),onGestureChange:active=>{this.gestureActive=active;if(active)this.lassoMenu?.hide();else this.lassoMenu?.update();},onSelectionDragMove:(clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(hit);return hit;},onSelectionDragDrop:(_ids,clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(false);if(!hit)return false;this.stageSelectionToPi();return true;},onSelectionDragCancel:()=>{this.piDock?.setReceiving(false);},onMetrics:metrics=>{this.metrics=metrics;if(performance.now()-this.lastMetricsSummary>=100){this.lastMetricsSummary=performance.now();this.summary();}},onMessage:message=>this.message(message),onPreview:stroke=>this.transport?.preview(stroke)});
@@ -278,6 +357,9 @@ class InkPad {
     this.snapshotRequest=undefined;
     this.fenced=false;
     this.fenceCode=undefined;
+    this.startupIssue=undefined;
+    this.disconnectedAt=undefined;
+    this.recovery.render(null);
     this.confirmed=0;
     this.pending=0;
     element("#pad-title").textContent="Mathscape InkPad";
@@ -295,6 +377,7 @@ class InkPad {
     await this.database.activate(binding);
     if(typeof result.standby_token==="string")await this.database.setStandbyToken(result.standby_token);
     this.binding=binding;
+    this.startupIssue=undefined;
     this.buffered.clear();
     this.persisted=true;
   }
@@ -307,12 +390,30 @@ class InkPad {
       const draft=this.draft();this.buffered.set(item.request_id,{draft,item});this.pending++;this.persisted=false;
       this.enqueueTail=this.enqueueTail.then(async()=>{
         try{await this.database!.enqueue(draft,item);this.buffered.delete(item.request_id);this.persisted=!this.buffered.size;}
-        catch(error){this.persisted=false;if(!this.fenced){this.board?.finish();this.fenced=true;this.fenceCode="local_storage_failed";this.transport?.close();this.state="conflict";element("#pad-connection").textContent="本机保存失败 · 已暂停书写";if(this.document)this.mount(this.document,this.page);}this.message("本机保存失败，已暂停书写，内容仍在画板中，请先导出恢复草稿或重试同步。"+String(error));}
+        catch(error){this.persisted=false;this.pauseForStorage(error);}
         this.summary();
       });
       void this.enqueueTail.then(()=>this.flush());this.board?.refresh();this.summary();
     }catch(error){this.message(String(error));}
   }
+  private storageBlocked(): boolean {
+    return this.fenceCode === "local_storage_failed" || this.fenceCode === "quota";
+  }
+
+  private pauseForStorage(error: unknown): void {
+    if(!this.fenced) {
+      this.board?.finish();
+      this.fenced=true;
+      this.fenceCode=error instanceof DOMException && error.name==="QuotaExceededError" ? "quota" : "local_storage_failed";
+      this.transport?.close();
+      this.state="conflict";
+      element("#pad-connection").textContent=t("ink.recovery.storageError");
+      if(this.document)this.mount(this.document,this.page);
+    }
+    this.message(t("ink.recovery.storageError"));
+    this.summary();
+  }
+
   private async retryBuffered():Promise<void> {await this.enqueueTail;for(const [id,value] of this.buffered){try{await this.database!.enqueue(value.draft,value.item);this.buffered.delete(id);}catch(error){this.message(String(error));break;}}this.persisted=!this.buffered.size;this.summary();}
   private closeStandby():void {
     this.standby?.close();
@@ -375,18 +476,23 @@ class InkPad {
     if(!this.binding||!this.database)return;
     this.closeStandby();
     this.transport?.close();
+    this.disconnectedAt=Date.now();
     const binding=this.binding;
     const current=()=>this.transport===transport&&this.binding?.key===binding.key;
     const transport=new InkPadTransport(()=>binding,context=>this.restore(context,binding,current),(state,message,code)=>{
       if(!current())return;
+      if(state==="offline"||state==="connecting")this.disconnectedAt??=Date.now();
+      else this.disconnectedAt=undefined;
       this.state=state;element("#pad-connection").textContent=message;
       if(state==="conflict"){
         this.board?.finish();this.fenced=true;this.fenceCode=code;if(this.document)this.mount(this.document,this.page);this.message(message);
-        if(code==="protocol_mismatch"){const status=element("#pad-status");if(!status.querySelector("[data-reload]")){const button=document.createElement("button");button.type="button";button.dataset.reload="";button.textContent="刷新页面";button.onclick=()=>location.reload();status.append(" ",button);}}
-        if(["writer_revoked","credential_expired","authentication_failed",TRASHED_REASON].includes(code??""))void this.database?.markNeedsReauth(binding.key).then(()=>this.refreshDrafts());
+        if(code==="protocol_mismatch"&&!this.pending){const status=element("#pad-status");if(!status.querySelector("[data-reload]")){const button=document.createElement("button");button.type="button";button.dataset.reload="";button.textContent="刷新页面";button.onclick=()=>location.reload();status.append(" ",button);}}
+        if(code && (InkPad.STANDBY_FENCE_CODES.has(code)||hasHistoryConflict(code))){
+          void this.database?.markNeedsReauth(binding.key,code).then(()=>this.refreshDrafts()).catch(()=>this.message(t("ink.recovery.storageError")));
+        }
         if(InkPad.STANDBY_FENCE_CODES.has(code??""))this.connectStandby();
       }
-      if(state==="ready")void this.database?.clearNeedsReauth(binding.key).then(()=>this.refreshDrafts());
+      if(state==="ready")void this.database?.clearNeedsReauth(binding.key).then(()=>this.refreshDrafts()).catch(()=>this.message(t("ink.recovery.checkStorage")));
       this.controls();this.summary();
     },()=>{const pendingPi=this.piPending();if(pendingPi){this.piDock?.setState("busy");transport.queryPiTurn(pendingPi);}void this.sendRename();void (this.flushing??Promise.resolve()).then(()=>{if(current())void this.flush();});},note=>{if(current())void this.applyNote(note);},offer=>{if(current())void this.handleSwitchOffer(offer);},(card,documentId)=>{if(current())this.applyProblemCard(card,documentId);},status=>{if(current())this.applyPiStatus(status);});this.transport=transport;transport.connect();
   }
@@ -396,7 +502,16 @@ class InkPad {
     this.board?.finish();await this.enqueueTail;
     if(!current())return;
     if(this.buffered.size)throw new Error("本机尚有未成功保存的内容，请导出恢复草稿后重试。");
-    const document=parseInkDocument(context.document);const pending=await this.database!.pending(binding);
+    const wasStorageBlocked=this.storageBlocked();
+    const document=parseInkDocument(context.document);
+    const pending=await this.database!.pending(binding);
+    if(!current())return;
+    // An older desktop backup, or a cleared local outbox, must not truncate the
+    // only remaining full copy. Leave the mounted document available for export.
+    if(context.head_seq < this.confirmed ||
+      (this.document && this.document.operations.length > Math.max(context.head_seq, pending.at(-1)?.operation.seq ?? 0))){
+      throw new PadTransportError("sequence_conflict",t("ink.recovery.conflict"));
+    }
     for(const item of pending){
       if(item.operation.seq<=context.head_seq){if(canonical(document.operations[item.operation.seq-1])!==canonical(item.operation))throw new PadTransportError("sequence_conflict","本机队列与电脑历史不一致，请导出恢复草稿。");}
       else {if(item.operation.seq!==document.operations.length+1)throw new PadTransportError("sequence_conflict","恢复队列有序号缺口，原内容将保持不变。");Object.assign(document,structuredClone(item.metadata));document.operations.push(structuredClone(item.operation));}
@@ -407,6 +522,8 @@ class InkPad {
     await this.database!.cache({...this.draft(document,binding),confirmed_head:context.head_seq});
     if(!current())return;
     this.confirmed=context.head_seq;this.pending=pending.length;this.fenced=false;this.fenceCode=undefined;
+    this.disconnectedAt=undefined;
+    if(wasStorageBlocked)this.message(t("ink.recovery.resumed"));
     this.mount(document,this.page);await this.refreshDrafts();
     if(!current())return;
     if(typeof context.standby_token==="string")await this.database!.setStandbyToken(context.standby_token);
@@ -474,12 +591,42 @@ class InkPad {
     if(!binding||!document||!transport?.isReady()||!this.database||this.buffered.size||this.fenced)return false;
     try{
       for(;;){const items=await this.database.pending(binding);if(!items.length)break;
-        for(const item of items){const previous=document.operations[item.operation.seq-2]?.command_id??null;const receipt=await transport.submit(item,previous);await this.database.ack(item.request_id,binding,receipt.seq);
-          if(this.binding?.key===binding.key){this.confirmed=Math.max(this.confirmed,receipt.seq);this.pending=Math.max(0,this.pending-1);this.summary();}}
+        for(const item of items){
+          const previous=document.operations[item.operation.seq-2]?.command_id??null;
+          const receipt=await transport.submit(item,previous);
+          try { await this.database.ack(item.request_id,binding,receipt.seq); }
+          catch(error){
+            // The server has already committed. Keep the same request for replay.
+            if(this.binding?.key===binding.key)this.pauseForStorage(error);
+            return false;
+          }
+          if(this.binding?.key===binding.key){
+            this.confirmed=Math.max(this.confirmed,receipt.seq);
+            this.pending=Math.max(0,this.pending-1);
+            this.summary();
+          }
+        }
         await this.enqueueTail;if(this.buffered.size)throw new Error("本机队列尚未保存完成。");
       }
       if(this.binding?.key===binding.key){this.pending=(await this.database.pending(binding)).length;this.summary();}return true;
-    }catch(error){this.message("同步尚未完成，原操作会保留后重试。"+(error instanceof Error?error.message:String(error)));return false;}
+    }catch(error){
+      if(this.fenced||transport!==this.transport)return false;
+      if(error instanceof PadTransportError && ["invalid_ack","operation_limit"].includes(error.code)){
+        this.board?.finish();
+        this.fenceCode=error.code;
+        this.fenced=true;
+        this.state="conflict";
+        transport.close();
+        element("#pad-connection").textContent=t("ink.recovery.paused");
+        this.mount(document,this.page);
+        this.summary();
+      }else if(error instanceof DOMException){
+        this.pauseForStorage(error);
+      }else{
+        this.message("同步尚未完成，原操作会保留后重试。"+(error instanceof Error?error.message:String(error)));
+      }
+      return false;
+    }
   }
   private static readonly PI_PENDING_KEY="mathscape:ink-pad-pi-pending";
   private piPending():string|undefined {try{return localStorage.getItem(InkPad.PI_PENDING_KEY)??undefined;}catch{return undefined;}}
@@ -592,7 +739,7 @@ class InkPad {
       this.message("切换未完成："+(error instanceof Error?error.message:String(error)));
       if(this.binding){
         const cached=await this.database.draft(this.binding.key);
-        if(cached){this.confirmed=cached.confirmed_head;this.pending=(await this.database.pending(this.binding)).length;this.mount(parseInkDocument(cached.document),cached.page_id);}
+        if(cached)await this.mountCached(cached);
         this.connect();
       }else{
         this.connectStandby();
@@ -610,8 +757,13 @@ class InkPad {
       }
       return !!(this.document&&(this.document.title===title||this.binding?.lease.document_id===offer.document_id));
     };
-    if(await waitReady())this.message(`已切换到「${title}」。`);
-    else this.message(`已配对「${title}」，正在等待电脑会话…`);
+    // A later save, cleanup or recovery message must win over this delayed notice.
+    const opening=element("#pad-status").textContent;
+    const ready=await waitReady();
+    if(element("#pad-status").textContent===opening && this.binding?.lease.document_id===offer.document_id){
+      if(ready)this.message(`已切换到「${title}」。`);
+      else this.message(`已配对「${title}」，正在等待电脑会话…`);
+    }
     await this.refreshDrafts();
   }
 
@@ -619,15 +771,19 @@ class InkPad {
     if(!this.database)return;
     const rev=++this.draftsRevision;
     const drafts=await this.database.drafts();
-    const summaries:PadDraftSummary[]=await Promise.all(drafts.map(async draft=>({
-      key:draft.key,
-      documentId:draft.binding.lease.document_id,
-      title:draft.document.title,
-      writerEpoch:draft.binding.lease.writer_epoch,
-      updatedAt:draft.updated_at,
-      pendingCount:(await this.database!.pending(draft.binding)).length,
-      needsReauth:await this.database!.needsReauth(draft.key),
-    })));
+    const summaries:PadDraftSummary[]=await Promise.all(drafts.map(async draft=>{
+      const reason=await this.database!.blockedReason(draft.key);
+      return {
+        key:draft.key,
+        documentId:draft.binding.lease.document_id,
+        title:draft.document.title,
+        writerEpoch:draft.binding.lease.writer_epoch,
+        updatedAt:draft.updated_at,
+        pendingCount:(await this.database!.pending(draft.binding)).length,
+        needsReauth:!!reason,
+        historyConflict:hasHistoryConflict(reason),
+      };
+    }));
     const plan=reconcilePadDrafts(summaries,this.binding?.key);
     for(const key of plan.pruneKeys){
       await this.database.deleteDraftIfSynced(key);
@@ -651,6 +807,12 @@ class InkPad {
     appendGroup("有未同步笔迹（请导出恢复）",plan.pendingOffline);
     appendGroup("仅本机历史（需电脑重新推送）",plan.readonlyHistory);
     if(this.binding)select.value=this.binding.key;
+    else if(select.options.length) {
+      const placeholder = new Option(t("ink.recovery.chooseDraft"), "", true, true);
+      placeholder.disabled = true;
+      select.prepend(placeholder);
+      select.value = "";
+    }
     const cleanBtn=element<HTMLButtonElement>("#pad-clean-stale");
     cleanBtn.hidden=this.cleanableStaleKeys.length===0;
     cleanBtn.textContent=`清理旧缓存 (${this.cleanableStaleKeys.length})`;
@@ -666,13 +828,36 @@ class InkPad {
     this.message(removed>0?`已清理 ${removed} 份已同步的旧缓存；所有未同步笔迹均完整保留。`:"没有可安全清理的旧缓存。");
   }
   private async openDraft(key:string):Promise<void> {
-    if(!this.database||(key===this.binding?.key&&this.document))return;const revision=++this.navigationRevision;this.board?.finish();await this.enqueueTail;if(revision!==this.navigationRevision)return;this.transport?.close();this.closeStandby();
+    if(!this.database||!key||(key===this.binding?.key&&this.document))return;
+    const revision=++this.navigationRevision;
+    this.board?.finish();
+    await this.enqueueTail;
+    if(revision!==this.navigationRevision)return;
     if(this.buffered.size){element<HTMLSelectElement>("#pad-drafts").value=this.binding?.key??"";this.message("当前笔迹尚未保存到本机，请先导出恢复草稿或重试保存，再切换记录。");return;}
-    const draft=await this.database.draft(key);if(!draft||revision!==this.navigationRevision)return;await this.database.activate(draft.binding);const pending=await this.database.pending(draft.binding);if(revision!==this.navigationRevision)return;this.binding=draft.binding;this.snapshotRequest=undefined;this.confirmed=draft.confirmed_head;this.pending=pending.length;this.fenced=false;this.fenceCode=undefined;this.persisted=true;this.mount(parseInkDocument(draft.document),draft.page_id);this.connect();
+    const draft=await this.database.draft(key);
+    if(!draft||revision!==this.navigationRevision)return;
+    try { await this.database.activate(draft.binding); }
+    catch{
+      element<HTMLSelectElement>("#pad-drafts").value=this.binding?.key??"";
+      this.message(t("ink.recovery.checkStorage"));
+      return;
+    }
+    if(revision!==this.navigationRevision)return;
+    this.transport?.close();
+    this.closeStandby();
+    this.clearSurface();
+    this.binding=draft.binding;
+    this.persisted=true;
+    await this.mountCached(draft);
+    if(revision===this.navigationRevision)this.connect();
   }
   private pages():void {const select=element<HTMLSelectElement>("#pad-page");select.replaceChildren();this.document?.pages.forEach((page,index)=>select.add(new Option(`第 ${index+1} 页`,page.id)));select.value=this.page;}
-  private controls():void {const disabled=!this.document||this.fenced;element<HTMLButtonElement>("#pad-rename").disabled=disabled;if(disabled)element("#pad-rename-form").hidden=true;for(const name of ["pen","erase","partial_erase","undo","redo","add-page"])element<HTMLButtonElement>("#pad-"+name).disabled=disabled;for(const name of ["export","png"])element<HTMLButtonElement>("#pad-"+name).disabled=!this.document;element<HTMLButtonElement>("#pad-snapshot").disabled=!this.transport?.isReady()||this.fenced;}
+  private controls():void {
+    element<HTMLButtonElement>("#pad-sync").disabled=!this.document||(this.fenced&&!this.storageBlocked());
+    element<HTMLButtonElement>("#pad-retry").disabled=!this.binding||!!this.startupIssue;
+    const disabled=!this.document||this.fenced;element<HTMLButtonElement>("#pad-rename").disabled=disabled;if(disabled)element("#pad-rename-form").hidden=true;for(const name of ["pen","erase","partial_erase","undo","redo","add-page"])element<HTMLButtonElement>("#pad-"+name).disabled=disabled;for(const name of ["export","png"])element<HTMLButtonElement>("#pad-"+name).disabled=!this.document;element<HTMLButtonElement>("#pad-snapshot").disabled=!this.transport?.isReady()||this.fenced;}
   private summary():void {
+    this.showRecovery();
     if(!this.document)return;
     if(this.projection?.document!==this.document||this.projection.count!==this.document.operations.length)this.projection={document:this.document,count:this.document.operations.length,value:projectInk(this.document)};
     const projection=this.projection.value;element<HTMLButtonElement>("#pad-undo").disabled=this.fenced||!projection.undo.length;element<HTMLButtonElement>("#pad-delete-selection").disabled=this.fenced||this.tool!=="select"||!this.board?.selectionCount();element<HTMLButtonElement>("#pad-restyle").disabled=this.fenced||this.tool!=="select"||!this.board?.selectionCount();element<HTMLButtonElement>("#pad-redo").disabled=this.fenced||!projection.redo.length;
