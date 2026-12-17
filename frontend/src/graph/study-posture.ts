@@ -614,7 +614,16 @@ export function buildStudySpinePosture(
 
   for (const rel of relations) {
     const kind = rel.node.relation_kind;
-    if (kind === "in_theory" || kind === "uses_entity" || kind === "of_concept") {
+    if (
+      kind === "in_theory" ||
+      kind === "uses_entity" ||
+      kind === "of_concept" ||
+      kind === "defined_by" ||
+      kind === "proves_declaration" ||
+      kind === "uses_method" ||
+      kind === "instantiated_by" ||
+      kind === "uses_representation"
+    ) {
       const inOrbit = rel.all.filter((id) => primarySemOrbit.has(id));
       if (inOrbit.length === 0) continue;
       const others = rel.all.filter((id) => !primarySemOrbit.has(id));

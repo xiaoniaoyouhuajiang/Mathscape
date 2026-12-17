@@ -133,7 +133,26 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
           const branches = arr(schema.branches);
           if (branches.length > 0) lines.push(t("semantic.s2.branchCount", { count: branches.length }));
         }
-        if (!decl && !schema && str(body.description)) {
+        const mathObj = body.mathematical_object as Json | undefined;
+        if (mathObj) {
+          const ct = mathObj.canonical_type as Json | undefined;
+          if (ct && str(ct.text)) lines.push(`${t("semantic.e1.canonicalType")}: ${cleanPlain(str(ct.text)!, 72)}`);
+          if (str(mathObj.defining_declaration)) lines.push(`${t("semantic.e1.definingDeclaration")}: ${refTitle(item, str(mathObj.defining_declaration))}`);
+        }
+        const proof = body.proof as Json | undefined;
+        if (proof) {
+          if (str(proof.target_declaration)) lines.push(`${t("semantic.e1.targetDeclaration")}: ${refTitle(item, str(proof.target_declaration))}`);
+          const steps = arr(proof.outline_steps);
+          if (steps.length > 0) lines.push(t("semantic.e1.stepCount", { count: steps.length }));
+        }
+        const method = body.method_pattern as Json | undefined;
+        if (method) {
+          const inp = method.input_contract as Json | undefined;
+          if (inp && str(inp.text)) lines.push(`${t("semantic.e1.inputContract")}: ${cleanPlain(str(inp.text)!, 72)}`);
+          const instances = Array.isArray(method.instance_refs) ? method.instance_refs.length : 0;
+          if (instances > 0) lines.push(t("semantic.e1.instanceCount", { count: instances }));
+        }
+        if (!decl && !schema && !mathObj && !proof && !method && str(body.description)) {
           lines.push(`说明：${cleanPlain(str(body.description)!, 72)}`);
         }
         const aliases = Array.isArray(body.aliases) ? body.aliases.map(str).filter((v): v is string => !!v) : [];

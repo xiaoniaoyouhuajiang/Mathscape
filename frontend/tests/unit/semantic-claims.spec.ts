@@ -68,4 +68,40 @@ describe("semantic claims (逐条对照)", () => {
     ]);
     expect(semanticClaims("alignment", { relation: "expresses" })).toEqual([]);
   });
+
+  it("extracts checkable claims for E1 subclasses (mathematical_object, proof, method_pattern)", () => {
+    const objClaims = semanticClaims("semantic_entity", {
+      semantic_kind: "mathematical_object",
+      mathematical_object: {
+        canonical_type: { text: "$\\mathbb{N} \\to \\mathbb{Q}$" },
+        defining_properties: [{ text: "$a_0 = 1$", evidence_spans: ["s1"] }],
+        exclusions: [{ kind: "out_of_scope", case: { text: "$n < 0$" }, reason: "仅定义在自然数上" }],
+      },
+    }, [anchor("s1", "a_0 = 1")]);
+    expect(objClaims.map((c) => c.label)).toEqual(["规范类型 / 域", "定义性质", "排除 · out_of_scope"]);
+    expect(objClaims[1].anchors).toHaveLength(1);
+
+    const proofClaims = semanticClaims("semantic_entity", {
+      semantic_kind: "proof",
+      proof: {
+        required_assumptions: [{ text: "形式幂级数环" }],
+        outline_steps: [{ step_id: "s1", label: "编码", summary: { text: "设 $A(x)=\\sum a_n x^n$" } }],
+      },
+    });
+    expect(proofClaims.map((c) => c.label)).toEqual(["前提", "步骤 · 编码"]);
+
+    const methodClaims = semanticClaims("semantic_entity", {
+      semantic_kind: "method_pattern",
+      method_pattern: {
+        applicability_guards: [{ guard_id: "g1", label: "常系数", predicate: { text: "有限阶常系数" } }],
+        input_contract: { text: "递推与初值" },
+        output_contract: { text: "有理母函数" },
+        skeleton_steps: [{ step_id: "encode", summary: { text: "乘 $x^n$ 求和" } }],
+        trigger_cues: [{ text: "需要将离散和转成移位方程" }],
+      },
+    });
+    expect(methodClaims.map((c) => c.label)).toEqual([
+      "守卫 · 常系数", "输入契约", "输出契约", "步骤 · encode", "触发线索",
+    ]);
+  });
 });

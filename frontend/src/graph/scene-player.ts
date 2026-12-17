@@ -204,7 +204,13 @@ export function proposeRelationMarkClass(relation: ProposeRelation): string {
     case "binds_representation":
       return "scene-propose-alignment-edge";
     case "in_theory": return "scene-propose-theory-edge";
-    case "uses_entity": return "scene-propose-uses-edge";
+    case "uses_entity":
+    case "defined_by":
+    case "proves_declaration":
+    case "uses_method":
+    case "instantiated_by":
+    case "uses_representation":
+      return "scene-propose-uses-edge";
     case "debt_on": return "scene-propose-debt-edge";
     case "scope_of": return "scene-propose-scope-edge";
     default: return "";

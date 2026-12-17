@@ -917,6 +917,75 @@ function extractSemanticEdges(objects: ProposedObject[], baseObjects?: Record<st
           }
         });
       }
+      const mathObj = fields.mathematical_object && typeof fields.mathematical_object === "object" ? (fields.mathematical_object as Record<string, unknown>) : null;
+      if (mathObj && selfRef) {
+        const concept = newRef(mathObj.concept);
+        if (concept && concept !== selfRef) {
+          out.push({ ref: `${object.local_ref}:obj_of_concept`, source: selfRef, target: concept, relation: "of_concept", op: object.op, evidenceRefs: [] });
+        }
+        const defDecl = newRef(mathObj.defining_declaration);
+        if (defDecl && defDecl !== selfRef) {
+          out.push({ ref: `${object.local_ref}:defined_by`, source: selfRef, target: defDecl, relation: "defined_by", op: object.op, evidenceRefs: [] });
+        }
+        if (Array.isArray(mathObj.uses_entities)) {
+          mathObj.uses_entities.forEach((raw, idx) => {
+            const dep = newRef(raw);
+            if (dep && dep !== selfRef) {
+              out.push({ ref: `${object.local_ref}:obj_uses:${idx}`, source: selfRef, target: dep, relation: "uses_entity", op: object.op, evidenceRefs: [] });
+            }
+          });
+        }
+      }
+      const proof = fields.proof && typeof fields.proof === "object" ? (fields.proof as Record<string, unknown>) : null;
+      if (proof && selfRef) {
+        const targetDecl = newRef(proof.target_declaration);
+        if (targetDecl && targetDecl !== selfRef) {
+          out.push({ ref: `${object.local_ref}:proves_declaration`, source: selfRef, target: targetDecl, relation: "proves_declaration", op: object.op, evidenceRefs: [] });
+        }
+        if (Array.isArray(proof.method_patterns_used)) {
+          proof.method_patterns_used.forEach((raw, idx) => {
+            const dep = newRef(raw);
+            if (dep && dep !== selfRef) {
+              out.push({ ref: `${object.local_ref}:uses_method:${idx}`, source: selfRef, target: dep, relation: "uses_method", op: object.op, evidenceRefs: [] });
+            }
+          });
+        }
+        if (Array.isArray(proof.uses_entities)) {
+          proof.uses_entities.forEach((raw, idx) => {
+            const dep = newRef(raw);
+            if (dep && dep !== selfRef) {
+              out.push({ ref: `${object.local_ref}:proof_uses:${idx}`, source: selfRef, target: dep, relation: "uses_entity", op: object.op, evidenceRefs: [] });
+            }
+          });
+        }
+      }
+      const method = fields.method_pattern && typeof fields.method_pattern === "object" ? (fields.method_pattern as Record<string, unknown>) : null;
+      if (method && selfRef) {
+        if (Array.isArray(method.instance_refs)) {
+          method.instance_refs.forEach((raw, idx) => {
+            const dep = newRef(raw);
+            if (dep && dep !== selfRef) {
+              out.push({ ref: `${object.local_ref}:instantiated_by:${idx}`, source: selfRef, target: dep, relation: "instantiated_by", op: object.op, evidenceRefs: [] });
+            }
+          });
+        }
+        if (Array.isArray(method.uses_representations)) {
+          method.uses_representations.forEach((raw, idx) => {
+            const dep = newRef(raw);
+            if (dep && dep !== selfRef) {
+              out.push({ ref: `${object.local_ref}:uses_representation:${idx}`, source: selfRef, target: dep, relation: "uses_representation", op: object.op, evidenceRefs: [] });
+            }
+          });
+        }
+        if (Array.isArray(method.uses_entities)) {
+          method.uses_entities.forEach((raw, idx) => {
+            const dep = newRef(raw);
+            if (dep && dep !== selfRef) {
+              out.push({ ref: `${object.local_ref}:method_uses:${idx}`, source: selfRef, target: dep, relation: "uses_entity", op: object.op, evidenceRefs: [] });
+            }
+          });
+        }
+      }
     } else if (object.kind === "dialect_scope") {
       const anchor = newRef(fields.anchor_unit);
       const selfRef = object.op === "create" ? object.local_ref : (object.target_id ?? object.local_ref);
