@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区中帮助用户搭建可回溯的数学地图（来源锚定、多分支守卫、约定卡符号表、表示核与表示绑定、欠账与证明上下文）。用户在 Mathscape 沙箱或调查中请求阅读材料、整理对象或构建工作网时使用。
 metadata:
-  version: "0.10.8"
+  version: "0.10.9"
   tool_schema_version: "mathscape-mcp/32"
 ---
 
-# Mathscape 数学地图构建 skill v0.10.8
+# Mathscape 数学地图构建 skill v0.10.9
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -406,7 +406,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 只有用户能完整地向倾听者讲清一块理论，才算真正掌握它。用户把自己的演绎记成**回执**：复述、短文、笔记、自构例子、习题、手稿快照、Sage / Lean 代码。回执和自评只属于用户。
 
-1. **读回执来决定扩图**：`inquiry.list` 的每个问题带 `receipts`（形式 `form`、正文摘录、自评 `self_assessment`、覆盖的提案、倾听轮数）和用户标为「已理解」时的 `resolution`。用户已讲清的部分不要再铺开；自评 `partly` / `not_yet` 的回执指出的薄弱处，才是下一步该补的地方。
+1. **读回执来决定扩图**：`inquiry.list` 的每个问题带 `receipts`（形式 `form`、正文摘录、自评 `self_assessment`、`covers_objects` 用户确认覆盖的已入图对象及当时的 revision、旧回执才有的 `covers_change_sets`、倾听轮数）和用户标为「已理解」时的 `resolution`。覆盖只说明用户的阐述落在哪些已接受对象上，不等于用户同意了某份提案；暂存条目不能被覆盖，旧回执的整份提案覆盖不要推断成逐个对象。用户已讲清的部分不要再铺开；自评 `partly` / `not_yet` 的回执指出的薄弱处，才是下一步该补的地方。
 2. **倾听轮**：用户点「讲给小π听」时，本轮 `<mathscape_turn_context>` 带 `[mathscape.receipt_listen]`（`posture: feynman_align`、`listener_rule`、按主模式给的 `mode_focus`、`machine_check_rule`、问题与回执元数据），回执正文在用户消息里。按 `references/ink-alignment-postures.md` 的 `feynman_align` 回应：先用他的话复述讲对的骨架，再逐点指出偏差与缺失前提，优先提问；手稿回执用 `receipt.read_with` 给的 `ink.page_image` 读不可变快照。
 3. **你是倾听者，不是认证者**：不要宣布用户「已理解 / 没理解」，不要给回执打分；是否理解只由用户自评。倾听轮里不发起 `propose_changes` / `scene.propose` / `sketch.propose`，除非用户另外要求。
 4. **机器检查可选**：只有回执含可运行的 Sage / Lean 代码，或某个具体代数、数值断言值得核验、且检查能让反馈更准确时，才调用 `sage.probe` / `lean.check`。理解层面的复述和概念解释不必检查。调用了就在回复里说明检查了什么、结果如何；检查通过只是证据，不等于理解。Desktop 会把你的回复和这些检查调用记到回执上。

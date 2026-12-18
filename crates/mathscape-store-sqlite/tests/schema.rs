@@ -146,7 +146,7 @@ fn creates_and_reopens_the_versioned_artifact_schema() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 34);
+    assert_eq!(version, 35);
     assert_eq!(
         connection
             .query_row(
@@ -402,7 +402,7 @@ fn refuses_to_downgrade_an_unknown_future_schema() {
         SqliteArtifactStore::prepare(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 99,
-            supported: 34
+            supported: 35
         })
     ));
     cleanup(&directory);
@@ -423,7 +423,7 @@ fn upgrades_an_existing_artifact_pool_database_through_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 34);
+    assert_eq!(version, 35);
     assert_eq!(
         connection
             .query_row(
@@ -472,7 +472,7 @@ fn upgrades_an_llm_profile_database_to_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 34);
+    assert_eq!(version, 35);
     assert_eq!(
         connection
             .query_row(
@@ -519,7 +519,7 @@ fn upgrades_workspace_settings_database_to_discovery_runs() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        34
+        35
     );
     assert_eq!(
         connection
@@ -573,7 +573,7 @@ fn repairs_a_v5_discovery_schema_missing_result_fingerprint() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        34
+        35
     );
     let has_result_fingerprint = connection
         .prepare("PRAGMA table_info(discovery_runs)")
@@ -1159,7 +1159,7 @@ fn upgrading_to_v10_preserves_discovery_runs_and_their_children() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        34
+        35
     );
     let violations = connection
         .prepare("PRAGMA foreign_key_check")
@@ -1421,7 +1421,7 @@ fn pending_questions_migrates_from_v26_and_enforces_round_and_answer_invariants(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 26,
-            supported: 34
+            supported: 35
         })
     ));
 
@@ -1544,7 +1544,7 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 27,
-            supported: 34
+            supported: 35
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1643,7 +1643,7 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
              DROP TABLE inquiry_receipts;
              DROP TABLE inquiry_links;
              DROP TABLE inquiries;
-             DELETE FROM schema_migrations WHERE version IN (29, 30, 34);
+             DELETE FROM schema_migrations WHERE version IN (29, 30, 34, 35);
              PRAGMA user_version = 28;",
         )
         .unwrap();
@@ -1652,7 +1652,7 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 28,
-            supported: 34
+            supported: 35
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1827,7 +1827,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
              DROP TABLE inquiry_receipts;
              ALTER TABLE inquiries DROP COLUMN status_history_json;
              ALTER TABLE inquiries DROP COLUMN resolution_json;
-             DELETE FROM schema_migrations WHERE version IN (30, 34);
+             DELETE FROM schema_migrations WHERE version IN (30, 34, 35);
              PRAGMA user_version = 29;
              INSERT INTO inquiries(inquiry_id, text, refined_text, mode, status, parent_id,
                  anchors_json, mode_history_json, created_by, created_at, updated_at)
@@ -1840,7 +1840,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 29,
-            supported: 34
+            supported: 35
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1877,6 +1877,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
         body: body.into(),
         source: ReceiptSource::Typed,
         covers: vec![],
+        covered_objects: vec![],
         referenced_shelf_paths: vec![],
         self_assessment: None,
     };
@@ -1914,6 +1915,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
                 "r-cover",
                 &NewReceipt {
                     covers: vec!["cs-none".into()],
+                    covered_objects: vec![],
                     ..typed(ReceiptForm::ExplainBack, "Q(0)=1 所以可逆")
                 },
                 "u",
@@ -1943,21 +1945,33 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
             &[],
         )
         .unwrap();
+    // V1: new receipts never cover a whole change set, even an existing one.
+    invariant(
+        store
+            .create_inquiry_receipt(
+                "r-cs",
+                &NewReceipt {
+                    covers: vec!["cs-1".into()],
+                    covered_objects: vec![],
+                    ..typed(ReceiptForm::ExplainBack, "Q(0)=1 所以可逆")
+                },
+                "u",
+                "t2",
+            )
+            .map(|_| ()),
+    );
     let code = "def f(x):\n    return 1/(1-x)\n\n";
     let receipt = store
         .create_inquiry_receipt(
             "r-1",
-            &NewReceipt {
-                covers: vec!["cs-1".into(), "cs-1".into()],
-                ..typed(ReceiptForm::Sage, code)
-            },
+            &typed(ReceiptForm::Sage, code),
             "mathscape-desktop-user",
             "t3",
         )
         .unwrap();
-    // Indentation is kept, trailing blank lines dropped, covers deduplicated.
+    // Indentation is kept, trailing blank lines dropped.
     assert_eq!(receipt.body, "def f(x):\n    return 1/(1-x)");
-    assert_eq!(receipt.covers, vec!["cs-1".to_owned()]);
+    assert!(receipt.covers.is_empty() && receipt.covered_objects.is_empty());
     invariant(store.resolve_inquiry(&q.inquiry_id, None, "t4").map(|_| ()));
 
     // Listener feedback: one entry per round, a repeated round replaces.
@@ -1996,8 +2010,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
             &ReceiptUpdate {
                 receipt_id: "r-1".into(),
                 self_assessment: Some(Some(SelfAssessment::Understood)),
-                covers: None,
-                referenced_shelf_paths: None,
+                ..Default::default()
             },
             "t6",
         )
@@ -2022,8 +2035,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
                 &ReceiptUpdate {
                     receipt_id: "r-1".into(),
                     self_assessment: Some(Some(SelfAssessment::Partly)),
-                    covers: None,
-                    referenced_shelf_paths: None,
+                    ..Default::default()
                 },
                 "t8",
             )
@@ -2095,7 +2107,7 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 30,
-            supported: 34
+            supported: 35
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -2561,6 +2573,7 @@ fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
                     body: "bad ref".into(),
                     source: ReceiptSource::Typed,
                     covers: vec![],
+                    covered_objects: vec![],
                     referenced_shelf_paths: vec!["shelf/../etc/passwd".into()],
                     self_assessment: None,
                 },
@@ -2579,6 +2592,7 @@ fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
                     body: "bad ref".into(),
                     source: ReceiptSource::Typed,
                     covers: vec![],
+                    covered_objects: vec![],
                     referenced_shelf_paths: vec!["notes/a.md".into()],
                     self_assessment: None,
                 },
@@ -2596,6 +2610,7 @@ fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
                 body: "利用配对残差差找到方向 u 后投影到 MLP 列向量".into(),
                 source: ReceiptSource::Typed,
                 covers: vec![],
+                covered_objects: vec![],
                 referenced_shelf_paths: vec![
                     "shelf/inq-slice-g/local/exp8/trajectory.md".into(),
                     "shelf/inq-slice-g/local/exp8/trajectory.md".into(),
@@ -2615,11 +2630,11 @@ fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
             &ReceiptUpdate {
                 receipt_id: "rc-1".into(),
                 self_assessment: None,
-                covers: None,
                 referenced_shelf_paths: Some(vec![
                     "shelf/inq-slice-g/INDEX.md".into(),
                     "shelf/inq-slice-g/local/exp8/trajectory.md".into(),
                 ]),
+                ..Default::default()
             },
             "t6",
         )
@@ -2856,6 +2871,7 @@ fn sub_inquiry_two_level_cap_effective_mounts_and_parent_resolution() {
                 body: "针孔模型叠加径向畸变 k1/k2，再用 LM 最小化重投影误差。".into(),
                 source: ReceiptSource::Typed,
                 covers: vec![],
+                covered_objects: vec![],
                 referenced_shelf_paths: vec![],
                 self_assessment: Some(SelfAssessment::Understood),
             },
@@ -2909,4 +2925,166 @@ fn sub_inquiry_two_level_cap_effective_mounts_and_parent_resolution() {
 
     drop(store);
     cleanup(&directory);
+}
+
+/// V1 (docs/proposals/expansion-flow-v0.2.md §9): a receipt covers accepted,
+/// live map objects only, each pinned to the revision the user confirmed.
+/// Older change-set covers can be removed but never added.
+#[test]
+fn receipts_cover_only_accepted_objects_pinned_to_their_revision() {
+    use mathscape_store_sqlite::{
+        CoveredObject, InquiryMode, NewInquiry, NewReceipt, ReceiptForm, ReceiptSource,
+        ReceiptUpdate,
+    };
+
+    let directory = test_directory("receipt-object-covers");
+    let database = directory.join("catalog.sqlite3");
+    let mut store = SqliteArtifactStore::prepare(&database).unwrap();
+    let sql = Connection::open(&database).unwrap();
+    let revise = |object: &str, revision: &str, lifecycle: &str| {
+        sql.execute(
+            "INSERT INTO map_object_revisions
+             (object_id, revision_id, schema_version, lifecycle, created_at, created_by, generation_run, payload_json)
+             VALUES (?1, ?2, 'test', ?3, 't0', 'test', NULL, '{}')",
+            rusqlite::params![object, revision, lifecycle],
+        )
+        .unwrap();
+        sql.execute(
+            "INSERT INTO map_objects(object_id, object_shape, entity_kind, current_revision)
+             VALUES (?1, 'entity', 'SemanticEntity', ?2)
+             ON CONFLICT(object_id) DO UPDATE SET current_revision = excluded.current_revision",
+            rusqlite::params![object, revision],
+        )
+        .unwrap();
+    };
+    sql.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+    revise("obj-a", "rev-a1", "active");
+    revise("obj-b", "rev-b1", "active");
+    revise("obj-old", "rev-o1", "deprecated");
+
+    let q = store
+        .create_inquiry(
+            "mathscape:inquiry/cover",
+            &NewInquiry {
+                text: "两本书里的 1/(1-x) 是同一个对象吗？".into(),
+                refined_text: None,
+                mode: InquiryMode::Mastery,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "u",
+            "t1",
+        )
+        .unwrap();
+    let typed = |covered: &[&str]| NewReceipt {
+        inquiry_id: q.inquiry_id.clone(),
+        form: ReceiptForm::ExplainBack,
+        body: "形式幂级数不需要收敛。".into(),
+        source: ReceiptSource::Typed,
+        covers: vec![],
+        covered_objects: covered.iter().map(|id| (*id).to_owned()).collect(),
+        referenced_shelf_paths: vec![],
+        self_assessment: None,
+    };
+    let refused = |result: Result<_, SqliteStoreError>| {
+        assert!(
+            matches!(result, Err(SqliteStoreError::InquiryInvariant(_))),
+            "{result:?}"
+        )
+    };
+    let pinned = |pairs: &[(&str, &str)]| -> Vec<CoveredObject> {
+        pairs
+            .iter()
+            .map(|(object, revision)| CoveredObject {
+                object_id: (*object).into(),
+                revision_id: (*revision).into(),
+            })
+            .collect()
+    };
+
+    // Staged (not yet accepted) and retired objects cannot be covered.
+    refused(
+        store
+            .create_inquiry_receipt("r-staged", &typed(&["staged-x"]), "u", "t2")
+            .map(|_| ()),
+    );
+    refused(
+        store
+            .create_inquiry_receipt("r-old", &typed(&["obj-old"]), "u", "t2")
+            .map(|_| ()),
+    );
+    let receipt = store
+        .create_inquiry_receipt("r-1", &typed(&["obj-a", " obj-a "]), "u", "t2")
+        .unwrap();
+    assert_eq!(receipt.covered_objects, pinned(&[("obj-a", "rev-a1")]));
+
+    // A later edit leaves the pinned revision behind; adding obj-b pins its current one.
+    revise("obj-a", "rev-a2", "active");
+    let update = |covered: Option<&[&str]>, reconfirm: &[&str]| ReceiptUpdate {
+        receipt_id: "r-1".into(),
+        covered_objects: covered.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect()),
+        reconfirm_objects: reconfirm.iter().map(|id| (*id).to_owned()).collect(),
+        ..Default::default()
+    };
+    let updated = store
+        .update_inquiry_receipt(&update(Some(&["obj-a", "obj-b"]), &[]), "t3")
+        .unwrap();
+    assert_eq!(
+        updated.covered_objects,
+        pinned(&[("obj-a", "rev-a1"), ("obj-b", "rev-b1")])
+    );
+    // The user reconfirms obj-a at its current revision.
+    let updated = store
+        .update_inquiry_receipt(&update(None, &["obj-a"]), "t4")
+        .unwrap();
+    assert_eq!(
+        updated.covered_objects,
+        pinned(&[("obj-a", "rev-a2"), ("obj-b", "rev-b1")])
+    );
+    refused(
+        store
+            .update_inquiry_receipt(&update(None, &["obj-old"]), "t4")
+            .map(|_| ()),
+    );
+
+    // A covered object retired later stays listed but cannot be reconfirmed.
+    revise("obj-b", "rev-b2", "superseded");
+    let kept = store
+        .update_inquiry_receipt(&update(Some(&["obj-b", "obj-a"]), &[]), "t5")
+        .unwrap();
+    assert_eq!(
+        kept.covered_objects,
+        pinned(&[("obj-b", "rev-b1"), ("obj-a", "rev-a2")])
+    );
+    refused(
+        store
+            .update_inquiry_receipt(&update(None, &["obj-b"]), "t5")
+            .map(|_| ()),
+    );
+    let removed = store
+        .update_inquiry_receipt(&update(Some(&["obj-a"]), &[]), "t6")
+        .unwrap();
+    assert_eq!(removed.covered_objects, pinned(&[("obj-a", "rev-a2")]));
+
+    // Legacy change-set covers survive as recorded and can only shrink.
+    sql.execute(
+        "UPDATE inquiry_receipts SET covers_json = '[\"cs-1\",\"cs-2\"]' WHERE receipt_id = 'r-1'",
+        [],
+    )
+    .unwrap();
+    let legacy = |covers: &[&str]| ReceiptUpdate {
+        receipt_id: "r-1".into(),
+        covers: Some(covers.iter().map(|id| (*id).to_owned()).collect()),
+        ..Default::default()
+    };
+    refused(
+        store
+            .update_inquiry_receipt(&legacy(&["cs-1", "cs-3"]), "t7")
+            .map(|_| ()),
+    );
+    let shrunk = store
+        .update_inquiry_receipt(&legacy(&["cs-2"]), "t7")
+        .unwrap();
+    assert_eq!(shrunk.covers, vec!["cs-2".to_owned()]);
+    assert_eq!(shrunk.covered_objects, pinned(&[("obj-a", "rev-a2")]));
 }

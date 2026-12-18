@@ -1,7 +1,7 @@
 /** Pure presentation helpers for inquiries (no DOM). */
 import { t, type MessageKey } from "../i18n";
 import type {
-  InquiryMode, InquiryReceipt, InquiryStatus, InquiryView, ReceiptForm, SelfAssessment, ServesView,
+  CoveredObject, InquiryMode, InquiryReceipt, InquiryStatus, InquiryView, MapObjectBrief, ReceiptForm, SelfAssessment, ServesView,
 } from "./api";
 
 export const modeLabel = (mode: InquiryMode | null | undefined): string =>
@@ -147,22 +147,46 @@ export function lensObjects(
   return [...ids];
 }
 
-/** Map objects of the proposals the user's live receipts cover (parent aggregates children). */
+/**
+ * Map objects the user's live receipts explicitly cover (parent aggregates
+ * children). Legacy whole-proposal covers are not spread over objects: nobody
+ * recorded which of them the user explained (expansion flow v0.2, V1).
+ */
 export function receiptCoveredObjects(
-  view: Pick<InquiryView, "serving" | "receipts"> & { inquiry_id?: string; parent_id?: string | null },
-  allInquiries: readonly Pick<InquiryView, "inquiry_id" | "parent_id" | "serving" | "receipts">[] = [],
+  view: Pick<InquiryView, "receipts"> & { inquiry_id?: string; parent_id?: string | null },
+  allInquiries: readonly Pick<InquiryView, "inquiry_id" | "parent_id" | "receipts">[] = [],
 ): string[] {
   const scope = view.inquiry_id && allInquiries.length > 0
     ? lensScopeViews({ ...view, inquiry_id: view.inquiry_id, parent_id: view.parent_id ?? null }, allInquiries)
     : [view];
   const ids = new Set<string>();
   for (const item of scope) {
-    const covered = new Set(item.receipts.filter(receipt => !receipt.withdrawn_at).flatMap(receipt => receipt.covers));
-    for (const changeSet of item.serving) {
-      if (covered.has(changeSet.changeSetId)) for (const id of changeSet.objects ?? []) ids.add(id);
+    for (const receipt of item.receipts) {
+      if (receipt.withdrawn_at) continue;
+      for (const object of receipt.covered_objects ?? []) ids.add(object.object_id);
     }
   }
   return [...ids];
+}
+
+/** Accepted, live objects of one question that a receipt may cover (no source spans). */
+export function coverableObjects(
+  view: Pick<InquiryView, "serving" | "anchors" | "objects">,
+): MapObjectBrief[] {
+  const accepted = new Set<string>();
+  for (const changeSet of view.serving) for (const id of changeSet.acceptedObjects ?? []) accepted.add(id);
+  for (const anchor of view.anchors) if (anchor.kind === "map_object") accepted.add(anchor.object_id);
+  return (view.objects ?? []).filter(object => accepted.has(object.objectId) && !object.retired && object.kind !== "SourceSpan");
+}
+
+export type CoverState = "current" | "changed" | "retired" | "missing";
+
+/** Whether a covered object still is the revision the user confirmed. */
+export function coverState(covered: CoveredObject, objects: readonly MapObjectBrief[] = []): CoverState {
+  const brief = objects.find(object => object.objectId === covered.object_id);
+  if (!brief) return "missing";
+  if (brief.retired) return "retired";
+  return brief.currentRevision === covered.revision_id ? "current" : "changed";
 }
 
 /** Capsule display parts: optional short parent breadcrumb + current question text. */
