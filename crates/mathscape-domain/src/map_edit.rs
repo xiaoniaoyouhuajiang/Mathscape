@@ -153,6 +153,34 @@ pub enum UserChangeOperation {
         expected_revision: String,
         changes: TheoryAdapterChanges,
     },
+    // ---- R/D/T/X deduction layer (EMIR E4)
+    CreateInference {
+        object_id: String,
+        draft: InferenceDraft,
+    },
+    EditInference {
+        object_id: String,
+        expected_revision: String,
+        changes: InferenceChanges,
+    },
+    CreateTransport {
+        object_id: String,
+        draft: TransportDraft,
+    },
+    EditTransport {
+        object_id: String,
+        expected_revision: String,
+        changes: TransportChanges,
+    },
+    CreateMacro {
+        object_id: String,
+        draft: MacroDraft,
+    },
+    EditMacro {
+        object_id: String,
+        expected_revision: String,
+        changes: MacroChanges,
+    },
     /// User-only: explicit alignment review on the review page. Never the
     /// side effect of accepting a proposal; no proposal compiles to it.
     SetAlignmentReview {
@@ -219,6 +247,12 @@ impl UserChangeOperation {
             | Self::EditOperationalProfile { object_id, .. }
             | Self::CreateTheoryAdapter { object_id, .. }
             | Self::EditTheoryAdapter { object_id, .. }
+            | Self::CreateInference { object_id, .. }
+            | Self::EditInference { object_id, .. }
+            | Self::CreateTransport { object_id, .. }
+            | Self::EditTransport { object_id, .. }
+            | Self::CreateMacro { object_id, .. }
+            | Self::EditMacro { object_id, .. }
             | Self::SetAlignmentReview { object_id, .. }
             | Self::SetRepresentationBindingReview { object_id, .. }
             | Self::SetDebtSettlement { object_id, .. }
@@ -257,7 +291,10 @@ impl UserChangeOperation {
             | Self::CreateExpressionCandidate { object_id, .. }
             | Self::CreateEvidence { object_id, .. }
             | Self::CreateOperationalProfile { object_id, .. }
-            | Self::CreateTheoryAdapter { object_id, .. } => Some(object_id),
+            | Self::CreateTheoryAdapter { object_id, .. }
+            | Self::CreateInference { object_id, .. }
+            | Self::CreateTransport { object_id, .. }
+            | Self::CreateMacro { object_id, .. } => Some(object_id),
             _ => None,
         }
     }
@@ -303,6 +340,15 @@ impl UserChangeOperation {
                 expected_revision, ..
             }
             | Self::EditTheoryAdapter {
+                expected_revision, ..
+            }
+            | Self::EditInference {
+                expected_revision, ..
+            }
+            | Self::EditTransport {
+                expected_revision, ..
+            }
+            | Self::EditMacro {
                 expected_revision, ..
             }
             | Self::SetAlignmentReview {

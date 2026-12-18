@@ -38,6 +38,8 @@ pub struct SemanticEntityChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formal_evidence_refs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skeleton_steps: Option<Vec<OutlineStep>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_refs: Option<Vec<String>>,
@@ -45,6 +47,8 @@ pub struct SemanticEntityChanges {
     pub trigger_cues: Option<Vec<StructuredText>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uses_representations: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macro_refs: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -120,12 +124,8 @@ pub struct RepresentationCoreChanges {
     pub aliases: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
     pub plain_label: FieldChange<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub carrier: Option<StructuredText>,
     #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
     pub represented_object: FieldChange<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binders: Option<Vec<Binder>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operations: Option<Vec<RepresentationOperation>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,6 +186,8 @@ pub struct ProofTransitionChanges {
     pub source_unit: FieldChange<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub transport_ref: FieldChange<TransportStepRef>,
     #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
     pub plain_note: FieldChange<String>,
 }
@@ -266,6 +268,85 @@ pub struct TheoryAdapterChanges {
     pub evidence_refs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
     pub plain_note: FieldChange<String>,
+}
+
+/// Editable whitelist of [`InferenceRecord`]. `representation`, `conclusion`,
+/// `premises`, and `aggregation` are identity fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InferenceChanges {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<InferenceLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_label: Option<String>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub macro_ref: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub witness_transition: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expands_to: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub plain_note: FieldChange<String>,
+}
+
+/// Editable whitelist of [`TransportRecord`]. `source_representation`,
+/// `target_representation`, and `transport_tier` are identity fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransportChanges {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward_map: Option<StructuredText>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub reverse_map: FieldChange<StructuredText>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub source_schema: FieldChange<StructuredText>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub target_schema: FieldChange<StructuredText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preconditions: Option<Vec<GuardSpec>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preserved_invariants: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_information: Option<Vec<LostInformation>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusions: Option<Vec<ExclusionSpec>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebuild_evidence_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverse_evidence_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witness_transitions: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub plain_note: FieldChange<String>,
+}
+
+/// Editable whitelist of [`MacroRecord`]. `extension_kind`, `parameters`, and
+/// `contract` are identity fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MacroChanges {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub declaration: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub method_pattern: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expansion_refs: Option<Vec<MacroExpansionRef>>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub trust_boundary_note: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_cues: Option<Vec<StructuredText>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<MacroScope>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub value_notes: FieldChange<MacroValueNotes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_refs: Option<Vec<String>>,
 }
 
 /// Result of one server-side mathlib lookup (decision S13-8). Only the
