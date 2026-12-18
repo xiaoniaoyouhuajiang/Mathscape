@@ -3954,7 +3954,8 @@ fn proposals_serve_user_inquiries_or_leave_exploration_records() {
                         form: ReceiptForm::ExplainBack,
                         body: "上确界存在，数列被它从下方逼近。".repeat(60),
                         source: ReceiptSource::Typed,
-                        covers: vec![served["change_set_id"].as_str().unwrap().into()],
+                        covers: vec![],
+                        covered_objects: vec![],
                         referenced_shelf_paths: vec![],
                         self_assessment: Some(assessment),
                     },
@@ -3965,6 +3966,18 @@ fn proposals_serve_user_inquiries_or_leave_exploration_records() {
         }
         store
             .withdraw_inquiry_receipt("r-gone", "2026-12-10T10:01:00Z")
+            .unwrap();
+        // An older receipt with a whole change set, plus an object-level cover.
+        rusqlite::Connection::open(f.root.join("mathscape.sqlite3"))
+            .unwrap()
+            .execute(
+                "UPDATE inquiry_receipts SET covers_json = ?1, covered_objects_json = ?2
+                 WHERE receipt_id = 'r-live'",
+                rusqlite::params![
+                    json!([served["change_set_id"]]).to_string(),
+                    json!([{ "object_id": "obj-a", "revision_id": "rev-1" }]).to_string()
+                ],
+            )
             .unwrap();
     }
     let (listed, is_error) = call(&server, "inquiry.list", json!({}));
@@ -3978,6 +3991,10 @@ fn proposals_serve_user_inquiries_or_leave_exploration_records() {
     assert_eq!(
         receipts[0]["covers_change_sets"],
         json!([served["change_set_id"]])
+    );
+    assert_eq!(
+        receipts[0]["covers_objects"],
+        json!([{ "object_id": "obj-a", "revision_id": "rev-1" }])
     );
 }
 

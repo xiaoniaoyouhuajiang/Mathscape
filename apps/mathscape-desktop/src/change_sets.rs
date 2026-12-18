@@ -548,7 +548,10 @@ fn resolve_local_refs(value: &Value, staged_ids: &serde_json::Map<String, Value>
     }
 }
 
-fn payload_short_title(payload: &Value, lang: mathscape_domain::DisplayLang) -> Option<String> {
+pub(crate) fn payload_short_title(
+    payload: &Value,
+    lang: mathscape_domain::DisplayLang,
+) -> Option<String> {
     let str_at = |key: &str| {
         payload
             .get(key)
@@ -4114,6 +4117,97 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// R3 (docs/proposals/expansion-flow-v0.2.md §9): after a partial accept
+    /// the question lens keeps the accepted item, only accepted objects can be
+    /// covered, and a receipt pins the revision it covered.
+    #[test]
+    fn r3_partial_accept_keeps_accepted_items_in_the_lens_and_receipts_cover_them() {
+        use mathscape_store_sqlite::{
+            InquiryMode, NewInquiry, NewReceipt, ReceiptForm, ReceiptSource,
+        };
+
+        let fx = fixture();
+        let inquiry = crate::inquiries::create(
+            &fx.root,
+            &NewInquiry {
+                text: "定理 A 和它的注记分别说了什么？".into(),
+                refined_text: None,
+                mode: InquiryMode::Mastery,
+                parent_id: None,
+                anchors: vec![],
+            },
+        )
+        .unwrap();
+        let a = propose(
+            &fx,
+            json!({
+                "request_id": "r3-a",
+                "rationale": "登记定理 A 及其注记",
+                "target_object": "$new:u1",
+                "serves": [inquiry.inquiry_id],
+                "proposed_objects": [
+                    span(&fx, "s1", "第一段内容。", "inline"),
+                    span(&fx, "s2", "第二段内容。", "inline"),
+                    unit("u1", "定理 A", Value::Null, json!(["$new:s1"])),
+                    unit("u2", "定理 A 的注记", json!("$new:u1"), json!(["$new:s2"]))
+                ]
+            }),
+        );
+        assert_eq!(a["status"], "staged", "{a}");
+        let u1 = a["staged_ids"]["u1"].as_str().unwrap().to_owned();
+        let u2 = a["staged_ids"]["u2"].as_str().unwrap().to_owned();
+        let plan = plan_items(&fx.root, INV, sel(&a), vec!["u1".into()]).unwrap();
+        assert!(plan.will_split);
+        accept_items(
+            &fx.root,
+            INV,
+            sel(&a),
+            vec!["u1".into()],
+            plan.base_commit,
+            plan.plan_fingerprint,
+        )
+        .unwrap();
+
+        let board = crate::inquiries::board(&fx.root).unwrap();
+        let view = &board.inquiries[0];
+        assert_eq!(view.serving.len(), 1);
+        let serving = &view.serving[0];
+        assert!(
+            serving.objects.contains(&u1),
+            "accepted A left the lens: {serving:?}"
+        );
+        assert!(
+            serving.objects.contains(&u2),
+            "staged B left the lens: {serving:?}"
+        );
+        assert!(serving.accepted_objects.contains(&u1), "{serving:?}");
+        assert!(!serving.accepted_objects.contains(&u2), "{serving:?}");
+        let brief = view
+            .objects
+            .iter()
+            .find(|object| object.object_id == u1)
+            .expect("accepted A has a brief");
+        assert_eq!(brief.label, "定理 A");
+        assert!(!brief.retired);
+        assert!(!view.objects.iter().any(|object| object.object_id == u2));
+
+        let receipt = |covered: Vec<String>| NewReceipt {
+            inquiry_id: inquiry.inquiry_id.clone(),
+            form: ReceiptForm::ExplainBack,
+            body: "定理 A 说的是……".into(),
+            source: ReceiptSource::Typed,
+            covers: vec![],
+            covered_objects: covered,
+            referenced_shelf_paths: vec![],
+            self_assessment: None,
+        };
+        assert!(crate::inquiries::create_receipt(&fx.root, &receipt(vec![u2.clone()])).is_err());
+        let saved = crate::inquiries::create_receipt(&fx.root, &receipt(vec![u1.clone()])).unwrap();
+        assert_eq!(saved.covered_objects.len(), 1);
+        assert_eq!(saved.covered_objects[0].object_id, u1);
+        assert_eq!(saved.covered_objects[0].revision_id, brief.current_revision);
     }
 
     /// Slice 4 (D16 & D19): item-level partial accept writes only selected items,

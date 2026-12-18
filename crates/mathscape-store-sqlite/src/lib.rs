@@ -95,8 +95,8 @@ pub use inquiries::{
     ProposalServes,
 };
 pub use inquiry_receipts::{
-    InquiryReceipt, ListenerFeedback, MachineCheck, NewReceipt, ReceiptForm, ReceiptSource,
-    ReceiptUpdate, SelfAssessment,
+    CoveredObject, InquiryReceipt, ListenerFeedback, MachineCheck, NewReceipt, ReceiptForm,
+    ReceiptSource, ReceiptUpdate, SelfAssessment,
 };
 pub use markdown_errata::{
     ErrataUnitReviewDecision, ErrataUnitReviewRecord, MarkdownBlockErrata,
@@ -164,7 +164,9 @@ const INQUIRY_DOSSIER_MIGRATION: &str =
     include_str!("../../../migrations/0033_inquiry_dossier.sql");
 const INQUIRY_SLICE_G_MIGRATION: &str =
     include_str!("../../../migrations/0034_inquiry_slice_g.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 34;
+const RECEIPT_OBJECT_COVERS_MIGRATION: &str =
+    include_str!("../../../migrations/0035_receipt_object_covers.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 35;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -1612,6 +1614,20 @@ impl SqliteArtifactStore {
                 connection.pragma_update(None, "user_version", 34)?;
             }
         }
+        if version < 35 {
+            let applied: Option<String> = connection
+                .query_row(
+                    "SELECT name FROM schema_migrations WHERE version = 35",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if applied.is_none() {
+                connection.execute_batch(RECEIPT_OBJECT_COVERS_MIGRATION)?;
+            } else {
+                connection.pragma_update(None, "user_version", 35)?;
+            }
+        }
         validate_registration_schema(&connection)?;
         connection.prepare("SELECT request_id, request_json, plan_fingerprint, commit_id, receipt_json FROM map_change_requests LIMIT 0")?;
         connection.prepare("SELECT commit_id, object_id, previous_revision, current_revision, action, reason FROM map_edit_operations LIMIT 0")?;
@@ -1963,6 +1979,14 @@ impl SqliteArtifactStore {
 
     pub fn map_objects(&self) -> Result<Vec<StoredMapObject>, SqliteStoreError> {
         source_map::map_objects(&self.connection)
+    }
+
+    /// Current revisions of the named map objects; unknown ids are skipped.
+    pub fn map_objects_by_id(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<StoredMapObject>, SqliteStoreError> {
+        source_map::map_objects_by_id(&self.connection, ids)
     }
 
     pub fn source_map_snapshot(&self) -> Result<SourceMapSnapshot, SqliteStoreError> {

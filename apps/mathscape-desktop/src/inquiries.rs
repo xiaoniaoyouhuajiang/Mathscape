@@ -17,11 +17,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use mathscape_domain::{DisplayLang, LifecycleStatus};
 use mathscape_scene::{MathSceneStore, MathSketchStore, StoredMathScene, StoredMathSketch};
 use mathscape_store_sqlite::{
-    CurationDossier, CurationItem, CurationItemState, Inquiry, InquiryLink, InquiryLinkOrigin,
-    InquiryMode, InquiryMountedRoot, InquiryReceipt, InquiryStatus, InquiryUpdate, NewInquiry,
-    NewReceipt, ProposalServes, ReceiptSource, ReceiptUpdate, SqliteArtifactStore,
+    CurationDossier, CurationItem, CurationItemState, Inquiry, InquiryAnchor, InquiryLink,
+    InquiryLinkOrigin, InquiryMode, InquiryMountedRoot, InquiryReceipt, InquiryStatus,
+    InquiryUpdate, NewInquiry, NewReceipt, ProposalServes, ReceiptSource, ReceiptUpdate,
+    SqliteArtifactStore, StoredMapObject,
 };
 use mathscape_tool_sage::{
     SageBackendKind, SageExactness, SageProbePurpose, SageProbeReceipt, SageProbeStatus,
@@ -62,8 +64,26 @@ pub struct LinkedChangeSet {
     pub origin: InquiryLinkOrigin,
     pub recorded_at: String,
     /// Map object ids the active version creates, edits or retires (staged
-    /// creations keep their ids when accepted); drives the inquiry map lens.
+    /// creations keep their ids when accepted), plus every item an earlier
+    /// version already wrote into the map; drives the inquiry map lens.
     pub objects: Vec<String>,
+    /// The subset already accepted into the map, across all versions. Only
+    /// these can be covered by a receipt (expansion flow v0.2, V1).
+    pub accepted_objects: Vec<String>,
+}
+
+/// An accepted map object as the inquiry board names it: the receipt cover
+/// picker offers these, and covered objects show whether they moved on.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MapObjectBrief {
+    pub object_id: String,
+    pub label: String,
+    /// Entity kind, e.g. `SemanticEntity`, `SourceSemanticUnit`, `Alignment`.
+    pub kind: String,
+    pub current_revision: String,
+    /// The current revision is deprecated, superseded or rejected.
+    pub retired: bool,
 }
 
 /// Aggregated curation dossier & shelved files for one inquiry (available
@@ -141,6 +161,9 @@ pub struct InquiryView {
     pub serving: Vec<LinkedChangeSet>,
     /// The user's live (not withdrawn) receipts, oldest first.
     pub receipts: Vec<InquiryReceipt>,
+    /// Accepted objects of this question (serving proposals and map anchors,
+    /// source spans left out) and every object its receipts cover.
+    pub objects: Vec<MapObjectBrief>,
     /// Shelved curation files & structured dossier anchored to this question.
     pub materials: InquiryMaterialsView,
     /// Active problem-level read-only mounted local directories.
@@ -278,19 +301,45 @@ fn touched_objects(record: &mathscape_store_sqlite::ProposedChangeRecord) -> Vec
     ids
 }
 
+/// Objects an accepted version actually wrote: its touched ids that appear in
+/// the commit receipt (a partial accept or a batch commits only some of them).
+/// Older records without a decision receipt count as fully accepted.
+fn accepted_objects(record: &mathscape_store_sqlite::ProposedChangeRecord) -> Vec<String> {
+    if record.state != "accepted" {
+        return vec![];
+    }
+    let touched = touched_objects(record);
+    match record.result["decision"]["receipt"]["objects"].as_array() {
+        Some(committed) => {
+            let committed: BTreeSet<&str> = committed
+                .iter()
+                .filter_map(|object| object["object_id"].as_str())
+                .collect();
+            touched
+                .into_iter()
+                .filter(|id| committed.contains(id.as_str()))
+                .collect()
+        }
+        None => touched,
+    }
+}
+
 struct Summary {
     title: String,
     state: String,
     objects: Vec<String>,
+    accepted_objects: Vec<String>,
 }
 
-/// Title, state and touched objects of the active version of every change
-/// set in `links`.
+/// Title and state of the active version of every change set in `links`, the
+/// objects it touches plus those earlier versions already wrote, and the
+/// accepted subset.
 fn change_set_summaries(
     store: &SqliteArtifactStore,
     links: &[InquiryLink],
 ) -> Result<BTreeMap<String, Summary>, String> {
     let mut out = BTreeMap::new();
+    let mut accepted: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut investigations: Vec<&str> = links.iter().map(|l| l.investigation_id.as_str()).collect();
     investigations.sort_unstable();
     investigations.dedup();
@@ -300,6 +349,12 @@ fn change_set_summaries(
             .map_err(|error| error.to_string())?;
         for item in versions {
             let record = item.record;
+            let written = accepted.entry(record.change_set_id.clone()).or_default();
+            for id in accepted_objects(&record) {
+                if !written.contains(&id) {
+                    written.push(id);
+                }
+            }
             let newer = out
                 .get(&record.change_set_id)
                 .is_none_or(|(_, version): &(Summary, i64)| record.version > *version);
@@ -314,6 +369,7 @@ fn change_set_summaries(
                     title,
                     objects: touched_objects(&record),
                     state: record.state.clone(),
+                    accepted_objects: vec![],
                 };
                 out.insert(record.change_set_id.clone(), (summary, record.version));
             }
@@ -321,7 +377,67 @@ fn change_set_summaries(
     }
     Ok(out
         .into_iter()
-        .map(|(id, (summary, _))| (id, summary))
+        .map(|(id, (mut summary, _))| {
+            let written = accepted.remove(&id).unwrap_or_default();
+            for object in &written {
+                if !summary.objects.contains(object) {
+                    summary.objects.push(object.clone());
+                }
+            }
+            summary.accepted_objects = written;
+            (id, summary)
+        })
+        .collect())
+}
+
+/// A short human label for a map object, in the display language.
+pub(crate) fn map_object_label(object: &StoredMapObject, lang: DisplayLang) -> String {
+    let kind = kind_name(object);
+    if kind.starts_with("Source") {
+        return mathscape_store_sqlite::source_object_short_label(&object.payload, &kind);
+    }
+    let inner = object.payload.get("payload").unwrap_or(&object.payload);
+    crate::change_sets::payload_short_title(inner, lang)
+        .or_else(|| {
+            inner
+                .get("relation")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or(kind)
+}
+
+fn kind_name(object: &StoredMapObject) -> String {
+    serde_json::to_value(object.kind)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn is_retired(lifecycle: LifecycleStatus) -> bool {
+    matches!(
+        lifecycle,
+        LifecycleStatus::Deprecated | LifecycleStatus::Superseded | LifecycleStatus::Rejected
+    )
+}
+
+/// Briefs of the named objects that are in the map, in the given order.
+pub(crate) fn map_object_briefs(
+    store: &SqliteArtifactStore,
+    ids: &[String],
+    lang: DisplayLang,
+) -> Result<Vec<MapObjectBrief>, String> {
+    Ok(store
+        .map_objects_by_id(ids)
+        .map_err(|error| error.to_string())?
+        .iter()
+        .map(|object| MapObjectBrief {
+            object_id: object.stable_id.as_str().to_owned(),
+            label: map_object_label(object, lang),
+            kind: kind_name(object),
+            current_revision: object.revision_id.as_str().to_owned(),
+            retired: is_retired(object.lifecycle),
+        })
         .collect())
 }
 
@@ -348,7 +464,12 @@ fn ink_choices(store: &SqliteArtifactStore) -> Result<Vec<ReceiptInkChoice>, Str
     Ok(out)
 }
 
+#[cfg(test)]
 pub fn board(root: &Path) -> Result<InquiryBoard, String> {
+    board_in(root, DisplayLang::Zh)
+}
+
+pub fn board_in(root: &Path, lang: DisplayLang) -> Result<InquiryBoard, String> {
     let store = open_store(root)?;
     let inquiries = store.list_inquiries().map_err(|error| error.to_string())?;
     let mut receipts: BTreeMap<String, Vec<InquiryReceipt>> = BTreeMap::new();
@@ -377,6 +498,9 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
             origin: link.origin,
             recorded_at: link.recorded_at.clone(),
             objects: summary.map(|s| s.objects.clone()).unwrap_or_default(),
+            accepted_objects: summary
+                .map(|s| s.accepted_objects.clone())
+                .unwrap_or_default(),
         }
     };
     let mut materials_by_inquiry: BTreeMap<String, InquiryMaterialsView> = BTreeMap::new();
@@ -439,7 +563,7 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
         .unwrap_or_default();
     let inquiries = inquiries
         .into_iter()
-        .map(|inquiry| {
+        .map(|inquiry| -> Result<InquiryView, String> {
             let mut serving: Vec<LinkedChangeSet> = vec![];
             for link in links
                 .iter()
@@ -543,18 +667,47 @@ pub fn board(root: &Path) -> Result<InquiryBoard, String> {
                     created_at: receipt.created_at.clone(),
                 })
                 .collect();
-            InquiryView {
+            let mut object_ids: Vec<String> = vec![];
+            let mut push = |id: &str| {
+                if !object_ids.iter().any(|seen| seen == id) {
+                    object_ids.push(id.to_owned());
+                }
+            };
+            for id in serving.iter().flat_map(|s| s.accepted_objects.iter()) {
+                push(id);
+            }
+            for anchor in &inquiry.anchors {
+                if let InquiryAnchor::MapObject { object_id } = anchor {
+                    push(object_id);
+                }
+            }
+            let covered: BTreeSet<&str> = receipts
+                .iter()
+                .flat_map(|receipt| receipt.covered_objects.iter())
+                .map(|object| object.object_id.as_str())
+                .collect();
+            for id in &covered {
+                push(id);
+            }
+            let objects = map_object_briefs(&store, &object_ids, lang)?
+                .into_iter()
+                .filter(|brief| {
+                    brief.kind != "SourceSpan" || covered.contains(brief.object_id.as_str())
+                })
+                .collect();
+            Ok(InquiryView {
                 inquiry,
                 serving,
                 receipts,
+                objects,
                 materials,
                 mounted_roots,
                 sketches,
                 scenes,
                 sage_probes,
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>()?;
     let explorations = links
         .iter()
         .filter(|link| link.inquiry_id.is_none())
@@ -673,7 +826,8 @@ pub async fn list_inquiries(
     sandbox: State<'_, SandboxState>,
 ) -> Result<InquiryBoard, String> {
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
-    blocking(move || board(&root)).await
+    let lang = desktop.display_lang();
+    blocking(move || board_in(&root, lang)).await
 }
 
 #[tauri::command]
@@ -1044,6 +1198,7 @@ mod tests {
                     body: "我复述了一遍核心机制".into(),
                     source: ReceiptSource::Typed,
                     covers: vec![],
+                    covered_objects: vec![],
                     referenced_shelf_paths: vec![],
                     self_assessment: Some(SelfAssessment::Understood),
                 },

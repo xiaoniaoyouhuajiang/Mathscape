@@ -65,6 +65,7 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<Value, 
                 "source": receipt.source,
                 "self_assessment": receipt.self_assessment,
                 "covers_change_sets": receipt.covers,
+                "covers_objects": receipt.covered_objects,
                 "listener_rounds": receipt.listener_feedback.len(),
                 "created_at": receipt.created_at,
             }));
