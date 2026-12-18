@@ -17,7 +17,7 @@ fn fail(id: &str, code: &str, message: impl Into<String>) -> ImpactDiagnostic {
     }
 }
 
-pub const SEMANTIC_KINDS: [&str; 10] = [
+pub const SEMANTIC_KINDS: [&str; 13] = [
     "SemanticEntity",
     "Alignment",
     "Debt",
@@ -28,7 +28,195 @@ pub const SEMANTIC_KINDS: [&str; 10] = [
     "ProofState",
     "ProofTransition",
     "ExpressionCandidate",
+    "Evidence",
+    "OperationalProfile",
+    "TheoryAdapter",
 ];
+
+/// Derives a deterministic, URL-fragment-safe `symbol_id` from a `LocalSymbolEntry::symbol`
+/// string when omitted by older/legacy callers (E3.1).
+pub fn derive_local_symbol_id(symbol: &str) -> String {
+    let trimmed = symbol.trim();
+    let mut slug = String::new();
+    let mut prev_sep = false;
+    for ch in trimmed.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_sep = false;
+        } else if !prev_sep && !slug.is_empty() {
+            slug.push('_');
+            prev_sep = true;
+        }
+    }
+    while slug.ends_with('_') {
+        slug.pop();
+    }
+    let digest = format!(
+        "{:x}",
+        Sha256::digest(format!("local-symbol-v1:{trimmed}").as_bytes())
+    );
+    let short = &digest[..8];
+    if slug.is_empty() {
+        format!("sym_{short}")
+    } else if slug.len() > 40 {
+        format!("{}_{short}", &slug[..40])
+    } else {
+        slug
+    }
+}
+
+fn fill_local_symbol_ids(entries: &mut [LocalSymbolEntry]) {
+    let mut used: BTreeSet<String> = entries
+        .iter()
+        .filter_map(|e| e.symbol_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    for entry in entries.iter_mut() {
+        if let Some(ref existing) = entry.symbol_id {
+            let trimmed = existing.trim();
+            if !trimmed.is_empty() {
+                entry.symbol_id = Some(trimmed.to_owned());
+                continue;
+            }
+        }
+        let base = derive_local_symbol_id(&entry.symbol);
+        let mut candidate = base.clone();
+        let mut idx = 2usize;
+        while !used.insert(candidate.clone()) {
+            candidate = format!("{base}_{idx}");
+            idx += 1;
+        }
+        entry.symbol_id = Some(candidate);
+    }
+}
+
+/// Returns all addressable `symbol_id`s declared in a `DialectScope` (supporting
+/// legacy rows without explicit `symbol_id` via [`derive_local_symbol_id`]).
+pub fn scope_symbol_ids(scope: &MapEditObject) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for sym in scope.payload["payload"]["local_symbols"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(sid) = sym["symbol_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            out.insert(sid.to_owned());
+        } else if let Some(name) = sym["symbol"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            out.insert(derive_local_symbol_id(name));
+        }
+    }
+    out
+}
+
+fn is_valid_fragment_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 128
+        && !key
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '#' | '/'))
+}
+
+fn is_lower_hex_64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_valid_receipt_id(kind: &str, id: &str) -> bool {
+    match kind {
+        "sage_receipt" => id
+            .strip_prefix("mathscape:sage-receipt/")
+            .is_some_and(is_lower_hex_64),
+        "lean_receipt" => id.strip_prefix("mathscape:lean-receipt/").is_some_and(|s| {
+            !s.is_empty()
+                && s.len() <= 160
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        }),
+        "scene" => id
+            .strip_prefix("mathscape:scene/")
+            .is_some_and(is_lower_hex_64),
+        "sketch" => id
+            .strip_prefix("mathscape:sketch/")
+            .is_some_and(is_lower_hex_64),
+        _ => false,
+    }
+}
+
+fn evidence_verification_tag(draft: &EvidenceDraft) -> &'static str {
+    match draft.evidence_kind {
+        EvidenceKind::SourceQuote => "source_excerpt",
+        EvidenceKind::Computation => "sage_receipt_backed",
+        EvidenceKind::Counterexample => {
+            if draft.receipt_refs.is_empty() {
+                "unverified_witness"
+            } else {
+                "receipt_backed_witness"
+            }
+        }
+        EvidenceKind::LlmAnalysis => "non_proof_analysis",
+        EvidenceKind::Typecheck => "lean_typecheck_receipt",
+        EvidenceKind::KernelCertificate => "lean_kernel_receipt",
+        EvidenceKind::ParserOutput => "parser_output",
+        EvidenceKind::HumanReview => "human_review",
+    }
+}
+
+fn scope_is_ancestor_or_self(
+    final_map: &BTreeMap<String, MapEditObject>,
+    candidate_ancestor: &str,
+    scope_id: &str,
+) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut current = Some(scope_id);
+    while let Some(cid) = current {
+        if cid == candidate_ancestor {
+            return true;
+        }
+        if !seen.insert(cid) {
+            return false;
+        }
+        current = final_map
+            .get(cid)
+            .filter(|o| active(o) && o.kind == "DialectScope")
+            .and_then(|o| o.payload["payload"]["parent_scope"].as_str());
+    }
+    false
+}
+
+fn object_guard_ids(obj: &MapEditObject) -> BTreeSet<String> {
+    let p = &obj.payload["payload"];
+    let mut out = BTreeSet::new();
+    let lists: Vec<&Value> = match obj.kind.as_str() {
+        "SemanticEntity" => vec![
+            &p["declaration"]["guards"],
+            &p["problem_schema"]["guards"],
+            &p["method_pattern"]["applicability_guards"],
+        ],
+        "TheoryAdapter" => vec![&p["required_guards"], &p["inverse_guards"]],
+        _ => vec![],
+    };
+    for list in lists {
+        for g in list.as_array().into_iter().flatten() {
+            if let Some(gid) = g["guard_id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                out.insert(gid.to_owned());
+            }
+        }
+    }
+    out
+}
 
 pub fn is_semantic_kind(kind: &str) -> bool {
     SEMANTIC_KINDS.contains(&kind)
@@ -415,6 +603,16 @@ pub fn apply(
                     };
                     pr.method_patterns_used = methods.clone();
                 }
+                if let Some(evs) = &changes.formal_evidence_refs {
+                    let Some(pr) = entity.draft.proof.as_mut() else {
+                        return Err(fail(
+                            &id,
+                            "invalid_arg",
+                            "只有 proof 有 formal_evidence_refs",
+                        ));
+                    };
+                    pr.formal_evidence_refs = evs.clone();
+                }
                 if let Some(steps) = &changes.skeleton_steps {
                     let Some(mp) = entity.draft.method_pattern.as_mut() else {
                         return Err(fail(
@@ -494,6 +692,10 @@ pub fn apply(
                 if let Some(v) = &changes.target_branches {
                     d.target_branches = v.clone();
                 }
+                if let Some(v) = &changes.target_guards {
+                    d.target_guards = v.clone();
+                }
+                changes.theory_adapter.apply_to(&mut d.theory_adapter);
                 if let Some(v) = &changes.parameter_map {
                     d.parameter_map = v.clone();
                 }
@@ -508,6 +710,9 @@ pub fn apply(
                 }
                 if let Some(v) = &changes.evidence_spans {
                     d.evidence_spans = v.clone();
+                }
+                if let Some(v) = &changes.evidence_refs {
+                    d.evidence_refs = v.clone();
                 }
                 changes.map_label.apply_to(&mut d.map_label);
                 changes.plain_note.apply_to(&mut d.plain_note);
@@ -585,19 +790,12 @@ pub fn apply(
                 store(out, "Debt", SemanticPayload::Debt(debt));
             }
             UserChangeOperation::CreateDialectScope { draft, .. } => {
-                if draft.parent_scope.is_some() {
-                    return Err(fail(
-                        &id,
-                        "invalid_arg",
-                        "第一期约定卡没有继承树，parent_scope 必须为 null",
-                    ));
-                }
+                let mut draft = draft.clone();
+                fill_local_symbol_ids(&mut draft.local_symbols);
                 store(
                     out,
                     "DialectScope",
-                    SemanticPayload::DialectScope(DialectScope {
-                        draft: draft.clone(),
-                    }),
+                    SemanticPayload::DialectScope(DialectScope { draft }),
                 );
             }
             UserChangeOperation::EditDialectScope { changes, .. } => {
@@ -611,7 +809,9 @@ pub fn apply(
                     scope.draft.conventions = v.clone();
                 }
                 if let Some(v) = &changes.local_symbols {
-                    scope.draft.local_symbols = v.clone();
+                    let mut syms = v.clone();
+                    fill_local_symbol_ids(&mut syms);
+                    scope.draft.local_symbols = syms;
                 }
                 store(out, "DialectScope", SemanticPayload::DialectScope(scope));
             }
@@ -691,6 +891,9 @@ pub fn apply(
                 if let Some(uses) = &changes.uses_entities {
                     core.draft.uses_entities = uses.clone();
                 }
+                changes
+                    .default_profile
+                    .apply_to(&mut core.draft.default_profile);
                 changes.description.apply_to(&mut core.draft.description);
                 store(
                     out,
@@ -725,6 +928,10 @@ pub fn apply(
                 if let Some(v) = &changes.symbol_map {
                     d.symbol_map = v.clone();
                 }
+                changes.theory_adapter.apply_to(&mut d.theory_adapter);
+                changes
+                    .operational_profile
+                    .apply_to(&mut d.operational_profile);
                 if let Some(v) = &changes.index_and_domain_adaptations {
                     d.index_and_domain_adaptations = v.clone();
                 }
@@ -733,6 +940,9 @@ pub fn apply(
                 }
                 if let Some(v) = &changes.evidence_spans {
                     d.evidence_spans = v.clone();
+                }
+                if let Some(v) = &changes.evidence_refs {
+                    d.evidence_refs = v.clone();
                 }
                 changes.map_label.apply_to(&mut d.map_label);
                 changes.plain_note.apply_to(&mut d.plain_note);
@@ -876,6 +1086,122 @@ pub fn apply(
                     out,
                     "ExpressionCandidate",
                     SemanticPayload::ExpressionCandidate(expr),
+                );
+            }
+            UserChangeOperation::CreateEvidence { draft, .. } => {
+                if !draft.evidence_kind.agent_proposable() {
+                    return Err(fail(
+                        &id,
+                        "forbidden_evidence_kind",
+                        "parser_output 与 human_review 仅由系统解析或用户显式审核动作签发，提案不能创建",
+                    ));
+                }
+                let tag = evidence_verification_tag(draft).to_owned();
+                store(
+                    out,
+                    "Evidence",
+                    SemanticPayload::Evidence(EvidenceRecord {
+                        draft: draft.clone(),
+                        verification_tag: Some(tag),
+                        trust: semantic_trust(AlignmentStatus::Unmatched, actor),
+                    }),
+                );
+            }
+            UserChangeOperation::EditEvidence { changes, .. } => {
+                expect_kind(out, "Evidence")?;
+                let mut ev: EvidenceRecord =
+                    semantic(out).map_err(|e| fail(&id, "invalid_object", e))?;
+                changes.summary.apply_to(&mut ev.draft.summary);
+                if let Some(v) = &changes.supports {
+                    ev.draft.supports = v.clone();
+                }
+                if let Some(v) = &changes.caveats {
+                    ev.draft.caveats = v.clone();
+                }
+                ev.verification_tag = Some(evidence_verification_tag(&ev.draft).to_owned());
+                ev.trust = semantic_trust(AlignmentStatus::Unmatched, actor);
+                store(out, "Evidence", SemanticPayload::Evidence(ev));
+            }
+            UserChangeOperation::CreateOperationalProfile { draft, .. } => {
+                store(
+                    out,
+                    "OperationalProfile",
+                    SemanticPayload::OperationalProfile(OperationalProfile {
+                        draft: draft.clone(),
+                        trust: semantic_trust(AlignmentStatus::Unmatched, actor),
+                    }),
+                );
+            }
+            UserChangeOperation::EditOperationalProfile { changes, .. } => {
+                expect_kind(out, "OperationalProfile")?;
+                let mut prof: OperationalProfile =
+                    semantic(out).map_err(|e| fail(&id, "invalid_object", e))?;
+                if let Some(v) = &changes.label {
+                    prof.draft.label = v.clone();
+                }
+                changes
+                    .audience_kind
+                    .apply_to(&mut prof.draft.audience_kind);
+                if let Some(v) = &changes.preferred_operators {
+                    prof.draft.preferred_operators = v.clone();
+                }
+                changes.cost_notes.apply_to(&mut prof.draft.cost_notes);
+                changes.task_context.apply_to(&mut prof.draft.task_context);
+                changes.description.apply_to(&mut prof.draft.description);
+                prof.trust = semantic_trust(AlignmentStatus::Unmatched, actor);
+                store(
+                    out,
+                    "OperationalProfile",
+                    SemanticPayload::OperationalProfile(prof),
+                );
+            }
+            UserChangeOperation::CreateTheoryAdapter { draft, .. } => {
+                store(
+                    out,
+                    "TheoryAdapter",
+                    SemanticPayload::TheoryAdapter(TheoryAdapter {
+                        draft: draft.clone(),
+                        trust: semantic_trust(AlignmentStatus::Unmatched, actor),
+                    }),
+                );
+            }
+            UserChangeOperation::EditTheoryAdapter { changes, .. } => {
+                expect_kind(out, "TheoryAdapter")?;
+                let mut adapter: TheoryAdapter =
+                    semantic(out).map_err(|e| fail(&id, "invalid_object", e))?;
+                if let Some(v) = &changes.label {
+                    adapter.draft.label = v.clone();
+                }
+                if let Some(v) = &changes.symbol_map {
+                    adapter.draft.symbol_map = v.clone();
+                }
+                if let Some(v) = &changes.assumption_map {
+                    adapter.draft.assumption_map = v.clone();
+                }
+                if let Some(v) = &changes.required_guards {
+                    adapter.draft.required_guards = v.clone();
+                }
+                if let Some(v) = &changes.inverse_guards {
+                    adapter.draft.inverse_guards = v.clone();
+                }
+                if let Some(v) = &changes.preserved_properties {
+                    adapter.draft.preserved_properties = v.clone();
+                }
+                if let Some(v) = &changes.lost_information {
+                    adapter.draft.lost_information = v.clone();
+                }
+                if let Some(v) = &changes.exceptions {
+                    adapter.draft.exceptions = v.clone();
+                }
+                if let Some(v) = &changes.evidence_refs {
+                    adapter.draft.evidence_refs = v.clone();
+                }
+                changes.plain_note.apply_to(&mut adapter.draft.plain_note);
+                adapter.trust = semantic_trust(AlignmentStatus::Unmatched, actor);
+                store(
+                    out,
+                    "TheoryAdapter",
+                    SemanticPayload::TheoryAdapter(adapter),
                 );
             }
             UserChangeOperation::SetAlignmentReview { status, note, .. } => {
@@ -1074,7 +1400,24 @@ pub fn apply(
 /// alignments and representation bindings, debts.
 pub fn write_rank(final_map: &BTreeMap<String, MapEditObject>, o: &MapEditObject) -> (u8, usize) {
     match o.kind.as_str() {
-        "DialectScope" => (3, 0),
+        "DialectScope" => {
+            let mut depth = 0usize;
+            let mut seen = BTreeSet::from([o.object_id.clone()]);
+            let mut current = o.payload["payload"]["parent_scope"]
+                .as_str()
+                .map(str::to_owned);
+            while let Some(pid) = current {
+                if depth >= 64 || !seen.insert(pid.clone()) {
+                    break;
+                }
+                depth += 1;
+                current = final_map
+                    .get(&pid)
+                    .and_then(|parent| parent.payload["payload"]["parent_scope"].as_str())
+                    .map(str::to_owned);
+            }
+            (3, depth)
+        }
         "SemanticEntity" | "RepresentationCore" => {
             let mut depth = 0;
             let mut seen = BTreeSet::from([o.object_id.clone()]);
@@ -1090,7 +1433,7 @@ pub fn write_rank(final_map: &BTreeMap<String, MapEditObject>, o: &MapEditObject
             }
             (4, depth)
         }
-        "Alignment" | "RepresentationBinding" => (5, 0),
+        "OperationalProfile" | "TheoryAdapter" => (5, 0),
         "ProofContext" | "ExpressionCandidate" | "ProofState" | "ProofTransition" => {
             let mut depth = 0;
             let mut seen = BTreeSet::from([o.object_id.clone()]);
@@ -1106,8 +1449,10 @@ pub fn write_rank(final_map: &BTreeMap<String, MapEditObject>, o: &MapEditObject
             }
             (6, depth)
         }
-        "Debt" => (7, 0),
-        _ => (8, 0),
+        "Alignment" | "RepresentationBinding" => (7, 0),
+        "Evidence" => (8, 0),
+        "Debt" => (9, 0),
+        _ => (10, 0),
     }
 }
 
@@ -1243,6 +1588,13 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
             {
                 add(v, "method_pattern_used");
             }
+            for v in p["proof"]["formal_evidence_refs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                add(v, "evidence_ref");
+            }
             for v in p["method_pattern"]["instance_refs"]
                 .as_array()
                 .into_iter()
@@ -1315,6 +1667,9 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
                     for v in ex["evidence_spans"].as_array().into_iter().flatten() {
                         add(v, "evidence_span");
                     }
+                    for v in ex["evidence_refs"].as_array().into_iter().flatten() {
+                        add(v, "evidence_ref");
+                    }
                 }
             }
             for key in ["declaration", "problem_schema"] {
@@ -1346,10 +1701,16 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
             }
         }
         "Alignment" => {
-            add(&p["source"], "alignment_source");
+            if p["source"].is_string() {
+                add(&p["source"], "alignment_source");
+            } else if p["source"].is_object() {
+                add(&p["source"]["dialect_scope"], "dialect_scope");
+            }
             add(&p["target"], "alignment_target");
             add(&p["target_context"], "target_context");
+            add(&p["theory_adapter"], "theory_adapter");
             add(&p["source_context"]["dialect_scope"], "dialect_scope");
+            add(&p["source_context"]["home_theory"], "home_theory");
             for v in p["required_assumptions"].as_array().into_iter().flatten() {
                 add(&v["debt"], "required_debt");
             }
@@ -1358,6 +1719,9 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
             }
             for v in p["evidence_spans"].as_array().into_iter().flatten() {
                 add(v, "evidence_span");
+            }
+            for v in p["evidence_refs"].as_array().into_iter().flatten() {
+                add(v, "evidence_ref");
             }
         }
         "Debt" => {
@@ -1381,6 +1745,14 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
             let mut texts = Vec::new();
             for sym in p["local_symbols"].as_array().into_iter().flatten() {
                 texts.push(sym["domain"].clone());
+                add(&sym["introduced_at"], "evidence_span");
+                for v in sym["local_type_candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    add(v, "expression_candidate");
+                }
                 for v in sym["evidence_spans"].as_array().into_iter().flatten() {
                     add(v, "evidence_span");
                 }
@@ -1392,6 +1764,7 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
         "RepresentationCore" => {
             add(&p["home_theory"], "home_theory");
             add(&p["represented_object"], "represented_object");
+            add(&p["default_profile"], "operational_profile");
             for v in p["uses_entities"].as_array().into_iter().flatten() {
                 add(v, "uses_entity");
             }
@@ -1413,11 +1786,16 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
         "RepresentationBinding" => {
             add(&p["dialect_scope"], "dialect_scope");
             add(&p["representation"], "representation_target");
+            add(&p["theory_adapter"], "theory_adapter");
+            add(&p["operational_profile"], "operational_profile");
             for v in p["lost_information"].as_array().into_iter().flatten() {
                 add(&v["see_also"], "see_also");
             }
             for v in p["evidence_spans"].as_array().into_iter().flatten() {
                 add(v, "evidence_span");
+            }
+            for v in p["evidence_refs"].as_array().into_iter().flatten() {
+                add(v, "evidence_ref");
             }
             let mut texts = Vec::new();
             for entry in p["symbol_map"].as_array().into_iter().flatten() {
@@ -1488,6 +1866,45 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
                 add(v, "evidence_span");
             }
         }
+        "Evidence" => {
+            for v in p["supports"].as_array().into_iter().flatten() {
+                add(v, "evidence_supports");
+            }
+            for v in p["source_spans"].as_array().into_iter().flatten() {
+                add(v, "evidence_span");
+            }
+        }
+        "OperationalProfile" => {
+            add(&p["representation_core"], "representation_target");
+        }
+        "TheoryAdapter" => {
+            add(&p["source"], "adapter_source");
+            add(&p["target_theory"], "home_theory");
+            for v in p["evidence_refs"].as_array().into_iter().flatten() {
+                add(v, "adapter_evidence_ref");
+            }
+            for v in p["lost_information"].as_array().into_iter().flatten() {
+                add(&v["see_also"], "see_also");
+            }
+            let mut texts = Vec::new();
+            for entry in p["symbol_map"].as_array().into_iter().flatten() {
+                texts.push(entry["target_expr"].clone());
+            }
+            for key in ["required_guards", "inverse_guards"] {
+                for g in p[key].as_array().into_iter().flatten() {
+                    texts.push(g["predicate"].clone());
+                    for v in g["evidence_spans"].as_array().into_iter().flatten() {
+                        add(v, "evidence_span");
+                    }
+                }
+            }
+            for ex in p["exceptions"].as_array().into_iter().flatten() {
+                texts.push(ex["case"].clone());
+            }
+            for t in &texts {
+                text_spans(t, &mut out);
+            }
+        }
         _ => {}
     }
     out
@@ -1514,9 +1931,24 @@ pub fn expected_kinds(role: &str) -> &'static [&'static str] {
         "proof_transition" => &["ProofTransition"],
         "expression_candidate" => &["ExpressionCandidate"],
         "evidence_ref" => &["Evidence"],
-        "alignment_source" | "anchor_unit" | "introduced_by_unit" | "source_unit" => {
-            &["SourceSemanticUnit"]
-        }
+        "adapter_evidence_ref" => &["Evidence", "SourceSpan"],
+        "operational_profile" => &["OperationalProfile"],
+        "theory_adapter" => &["TheoryAdapter"],
+        "adapter_source" => &["DialectScope", "SemanticEntity"],
+        "evidence_supports" => &[
+            "SemanticEntity",
+            "Alignment",
+            "RepresentationBinding",
+            "ProofTransition",
+            "TheoryAdapter",
+            "Debt",
+        ],
+        "alignment_source" => &[
+            "SourceSemanticUnit",
+            "ExpressionCandidate",
+            "SemanticEntity",
+        ],
+        "anchor_unit" | "introduced_by_unit" | "source_unit" => &["SourceSemanticUnit"],
         "wording_span" | "evidence_span" => &["SourceSpan"],
         "dialect_scope" | "parent_scope" => &["DialectScope"],
         "required_debt" => &["Debt"],
@@ -1529,6 +1961,9 @@ pub fn expected_kinds(role: &str) -> &'static [&'static str] {
             "ProofState",
             "ProofTransition",
             "ExpressionCandidate",
+            "Evidence",
+            "TheoryAdapter",
+            "OperationalProfile",
         ],
         _ => &[],
     }
@@ -2083,8 +2518,66 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                 }
             }
             "Alignment" => {
-                if p["evidence_spans"].as_array().is_none_or(Vec::is_empty) {
-                    out.push(missing("evidence_spans（每条对齐线至少 1 条原文证据）"));
+                let has_spans = p["evidence_spans"]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty());
+                let has_evs = p["evidence_refs"].as_array().is_some_and(|v| !v.is_empty());
+                if !has_spans && !has_evs {
+                    out.push(missing(
+                        "evidence_spans 或 evidence_refs（每条对齐线至少 1 条原文证据或结构化证据）",
+                    ));
+                }
+                if let Some(src_obj) = p["source"].as_object() {
+                    let scope_id = src_obj.get("dialect_scope").and_then(Value::as_str);
+                    let sym_id = src_obj
+                        .get("symbol_id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    match (scope_id, sym_id) {
+                        (_, None) => out.push(missing("source.symbol_id")),
+                        (Some(ds_id), Some(sid)) => {
+                            if let Some(scope) = final_map
+                                .get(ds_id)
+                                .filter(|o| active(o) && o.kind == "DialectScope")
+                                && !scope_symbol_ids(scope).contains(sid)
+                            {
+                                out.push(fail(
+                                    id,
+                                    "referenced_local_symbol",
+                                    format!(
+                                        "对齐源端引用的局部符号 {ds_id}#sym/{sid} 不存在或已被删除"
+                                    ),
+                                ));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(ht) = p["source_context"]["home_theory"].as_str()
+                    && final_map
+                        .get(ht)
+                        .filter(|t| active(t))
+                        .and_then(semantic_kind_of)
+                        .is_some_and(|k| k != "theory")
+                {
+                    out.push(fail(
+                        id,
+                        "invalid_reference_kind",
+                        "source_context.home_theory 必须指向 theory",
+                    ));
+                }
+                let mut seen_evs = BTreeSet::new();
+                for raw in p["evidence_refs"].as_array().into_iter().flatten() {
+                    if let Some(eid) = raw.as_str()
+                        && !seen_evs.insert(eid)
+                    {
+                        out.push(fail(
+                            id,
+                            "invalid_arg",
+                            format!("evidence_refs 重复引用了：{eid}"),
+                        ));
+                    }
                 }
                 if let Some(target_branches) = p["target_branches"].as_array()
                     && !target_branches.is_empty()
@@ -2122,6 +2615,42 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                         }
                     }
                 }
+                if let Some(target_guards) = p["target_guards"].as_array()
+                    && !target_guards.is_empty()
+                {
+                    let known = p["target"]
+                        .as_str()
+                        .and_then(|tid| final_map.get(tid))
+                        .filter(|t| active(t))
+                        .map(object_guard_ids);
+                    let mut seen = BTreeSet::new();
+                    for raw in target_guards {
+                        let Some(gid) = raw.as_str().map(str::trim).filter(|s| !s.is_empty())
+                        else {
+                            out.push(fail(
+                                id,
+                                "invalid_guard_ref",
+                                "target_guards 不能包含空字符串",
+                            ));
+                            continue;
+                        };
+                        if !seen.insert(gid) {
+                            out.push(fail(
+                                id,
+                                "invalid_guard_ref",
+                                format!("target_guards 重复列出了守卫：{gid}"),
+                            ));
+                        } else if let Some(ref valid_ids) = known
+                            && !valid_ids.contains(gid)
+                        {
+                            out.push(fail(
+                                id,
+                                "invalid_guard_ref",
+                                format!("目标共享对象上不存在 guard_id：{gid}"),
+                            ));
+                        }
+                    }
+                }
             }
             "Debt" => {
                 for key in ["obligation", "quantifier"] {
@@ -2147,7 +2676,24 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                 if blank(&p["label"]) {
                     out.push(missing("label"));
                 }
-                let mut seen_symbols = BTreeSet::new();
+                let mut scope_seen = BTreeSet::from([id]);
+                let mut cur_parent = p["parent_scope"].as_str();
+                while let Some(pid) = cur_parent {
+                    if !scope_seen.insert(pid) {
+                        out.push(fail(
+                            id,
+                            "scope_cycle",
+                            "约定卡的 parent_scope 继承链不能形成环",
+                        ));
+                        break;
+                    }
+                    cur_parent = final_map
+                        .get(pid)
+                        .filter(|o| active(o) && o.kind == "DialectScope")
+                        .and_then(|o| o.payload["payload"]["parent_scope"].as_str());
+                }
+                let mut seen_symbols: BTreeMap<String, (bool, Option<String>)> = BTreeMap::new();
+                let mut seen_symbol_ids = BTreeSet::new();
                 for sym in p["local_symbols"].as_array().into_iter().flatten() {
                     let Some(name) = sym["symbol"]
                         .as_str()
@@ -2157,12 +2703,38 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                         out.push(missing("local_symbols[].symbol"));
                         continue;
                     };
-                    if !seen_symbols.insert(name.to_owned()) {
-                        out.push(fail(
-                            id,
-                            "duplicate_local_symbol",
-                            format!("同一约定卡内重复声明了局部符号：{name}"),
-                        ));
+                    let explicit_sid = sym["symbol_id"].as_str().map(str::trim);
+                    if let Some(sid) = explicit_sid {
+                        if !is_valid_fragment_key(sid) {
+                            out.push(fail(
+                                id,
+                                "invalid_arg",
+                                format!("local_symbols[].symbol_id 非法：{sid}"),
+                            ));
+                        } else if !seen_symbol_ids.insert(sid.to_owned()) {
+                            out.push(fail(
+                                id,
+                                "duplicate_local_symbol_id",
+                                format!("同一约定卡内存在重复的 symbol_id：{sid}"),
+                            ));
+                        }
+                    }
+                    let is_overloaded = sym["role"].as_str() == Some("overloaded");
+                    let sid_opt = explicit_sid.filter(|s| !s.is_empty()).map(str::to_owned);
+                    if let Some((prev_overloaded, prev_sid)) = seen_symbols.get(name) {
+                        let allowed_overload = (*prev_overloaded || is_overloaded)
+                            && sid_opt.is_some()
+                            && prev_sid.is_some()
+                            && &sid_opt != prev_sid;
+                        if !allowed_overload {
+                            out.push(fail(
+                                id,
+                                "duplicate_local_symbol",
+                                format!("同一约定卡内重复声明了局部符号：{name}"),
+                            ));
+                        }
+                    } else {
+                        seen_symbols.insert(name.to_owned(), (is_overloaded, sid_opt));
                     }
                     if blank(&sym["meaning"]) {
                         out.push(missing("local_symbols[].meaning"));
@@ -2206,6 +2778,18 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                         "represented_object 应指向概念、数学对象、精确说法或题型，不能指向 theory",
                     ));
                 }
+                if let Some(dp) = p["default_profile"].as_str()
+                    && let Some(prof) = final_map
+                        .get(dp)
+                        .filter(|o| active(o) && o.kind == "OperationalProfile")
+                    && prof.payload["payload"]["representation_core"].as_str() != Some(id)
+                {
+                    out.push(fail(
+                        id,
+                        "invalid_reference_kind",
+                        "default_profile 必须属于当前表示核（representation_core 一致）",
+                    ));
+                }
             }
             "RepresentationBinding" => {
                 if blank(&p["dialect_scope"]) {
@@ -2214,6 +2798,11 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                 if blank(&p["representation"]) {
                     out.push(missing("representation"));
                 }
+                let scope_syms = p["dialect_scope"]
+                    .as_str()
+                    .and_then(|ds| final_map.get(ds))
+                    .filter(|o| active(o) && o.kind == "DialectScope")
+                    .map(scope_symbol_ids);
                 let symbols = p["symbol_map"].as_array();
                 if symbols.is_none_or(|items| {
                     items.is_empty()
@@ -2224,9 +2813,70 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                     out.push(missing(
                         "symbol_map（至少一条，且每条都有 local_symbol 与 target_expr.text）",
                     ));
+                } else {
+                    let mut seen_sids = BTreeSet::new();
+                    for entry in symbols.into_iter().flatten() {
+                        if let Some(raw_sid) = entry.get("symbol_id").and_then(Value::as_str) {
+                            let sid = raw_sid.trim();
+                            if sid.is_empty() {
+                                out.push(fail(
+                                    id,
+                                    "invalid_arg",
+                                    "symbol_map[].symbol_id 不能为空字符串",
+                                ));
+                            } else if !seen_sids.insert(sid.to_owned()) {
+                                out.push(fail(
+                                    id,
+                                    "duplicate_local_symbol_id",
+                                    format!("symbol_map 重复映射了 symbol_id：{sid}"),
+                                ));
+                            } else if let Some(ref known) = scope_syms
+                                && !known.contains(sid)
+                            {
+                                out.push(fail(
+                                    id,
+                                    "referenced_local_symbol",
+                                    format!(
+                                        "symbol_map 引用的局部符号 symbol_id={sid} 不在所属约定卡的 local_symbols 中或已被删除"
+                                    ),
+                                ));
+                            }
+                        }
+                    }
                 }
-                if p["evidence_spans"].as_array().is_none_or(Vec::is_empty) {
-                    out.push(missing("evidence_spans（每条表示绑定至少 1 条原文证据）"));
+                if let Some(op_id) = p["operational_profile"].as_str()
+                    && let Some(rep_id) = p["representation"].as_str()
+                    && let Some(prof) = final_map
+                        .get(op_id)
+                        .filter(|o| active(o) && o.kind == "OperationalProfile")
+                    && prof.payload["payload"]["representation_core"].as_str() != Some(rep_id)
+                {
+                    out.push(fail(
+                        id,
+                        "invalid_reference_kind",
+                        "operational_profile 必须属于当前表示绑定指向的表示核（representation 一致）",
+                    ));
+                }
+                let has_spans = p["evidence_spans"]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty());
+                let has_evs = p["evidence_refs"].as_array().is_some_and(|v| !v.is_empty());
+                if !has_spans && !has_evs {
+                    out.push(missing(
+                        "evidence_spans 或 evidence_refs（每条表示绑定至少 1 条原文证据或结构化证据）",
+                    ));
+                }
+                let mut seen_evs = BTreeSet::new();
+                for raw in p["evidence_refs"].as_array().into_iter().flatten() {
+                    if let Some(eid) = raw.as_str()
+                        && !seen_evs.insert(eid)
+                    {
+                        out.push(fail(
+                            id,
+                            "invalid_arg",
+                            format!("evidence_refs 重复引用了：{eid}"),
+                        ));
+                    }
                 }
             }
             "ProofContext" => {
@@ -2541,6 +3191,38 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                     .is_some_and(|items| items.iter().any(blank))
                 {
                     out.push(fail(id, "invalid_arg", "symbol_refs 不能包含空字符串"));
+                } else {
+                    for sref in p["symbol_refs"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                    {
+                        if let Some((ds_id, sid)) = sref.split_once("#sym/")
+                            && ds_id.starts_with("mathscape:dialect-scope/")
+                        {
+                            match final_map
+                                .get(ds_id)
+                                .filter(|o| active(o) && o.kind == "DialectScope")
+                            {
+                                None => out.push(fail(
+                                    id,
+                                    "inactive_or_invalid_reference",
+                                    format!("symbol_refs 指向不存在或已退役的约定卡：{ds_id}"),
+                                )),
+                                Some(scope) if !scope_symbol_ids(scope).contains(sid) => {
+                                    out.push(fail(
+                                        id,
+                                        "referenced_local_symbol",
+                                        format!(
+                                            "symbol_refs 引用的局部符号 {ds_id}#sym/{sid} 不存在或已被删除"
+                                        ),
+                                    ));
+                                }
+                                Some(_) => {}
+                            }
+                        }
+                    }
                 }
                 if let Some(art) = p["parsed_ast_artifact"].as_str()
                     && StableId::parse(art).is_err()
@@ -2562,6 +3244,314 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                             format!("source_spans 重复引用了：{sid}"),
                         ));
                     }
+                }
+            }
+            "Evidence" => {
+                let kind = p["evidence_kind"].as_str().unwrap_or_default();
+                if matches!(kind, "parser_output" | "human_review") {
+                    out.push(fail(
+                        id,
+                        "forbidden_evidence_kind",
+                        "parser_output 与 human_review 仅由系统或用户签发",
+                    ));
+                }
+                let spans = p["source_spans"].as_array().cloned().unwrap_or_default();
+                let mut seen_spans = BTreeSet::new();
+                for raw in &spans {
+                    if let Some(sid) = raw.as_str()
+                        && !seen_spans.insert(sid.to_owned())
+                    {
+                        out.push(fail(
+                            id,
+                            "invalid_evidence",
+                            format!("source_spans 重复引用了：{sid}"),
+                        ));
+                    }
+                }
+                let receipts = p["receipt_refs"].as_array().cloned().unwrap_or_default();
+                let mut seen_receipts = BTreeSet::new();
+                let mut has_sage = false;
+                let mut has_lean = false;
+                for rec in &receipts {
+                    let rkind = rec["kind"].as_str().unwrap_or_default();
+                    let rid = rec["id"].as_str().unwrap_or_default().trim();
+                    if rid.is_empty() || !is_valid_receipt_id(rkind, rid) {
+                        out.push(fail(
+                            id,
+                            "invalid_receipt_ref",
+                            format!("receipt_refs 格式非法（kind={rkind}，id={rid}）"),
+                        ));
+                        continue;
+                    }
+                    if !seen_receipts.insert((rkind.to_owned(), rid.to_owned())) {
+                        out.push(fail(
+                            id,
+                            "invalid_receipt_ref",
+                            format!("receipt_refs 重复引用了：{rid}"),
+                        ));
+                    }
+                    if rkind == "sage_receipt" {
+                        has_sage = true;
+                    } else if rkind == "lean_receipt" {
+                        has_lean = true;
+                    }
+                    if kind == "computation" && rkind != "sage_receipt" {
+                        out.push(fail(
+                            id,
+                            "invalid_receipt_ref",
+                            "computation 证据只能绑定 sage_receipt，不能用 scene / sketch 冒充计算结论",
+                        ));
+                    } else if matches!(kind, "typecheck" | "kernel_certificate")
+                        && rkind != "lean_receipt"
+                    {
+                        out.push(fail(
+                            id,
+                            "invalid_receipt_ref",
+                            format!("{kind} 证据只能绑定 lean_receipt"),
+                        ));
+                    }
+                }
+                match kind {
+                    "source_quote" if spans.is_empty() => {
+                        out.push(missing(
+                            "source_spans（source_quote 至少需要 1 条原文片段）",
+                        ));
+                    }
+                    "computation" if !has_sage => {
+                        out.push(fail(
+                            id,
+                            "missing_verified_receipt",
+                            "computation 证据必须引用至少 1 条本地 sage_receipt",
+                        ));
+                    }
+                    "typecheck" | "kernel_certificate" if !has_lean => {
+                        out.push(fail(
+                            id,
+                            "missing_verified_receipt",
+                            format!("{kind} 证据必须引用至少 1 条本地 lean_receipt"),
+                        ));
+                    }
+                    "counterexample" => {
+                        if blank(&p["refutation_scope"]) {
+                            out.push(missing("refutation_scope"));
+                        }
+                        match p["witness_summary"].as_object() {
+                            None => out.push(missing("witness_summary")),
+                            Some(ws) => {
+                                let has_assign = ws
+                                    .get("assignment")
+                                    .and_then(Value::as_object)
+                                    .is_some_and(|m| !m.is_empty());
+                                if !has_assign
+                                    || blank(&ws["expected_if_valid"])
+                                    || blank(&ws["actual"])
+                                {
+                                    out.push(missing(
+                                        "witness_summary（需包含非空 assignment、expected_if_valid 与 actual）",
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    "llm_analysis" if blank(&p["summary"]) => {
+                        out.push(missing("summary（llm_analysis 需填写分析摘要）"));
+                    }
+                    _ => {}
+                }
+                let broken_guards = p["broken_guards"].as_array().cloned().unwrap_or_default();
+                if !broken_guards.is_empty() {
+                    if kind != "counterexample" {
+                        out.push(fail(
+                            id,
+                            "invalid_arg",
+                            "broken_guards 仅允许出现在 evidence_kind = counterexample 上",
+                        ));
+                    } else {
+                        let mut available_guards = BTreeSet::new();
+                        let mut all_supports_resolved = true;
+                        let supports = p["supports"].as_array().cloned().unwrap_or_default();
+                        if supports.is_empty() {
+                            out.push(fail(
+                                id,
+                                "invalid_guard_ref",
+                                "指定 broken_guards 时，supports 不能为空",
+                            ));
+                        } else {
+                            for raw in &supports {
+                                let Some(tid) = raw.as_str() else {
+                                    continue;
+                                };
+                                match final_map.get(tid).filter(|o| active(o)) {
+                                    Some(obj) => available_guards.extend(object_guard_ids(obj)),
+                                    None => all_supports_resolved = false,
+                                }
+                            }
+                            let mut seen_g = BTreeSet::new();
+                            for raw in &broken_guards {
+                                let Some(gid) =
+                                    raw.as_str().map(str::trim).filter(|s| !s.is_empty())
+                                else {
+                                    out.push(fail(
+                                        id,
+                                        "invalid_guard_ref",
+                                        "broken_guards 不能包含空字符串",
+                                    ));
+                                    continue;
+                                };
+                                if !seen_g.insert(gid.to_owned()) {
+                                    out.push(fail(
+                                        id,
+                                        "invalid_guard_ref",
+                                        format!("broken_guards 重复列出了守卫：{gid}"),
+                                    ));
+                                } else if all_supports_resolved && !available_guards.contains(gid) {
+                                    out.push(fail(
+                                        id,
+                                        "invalid_guard_ref",
+                                        format!("supports 指向的活动对象中不存在 guard_id：{gid}"),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            "OperationalProfile" => {
+                if blank(&p["representation_core"]) {
+                    out.push(missing("representation_core"));
+                }
+                if blank(&p["label"]) {
+                    out.push(missing("label"));
+                }
+                if p["preferred_operators"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(blank))
+                {
+                    out.push(fail(
+                        id,
+                        "invalid_arg",
+                        "preferred_operators 不能包含空字符串",
+                    ));
+                }
+            }
+            "TheoryAdapter" => {
+                if blank(&p["label"]) {
+                    out.push(missing("label"));
+                }
+                if blank(&p["source"]) {
+                    out.push(missing("source"));
+                }
+                if blank(&p["target_theory"]) {
+                    out.push(missing("target_theory"));
+                }
+                let src_obj = p["source"]
+                    .as_str()
+                    .and_then(|s| final_map.get(s))
+                    .filter(|o| active(o));
+                if let Some(src) = src_obj
+                    && src.kind == "SemanticEntity"
+                    && semantic_kind_of(src) != Some("theory")
+                {
+                    out.push(fail(
+                        id,
+                        "invalid_reference_kind",
+                        "theory_adapter.source 为 SemanticEntity 时必须指向 theory",
+                    ));
+                }
+                if let Some(dst) = p["target_theory"]
+                    .as_str()
+                    .and_then(|s| final_map.get(s))
+                    .filter(|o| active(o))
+                    && semantic_kind_of(dst) != Some("theory")
+                {
+                    out.push(fail(
+                        id,
+                        "invalid_reference_kind",
+                        "theory_adapter.target_theory 必须指向 theory",
+                    ));
+                }
+                let sym_map = p["symbol_map"].as_array().cloned().unwrap_or_default();
+                let asm_map = p["assumption_map"].as_array().cloned().unwrap_or_default();
+                if sym_map.is_empty() && asm_map.is_empty() {
+                    out.push(missing(
+                        "symbol_map 或 assumption_map（至少提供一项，禁止空壳适配器）",
+                    ));
+                }
+                let src_scope_syms = src_obj
+                    .filter(|o| o.kind == "DialectScope")
+                    .map(scope_symbol_ids);
+                for entry in &sym_map {
+                    if blank(&entry["source_symbol"]) || blank(&entry["target_expr"]["text"]) {
+                        out.push(missing(
+                            "symbol_map[].source_symbol 与 symbol_map[].target_expr.text",
+                        ));
+                    }
+                    if let Some(raw_sid) = entry.get("source_symbol_id").and_then(Value::as_str) {
+                        let sid = raw_sid.trim();
+                        if sid.is_empty() {
+                            out.push(fail(
+                                id,
+                                "invalid_arg",
+                                "symbol_map[].source_symbol_id 不能为空字符串",
+                            ));
+                        } else if let Some(ref known) = src_scope_syms
+                            && !known.contains(sid)
+                        {
+                            out.push(fail(
+                                id,
+                                "referenced_local_symbol",
+                                format!(
+                                    "theory_adapter 引用的局部符号 source_symbol_id={sid} 不在源约定卡中"
+                                ),
+                            ));
+                        }
+                    }
+                }
+                for entry in &asm_map {
+                    if blank(&entry["source_assumption"]) || blank(&entry["target_assumption"]) {
+                        out.push(missing(
+                            "assumption_map[].source_assumption 与 assumption_map[].target_assumption",
+                        ));
+                    }
+                }
+                let req_guards =
+                    validate_guards(id, &p["required_guards"], "required_guards", &mut out);
+                let inv_guards =
+                    validate_guards(id, &p["inverse_guards"], "inverse_guards", &mut out);
+                for dup in req_guards.intersection(&inv_guards) {
+                    out.push(fail(
+                        id,
+                        "duplicate_guard_id",
+                        format!("required_guards 与 inverse_guards 存在重复的 guard_id：{dup}"),
+                    ));
+                }
+                if p["preserved_properties"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(blank))
+                {
+                    out.push(fail(
+                        id,
+                        "invalid_arg",
+                        "preserved_properties 不能包含空字符串",
+                    ));
+                }
+                for ex in p["exceptions"].as_array().into_iter().flatten() {
+                    if blank(&ex["case"]["text"]) || blank(&ex["reason"]) {
+                        out.push(missing("exceptions[].case.text 与 exceptions[].reason"));
+                    }
+                }
+                let has_lost = p["lost_information"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty());
+                if p["directionality"].as_str() == Some("bidirectional")
+                    && has_lost
+                    && inv_guards.is_empty()
+                {
+                    out.push(fail(
+                        id,
+                        "contradictory_bidirectionality",
+                        "lost_information 非空且未提供 inverse_guards 时，不能声明 directionality = bidirectional",
+                    ));
                 }
             }
             _ => {}
@@ -2946,10 +3936,22 @@ pub fn review_items(
                 }
                 match p["source_context"]["dialect_scope"].as_str() {
                     Some(scope) => {
-                        let source = p["source"].as_str().unwrap_or_default();
-                        if final_map
-                            .get(scope)
-                            .is_some_and(|s| !scope_covers(final_map, s, source))
+                        if let Some(src_scope) = p["source"]["dialect_scope"].as_str() {
+                            if !scope_is_ancestor_or_self(final_map, src_scope, scope) {
+                                item(
+                                    "warn",
+                                    "dialect_scope_mismatch",
+                                    id,
+                                    "引用的约定卡不是来源局部符号所在约定卡或其子域".into(),
+                                );
+                            }
+                        } else if let Some(source) = p["source"].as_str()
+                            && final_map
+                                .get(source)
+                                .is_some_and(|o| o.kind == "SourceSemanticUnit")
+                            && final_map
+                                .get(scope)
+                                .is_some_and(|s| !scope_covers(final_map, s, source))
                         {
                             item(
                                 "warn",
@@ -2959,6 +3961,7 @@ pub fn review_items(
                             );
                         }
                     }
+                    None if p["source_context"]["home_theory"].is_string() => {}
                     None => item(
                         "info",
                         "uncontextualized",
@@ -3348,6 +4351,21 @@ pub fn review_items(
                         .into(),
                 );
             }
+            "Evidence" => match p["verification_tag"].as_str() {
+                Some("unverified_witness") => item(
+                    "info",
+                    "unverified_witness",
+                    id,
+                    "该反例未绑定本地计算/内核回执，标记为未校验的手工见证".into(),
+                ),
+                Some("non_proof_analysis") => item(
+                    "info",
+                    "non_proof_evidence",
+                    id,
+                    "该证据为 llm_analysis，仅作分析说明，不是证明或证书".into(),
+                ),
+                _ => {}
+            },
             _ => {}
         }
     }

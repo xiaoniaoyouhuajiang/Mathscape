@@ -3954,7 +3954,8 @@ fn proposals_serve_user_inquiries_or_leave_exploration_records() {
                         form: ReceiptForm::ExplainBack,
                         body: "上确界存在，数列被它从下方逼近。".repeat(60),
                         source: ReceiptSource::Typed,
-                        covers: vec![served["change_set_id"].as_str().unwrap().into()],
+                        covers: vec![],
+                        covered_objects: vec![],
                         referenced_shelf_paths: vec![],
                         self_assessment: Some(assessment),
                     },
@@ -3965,6 +3966,18 @@ fn proposals_serve_user_inquiries_or_leave_exploration_records() {
         }
         store
             .withdraw_inquiry_receipt("r-gone", "2026-12-10T10:01:00Z")
+            .unwrap();
+        // An older receipt with a whole change set, plus an object-level cover.
+        rusqlite::Connection::open(f.root.join("mathscape.sqlite3"))
+            .unwrap()
+            .execute(
+                "UPDATE inquiry_receipts SET covers_json = ?1, covered_objects_json = ?2
+                 WHERE receipt_id = 'r-live'",
+                rusqlite::params![
+                    json!([served["change_set_id"]]).to_string(),
+                    json!([{ "object_id": "obj-a", "revision_id": "rev-1" }]).to_string()
+                ],
+            )
             .unwrap();
     }
     let (listed, is_error) = call(&server, "inquiry.list", json!({}));
@@ -3978,6 +3991,10 @@ fn proposals_serve_user_inquiries_or_leave_exploration_records() {
     assert_eq!(
         receipts[0]["covers_change_sets"],
         json!([served["change_set_id"]])
+    );
+    assert_eq!(
+        receipts[0]["covers_objects"],
+        json!([{ "object_id": "obj-a", "revision_id": "rev-1" }])
     );
 }
 
@@ -5776,4 +5793,700 @@ fn e2_proof_local_branches_scope_isolation_and_readback() {
         got_cyc_proof["node"]["semantic"]["structural_completeness"], "transition_partial",
         "cyclic proof without closed leaves must never report transition_closed"
     );
+}
+
+#[test]
+fn e3_local_symbols_evidence_profiles_adapters_and_alignment_hooks() {
+    use mathscape_tool_sage::{
+        SAGE_EPISTEMIC_GRADE, SAGE_RECEIPT_SCHEMA_VERSION, SageAssertion, SageBackendKind,
+        SageExactness, SageProbePurpose, SageProbeReceipt, SageProbeStatus, SageProfileSummary,
+        SageReceiptStore, SageStructuredOutputs,
+    };
+
+    let f = fixture();
+    let span = seed_source_span(&f.root, &f.markdown);
+    let diag_codes = |resp: &Value| -> Vec<String> {
+        resp["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d["code"].as_str().map(str::to_owned))
+            .collect()
+    };
+
+    // Save one exact and one numeric_float Sage probe receipt in the workspace store.
+    let sage_store = SageReceiptStore::for_workspace(&f.root);
+    let profile = SageProfileSummary {
+        id: "sage-e3".into(),
+        backend_kind: SageBackendKind::SympyFallback,
+        version: "SymPy 1.13".into(),
+        fingerprint: "sha256:e3".into(),
+    };
+    let save_sage = |exactness: SageExactness, tag: &str| -> String {
+        let code_sha = SageProbeReceipt::sha256_hex(tag.as_bytes());
+        let assertions = vec![SageAssertion {
+            name: tag.into(),
+            passed: true,
+            latex: None,
+            detail: None,
+        }];
+        let id = SageProbeReceipt::compute_receipt_id(
+            &profile,
+            SageProbePurpose::VerifyIdentity,
+            SageProbeStatus::Ok,
+            exactness,
+            &code_sha,
+            &assertions,
+            &SageStructuredOutputs::default(),
+        );
+        sage_store
+            .save(&SageProbeReceipt {
+                schema_version: SAGE_RECEIPT_SCHEMA_VERSION.into(),
+                receipt_id: id.clone(),
+                profile: profile.clone(),
+                purpose: SageProbePurpose::VerifyIdentity,
+                target_refs: vec![],
+                inquiry_id: None,
+                status: SageProbeStatus::Ok,
+                epistemic_grade: SAGE_EPISTEMIC_GRADE.into(),
+                exactness,
+                assertions,
+                structured_outputs: SageStructuredOutputs::default(),
+                diagnostics: vec![],
+                stdout_excerpt: String::new(),
+                error_message: None,
+                elapsed_ms: 4,
+                code_sha256: code_sha,
+                created_at: "2026-12-18T00:00:00Z".into(),
+            })
+            .unwrap();
+        id
+    };
+    let sage_exact = save_sage(SageExactness::ExactSymbolic, "exact_fps");
+    let sage_float = save_sage(SageExactness::NumericFloat, "float_fps");
+
+    // 1. Base bundle: parent/child scopes, source_unit with unresolved local_reference,
+    //    theories, guarded declaration, representation_core, operational_profile,
+    //    theory_adapter, evidence (exact, float, manual counterexample with E-H1 broken_guards,
+    //    llm_analysis), alignment (LocalSymbolRef + E-H1 target_guards + evidence_refs only),
+    //    representation_binding (E-H3 symbol_id + adapter + profile + evidence_refs only),
+    //    proof with formal_evidence_refs, and expression_candidate with $new:<ds>#sym/<sid>.
+    let (ok, err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e3-full",
+            "rationale": "【表示建模】E3 全链路：父子约定卡、局部符号/引用、证据、运行特性、适配器与钩子",
+            "target_object": "ta.an_to_fps",
+            "proposed_objects": [
+                {
+                    "local_ref": "u.sec",
+                    "kind": "source_unit",
+                    "op": "create",
+                    "payload": {
+                        "kind": "section",
+                        "display_title": "§1 幂级数",
+                        "parent": null,
+                        "source_spans": [span],
+                        "completeness": "complete",
+                        "local_references": [{
+                            "ref_id": "def_4_1_2",
+                            "surface_form": "参看定义 4.1.2",
+                            "source_span": span,
+                            "target_local_label": "定义 4.1.2",
+                            "candidate_targets": [],
+                            "status": "unresolved",
+                            "resolution_reason": "第 4 章尚未摘录"
+                        }]
+                    }
+                },
+                {
+                    "local_ref": "u.sub",
+                    "kind": "source_unit",
+                    "op": "create",
+                    "payload": {
+                        "kind": "section",
+                        "display_title": "§1.3 解析级数",
+                        "parent": "$new:u.sec",
+                        "source_spans": [span],
+                        "completeness": "complete"
+                    }
+                },
+                {
+                    "local_ref": "ds.root",
+                    "kind": "dialect_scope",
+                    "op": "create",
+                    "payload": {
+                        "label": "§1 根约定",
+                        "anchor_unit": "$new:u.sec",
+                        "applies_to": "anchor_subtree",
+                        "conventions": [{ "key": "notation", "subject": "a_n", "value": "real", "text": "实数列", "evidence_spans": [span] }],
+                        "local_symbols": [
+                            { "symbol": "a_n", "role": "sequence", "meaning": "自动派生 symbol_id" }
+                        ]
+                    }
+                },
+                {
+                    "local_ref": "ds.child",
+                    "kind": "dialect_scope",
+                    "op": "create",
+                    "payload": {
+                        "label": "§1.3 约定",
+                        "anchor_unit": "$new:u.sub",
+                        "applies_to": "anchor_subtree",
+                        "parent_scope": "$new:ds.root",
+                        "conventions": [{ "key": "notation", "subject": "g(t)", "value": "analytic", "text": "绝对收敛", "evidence_spans": [span] }],
+                        "local_symbols": [
+                            {
+                                "symbol_id": "g_of_t",
+                                "symbol": "g(t)",
+                                "role": "series",
+                                "meaning": "实解析幂级数",
+                                "introduced_at": span,
+                                "evidence_spans": [span]
+                            },
+                            { "symbol_id": "f_real", "symbol": "f", "role": "overloaded", "meaning": "实函数重载" },
+                            { "symbol_id": "f_formal", "symbol": "f", "role": "overloaded", "meaning": "形式级数重载" },
+                            { "symbol_id": "sum_op", "symbol": "\\sum", "role": "notation", "meaning": "求和记号" }
+                        ]
+                    }
+                },
+                {
+                    "local_ref": "th.fps",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "theory",
+                        "preferred_labels": [{ "lang": "zh", "label": "形式幂级数" }, { "lang": "en", "label": "Formal power series" }],
+                        "aliases": ["FPS"]
+                    }
+                },
+                {
+                    "local_ref": "th.an",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "theory",
+                        "preferred_labels": [{ "lang": "zh", "label": "实解析函数" }, { "lang": "en", "label": "Real analytic functions" }],
+                        "aliases": ["analytic"]
+                    }
+                },
+                {
+                    "local_ref": "e.decl",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "declaration",
+                        "home_theory": "$new:th.fps",
+                        "preferred_labels": [{ "lang": "zh", "label": "几何级数恒等式" }, { "lang": "en", "label": "Geometric series identity" }],
+                        "declaration": {
+                            "declaration_kind": "theorem",
+                            "statement": { "text": "$(1-2x)A(x)=1$" },
+                            "guards": [{ "guard_id": "g_main", "predicate": { "text": "$|x|<1/2$" } }]
+                        }
+                    }
+                },
+                {
+                    "local_ref": "e.decl_an",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "declaration",
+                        "home_theory": "$new:th.an",
+                        "preferred_labels": [{ "lang": "zh", "label": "实几何级数求和" }, { "lang": "en", "label": "Real geometric sum" }],
+                        "declaration": {
+                            "declaration_kind": "theorem",
+                            "statement": { "text": "$\\sum 2^n x^n = 1/(1-2x)$" }
+                        }
+                    }
+                },
+                {
+                    "local_ref": "r.fps",
+                    "kind": "representation_core",
+                    "op": "create",
+                    "payload": {
+                        "home_theory": "$new:th.fps",
+                        "preferred_labels": [{ "lang": "zh", "label": "形式幂级数环" }, { "lang": "en", "label": "FPS ring" }],
+                        "carrier": { "text": "$\\mathbb{R}[[X]]$" },
+                        "default_profile": "$new:op.hand"
+                    }
+                },
+                {
+                    "local_ref": "op.hand",
+                    "kind": "operational_profile",
+                    "op": "create",
+                    "payload": {
+                        "representation_core": "$new:r.fps",
+                        "label": "手算递推画像",
+                        "granularity": "L1",
+                        "audience_kind": "learner_intro",
+                        "preferred_operators": ["shift_mul_x", "coeff"],
+                        "cost_notes": "适合低阶递推"
+                    }
+                },
+                {
+                    "local_ref": "ta.an_to_fps",
+                    "kind": "theory_adapter",
+                    "op": "create",
+                    "payload": {
+                        "label": "解析 -> 形式",
+                        "source": "$new:ds.child",
+                        "target_theory": "$new:th.fps",
+                        "directionality": "one_way",
+                        "symbol_map": [{
+                            "source_symbol": "g(t)",
+                            "source_symbol_id": "g_of_t",
+                            "target_expr": { "text": "$F(X)$" }
+                        }],
+                        "required_guards": [{ "guard_id": "g_conv", "predicate": { "text": "$|t|<r$" } }],
+                        "lost_information": [{
+                            "short": "丢失收敛半径",
+                            "claim": "遗忘逐点收敛",
+                            "direction": "source_has_target_lacks"
+                        }],
+                        "evidence_refs": [span]
+                    }
+                },
+                {
+                    "local_ref": "ev.exact",
+                    "kind": "evidence",
+                    "op": "create",
+                    "payload": {
+                        "evidence_kind": "computation",
+                        "supports": ["$new:e.decl"],
+                        "summary": "Sage 精确验证 (1-2x)A(x)=1",
+                        "receipt_refs": [{ "kind": "sage_receipt", "id": sage_exact }]
+                    }
+                },
+                {
+                    "local_ref": "ev.float",
+                    "kind": "evidence",
+                    "op": "create",
+                    "payload": {
+                        "evidence_kind": "computation",
+                        "summary": "浮点抽查",
+                        "receipt_refs": [{ "kind": "sage_receipt", "id": sage_float }]
+                    }
+                },
+                {
+                    "local_ref": "ev.cex",
+                    "kind": "evidence",
+                    "op": "create",
+                    "payload": {
+                        "evidence_kind": "counterexample",
+                        "supports": ["$new:ta.an_to_fps"],
+                        "refutation_scope": "adapter",
+                        "broken_guards": ["g_conv"],
+                        "witness_summary": {
+                            "assignment": { "x": "1" },
+                            "expected_if_valid": "收敛到 -1",
+                            "actual": "部分和发散到 +infty"
+                        },
+                        "caveats": ["仅否定 |x| >= 1/2 处代值"]
+                    }
+                },
+                {
+                    "local_ref": "ev.llm",
+                    "kind": "evidence",
+                    "op": "create",
+                    "payload": {
+                        "evidence_kind": "llm_analysis",
+                        "summary": "直觉说明（非证明）"
+                    }
+                },
+                {
+                    "local_ref": "expr.g",
+                    "kind": "expression_candidate",
+                    "op": "create",
+                    "payload": {
+                        "surface_latex": "g(t)",
+                        "dialect_scope": "$new:ds.child",
+                        "symbol_refs": ["$new:ds.child#sym/g_of_t"],
+                        "candidate_status": "disambiguated"
+                    }
+                },
+                {
+                    "local_ref": "a.sym",
+                    "kind": "alignment",
+                    "op": "create",
+                    "payload": {
+                        "source": { "dialect_scope": "$new:ds.child", "symbol_id": "g_of_t" },
+                        "target": "$new:e.decl",
+                        "relation": "notation_for",
+                        "source_context": { "dialect_scope": "$new:ds.child" },
+                        "theory_adapter": "$new:ta.an_to_fps",
+                        "target_guards": ["g_main"],
+                        "evidence_spans": [],
+                        "evidence_refs": ["$new:ev.exact"],
+                        "status": "context_checked"
+                    }
+                },
+                {
+                    "local_ref": "a.cross",
+                    "kind": "alignment",
+                    "op": "create",
+                    "payload": {
+                        "source": "$new:e.decl_an",
+                        "target": "$new:e.decl",
+                        "relation": "specializes",
+                        "source_context": { "home_theory": "$new:th.an" },
+                        "evidence_refs": ["$new:ev.exact"],
+                        "status": "partially_aligned"
+                    }
+                },
+                {
+                    "local_ref": "rb.fps",
+                    "kind": "representation_binding",
+                    "op": "create",
+                    "payload": {
+                        "dialect_scope": "$new:ds.child",
+                        "representation": "$new:r.fps",
+                        "symbol_map": [{
+                            "symbol_id": "g_of_t",
+                            "local_symbol": "g(t)",
+                            "target_expr": { "text": "$F(X)$" }
+                        }],
+                        "theory_adapter": "$new:ta.an_to_fps",
+                        "operational_profile": "$new:op.hand",
+                        "evidence_refs": ["$new:ev.exact"],
+                        "status": "context_checked"
+                    }
+                },
+                {
+                    "local_ref": "e.proof",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "proof",
+                        "home_theory": "$new:th.fps",
+                        "preferred_labels": [{ "lang": "zh", "label": "形式证明" }, { "lang": "en", "label": "Formal proof" }],
+                        "proof": {
+                            "target_declaration": "$new:e.decl",
+                            "proof_strategy_kind": "direct",
+                            "outline_steps": [{ "step_id": "s1", "summary": { "text": "展开乘积" } }],
+                            "formal_evidence_refs": ["$new:ev.exact"]
+                        }
+                    }
+                },
+                {
+                    "local_ref": "d.ta",
+                    "kind": "debt",
+                    "op": "create",
+                    "payload": {
+                        "debt_kind": "assumption_debt",
+                        "attached_to": "$new:ta.an_to_fps",
+                        "status": "open",
+                        "obligation": "补全反向收敛守卫",
+                        "quantifier": "forall t",
+                        "failure_mode": "route"
+                    }
+                }
+            ]
+        }),
+    );
+    assert!(!err, "{ok}");
+    assert_eq!(ok["status"], "staged", "{ok}");
+    let codes = diag_codes(&ok);
+    assert!(codes.contains(&"numeric_float_receipt".to_owned()), "{ok}");
+    assert!(codes.contains(&"unverified_witness".to_owned()), "{ok}");
+    assert!(codes.contains(&"non_proof_evidence".to_owned()), "{ok}");
+
+    // Auto-derived symbol_id on ds.root and trust.proof = none on ev.exact.
+    let ds_root_id = ok["staged_ids"]["ds.root"].as_str().unwrap();
+    let ds_child_id = ok["staged_ids"]["ds.child"].as_str().unwrap();
+    let ev_exact_id = ok["staged_ids"]["ev.exact"].as_str().unwrap();
+    let ta_id = ok["staged_ids"]["ta.an_to_fps"].as_str().unwrap();
+    let u_sec_id = ok["staged_ids"]["u.sec"].as_str().unwrap();
+
+    let (got_root, _) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": ds_root_id, "scope": "investigation" }),
+    );
+    assert_eq!(
+        got_root["node"]["semantic"]["local_symbols"][0]["symbol_id"],
+        "a_n"
+    );
+    let (got_ev, _) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": ev_exact_id, "scope": "investigation" }),
+    );
+    assert_eq!(got_ev["node"]["kind"], "evidence");
+    assert_eq!(
+        got_ev["node"]["semantic"]["verification_tag"],
+        "sage_receipt_backed"
+    );
+    assert_eq!(got_ev["node"]["semantic"]["trust"]["proof"], "none");
+
+    // Neighborhood: aligns edge carries source_symbol_id; child_of_scope & adapts_from/to exist.
+    let (nb, _) = call(
+        &f.server,
+        "graph.neighborhood",
+        json!({ "node_id": ds_child_id, "scope": "investigation", "depth": 1 }),
+    );
+    let edges = nb["edges"].as_array().unwrap();
+    assert!(
+        edges
+            .iter()
+            .any(|e| e["relation"] == "aligns" && e["source_symbol_id"] == "g_of_t"),
+        "{nb}"
+    );
+    assert!(
+        edges.iter().any(|e| e["relation"] == "child_of_scope"),
+        "{nb}"
+    );
+    assert!(edges.iter().any(|e| e["relation"] == "adapts_from"), "{nb}");
+
+    // Unresolved local_reference must NOT project as a `cites` edge.
+    let (nb_u, _) = call(
+        &f.server,
+        "graph.neighborhood",
+        json!({ "node_id": u_sec_id, "scope": "investigation", "depth": 1 }),
+    );
+    assert!(
+        !nb_u["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["relation"] == "cites"),
+        "{nb_u}"
+    );
+
+    // 2. Negative checks: scope_cycle, duplicate_local_symbol_id, forbidden_evidence_kind,
+    //    missing_verified_receipt, invalid_receipt_ref, invalid_enum_value,
+    //    contradictory_bidirectionality, invalid_guard_ref, inconsistent_local_reference,
+    //    forbidden_server_field (verification_tag).
+    let (bad, _) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e3-neg",
+            "rationale": "【纠错重连】E3 反向校验",
+            "proposed_objects": [
+                {
+                    "local_ref": "ds.cyc",
+                    "kind": "dialect_scope",
+                    "op": "create",
+                    "payload": {
+                        "label": "环",
+                        "anchor_unit": u_sec_id,
+                        "applies_to": "anchor_subtree",
+                        "parent_scope": "$new:ds.cyc",
+                        "conventions": [{ "key": "other", "subject": "x", "value": "1", "text": "t", "evidence_spans": [span] }],
+                        "local_symbols": [
+                            { "symbol_id": "x", "symbol": "x", "role": "variable", "meaning": "a" },
+                            { "symbol_id": "x", "symbol": "x", "role": "variable", "meaning": "b" }
+                        ]
+                    }
+                },
+                {
+                    "local_ref": "u.badref",
+                    "kind": "source_unit",
+                    "op": "create",
+                    "payload": {
+                        "kind": "remark",
+                        "display_title": "bad",
+                        "parent": null,
+                        "source_spans": [span],
+                        "completeness": "complete",
+                        "local_references": [{
+                            "ref_id": "r1",
+                            "surface_form": "see 1",
+                            "source_span": span,
+                            "candidate_targets": [],
+                            "status": "resolved",
+                            "resolution_reason": "empty"
+                        }]
+                    }
+                },
+                {
+                    "local_ref": "ev.no_lean",
+                    "kind": "evidence",
+                    "op": "create",
+                    "payload": { "evidence_kind": "kernel_certificate" }
+                },
+                {
+                    "local_ref": "ev.bad_guard",
+                    "kind": "evidence",
+                    "op": "create",
+                    "payload": {
+                        "evidence_kind": "counterexample",
+                        "supports": [ta_id],
+                        "refutation_scope": "adapter",
+                        "broken_guards": ["does_not_exist"],
+                        "witness_summary": { "assignment": { "x": "2" }, "expected_if_valid": "a", "actual": "b" }
+                    }
+                },
+                {
+                    "local_ref": "ev.bad_sage",
+                    "kind": "evidence",
+                    "op": "create",
+                    "payload": {
+                        "evidence_kind": "computation",
+                        "receipt_refs": [{ "kind": "sage_receipt", "id": format!("mathscape:sage-receipt/{}", "a".repeat(64)) }]
+                    }
+                },
+                {
+                    "local_ref": "ta.bidir",
+                    "kind": "theory_adapter",
+                    "op": "create",
+                    "payload": {
+                        "label": "非法双向",
+                        "source": ds_child_id,
+                        "target_theory": ok["staged_ids"]["th.fps"],
+                        "directionality": "bidirectional",
+                        "symbol_map": [{ "source_symbol": "g", "target_expr": { "text": "$F$" } }],
+                        "lost_information": [{ "short": "r", "claim": "loss", "direction": "source_has_target_lacks" }]
+                    }
+                },
+                {
+                    "local_ref": "op.bad_enum",
+                    "kind": "operational_profile",
+                    "op": "create",
+                    "payload": {
+                        "representation_core": ok["staged_ids"]["r.fps"],
+                        "label": "bad",
+                        "granularity": "L99"
+                    }
+                },
+                {
+                    "local_ref": "ev.forged",
+                    "kind": "evidence",
+                    "op": "create",
+                    "payload": {
+                        "evidence_kind": "llm_analysis",
+                        "summary": "x",
+                        "verification_tag": "forged"
+                    }
+                },
+                {
+                    "local_ref": "ev.human",
+                    "kind": "evidence",
+                    "op": "create",
+                    "payload": { "evidence_kind": "human_review" }
+                }
+            ]
+        }),
+    );
+    assert_eq!(bad["status"], "blocked", "{bad}");
+    let bad_codes = diag_codes(&bad);
+    for expected in [
+        "forbidden_evidence_kind",
+        "forbidden_server_field",
+        "invalid_enum_value",
+        "invalid_receipt_ref",
+    ] {
+        assert!(
+            bad_codes.contains(&expected.to_owned()),
+            "missing {expected} in {bad_codes:?}"
+        );
+    }
+
+    // Planner-level negative checks (separate request with valid precheck/receipts).
+    let (bad2, _) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e3-neg-plan",
+            "rationale": "【纠错重连】E3 规划器反向校验",
+            "proposed_objects": [
+                {
+                    "local_ref": "ds.cyc",
+                    "kind": "dialect_scope",
+                    "op": "create",
+                    "payload": {
+                        "label": "环",
+                        "anchor_unit": u_sec_id,
+                        "applies_to": "anchor_subtree",
+                        "parent_scope": "$new:ds.cyc",
+                        "conventions": [{ "key": "other", "subject": "x", "value": "1", "text": "t", "evidence_spans": [span] }],
+                        "local_symbols": [
+                            { "symbol_id": "x", "symbol": "x", "role": "variable", "meaning": "a" },
+                            { "symbol_id": "x", "symbol": "x", "role": "variable", "meaning": "b" }
+                        ]
+                    }
+                },
+                {
+                    "local_ref": "u.badref",
+                    "kind": "source_unit",
+                    "op": "create",
+                    "payload": {
+                        "kind": "remark",
+                        "display_title": "bad",
+                        "parent": null,
+                        "source_spans": [span],
+                        "completeness": "complete",
+                        "local_references": [{
+                            "ref_id": "r1",
+                            "surface_form": "see 1",
+                            "source_span": span,
+                            "candidate_targets": [],
+                            "status": "resolved",
+                            "resolution_reason": "empty"
+                        }]
+                    }
+                },
+                {
+                    "local_ref": "ev.no_lean",
+                    "kind": "evidence",
+                    "op": "create",
+                    "payload": { "evidence_kind": "kernel_certificate" }
+                },
+                {
+                    "local_ref": "ev.bad_guard",
+                    "kind": "evidence",
+                    "op": "create",
+                    "payload": {
+                        "evidence_kind": "counterexample",
+                        "supports": [ta_id],
+                        "refutation_scope": "adapter",
+                        "broken_guards": ["does_not_exist"],
+                        "witness_summary": { "assignment": { "x": "2" }, "expected_if_valid": "a", "actual": "b" }
+                    }
+                },
+                {
+                    "local_ref": "ta.bidir",
+                    "kind": "theory_adapter",
+                    "op": "create",
+                    "payload": {
+                        "label": "非法双向",
+                        "source": ds_child_id,
+                        "target_theory": ok["staged_ids"]["th.fps"],
+                        "directionality": "bidirectional",
+                        "symbol_map": [{ "source_symbol": "g", "target_expr": { "text": "$F$" } }],
+                        "lost_information": [{ "short": "r", "claim": "loss", "direction": "source_has_target_lacks" }]
+                    }
+                },
+                {
+                    "local_ref": "rb.bad_sym",
+                    "kind": "representation_binding",
+                    "op": "create",
+                    "payload": {
+                        "dialect_scope": ds_child_id,
+                        "representation": ok["staged_ids"]["r.fps"],
+                        "symbol_map": [{ "symbol_id": "missing_sid", "local_symbol": "z", "target_expr": { "text": "$Z$" } }],
+                        "evidence_spans": [span],
+                        "status": "context_checked"
+                    }
+                }
+            ]
+        }),
+    );
+    assert_eq!(bad2["status"], "blocked", "{bad2}");
+    let bad2_codes = diag_codes(&bad2);
+    for expected in [
+        "scope_cycle",
+        "duplicate_local_symbol_id",
+        "inconsistent_local_reference",
+        "missing_verified_receipt",
+        "invalid_guard_ref",
+        "contradictory_bidirectionality",
+        "referenced_local_symbol",
+    ] {
+        assert!(
+            bad2_codes.contains(&expected.to_owned()),
+            "missing {expected} in {bad2_codes:?}"
+        );
+    }
 }

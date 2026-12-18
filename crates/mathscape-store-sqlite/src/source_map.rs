@@ -550,6 +550,44 @@ pub(super) fn map_objects(
         .collect()
 }
 
+pub(super) fn map_objects_by_id(
+    connection: &rusqlite::Connection,
+    ids: &[String],
+) -> Result<Vec<StoredMapObject>, SqliteStoreError> {
+    let mut statement = connection.prepare(
+        "SELECT o.object_id, o.current_revision, o.entity_kind, o.object_shape, r.lifecycle, r.payload_json
+         FROM map_objects o JOIN map_object_revisions r
+           ON r.object_id = o.object_id AND r.revision_id = o.current_revision
+         WHERE o.object_id = ?1",
+    )?;
+    let mut out = Vec::new();
+    for id in ids {
+        let row = statement
+            .query_row([id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                ))
+            })
+            .optional()?;
+        if let Some((stable_id, revision_id, kind, shape, lifecycle, payload)) = row {
+            out.push(StoredMapObject {
+                stable_id: StableId::parse(stable_id)?,
+                revision_id: RevisionId::parse(revision_id)?,
+                kind: serde_json::from_value(Value::String(kind))?,
+                relation: shape == "relation",
+                payload: serde_json::from_str(&payload)?,
+                lifecycle: crate::parse_lifecycle(&lifecycle)?,
+            });
+        }
+    }
+    Ok(out)
+}
+
 pub(super) fn source_map_snapshot(
     connection: &rusqlite::Connection,
 ) -> Result<SourceMapSnapshot, SqliteStoreError> {

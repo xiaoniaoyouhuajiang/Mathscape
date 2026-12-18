@@ -1231,6 +1231,18 @@ test.describe("S1 sandbox shell", () => {
     await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-pdf-notes"))).toContain("is-out-of-focus");
     await expect(capsule.getByRole("button", { name: "地图" })).toHaveAttribute("aria-pressed", "true");
     await page.screenshot({ path: "../.test-runs/inquiry-map-lens.png" });
+    // A node focus and the lens share the focus bar: entering one leaves the other.
+    await page.evaluate(() => window.appHarness.selectNode("r-unit-thm"));
+    await page.locator("#node-detail").getByRole("button", { name: "以此为中心聚焦" }).click();
+    await expect(page.locator("#focus-bar")).toBeVisible();
+    await expect(lensBar).toBeHidden();
+    await expect(capsule.getByRole("button", { name: "地图" })).toHaveAttribute("aria-pressed", "false");
+    expect(await page.evaluate(() => window.appHarness.withClass("is-focus-root"))).toEqual(["r-unit-thm"]);
+    await capsule.getByRole("button", { name: "地图" }).click();
+    await expect(lensBar).toBeVisible();
+    await expect(page.locator("#focus-bar")).toBeHidden();
+    expect(await page.evaluate(() => window.appHarness.withClass("is-focus-root"))).toEqual([]);
+    await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-pdf-notes"))).toContain("is-out-of-focus");
     await lensBar.getByRole("button", { name: "退出透镜" }).click();
     await expect(lensBar).toBeHidden();
     await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-pdf-notes"))).not.toContain("is-out-of-focus");
@@ -1322,6 +1334,101 @@ test.describe("S1 sandbox shell", () => {
     await panel.getByRole("button", { name: "重新打开" }).click();
     await expect(panel.getByRole("button", { name: "标为已理解" })).toBeEnabled();
     await expect(panel.locator(".inquiry-receipt")).toHaveCount(3);
+  });
+
+  test("R3: a receipt covers accepted objects only, pinned to the revision the user confirmed", async ({ page }) => {
+    await page.locator("#sandbox-button").click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
+    await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    const panel = dock.locator(".inquiry-inline");
+    const toggle = dock.getByRole("button", { name: "我的问题" });
+    await toggle.click();
+    await panel.locator(".inquiry-inline-text").fill("两本书里的 1/(1-x) 是同一个对象吗？");
+    await panel.locator(".inquiry-inline-text").press("Enter");
+    await expect(dock.locator(".inquiry-focus-capsule")).toBeVisible();
+    if (!(await panel.evaluate(node => node.classList.contains("is-open")))) await toggle.click();
+    await expect(panel).toHaveClass(/is-open/);
+    if (await panel.getByRole("button", { name: "＋ 记一条回执" }).count() === 0) await panel.getByRole("button", { name: "展开详情" }).click();
+    await panel.getByRole("button", { name: "＋ 记一条回执" }).click();
+    await panel.locator(".inquiry-receipt-body").fill("形式幂级数只看系数，不需要收敛。");
+    await panel.getByRole("button", { name: "保存回执" }).click();
+    const receipt = panel.locator(".inquiry-receipt").first();
+    await expect(receipt).toContainText("提案接受后");
+
+    // After a partial accept: A and B are in the map, C is still staged; an
+    // older receipt linked the whole proposal.
+    const reopen = async () => {
+      await toggle.click();
+      await expect(panel).not.toHaveClass(/is-open/);
+      await toggle.click();
+      await expect(panel).toHaveClass(/is-open/);
+      if (await panel.locator(".inquiry-receipt").count() === 0) await panel.getByRole("button", { name: "展开详情" }).click();
+    };
+    const seed = (revisionA: string) => page.evaluate((revision) => {
+      const inquiry = window.appHarness.inquiryBoard.inquiries[0] as Record<string, unknown> & { serving: unknown[]; receipts: Array<Record<string, unknown>> };
+      inquiry.serving = [{ changeSetId: "mathscape:change-set/r3", investigationId: "sandbox:sbx_demo", title: "【共享对齐】两种 1/(1-x)", state: "staged",
+        origin: "proposal", recordedAt: "t1", objects: ["obj-a", "obj-b", "obj-c"], acceptedObjects: ["obj-a", "obj-b"] }];
+      inquiry.objects = [
+        { objectId: "obj-a", label: "形式幂级数 1/(1-x)", kind: "SemanticEntity", currentRevision: revision, retired: false },
+        { objectId: "obj-b", label: "收敛域 |x|<1", kind: "SemanticEntity", currentRevision: "rev-b1", retired: false },
+      ];
+      if (!inquiry.receipts[0].legacy_seeded) {
+        inquiry.receipts[0].covers = ["mathscape:change-set/r3"];
+        inquiry.receipts[0].legacy_seeded = true;
+      }
+    }, revisionA);
+    // The review page announces the accept; the open panel follows without a reopen.
+    await seed("rev-a1");
+    await page.evaluate(() => window.appHarness.mapChanged());
+    const chips = receipt.locator(".inquiry-receipt-covers").first();
+    await expect(chips.locator(".inquiry-cover-chip")).toHaveText(["形式幂级数 1/(1-x)", "收敛域 |x|<1"]);
+    await expect(receipt.locator(".inquiry-cover-chip.is-legacy")).toContainText("两种 1/(1-x)");
+    // Typing a new question is never re-rendered away; the refresh waits until the box loses focus.
+    const box = panel.locator(".inquiry-inline-text");
+    await box.fill("还没写完的问题");
+    await page.evaluate(() => {
+      const inquiry = window.appHarness.inquiryBoard.inquiries[0] as Record<string, unknown>;
+      (inquiry.objects as Array<Record<string, unknown>>).push({ objectId: "obj-d", label: "新接受的对象 D", kind: "SemanticEntity", currentRevision: "rev-d1", retired: false });
+      ((inquiry.serving as Array<Record<string, unknown>>)[0].acceptedObjects as string[]).push("obj-d");
+      window.appHarness.mapChanged();
+    });
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("还没写完的问题");
+    await expect(chips.locator(".inquiry-cover-chip")).toHaveCount(2);
+    await panel.locator(".inquiry-receipt-body-view").first().click();
+    await expect(chips.locator(".inquiry-cover-chip")).toHaveCount(3);
+    await expect(box).toHaveValue("还没写完的问题");
+    // The legacy link marks nothing on the map lens.
+    const covered = () => page.evaluate(() => (window.appHarness.inquiryBoard.inquiries[0].receipts[0].covered_objects ?? []) as Array<{ object_id: string; revision_id: string }>);
+
+    // Acting inside the panel keeps the user's place instead of jumping to the top.
+    const scroller = panel.locator(".inquiry-inline-content");
+    await page.setViewportSize({ width: 1400, height: 620 });
+    const chipA = chips.getByRole("button", { name: "形式幂级数 1/(1-x)" });
+    await chipA.scrollIntoViewIfNeeded();
+    const before = await scroller.evaluate(node => node.scrollTop);
+    expect(before).toBeGreaterThan(0);
+    await chipA.click();
+    await expect(chipA).toHaveAttribute("aria-pressed", "true");
+    expect(Math.abs((await scroller.evaluate(node => node.scrollTop)) - before)).toBeLessThan(4);
+    await expect.poll(covered).toEqual([{ object_id: "obj-a", revision_id: "rev-a1" }]);
+
+    // The object is edited later: the receipt still points at what the user explained.
+    await seed("rev-a2");
+    await reopen();
+    await expect(receipt).toContainText("对象已修改，覆盖的是旧版本");
+    await expect(receipt.locator(".inquiry-cover-chip.is-changed")).toHaveCount(1);
+    await receipt.screenshot({ path: "../.test-runs/inquiry-receipt-cover-changed.png" });
+    await receipt.getByRole("button", { name: "按当前版本确认" }).click();
+    await expect.poll(covered).toEqual([{ object_id: "obj-a", revision_id: "rev-a2" }]);
+    await expect(receipt).not.toContainText("覆盖的是旧版本");
+
+    // The earlier whole-proposal link can be removed, never re-added.
+    await receipt.locator(".inquiry-cover-chip.is-legacy").click();
+    await expect(receipt.locator(".inquiry-cover-chip.is-legacy")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => window.appHarness.inquiryBoard.inquiries[0].receipts[0].covers)).toEqual([]);
   });
 
   test("Curation: start from a question, pick from the list and import; the agent's request waits for approval", async ({ page }) => {

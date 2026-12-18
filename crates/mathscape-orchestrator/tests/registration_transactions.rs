@@ -574,6 +574,7 @@ fn manual_retirement_cascades_one_endpoint_relation_and_supports_span_lifecycle(
                     parent: None,
                     source_spans: vec![id("span").to_string()],
                     completeness: UnitCompleteness::Complete,
+                    local_references: vec![],
                 },
             },
             UserChangeOperation::CreateSourceRelation {

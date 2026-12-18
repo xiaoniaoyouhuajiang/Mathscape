@@ -7,6 +7,12 @@
 //! the user's self-assessment and what it covers change later. Agents give
 //! listener feedback in a dialogue round; Desktop copies that reply here.
 //! Nothing here touches the map.
+//!
+//! What a receipt covers (migration 0035, docs/proposals/expansion-flow-v0.2.md
+//! §9, decision V1): only accepted map objects, each pinned to the revision
+//! current when the user confirmed it. Staged proposal items cannot be covered.
+//! Older receipts may still list whole change sets in `covers`; those are kept
+//! as they were and may only be removed, never added.
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -20,6 +26,8 @@ const MAX_COVERS: usize = 40;
 const MAX_SHELF_REFS: usize = 20;
 const MAX_SHELF_PATH_CHARS: usize = 320;
 const MAX_FEEDBACK_ROUNDS: usize = 20;
+/// Lifecycles of a map object revision that can no longer be newly covered.
+const RETIRED_LIFECYCLES: [&str; 3] = ["deprecated", "superseded", "rejected"];
 
 /// What the user produced. Grouped in Desktop as explanation (`explain_back`,
 /// `essay`, `note`), example (`worked_example`, `exercise`), `ink` and code
@@ -136,6 +144,16 @@ pub struct ListenerFeedback {
     pub at: String,
 }
 
+/// An accepted map object a receipt covers, pinned to the revision the user
+/// confirmed. A later edit of the object leaves this revision behind until the
+/// user reconfirms it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoveredObject {
+    pub object_id: String,
+    pub revision_id: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct InquiryReceipt {
     pub receipt_id: String,
@@ -144,8 +162,12 @@ pub struct InquiryReceipt {
     /// Frozen text or code; for `ink`, an optional caption.
     pub body: String,
     pub source: ReceiptSource,
-    /// Change sets (serving the inquiry) this demonstration covers.
+    /// Legacy: whole change sets an older receipt covers. Kept as recorded;
+    /// it can only shrink.
     pub covers: Vec<String>,
+    /// Accepted map objects this demonstration covers, with confirmed revisions.
+    #[serde(default)]
+    pub covered_objects: Vec<CoveredObject>,
     /// Problem shelf files (`shelf/...`) cited by this demonstration receipt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub referenced_shelf_paths: Vec<String>,
@@ -168,8 +190,12 @@ pub struct NewReceipt {
     #[serde(default)]
     pub body: String,
     pub source: ReceiptSource,
+    /// Must stay empty: new receipts cover accepted objects only.
     #[serde(default)]
     pub covers: Vec<String>,
+    /// Accepted map object ids; the store pins each to its current revision.
+    #[serde(default)]
+    pub covered_objects: Vec<String>,
     #[serde(default)]
     pub referenced_shelf_paths: Vec<String>,
     #[serde(default)]
@@ -177,7 +203,9 @@ pub struct NewReceipt {
 }
 
 /// What the user may change after recording: the self-assessment (`Some(None)`
-/// clears it), covered change sets, and referenced shelf files.
+/// clears it), legacy change sets (removal only), covered objects (kept ids
+/// keep their pinned revision, new ids take the current one), objects to
+/// reconfirm at their current revision, and referenced shelf files.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptUpdate {
@@ -186,6 +214,10 @@ pub struct ReceiptUpdate {
     pub self_assessment: Option<Option<SelfAssessment>>,
     #[serde(default)]
     pub covers: Option<Vec<String>>,
+    #[serde(default)]
+    pub covered_objects: Option<Vec<String>>,
+    #[serde(default)]
+    pub reconfirm_objects: Vec<String>,
     #[serde(default)]
     pub referenced_shelf_paths: Option<Vec<String>>,
 }
@@ -212,7 +244,7 @@ mod double_option {
 
 const SELECT_RECEIPT: &str = "SELECT receipt_id, inquiry_id, form, body, source_json, covers_json,
     self_assessment, listener_feedback_json, withdrawn_at, created_by, created_at, updated_at,
-    referenced_shelf_paths_json
+    referenced_shelf_paths_json, covered_objects_json
     FROM inquiry_receipts";
 
 pub(crate) fn validate_schema(connection: &Connection) -> Result<(), SqliteStoreError> {
@@ -254,6 +286,7 @@ fn read_receipts(
             row.get::<_, String>(10)?,
             row.get::<_, String>(11)?,
             row.get::<_, String>(12)?,
+            row.get::<_, String>(13)?,
         ))
     })?;
     rows.map(|row| {
@@ -271,6 +304,7 @@ fn read_receipts(
             at,
             up,
             shelf_refs,
+            objects,
         ) = row?;
         Ok(InquiryReceipt {
             receipt_id: id,
@@ -279,6 +313,7 @@ fn read_receipts(
             body,
             source: serde_json::from_str(&source)?,
             covers: serde_json::from_str(&covers)?,
+            covered_objects: serde_json::from_str(&objects)?,
             referenced_shelf_paths: serde_json::from_str(&shelf_refs)?,
             self_assessment: assessment
                 .as_deref()
@@ -347,30 +382,94 @@ pub(crate) fn answered_children_understood_receipt_ids(
     Ok(ids.collect::<Result<_, _>>()?)
 }
 
-fn check_covers(
-    connection: &Connection,
+/// Legacy change-set covers can only be removed (V1): the result must be a
+/// subset of what the receipt already lists.
+fn check_legacy_covers(
+    previous: &[String],
     covers: &[String],
 ) -> Result<Vec<String>, SqliteStoreError> {
-    if covers.len() > MAX_COVERS {
-        return Err(invariant(format!(
-            "a receipt covers at most {MAX_COVERS} change sets"
-        )));
-    }
     let mut out: Vec<String> = vec![];
     for id in covers.iter().map(|id| id.trim()) {
-        let exists: Option<i64> = connection
-            .query_row(
-                "SELECT 1 FROM proposed_change_sets WHERE change_set_id = ?1",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if exists.is_none() {
-            return Err(invariant(format!("change set {id} does not exist")));
+        if !previous.iter().any(|kept| kept == id) {
+            return Err(invariant(format!(
+                "change set {id} cannot be added; a receipt covers accepted map objects only"
+            )));
         }
         if !out.iter().any(|seen| seen == id) {
             out.push(id.to_owned());
         }
+    }
+    Ok(out)
+}
+
+/// Current revision of an accepted, still live map object.
+fn live_object_revision(
+    connection: &Connection,
+    object_id: &str,
+) -> Result<String, SqliteStoreError> {
+    let row: Option<(String, String)> = connection
+        .query_row(
+            "SELECT o.current_revision, r.lifecycle
+             FROM map_objects o JOIN map_object_revisions r
+               ON r.object_id = o.object_id AND r.revision_id = o.current_revision
+             WHERE o.object_id = ?1",
+            [object_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match row {
+        None => Err(invariant(format!(
+            "{object_id} is not an accepted map object; accept it before covering it"
+        ))),
+        Some((_, lifecycle)) if RETIRED_LIFECYCLES.contains(&lifecycle.as_str()) => Err(invariant(
+            format!("{object_id} is retired ({lifecycle}) and cannot be covered"),
+        )),
+        Some((revision, _)) => Ok(revision),
+    }
+}
+
+/// Resolves the requested object ids against the map. Ids already covered keep
+/// their pinned revision unless reconfirmed; new and reconfirmed ids must be
+/// accepted and live, and take the current revision.
+fn check_covered_objects(
+    connection: &Connection,
+    previous: &[CoveredObject],
+    requested: &[String],
+    reconfirm: &[String],
+) -> Result<Vec<CoveredObject>, SqliteStoreError> {
+    let mut out: Vec<CoveredObject> = vec![];
+    for id in requested.iter().map(|id| id.trim()) {
+        if id.is_empty() {
+            return Err(invariant("a covered object id is empty"));
+        }
+        if out.iter().any(|seen| seen.object_id == id) {
+            continue;
+        }
+        let kept = previous.iter().find(|object| object.object_id == id);
+        let revision_id = match kept {
+            Some(object) if !reconfirm.iter().any(|again| again.trim() == id) => {
+                object.revision_id.clone()
+            }
+            _ => live_object_revision(connection, id)?,
+        };
+        out.push(CoveredObject {
+            object_id: id.to_owned(),
+            revision_id,
+        });
+    }
+    if let Some(stray) = reconfirm
+        .iter()
+        .map(|id| id.trim())
+        .find(|id| !out.iter().any(|object| object.object_id == *id))
+    {
+        return Err(invariant(format!(
+            "{stray} is not covered by this receipt and cannot be reconfirmed"
+        )));
+    }
+    if out.len() > MAX_COVERS {
+        return Err(invariant(format!(
+            "a receipt covers at most {MAX_COVERS} map objects"
+        )));
     }
     Ok(out)
 }
@@ -482,13 +581,14 @@ pub(crate) fn create_receipt(
     let inquiry = get_inquiry(&tx, &input.inquiry_id)?
         .ok_or_else(|| invariant(format!("inquiry {} does not exist", input.inquiry_id)))?;
     check_source(&tx, input.form, &body, &input.source)?;
-    let covers = check_covers(&tx, &input.covers)?;
+    let covers = check_legacy_covers(&[], &input.covers)?;
+    let covered_objects = check_covered_objects(&tx, &[], &input.covered_objects, &[])?;
     let shelf_refs = check_shelf_paths(&input.referenced_shelf_paths)?;
     tx.execute(
         "INSERT INTO inquiry_receipts(receipt_id, inquiry_id, form, body, source_json,
              covers_json, self_assessment, listener_feedback_json, withdrawn_at, created_by,
-             created_at, updated_at, referenced_shelf_paths_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '[]', NULL, ?8, ?9, ?9, ?10)",
+             created_at, updated_at, referenced_shelf_paths_json, covered_objects_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '[]', NULL, ?8, ?9, ?9, ?10, ?11)",
         params![
             receipt_id,
             inquiry.inquiry_id,
@@ -500,6 +600,7 @@ pub(crate) fn create_receipt(
             created_by,
             at,
             serde_json::to_string(&shelf_refs)?,
+            serde_json::to_string(&covered_objects)?,
         ],
     )?;
     let created = get_receipt(&tx, receipt_id)?.ok_or_else(|| invariant("receipt vanished"))?;
@@ -574,20 +675,38 @@ pub(crate) fn update_receipt(
         receipt.self_assessment = assessment;
     }
     if let Some(covers) = &update.covers {
-        receipt.covers = check_covers(&tx, covers)?;
+        receipt.covers = check_legacy_covers(&receipt.covers, covers)?;
+    }
+    if update.covered_objects.is_some() || !update.reconfirm_objects.is_empty() {
+        let requested: Vec<String> = match &update.covered_objects {
+            Some(ids) => ids.clone(),
+            None => receipt
+                .covered_objects
+                .iter()
+                .map(|object| object.object_id.clone())
+                .collect(),
+        };
+        receipt.covered_objects = check_covered_objects(
+            &tx,
+            &receipt.covered_objects,
+            &requested,
+            &update.reconfirm_objects,
+        )?;
     }
     if let Some(shelf_refs) = &update.referenced_shelf_paths {
         receipt.referenced_shelf_paths = check_shelf_paths(shelf_refs)?;
     }
     tx.execute(
         "UPDATE inquiry_receipts
-         SET self_assessment = ?2, covers_json = ?3, referenced_shelf_paths_json = ?4, updated_at = ?5
+         SET self_assessment = ?2, covers_json = ?3, referenced_shelf_paths_json = ?4,
+             covered_objects_json = ?5, updated_at = ?6
          WHERE receipt_id = ?1",
         params![
             receipt.receipt_id,
             receipt.self_assessment.map(SelfAssessment::as_str),
             serde_json::to_string(&receipt.covers)?,
             serde_json::to_string(&receipt.referenced_shelf_paths)?,
+            serde_json::to_string(&receipt.covered_objects)?,
             at,
         ],
     )?;

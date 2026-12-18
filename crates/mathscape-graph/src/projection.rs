@@ -104,6 +104,20 @@ pub enum ProjectionRelationKind {
     LocatedAt,
     /// Proof-local layer (E2): a `ProofContext` referencing an assumption's `ExpressionCandidate`.
     UsesExpression,
+    /// Local semantics / evidence / adapter layer (E3): a child `DialectScope` pointing to its parent scope.
+    ChildOfScope,
+    /// E3: an `Evidence` record pointing to an object it supports.
+    Evidences,
+    /// E3: a semantic/proof/adapter node pointing to supporting `Evidence`.
+    SupportedBy,
+    /// E3: an `Evidence` record backed by a `SourceSpan`.
+    BackedBySpan,
+    /// E3: an `OperationalProfile` attached to a `RepresentationCore`.
+    ProfileOf,
+    /// E3: a `TheoryAdapter` mapping from a `DialectScope` or `SemanticEntity(theory)`.
+    AdaptsFrom,
+    /// E3: a `TheoryAdapter` mapping into a target `SemanticEntity(theory)`.
+    AdaptsTo,
     #[default]
     Unknown,
 }
@@ -153,8 +167,14 @@ impl ProjectionRelationKind {
     /// Classifies the epistemological hop type of this relation kind.
     pub const fn hop_class(self) -> HopClass {
         match self {
-            Self::Conversion | Self::LocatedIn | Self::ContainsSpan => HopClass::Plumbing,
-            Self::DebtOn | Self::ScopeOf => HopClass::ContextAttach,
+            Self::Conversion | Self::LocatedIn | Self::ContainsSpan | Self::BackedBySpan => {
+                HopClass::Plumbing
+            }
+            Self::DebtOn
+            | Self::ScopeOf
+            | Self::ChildOfScope
+            | Self::Evidences
+            | Self::SupportedBy => HopClass::ContextAttach,
             Self::HasPart => HopClass::Hierarchy,
             Self::States
             | Self::Proves
@@ -173,7 +193,10 @@ impl ProjectionRelationKind {
             | Self::ProvesDeclaration
             | Self::UsesMethod
             | Self::InstantiatedBy
-            | Self::UsesRepresentation => HopClass::SemanticBridge,
+            | Self::UsesRepresentation
+            | Self::ProfileOf
+            | Self::AdaptsFrom
+            | Self::AdaptsTo => HopClass::SemanticBridge,
             Self::InTheory => HopClass::ContainerHub,
             Self::HasProofRoot
             | Self::HasProofStep

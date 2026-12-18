@@ -156,11 +156,35 @@ pub(crate) fn prepare(
         });
     }
     payload.insert("inquiry".into(), inquiry_json);
+    let covered_ids: Vec<String> = receipt
+        .covered_objects
+        .iter()
+        .map(|object| object.object_id.clone())
+        .collect();
+    let briefs = crate::inquiries::map_object_briefs(
+        store,
+        &covered_ids,
+        mathscape_domain::DisplayLang::Zh,
+    )?;
+    let covers_objects: Vec<Value> = receipt
+        .covered_objects
+        .iter()
+        .map(|object| {
+            let brief = briefs.iter().find(|brief| brief.object_id == object.object_id);
+            json!({
+                "object_id": object.object_id,
+                "label": brief.map(|brief| brief.label.as_str()),
+                "revision_id": object.revision_id,
+                "changed_since": brief.is_some_and(|brief| brief.current_revision != object.revision_id),
+            })
+        })
+        .collect();
     let mut item = json!({
         "receipt_id": receipt.receipt_id,
         "form": receipt.form,
         "source": receipt.source,
         "covers_change_sets": receipt.covers,
+        "covers_objects": covers_objects,
         "self_assessment": receipt.self_assessment,
         "earlier_listening_rounds": receipt.listener_feedback.len(),
         "body": "in the user message of this turn",

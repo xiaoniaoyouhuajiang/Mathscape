@@ -130,4 +130,27 @@ describe("semantic claims (逐条对照)", () => {
     expect(exprClaims[0].text).toBe("$x = b / a$");
     expect(exprClaims[0].anchors).toHaveLength(1);
   });
+
+  it("extracts checkable claims for E3 evidence and theory_adapter objects", () => {
+    const evClaims = semanticClaims("evidence", {
+      evidence_kind: "counterexample",
+      summary: "x = 2 时发散",
+      witness_summary: { expected_if_valid: "收敛", actual: "发散" },
+      source_spans: ["$new:s1"],
+    }, [anchor("s1", "当 |x| < 1 时收敛")]);
+    expect(evClaims).toHaveLength(1);
+    expect(evClaims[0].label).toBe("证据 · counterexample");
+    expect(evClaims[0].text).toContain("发散");
+    expect(evClaims[0].anchors).toHaveLength(1);
+
+    const taClaims = semanticClaims("theory_adapter", {
+      symbol_map: [{ source_symbol: "g(t)", source_symbol_id: "g_sym", target_expr: { text: "$F(X)$", evidence_spans: ["s1"] } }],
+      lost_information: [{ short: "丢弃收敛域", claim: "仅保留形式系数" }],
+    }, [anchor("s1", "g(t)")]);
+    expect(taClaims.map((c) => c.label)).toEqual([
+      "适配器符号 · g(t) (#g_sym)",
+      "适配器信息损失 · 丢弃收敛域",
+    ]);
+    expect(taClaims[0].anchors).toHaveLength(1);
+  });
 });

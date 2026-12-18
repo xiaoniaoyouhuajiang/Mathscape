@@ -67,6 +67,9 @@ export const SEMANTIC_NODE_KINDS: ReadonlySet<string> = new Set([
   "RepresentationCore",
   "DialectScope",
   "Debt",
+  "Evidence",
+  "OperationalProfile",
+  "TheoryAdapter",
 ]);
 export const SEMANTIC_RELATION_KINDS: ReadonlySet<string> = new Set([
   "Alignment",
@@ -75,6 +78,9 @@ export const SEMANTIC_RELATION_KINDS: ReadonlySet<string> = new Set([
   "RepresentationCore",
   "Debt",
   "DialectScope",
+  "Evidence",
+  "OperationalProfile",
+  "TheoryAdapter",
 ]);
 
 /** E-D2: proof-local nodes and edges stay collapsed off the main canvas by default. */
@@ -151,6 +157,7 @@ export class GraphController {
   private focusScope: ReadonlySet<string> | null = null;
   private focusRelationScope: ReadonlySet<string> | null = null;
   /** Temporary scope override from Map-Linked Review Drawer, kept separate so closing review restores Focus Mode. */
+  private readonly rootFocusListeners: Array<() => void> = [];
   private customFocusScope: {
     nodeIds: ReadonlySet<string>;
     relationIds: ReadonlySet<string> | null;
@@ -317,7 +324,13 @@ export class GraphController {
     }
   }
 
+  /** Runs before a root-node focus starts, so other focus modes can step aside. */
+  onRootFocusEnter(listener: () => void): void {
+    this.rootFocusListeners.push(listener);
+  }
+
   setFocus(id: string, depth?: FocusDepth, lens?: FocusLens): void {
+    for (const listener of this.rootFocusListeners) listener();
     if (this.studyActive) {
       this.studyActive = false;
       this.studyMaterialId = null;
@@ -435,7 +448,10 @@ export class GraphController {
         node.domain_kind === "SemanticEntity" ||
         node.domain_kind === "RepresentationCore" ||
         node.domain_kind === "DialectScope" ||
-        node.domain_kind === "Debt")
+        node.domain_kind === "Debt" ||
+        node.domain_kind === "Evidence" ||
+        node.domain_kind === "OperationalProfile" ||
+        node.domain_kind === "TheoryAdapter")
     );
   }
 

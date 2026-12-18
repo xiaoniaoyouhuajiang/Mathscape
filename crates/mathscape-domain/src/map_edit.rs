@@ -125,6 +125,34 @@ pub enum UserChangeOperation {
         expected_revision: String,
         changes: ExpressionCandidateChanges,
     },
+    // ---- evidence, operational profiles & theory adapters (EMIR E3)
+    CreateEvidence {
+        object_id: String,
+        draft: EvidenceDraft,
+    },
+    EditEvidence {
+        object_id: String,
+        expected_revision: String,
+        changes: EvidenceChanges,
+    },
+    CreateOperationalProfile {
+        object_id: String,
+        draft: OperationalProfileDraft,
+    },
+    EditOperationalProfile {
+        object_id: String,
+        expected_revision: String,
+        changes: OperationalProfileChanges,
+    },
+    CreateTheoryAdapter {
+        object_id: String,
+        draft: TheoryAdapterDraft,
+    },
+    EditTheoryAdapter {
+        object_id: String,
+        expected_revision: String,
+        changes: TheoryAdapterChanges,
+    },
     /// User-only: explicit alignment review on the review page. Never the
     /// side effect of accepting a proposal; no proposal compiles to it.
     SetAlignmentReview {
@@ -185,6 +213,12 @@ impl UserChangeOperation {
             | Self::EditProofTransition { object_id, .. }
             | Self::CreateExpressionCandidate { object_id, .. }
             | Self::EditExpressionCandidate { object_id, .. }
+            | Self::CreateEvidence { object_id, .. }
+            | Self::EditEvidence { object_id, .. }
+            | Self::CreateOperationalProfile { object_id, .. }
+            | Self::EditOperationalProfile { object_id, .. }
+            | Self::CreateTheoryAdapter { object_id, .. }
+            | Self::EditTheoryAdapter { object_id, .. }
             | Self::SetAlignmentReview { object_id, .. }
             | Self::SetRepresentationBindingReview { object_id, .. }
             | Self::SetDebtSettlement { object_id, .. }
@@ -220,7 +254,10 @@ impl UserChangeOperation {
             | Self::CreateProofContext { object_id, .. }
             | Self::CreateProofState { object_id, .. }
             | Self::CreateProofTransition { object_id, .. }
-            | Self::CreateExpressionCandidate { object_id, .. } => Some(object_id),
+            | Self::CreateExpressionCandidate { object_id, .. }
+            | Self::CreateEvidence { object_id, .. }
+            | Self::CreateOperationalProfile { object_id, .. }
+            | Self::CreateTheoryAdapter { object_id, .. } => Some(object_id),
             _ => None,
         }
     }
@@ -257,6 +294,15 @@ impl UserChangeOperation {
                 expected_revision, ..
             }
             | Self::EditExpressionCandidate {
+                expected_revision, ..
+            }
+            | Self::EditEvidence {
+                expected_revision, ..
+            }
+            | Self::EditOperationalProfile {
+                expected_revision, ..
+            }
+            | Self::EditTheoryAdapter {
                 expected_revision, ..
             }
             | Self::SetAlignmentReview {
@@ -323,6 +369,23 @@ impl<T> FieldChange<T> {
     }
 }
 
+/// Addressable source-local citation embedded in `SourceSemanticUnit` (E3.1a).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalReferenceDraft {
+    pub ref_id: String,
+    pub surface_form: String,
+    pub source_span: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_local_label: Option<String>,
+    #[serde(default)]
+    pub candidate_targets: Vec<String>,
+    pub status: LocalReferenceStatus,
+    pub resolution_reason: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub origins: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceUnitDraft {
@@ -331,6 +394,8 @@ pub struct SourceUnitDraft {
     pub parent: Option<String>,
     pub source_spans: Vec<String>,
     pub completeness: UnitCompleteness,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_references: Vec<LocalReferenceDraft>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
@@ -340,6 +405,8 @@ pub struct SourceUnitChanges {
     #[serde(default)]
     pub parent: FieldChange<String>,
     pub completeness: Option<UnitCompleteness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_references: Option<Vec<LocalReferenceDraft>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

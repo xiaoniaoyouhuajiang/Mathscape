@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区中帮助用户搭建可回溯的数学地图（来源锚定、多分支守卫、约定卡符号表、表示核与表示绑定、欠账与证明上下文）。用户在 Mathscape 沙箱或调查中请求阅读材料、整理对象或构建工作网时使用。
 metadata:
-  version: "0.10.7"
-  tool_schema_version: "mathscape-mcp/31"
+  version: "0.10.10"
+  tool_schema_version: "mathscape-mcp/32"
 ---
 
-# Mathscape 数学地图构建 skill v0.10.7
+# Mathscape 数学地图构建 skill v0.10.10
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -57,6 +57,7 @@ D 不是跨表示的万能边，T 不是改名，X 不能隐藏需要证明的�
 workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["representation_core"]，以及 scope: "investigation" 查本会话暂存）
   → graph.get（支持来源节点、共享对象、表示核、对齐线、表示绑定、一笔账、约定卡）
   → graph.neighborhood（默认即启用 preset: "heuristic" 跨书启发邻域：0 步长附着文件溯源/约定卡/挂账，1 步长走书内证明与跨书语义桥 aligns/binds_representation/uses_entity/of_concept/paid_by，并在非种子 Theory 书架与外部材料封面上自动止步防爆炸；推荐 depth: 2 触发跨书联想；若仅看单书结构可传 preset: "structural"，仅看抽象语义网可传 preset: "semantic_only"）
+  → pdf.outline / pdf.page_image（在 PDF 教材里找还没定位的内容时先导航，见下方「PDF 教材导航」）
   → material.read / material.grep
   → ink.page_image 或 pdf.page_image（需要看版式或手稿时）
   → sage.docs → sage.probe（需要秒级符号验算、反例见证或微型数值对照时；见 references/sage-probe-guide.md）
@@ -67,6 +68,15 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 命中只告诉你“有这个对象”，原文正文必须通过 `content_ref` 回链读取；共享对象、对齐线、账和约定卡的结构化内容直接由 `graph.get` 的 `semantic` 字段给出。没有可靠 locator 时不能猜字节范围，也不能把模型摘要写进图节点来代替正文。
 
 探索某条定理或共享对象的跨教材对应与引理依赖时，直接使用默认 `preset: "heuristic"`（`depth: 1` 或 `depth: 2`）；需要精确指定底层关系时才显式传 `edge_types`。
+
+**PDF 教材导航**　需要在已登记的 PDF 教材中寻找尚未定位的内容时，先区分导航与精读，按需阅读 `references/pdf-navigation-guide.md`。
+
+- 优先复用已有来源锚点、章节定位和已解析页面。
+- 对陌生教材优先用 `pdf.outline` 获取章节结构。缺少有效书签时，用 `pdf.page_image` 找到并阅读印刷目录，校准印刷页码与 PDF 页序。
+- 页码换算两条路径独立使用、不能叠加：电子书签 `pdf_page = pdf_page_index + 1`；印刷目录 `pdf_page = printed_page + calibrated_offset`。本 skill 的「PDF 页序」从 1 开始，与 `material.read` 和 `pdf.page_image` 一致。
+- 浏览未解析的章节时，先用页面图片确认相关性。`material.read` 遇到未解析页会同步运行耗时的 Marker 解析，只用在已确认的目标页上。
+- 目录、图片与搜索摘要只是导航线索。正式引用及建图仍须经过 `material.read` 与 `material.locate`。
+- 找不到内容时，分清材料确实没有、检索词不匹配、文本层不可用和搜索范围不完整，不要把「没搜到」说成「书里没有」。
 
 ## 3. 五个阶段：每一步都用白话说清楚
 
@@ -161,7 +171,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 **槽位铁律（`proposed_objects` vs `proposed_relations`）**：
 - `proposed_relations` **只放书内来源关系 `source_relation`**（顶层字段 `relation` / `source` / `target` / `evidence_spans`，没有 `payload` 包装）；
-- **所有其他条目**——包括 `source_span`、`source_unit`、`semantic_entity`、`dialect_scope`、`representation_core`、`alignment`、`representation_binding`、`debt`、`proof_context`、`proof_state`、`proof_transition`、`expression_candidate`——**一律放进 `proposed_objects`**（字段放在 `payload` 或 `changes` 内）。把 `alignment` 或 `representation_binding` 误塞进 `proposed_relations` 会直接触发 `invalid_arg: unknown field payload`。
+- **所有其他条目**——包括 `source_span`、`source_unit`、`semantic_entity`、`dialect_scope`、`representation_core`、`alignment`、`representation_binding`、`debt`、`proof_context`、`proof_state`、`proof_transition`、`expression_candidate`、`evidence`、`operational_profile`、`theory_adapter`——**一律放进 `proposed_objects`**（字段放在 `payload` 或 `changes` 内）。把 `alignment` 或 `representation_binding` 误塞进 `proposed_relations` 会直接触发 `invalid_arg: unknown field payload`。
 
 **来源片段 `source_span`**：只给定位，服务端补齐身份、hash、块和页。
 
@@ -255,13 +265,16 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 | `semantic_entity` | 共享对象（概念 / 精确说法 / 理论 / 题型 / 数学对象 / 共享证明 / 方法模式） | `semantic_kind` 支持 7 种：`concept`、`declaration`、`theory`、`problem_schema`、`mathematical_object`、`proof`、`method_pattern`；`theory` 本身 `home_theory` 必须为空，其余都要有 `home_theory`（指向一个 theory）；`declaration` 与 `problem_schema` 支持内聚写 `guards`、`guard_partition`、`branches`、`exclusions`；**E1 新增三子类**：`mathematical_object`（必填 `canonical_type` 与 `defining_declaration` 或非空 `defining_properties`，可选 `concept`/`parameters`/`exclusions`/`uses_entities`）、`proof`（共享证明路线，**不能拿原书 `source_unit` 直接充当**；必填 `target_declaration` 指向共享 `declaration`，以及非空 `outline_steps` 或 `transition_refs`；可绑不可变 `root_state` 与可改 `transition_refs`/`terminal_state_refs`，服务端派生只读 `structural_completeness`：`outline_only | transition_partial | transition_closed`，绝不提升 `trust.proof`；可选 `required_assumptions`/`uses_entities`/`method_patterns_used`）、`method_pattern`（可复用方法模式；必填非空 `applicability_guards`、`input_contract`、`output_contract` 与非空 `instance_refs` 指向共享 `proof` 或来源 `proof/solution/method` 单元，可选 `trigger_cues` 检索线索、`skeleton_steps`、`uses_representations`、`exclusions`、`uses_entities`；`promotion_status` 由服务端按独立实例数自动派生，单实例为 `candidate_single_instance`，$\ge 2$ 个独立实例自动升格为 `promoted_multi_instance`，禁止自填） |
 | `representation_core` | 表示核（R） | 承载某种数学表示的共享空间与合法算子（`home_theory`、`preferred_labels`、`carrier` 必填；可选 `represented_object`、`operations`、`invariants_and_domain`）；主地图上显示为六边形节点 |
 | `dialect_scope` | 约定卡 | 一本书 / 一节的编号与叫法约定（`anchor_unit` 指向章节或锚点单元，`conventions` `>= 1`），并可通过 `local_symbols` 声明局部符号表，通过 `parent_scope` 继承上级章节约定卡 |
-| `alignment` | 对齐线 | 某条来源单元（`source`）与共享对象（`target`）之间的语义关系；多分支目标可用 `target_branches` 精确指向所覆盖的分支 id；至少 1 条 `evidence_spans` |
-| `representation_binding` | 表示绑定 | 把某张约定卡（`dialect_scope`）里的局部符号映射到某个表示核（`representation`）的目标载体上（`symbol_map` `>= 1`、`evidence_spans` `>= 1`） |
-| `debt` | 一笔账 | 还欠的证明或边界检查，可挂在 `alignment`、`semantic_entity`、`representation_core`、`representation_binding` 或四类证明局部对象上（`attached_to`），写明 `quantifier` 和 `failure_mode` |
+| `alignment` | 对齐线 | 某条来源单元、表达式候选、共享对象或局部符号 `{ dialect_scope, symbol_id }`（`source`）与共享对象（`target`）之间的语义关系；多分支/多守卫目标可用 `target_branches` 与 `target_guards`（`E-H1`）精确指向；可选 `theory_adapter` 与 `evidence_refs`；`evidence_spans` 或 `evidence_refs` 至少 1 条 |
+| `representation_binding` | 表示绑定 | 把某张约定卡（`dialect_scope`）里的局部符号映射到某个表示核（`representation`）的目标载体上（`symbol_map` `>= 1`，支持可选 `symbol_id` 对齐 `local_symbols[].symbol_id`）；可选 `theory_adapter`、`operational_profile` 与 `evidence_refs`；`evidence_spans` 或 `evidence_refs` 至少 1 条 |
+| `debt` | 一笔账 | 还欠的证明或边界检查，可挂在 `alignment`、`semantic_entity`、`representation_core`、`representation_binding`、四类证明局部对象及 `evidence`/`theory_adapter`/`operational_profile` 上（`attached_to`），写明 `quantifier` 和 `failure_mode` |
 | `proof_context` | 证明上下文（不可变） | 局部量与分支临时假设差量（**绝不塞进 `dialect_scope`**）；仅支持 `create`/`retire`；`parent_context` 禁环（`context_cycle`），`introduced_assumptions` 含域内唯一 `assumption_id`；服务端计算只读 `effective_context_hash` 并在 `graph.get` 物化 `effective_assumptions` |
 | `proof_state` | 证明状态（不可变） | 绑定 `context`、`state_kind`（`open | closed`）与 `goals`（`expression_candidate[]`；`open` 必填非空，`closed` 必须为空且仍 `trust.proof = none`）；仅支持 `create`/`retire` |
 | `proof_transition` | 证明步骤（过渡） | 中性证明步（`rewrite | case_split | apply | introduce | transport_step | close | other`），支持多输入 `input_states` 与多输出 `output_states`（仅 `close` 可空）、`used_assumptions`（强制位于全部输入状态祖先链内，否则 `assumption_out_of_scope`）及可选 `instantiations`（`[{ binder, value_expr, note }]`）；缺证书不阻断（`trust.proof = none`） |
 | `expression_candidate` | 表达式候选 | 带 `dialect_scope`（必填）与可选 `proof_context` 出处的 `surface_latex`；`candidate_status` 仅可写 `parsed | disambiguated | rejected`（**禁止 `typechecked`**，`forbidden_candidate_status`） |
+| `evidence` | 结构化证据 | 桥接 `source_quote`（须带 `source_spans`）、`computation`（须绑本地 `sage_receipt`）、`counterexample`（须带 `refutation_scope` 与 `witness_summary`，可选 `E-H1` `broken_guards`）、`llm_analysis`（须填 `summary`，非证明）、`typecheck` / `kernel_certificate`（须绑 `checked` 本地 `lean_receipt`）；禁建 `parser_output` / `human_review`；仅 `summary`/`supports`/`caveats` 可 `edit`；绝不抬升 `trust.proof` |
+| `operational_profile` | 运行特性 | 把粒度（`L0 | L1 | L2 | custom`）、受众、偏好算子与成本说明从 `representation_core` 解耦；`representation_core` 与 `granularity` 不可 `edit` |
+| `theory_adapter` | 理论适配器 | 跨 `dialect_scope` 或 `theory` → `target_theory` 的可复用翻译契约；`source`/`target_theory`/`directionality`（`one_way | partial_bidirectional | bidirectional`）不可 `edit`；`symbol_map` 或 `assumption_map` 至少填其一；含 `lost_information` 且无 `inverse_guards` 时禁写 `bidirectional`（`contradictory_bidirectionality`） |
 
 **理论（`theory`）怎么建、怎么用（专题书架三原则）**：
 
@@ -311,7 +324,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 - **参数对照与数列逐项对照分开写**：`parameter_map` 是“第几条恒等式 / 第几个参数对第几条”（如灯塔的第 n 条 ＝ 共享的第 n+1 条，`role: statement_parameter`）；`term_index_map` 是数列的项对项（`index_shift: 0` 表示 f_k = F_k，数列没有错开）。向用户解释时不要说“下标平移”“数列错开”。
 - **状态只写到候选为止**：对齐线与表示绑定的 `status` 只能是 `unmatched`、`retrieved_candidate`、`context_checked`、`partially_aligned`、`ambiguous`、`disputed`、`incompatible`；`semantically_reviewed` / `accepted` 只能由用户在审核页确认。账的 `status` 只能是 `open`，或在你认为已还清时用 edit 改为 `claimed_paid` 并在 `paid_by` 里引用还清它的对象；`paid` / `waived` 只有用户能设。任何地方都不要写 `trust`（`forbidden_trust_claim`）。
 - **一个提案围绕一个目标**：填 `target_object`（本次某个 `local_ref` 或已有 id），提案里放这个目标对象、它直接依赖的上下文（理论、概念、服务该目标/概念的表示核）、连到它的对齐线/表示绑定和挂在上面的账。
-- **edit 只改白名单字段**（`identity_field_edit`）：`semantic_entity` 可改名称、`aliases`、白话标签、`home_theory`、约定的说明文字（不能改约定值）、mathlib 基线（unchecked）、`description`、`uses_entities`、`exclusions`，以及 `proof` 的 `outline_steps`/`transition_refs`/`terminal_state_refs`/`method_patterns_used`（`root_state` 不可改）和 `method_pattern` 的 `skeleton_steps`/`instance_refs`/`trigger_cues`/`uses_representations`（禁止提交 `trust`、`promotion_status`、`structural_completeness`、`effective_context_hash`、`effective_assumptions`、`typed_ast_artifact`、`typecheck_evidence`）；`proof_context` 与 `proof_state` 不可 `edit`（改假设须建新分支）；`proof_transition` 不能改 `transition_kind`/`input_states`/`output_states`；`expression_candidate` 不能改 `dialect_scope`/`proof_context`/`surface_latex`（且不能写 `typechecked`）；`representation_core` 可改全部描述与算子字段；`dialect_scope` 不能改 `anchor_unit`（可增改 `conventions` 与 `local_symbols`）；`alignment` 不能改 `source` / `target`（可改 `target_branches` 等）；`representation_binding` 不能改 `dialect_scope` / `representation`；`debt` 不能改 `attached_to` / `debt_kind`。要改精确说法的陈述、分支或变量就新建对象。
+- **edit 只改白名单字段**（`identity_field_edit`）：`semantic_entity` 可改名称、`aliases`、白话标签、`home_theory`、约定的说明文字（不能改约定值）、mathlib 基线（unchecked）、`description`、`uses_entities`、`exclusions`，以及 `proof` 的 `outline_steps`/`transition_refs`/`terminal_state_refs`/`method_patterns_used`/`formal_evidence_refs`（`root_state` 不可改）和 `method_pattern` 的 `skeleton_steps`/`instance_refs`/`trigger_cues`/`uses_representations`（禁止提交 `trust`、`promotion_status`、`structural_completeness`、`effective_context_hash`、`effective_assumptions`、`typed_ast_artifact`、`typecheck_evidence`、`verification_tag`）；`proof_context` 与 `proof_state` 不可 `edit`（改假设须建新分支）；`proof_transition` 不能改 `transition_kind`/`input_states`/`output_states`；`expression_candidate` 不能改 `dialect_scope`/`proof_context`/`surface_latex`（且不能写 `typechecked`）；`evidence` 仅可改 `summary`/`supports`/`caveats`（`evidence_kind`/`receipt_refs`/`source_spans`/`refutation_scope`/`broken_guards`/`witness_summary` 不可改；`parser_output`/`human_review` 禁建；`computation` 须绑本地 `sage_receipt`，`typecheck`/`kernel_certificate` 须绑 `checked` 本地 `lean_receipt`）；`operational_profile` 不能改 `representation_core`/`granularity`；`theory_adapter` 不能改 `source`/`target_theory`/`directionality`（带 `lost_information` 且无 `inverse_guards` 时禁止 `bidirectional`）；`representation_core` 可改全部描述、算子与 `default_profile`；`dialect_scope` 不能改 `anchor_unit` / `parent_scope`（可增改 `conventions` 与带稳定 `symbol_id` 的 `local_symbols`）；`alignment` 不能改 `source` / `target`（可改 `target_branches`/`target_guards`/`theory_adapter`/`evidence_refs` 等）；`representation_binding` 不能改 `dialect_scope` / `representation`（可改 `symbol_map[].symbol_id`/`theory_adapter`/`operational_profile`/`evidence_refs` 等）；`debt` 不能改 `attached_to` / `debt_kind`。要改精确说法的陈述、分支或变量就新建对象。
 - **语义与表示对象可以提议退役**：`{ "local_ref": "x", "kind": "alignment", "op": "retire", "target_id": "<id>", "expected_revision": "<rev>" }`。仍需用户接受；挂在被退役对象（含 `representation_core` / `representation_binding`）上的账会自动级联为已失效；仍有活跃 `alignment` 指向的共享对象、或仍有活跃 `representation_binding` 指向的 `representation_core` 不能单独退役。
 
 ```json
@@ -331,7 +344,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
                "map_label": "特例：乙的第 n 条 ＝ 共享的第 n+1 条" } }
 ```
 
-语义与表示层的阻塞码：`kind_not_supported`、`operation_not_supported`、`invalid_arg`、`invalid_relation`、`same_as_forbidden`、`invalid_reference_kind`、`missing_required_field`、`forbidden_trust_claim`、`forbidden_alignment_status`、`forbidden_debt_status`、`forbidden_baseline_status`、`forbidden_server_field`、`forbidden_candidate_status`、`identity_field_edit`、`revision_conflict`、`inactive_or_invalid_reference`、`invalid_guard_ref`、`duplicate_guard_id`、`duplicate_branch_id`、`invalid_branch_ref`、`duplicate_local_symbol`、`context_cycle`、`duplicate_assumption_id`、`assumption_out_of_scope`、`expression_out_of_scope`、`empty_open_goals`、`empty_input_states`、`empty_output_states`，以及 4.1 的引用与依赖码。`relation_detail_missing`、`overlap_scope_missing`、`certificate_debt_suggested`、`dialect_scope_mismatch`、`duplicate_alignment`、`duplicate_representation_binding`、`branch_coverage_unspecified`、`theory_name_too_specific`、`label_lang_missing`、`possible_duplicate_name`、`duplicate_mathlib_decl`、`book_local_numbering`、`branch_conclusion_without_formula`、`target_expr_not_math`、`single_instance_method_pattern`、`duplicate_proof_context`、`proof_transition_cycle`（warn）和 `uncontextualized`、`inferred_convention`、`inferred_assumption`、`mathlib_baseline_unchecked`、`multi_target_change_set`、`theory_aliases_missing`、`section_anchor_not_heading`、`serves_unspecified`（info）是给用户看的审核项，不阻塞；用户可能在对话里引用它们（「反馈给 agent」），那时读回提案再用 `supersedes` 修订。
+语义与表示层的阻塞码：`kind_not_supported`、`operation_not_supported`、`invalid_arg`、`invalid_relation`、`same_as_forbidden`、`invalid_reference_kind`、`missing_required_field`、`forbidden_trust_claim`、`forbidden_alignment_status`、`forbidden_debt_status`、`forbidden_baseline_status`、`forbidden_server_field`、`forbidden_candidate_status`、`identity_field_edit`、`revision_conflict`、`inactive_or_invalid_reference`、`invalid_guard_ref`、`duplicate_guard_id`、`duplicate_branch_id`、`invalid_branch_ref`、`duplicate_local_symbol`、`context_cycle`、`duplicate_assumption_id`、`assumption_out_of_scope`、`expression_out_of_scope`、`empty_open_goals`、`empty_input_states`、`empty_output_states`、`scope_cycle`、`duplicate_local_symbol_id`、`referenced_local_symbol`、`inconsistent_local_reference`、`duplicate_local_reference_id`、`cross_source_reference`、`forbidden_evidence_kind`、`missing_verified_receipt`、`invalid_receipt_ref`、`invalid_enum_value`、`contradictory_bidirectionality`，以及 4.1 的引用与依赖码。`relation_detail_missing`、`overlap_scope_missing`、`certificate_debt_suggested`、`dialect_scope_mismatch`、`duplicate_alignment`、`duplicate_representation_binding`、`branch_coverage_unspecified`、`theory_name_too_specific`、`label_lang_missing`、`possible_duplicate_name`、`duplicate_mathlib_decl`、`book_local_numbering`、`branch_conclusion_without_formula`、`target_expr_not_math`、`single_instance_method_pattern`、`duplicate_proof_context`、`proof_transition_cycle`（warn）和 `uncontextualized`、`inferred_convention`、`inferred_assumption`、`unverified_witness`、`non_proof_evidence`、`numeric_float_receipt`、`mathlib_baseline_unchecked`、`multi_target_change_set`、`theory_aliases_missing`、`section_anchor_not_heading`、`serves_unspecified`（info）是给用户看的审核项，不阻塞；用户可能在对话里引用它们（「反馈给 agent」），那时读回提案再用 `supersedes` 修订。
 
 ### 4.3 建图动机判别、三层升格准则与 `user.ask` 追问规范（`mathscape-mcp/21`）
 
@@ -403,7 +416,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 只有用户能完整地向倾听者讲清一块理论，才算真正掌握它。用户把自己的演绎记成**回执**：复述、短文、笔记、自构例子、习题、手稿快照、Sage / Lean 代码。回执和自评只属于用户。
 
-1. **读回执来决定扩图**：`inquiry.list` 的每个问题带 `receipts`（形式 `form`、正文摘录、自评 `self_assessment`、覆盖的提案、倾听轮数）和用户标为「已理解」时的 `resolution`。用户已讲清的部分不要再铺开；自评 `partly` / `not_yet` 的回执指出的薄弱处，才是下一步该补的地方。
+1. **读回执来决定扩图**：`inquiry.list` 的每个问题带 `receipts`（形式 `form`、正文摘录、自评 `self_assessment`、`covers_objects` 用户确认覆盖的已入图对象及当时的 revision、旧回执才有的 `covers_change_sets`、倾听轮数）和用户标为「已理解」时的 `resolution`。覆盖只说明用户的阐述落在哪些已接受对象上，不等于用户同意了某份提案；暂存条目不能被覆盖，旧回执的整份提案覆盖不要推断成逐个对象。用户已讲清的部分不要再铺开；自评 `partly` / `not_yet` 的回执指出的薄弱处，才是下一步该补的地方。
 2. **倾听轮**：用户点「讲给小π听」时，本轮 `<mathscape_turn_context>` 带 `[mathscape.receipt_listen]`（`posture: feynman_align`、`listener_rule`、按主模式给的 `mode_focus`、`machine_check_rule`、问题与回执元数据），回执正文在用户消息里。按 `references/ink-alignment-postures.md` 的 `feynman_align` 回应：先用他的话复述讲对的骨架，再逐点指出偏差与缺失前提，优先提问；手稿回执用 `receipt.read_with` 给的 `ink.page_image` 读不可变快照。
 3. **你是倾听者，不是认证者**：不要宣布用户「已理解 / 没理解」，不要给回执打分；是否理解只由用户自评。倾听轮里不发起 `propose_changes` / `scene.propose` / `sketch.propose`，除非用户另外要求。
 4. **机器检查可选**：只有回执含可运行的 Sage / Lean 代码，或某个具体代数、数值断言值得核验、且检查能让反馈更准确时，才调用 `sage.probe` / `lean.check`。理解层面的复述和概念解释不必检查。调用了就在回复里说明检查了什么、结果如何；检查通过只是证据，不等于理解。Desktop 会把你的回复和这些检查调用记到回执上。

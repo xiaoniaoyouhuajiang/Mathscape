@@ -302,6 +302,9 @@ const SEMANTIC_ATOM_KINDS = new Set([
   "proof_state",
   "proof_transition",
   "expression_candidate",
+  "evidence",
+  "operational_profile",
+  "theory_adapter",
 ]);
 
 const SEMANTIC_NODE_PROPOSAL_KINDS = new Set([
@@ -313,9 +316,20 @@ const SEMANTIC_NODE_PROPOSAL_KINDS = new Set([
   "proof_state",
   "proof_transition",
   "expression_candidate",
+  "evidence",
+  "operational_profile",
+  "theory_adapter",
 ]);
 
-const SOURCE_REF_KEYS = new Set(["parent", "source", "target", "source_spans", "evidence_spans"]);
+const SOURCE_REF_KEYS = new Set([
+  "parent",
+  "source",
+  "target",
+  "source_span",
+  "source_spans",
+  "evidence_spans",
+  "candidate_targets",
+]);
 
 function collectDollarNewStrings(value: unknown, out: Set<string>): void {
   if (typeof value === "string") {
@@ -825,6 +839,10 @@ function semanticNodeTitle(object: ProposedObject, fields: Record<string, unknow
   if (object.kind === "proof_state") return typeof fields.label === "string" && fields.label.trim() ? fields.label : object.local_ref;
   if (object.kind === "proof_transition") return typeof fields.operator_label === "string" && fields.operator_label.trim() ? fields.operator_label : object.local_ref;
   if (object.kind === "expression_candidate") return typeof fields.surface_latex === "string" && fields.surface_latex.trim() ? fields.surface_latex : object.local_ref;
+  if (object.kind === "evidence") return typeof fields.summary === "string" && fields.summary.trim() ? fields.summary : object.local_ref;
+  if (object.kind === "operational_profile" || object.kind === "theory_adapter") {
+    return typeof fields.label === "string" && fields.label.trim() ? fields.label : object.local_ref;
+  }
   return object.local_ref;
 }
 
@@ -861,7 +879,11 @@ function extractSemanticEdges(objects: ProposedObject[], baseObjects?: Record<st
     const base = object.target_id ? baseObjects?.[object.target_id]?.payload : null;
     const fields = effectiveProposalPayload(object, base);
     if (object.kind === "alignment") {
-      const source = newRef(fields.source) ?? object.target_id ?? "";
+      const rawSource =
+        fields.source && typeof fields.source === "object"
+          ? (fields.source as Record<string, unknown>).dialect_scope
+          : fields.source;
+      const source = newRef(rawSource) ?? object.target_id ?? "";
       const target = newRef(fields.target) ?? "";
       if (source && target) {
         out.push({

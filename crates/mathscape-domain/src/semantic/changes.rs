@@ -36,6 +36,8 @@ pub struct SemanticEntityChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method_patterns_used: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formal_evidence_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skeleton_steps: Option<Vec<OutlineStep>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_refs: Option<Vec<String>>,
@@ -57,6 +59,10 @@ pub struct AlignmentChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_branches: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_guards: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub theory_adapter: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameter_map: Option<Vec<ParameterMapEntry>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub term_index_map: Option<Vec<TermIndexMapEntry>>,
@@ -66,6 +72,8 @@ pub struct AlignmentChanges {
     pub lost_information: Option<Vec<LostInformation>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence_spans: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_refs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<AlignmentReviewStatus>,
     #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
@@ -129,6 +137,8 @@ pub struct RepresentationCoreChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uses_entities: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub default_profile: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
     pub description: FieldChange<String>,
 }
 
@@ -137,12 +147,18 @@ pub struct RepresentationCoreChanges {
 pub struct RepresentationBindingChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol_map: Option<Vec<SymbolBindingEntry>>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub theory_adapter: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub operational_profile: FieldChange<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index_and_domain_adaptations: Option<Vec<StructuredText>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost_information: Option<Vec<LostInformation>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence_spans: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_refs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<AlignmentReviewStatus>,
     #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
@@ -188,6 +204,66 @@ pub struct ExpressionCandidateChanges {
     pub source_spans: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub plain_note: FieldChange<String>,
+}
+
+/// Editable whitelist of [`EvidenceRecord`]. `evidence_kind`, `receipt_refs`,
+/// `source_spans`, `refutation_scope`, `broken_guards`, and `witness_summary`
+/// are identity fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EvidenceChanges {
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub summary: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caveats: Option<Vec<String>>,
+}
+
+/// Editable whitelist of [`OperationalProfile`]. `representation_core` and
+/// `granularity` are identity fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OperationalProfileChanges {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub audience_kind: FieldChange<ProfileAudienceKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_operators: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub cost_notes: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub task_context: FieldChange<String>,
+    #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
+    pub description: FieldChange<String>,
+}
+
+/// Editable whitelist of [`TheoryAdapter`]. `source`, `target_theory`, and
+/// `directionality` are identity fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TheoryAdapterChanges {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_map: Option<Vec<AdapterSymbolMapEntry>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assumption_map: Option<Vec<AdapterAssumptionMapEntry>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_guards: Option<Vec<GuardSpec>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inverse_guards: Option<Vec<GuardSpec>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preserved_properties: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_information: Option<Vec<LostInformation>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exceptions: Option<Vec<AdapterException>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_refs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "FieldChange::is_keep")]
     pub plain_note: FieldChange<String>,
 }

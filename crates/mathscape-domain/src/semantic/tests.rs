@@ -155,13 +155,13 @@ fn e1_subclasses_round_trip_and_reject_deferred_fields() {
         let decoded: SemanticPayload = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded.entity_kind(), EntityKind::SemanticEntity);
     }
-    // Deferred E3/E4 fields stay rejected until their slices land.
+    // Deferred E4 fields stay rejected until their slice lands.
     assert!(
         serde_json::from_value::<ProofBody>(json!({
             "target_declaration": "mathscape:semantic-entity/d",
             "proof_strategy_kind": "direct",
             "outline_steps": [],
-            "formal_evidence_refs": ["mathscape:evidence/x"]
+            "inference_refs": ["mathscape:inference/x"]
         }))
         .is_err()
     );
@@ -323,6 +323,143 @@ fn e2_proof_local_types_round_trip_and_reject_server_fields() {
         serde_json::from_value::<SemanticEntityChanges>(json!({
             "transition_refs": ["mathscape:proof-transition/t1"],
             "terminal_state_refs": ["mathscape:proof-state/s2"]
+        }))
+        .is_ok()
+    );
+}
+
+#[test]
+fn e3_types_hooks_and_alignment_sources_round_trip() {
+    let ev: EvidenceDraft = serde_json::from_value(json!({
+        "evidence_kind": "counterexample",
+        "supports": ["mathscape:theory-adapter/a"],
+        "refutation_scope": "adapter",
+        "broken_guards": ["g_conv"],
+        "witness_summary": {
+            "assignment": { "x": "1" },
+            "expected_if_valid": "converges",
+            "actual": "diverges"
+        },
+        "source_spans": [],
+        "receipt_refs": [{ "kind": "sage_receipt", "id": "mathscape:sage-receipt/00" }],
+        "caveats": ["only refutes |x| >= 1/2"]
+    }))
+    .unwrap();
+    let prof: OperationalProfileDraft = serde_json::from_value(json!({
+        "representation_core": "mathscape:representation-core/r",
+        "label": "hand calculation",
+        "granularity": "L1",
+        "audience_kind": "learner_intro",
+        "preferred_operators": ["shift"]
+    }))
+    .unwrap();
+    let adapter: TheoryAdapterDraft = serde_json::from_value(json!({
+        "label": "analytic -> fps",
+        "source": "mathscape:dialect-scope/ds",
+        "target_theory": "mathscape:semantic-entity/th",
+        "directionality": "one_way",
+        "symbol_map": [{
+            "source_symbol": "g(t)",
+            "source_symbol_id": "g_of_t",
+            "target_expr": { "text": "$F(X)$" }
+        }],
+        "lost_information": [{
+            "short": "radius",
+            "claim": "forgets convergence radius",
+            "direction": "source_has_target_lacks"
+        }]
+    }))
+    .unwrap();
+    for (payload, expected) in [
+        (
+            SemanticPayload::Evidence(EvidenceRecord {
+                draft: ev,
+                verification_tag: Some("receipt_backed_witness".into()),
+                trust: semantic_trust(AlignmentStatus::Unmatched, &actor()),
+            }),
+            EntityKind::Evidence,
+        ),
+        (
+            SemanticPayload::OperationalProfile(OperationalProfile {
+                draft: prof,
+                trust: semantic_trust(AlignmentStatus::Unmatched, &actor()),
+            }),
+            EntityKind::OperationalProfile,
+        ),
+        (
+            SemanticPayload::TheoryAdapter(TheoryAdapter {
+                draft: adapter,
+                trust: semantic_trust(AlignmentStatus::Unmatched, &actor()),
+            }),
+            EntityKind::TheoryAdapter,
+        ),
+    ] {
+        let encoded = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            crate::MapEditPayload(encoded.clone()).try_entity_kind(),
+            Some(expected)
+        );
+        let decoded: SemanticPayload = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded.entity_kind(), expected);
+        assert_eq!(
+            DomainPayload::Semantic(decoded).payload_shape(),
+            PayloadShape::Entity
+        );
+    }
+    // AlignmentSource accepts both legacy string id and LocalSymbolRef.
+    let a_str: AlignmentSource = serde_json::from_value(json!("mathscape:source-unit/u")).unwrap();
+    assert_eq!(a_str.anchor_object_id(), "mathscape:source-unit/u");
+    assert_eq!(a_str.symbol_id(), None);
+    let a_sym: AlignmentSource = serde_json::from_value(json!({
+        "dialect_scope": "mathscape:dialect-scope/ds",
+        "symbol_id": "g_of_t"
+    }))
+    .unwrap();
+    assert_eq!(a_sym.anchor_object_id(), "mathscape:dialect-scope/ds");
+    assert_eq!(a_sym.symbol_id(), Some("g_of_t"));
+    // Drafts reject unknown/server fields, and *Changes reject identity fields.
+    assert!(
+        serde_json::from_value::<EvidenceDraft>(json!({
+            "evidence_kind": "llm_analysis",
+            "verification_tag": "forged"
+        }))
+        .is_err()
+    );
+    assert!(serde_json::from_value::<EvidenceChanges>(json!({ "broken_guards": [] })).is_err());
+    assert!(
+        serde_json::from_value::<OperationalProfileChanges>(json!({ "granularity": "L2" }))
+            .is_err()
+    );
+    assert!(
+        serde_json::from_value::<TheoryAdapterChanges>(
+            json!({ "directionality": "bidirectional" })
+        )
+        .is_err()
+    );
+    // ProofBody accepts formal_evidence_refs (E3) and ExclusionSpec accepts evidence_refs.
+    assert!(
+        serde_json::from_value::<ProofBody>(json!({
+            "target_declaration": "mathscape:semantic-entity/d",
+            "proof_strategy_kind": "direct",
+            "formal_evidence_refs": ["mathscape:evidence/e"]
+        }))
+        .is_ok()
+    );
+    assert!(
+        serde_json::from_value::<ExclusionSpec>(json!({
+            "case": { "text": "$x=1$" },
+            "kind": "diverges",
+            "reason": "outside radius",
+            "evidence_refs": ["mathscape:evidence/e"]
+        }))
+        .is_ok()
+    );
+    // RepresentationBinding symbol_map accepts optional symbol_id (E-H3).
+    assert!(
+        serde_json::from_value::<SymbolBindingEntry>(json!({
+            "symbol_id": "g_of_t",
+            "local_symbol": "g(t)",
+            "target_expr": { "text": "$F(X)$" }
         }))
         .is_ok()
     );
