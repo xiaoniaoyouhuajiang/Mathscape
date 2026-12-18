@@ -67,6 +67,9 @@ export const SEMANTIC_NODE_KINDS: ReadonlySet<string> = new Set([
   "RepresentationCore",
   "DialectScope",
   "Debt",
+  "Evidence",
+  "OperationalProfile",
+  "TheoryAdapter",
 ]);
 export const SEMANTIC_RELATION_KINDS: ReadonlySet<string> = new Set([
   "Alignment",
@@ -75,6 +78,9 @@ export const SEMANTIC_RELATION_KINDS: ReadonlySet<string> = new Set([
   "RepresentationCore",
   "Debt",
   "DialectScope",
+  "Evidence",
+  "OperationalProfile",
+  "TheoryAdapter",
 ]);
 
 /** E-D2: proof-local nodes and edges stay collapsed off the main canvas by default. */
@@ -435,7 +441,10 @@ export class GraphController {
         node.domain_kind === "SemanticEntity" ||
         node.domain_kind === "RepresentationCore" ||
         node.domain_kind === "DialectScope" ||
-        node.domain_kind === "Debt")
+        node.domain_kind === "Debt" ||
+        node.domain_kind === "Evidence" ||
+        node.domain_kind === "OperationalProfile" ||
+        node.domain_kind === "TheoryAdapter")
     );
   }
 

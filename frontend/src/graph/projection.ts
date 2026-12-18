@@ -62,6 +62,13 @@ export type RelationKind =
   | "to_state"
   | "located_at"
   | "uses_expression"
+  | "child_of_scope"
+  | "evidences"
+  | "supported_by"
+  | "backed_by_span"
+  | "profile_of"
+  | "adapts_from"
+  | "adapts_to"
   | "paid_by"
   | "unknown";
 
@@ -80,9 +87,13 @@ export function relationHopClass(kind: RelationKind | null): HopClass {
     case "conversion":
     case "located_in":
     case "contains_span":
+    case "backed_by_span":
       return "plumbing";
     case "debt_on":
     case "scope_of":
+    case "child_of_scope":
+    case "evidences":
+    case "supported_by":
       return "context_attach";
     case "has_part":
       return "hierarchy";
@@ -104,6 +115,9 @@ export function relationHopClass(kind: RelationKind | null): HopClass {
     case "uses_method":
     case "instantiated_by":
     case "uses_representation":
+    case "profile_of":
+    case "adapts_from":
+    case "adapts_to":
     case "paid_by":
       return "semantic_bridge";
     case "in_theory":

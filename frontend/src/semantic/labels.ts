@@ -75,20 +75,25 @@ export const SEMANTIC_REVIEW_CODES = new Set([
   "branch_coverage_unspecified", "duplicate_representation_binding",
   "book_local_numbering", "branch_conclusion_without_formula", "target_expr_not_math",
   "single_instance_method_pattern", "duplicate_proof_context", "inferred_assumption",
-  "proof_transition_cycle",
+  "proof_transition_cycle", "unverified_witness", "non_proof_evidence", "numeric_float_receipt",
 ]);
 
 export const SEMANTIC_PROPOSAL_KINDS = new Set([
   "semantic_entity", "alignment", "debt", "dialect_scope", "representation_core", "representation_binding",
   "proof_context", "proof_state", "proof_transition", "expression_candidate",
+  "evidence", "operational_profile", "theory_adapter",
 ]);
 export const SEMANTIC_DOMAIN_KINDS = new Set([
   "SemanticEntity", "Alignment", "Debt", "DialectScope", "RepresentationCore", "RepresentationBinding",
   "ProofContext", "ProofState", "ProofTransition", "ExpressionCandidate",
+  "Evidence", "OperationalProfile", "TheoryAdapter",
 ]);
 
 export const PROOF_LOCAL_PROPOSAL_KINDS = new Set([
   "proof_context", "proof_state", "proof_transition", "expression_candidate",
+]);
+export const E3_PROPOSAL_KINDS = new Set([
+  "evidence", "operational_profile", "theory_adapter",
 ]);
 
 export const semanticObjectNoun = (value: string | null | undefined): string => {
@@ -98,6 +103,9 @@ export const semanticObjectNoun = (value: string | null | undefined): string => 
   if (value === "proof_state" || value === "ProofState") return t("semantic.kind.proof_state");
   if (value === "proof_transition" || value === "ProofTransition") return t("semantic.kind.proof_transition");
   if (value === "expression_candidate" || value === "ExpressionCandidate") return t("semantic.kind.expression_candidate");
+  if (value === "evidence" || value === "Evidence") return t("semantic.kind.evidence");
+  if (value === "operational_profile" || value === "OperationalProfile") return t("semantic.kind.operational_profile");
+  if (value === "theory_adapter" || value === "TheoryAdapter") return t("semantic.kind.theory_adapter");
   return lookup({
     semantic_entity: "共享对象", alignment: "对齐线", debt: "一笔账", dialect_scope: "约定卡",
     SemanticEntity: "共享对象", Alignment: "对齐线", Debt: "一笔账", DialectScope: "约定卡",
@@ -205,4 +213,35 @@ export function proofLocalPlainLabel(kind: string, payload: Json): string {
     return str(payload.surface_latex)?.trim() || t("semantic.kind.expression_candidate");
   }
   return semanticObjectNoun(kind);
+}
+
+export function e3PlainLabel(kind: string, payload: Json): string {
+  if (kind === "evidence" || kind === "Evidence") {
+    const summary = str(payload.summary)?.trim();
+    if (summary) return summary;
+    const ek = str(payload.evidence_kind) ?? "";
+    const key = `semantic.e3.evidenceKind.${ek}`;
+    return hasMessage(key) ? `${t("semantic.kind.evidence")} · ${t(key)}` : t("semantic.kind.evidence");
+  }
+  if (kind === "operational_profile" || kind === "OperationalProfile") {
+    return str(payload.label)?.trim() || t("semantic.kind.operational_profile");
+  }
+  if (kind === "theory_adapter" || kind === "TheoryAdapter") {
+    return str(payload.label)?.trim() || t("semantic.kind.theory_adapter");
+  }
+  return semanticObjectNoun(kind);
+}
+
+export function formatAlignmentSource(
+  source: unknown,
+  resolveTitle: (ref: string | null) => string,
+): string {
+  if (typeof source === "string") return resolveTitle(source);
+  if (source && typeof source === "object") {
+    const rec = source as Record<string, unknown>;
+    const ds = typeof rec.dialect_scope === "string" ? rec.dialect_scope : null;
+    const sid = typeof rec.symbol_id === "string" ? rec.symbol_id : "?";
+    return ds ? `${resolveTitle(ds)}#sym/${sid}` : `#sym/${sid}`;
+  }
+  return resolveTitle(null);
 }

@@ -448,6 +448,7 @@ impl DesktopService {
                     parent,
                     source_spans: vec![span_id.clone()],
                     completeness: UnitCompleteness::Complete,
+                    local_references: vec![],
                 },
             });
             created_units += 1;

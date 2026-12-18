@@ -254,11 +254,77 @@ fn final_graph_diagnostics(
                 }
                 parent = body(&final_map[id])["parent_unit"].as_str();
             }
+            let unit_ctx = source_context(o);
+            let mut seen_ref_ids = BTreeSet::new();
             for r in p["local_references"].as_array().into_iter().flatten() {
-                if refs(&r["candidate_targets"])
-                    .iter()
-                    .any(|t| retired.contains(t))
+                if let Some(rid) = r["ref_id"].as_str() {
+                    let trimmed = rid.trim();
+                    if trimmed.is_empty() {
+                        diagnostics.push(error(
+                            &o.object_id,
+                            "inconsistent_local_reference",
+                            "local_references[].ref_id 不能为空",
+                        ));
+                    } else if !seen_ref_ids.insert(trimmed.to_owned()) {
+                        diagnostics.push(error(
+                            &o.object_id,
+                            "duplicate_local_reference_id",
+                            format!("同一来源单元内存在重复的 ref_id：{trimmed}"),
+                        ));
+                    }
+                }
+                if r["surface_form"]
+                    .as_str()
+                    .is_none_or(|s| s.trim().is_empty())
+                    || r["resolution_reason"]
+                        .as_str()
+                        .is_none_or(|s| s.trim().is_empty())
                 {
+                    diagnostics.push(error(
+                        &o.object_id,
+                        "inconsistent_local_reference",
+                        "local_references 每项必须填写 surface_form 与 resolution_reason",
+                    ));
+                }
+                let targets = refs(&r["candidate_targets"]);
+                let unique_targets: BTreeSet<&String> = targets.iter().collect();
+                if unique_targets.len() != targets.len() {
+                    diagnostics.push(error(
+                        &o.object_id,
+                        "inconsistent_local_reference",
+                        "local_references[].candidate_targets 不能包含重复目标",
+                    ));
+                }
+                match r["status"].as_str() {
+                    Some("resolved") if targets.len() != 1 => {
+                        diagnostics.push(error(
+                            &o.object_id,
+                            "inconsistent_local_reference",
+                            "status = resolved 的 local_reference 必须恰好包含 1 个 candidate_targets",
+                        ));
+                    }
+                    Some("unresolved") if !targets.is_empty() => {
+                        diagnostics.push(error(
+                            &o.object_id,
+                            "inconsistent_local_reference",
+                            "status = unresolved 的 local_reference 不能包含 candidate_targets",
+                        ));
+                    }
+                    _ => {}
+                }
+                if let Some(span_id) = r["source_span"].as_str()
+                    && let Some(span_obj) = final_map.get(span_id)
+                    && active(span_obj)
+                    && unit_ctx.is_some()
+                    && source_context(span_obj) != unit_ctx
+                {
+                    diagnostics.push(error(
+                        &o.object_id,
+                        "cross_source_reference",
+                        "local_reference.source_span 必须归属同一 Markdown 来源",
+                    ));
+                }
+                if targets.iter().any(|t| retired.contains(t)) {
                     diagnostics.push(error(
                         &o.object_id,
                         "referenced_target_retired",
@@ -468,6 +534,10 @@ fn plan(
                     .map_err(|e| e.to_string())?;
                     out.kind = "SourceSemanticUnit".into();
                     out.payload = serde_json::to_value(SourcePayload::SemanticUnit(unit)).unwrap();
+                    if !draft.local_references.is_empty() {
+                        out.payload["payload"]["local_references"] =
+                            serde_json::to_value(&draft.local_references).unwrap();
+                    }
                     // A created child inherits the source context of its
                     // selected parent. Root creation is checked below against
                     // the selected source spans.
@@ -525,6 +595,9 @@ fn plan(
                     apply_field(p, "parent_unit", &changes.parent);
                     if let Some(c) = changes.completeness {
                         p["completeness"] = json!(c);
+                    }
+                    if let Some(local_refs) = &changes.local_references {
+                        p["local_references"] = serde_json::to_value(local_refs).unwrap();
                     }
                 }
                 UserChangeOperation::EditSourceRelation { changes, .. } => {
@@ -1009,6 +1082,7 @@ mod tests {
                 parent: parent.map(str::to_owned),
                 source_spans: spans.iter().map(|s| (*s).to_owned()).collect(),
                 completeness: UnitCompleteness::Complete,
+                local_references: vec![],
             },
         }
     }

@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   alignmentPlainLabel,
+  e3PlainLabel,
   entityPlainLabel,
+  formatAlignmentSource,
   representationBindingPlainLabel,
   reviewItemLabel,
   semanticDisplayLabel,
@@ -596,5 +598,71 @@ describe("semantic taxonomy", () => {
       setLocale("zh-CN");
     }
     expect(entityPlainLabel(entity())).toBe("Cassini 恒等式");
+  });
+
+  it("formats E3 labels, nouns, local-symbol alignment sources, and graph kinds", () => {
+    expect(semanticObjectNoun("evidence")).toBe("证据");
+    expect(semanticObjectNoun("OperationalProfile")).toBe("运行特性");
+    expect(semanticObjectNoun("theory_adapter")).toBe("理论适配器");
+    expect(e3PlainLabel("evidence", { evidence_kind: "counterexample" })).toBe("证据 · 反例");
+    expect(e3PlainLabel("evidence", { evidence_kind: "counterexample", summary: "t = 1 处发散" })).toBe("t = 1 处发散");
+    expect(e3PlainLabel("operational_profile", { label: "CAS 符号探测" })).toBe("CAS 符号探测");
+    expect(e3PlainLabel("theory_adapter", { label: "OGF → PowerSeries" })).toBe("OGF → PowerSeries");
+    expect(
+      formatAlignmentSource(
+        { dialect_scope: "$new:ds.1", symbol_id: "g_sym" },
+        (ref) => (ref === "$new:ds.1" ? "§1 约定" : ref ?? "—"),
+      ),
+    ).toBe("§1 约定#sym/g_sym");
+    expect(formatAlignmentSource("u1", (ref) => `T:${ref}`)).toBe("T:u1");
+    expect(SEMANTIC_NODE_KINDS.has("Evidence")).toBe(true);
+    expect(SEMANTIC_NODE_KINDS.has("OperationalProfile")).toBe(true);
+    expect(SEMANTIC_NODE_KINDS.has("TheoryAdapter")).toBe(true);
+    expect(SEMANTIC_RELATION_KINDS.has("Evidence")).toBe(true);
+    expect(SEMANTIC_RELATION_KINDS.has("OperationalProfile")).toBe(true);
+    expect(SEMANTIC_RELATION_KINDS.has("TheoryAdapter")).toBe(true);
+    expect(relationHopClass("backed_by_span")).toBe("plumbing");
+    expect(relationHopClass("evidences")).toBe("context_attach");
+    expect(relationHopClass("adapts_to")).toBe("semantic_bridge");
+
+    const e3Cards = semanticReviewCards({
+      changeSetId: "cs-e3",
+      version: 1,
+      status: "staged",
+      createdAt: "2026-12-18T00:00:00Z",
+      investigationId: "inv-1",
+      targetTitles: { "mathscape:dialect-scope/ds": "§1 约定", "mathscape:semantic-entity/d": "D" },
+      proposal: {
+        proposed_objects: [
+          {
+            local_ref: "a.sym",
+            kind: "alignment",
+            op: "create",
+            payload: {
+              source: { dialect_scope: "mathscape:dialect-scope/ds", symbol_id: "g_sym" },
+              target: "mathscape:semantic-entity/d",
+              relation: "notation_for",
+              status: "context_checked",
+            },
+          },
+          {
+            local_ref: "ev.1",
+            kind: "evidence",
+            op: "create",
+            payload: {
+              evidence_kind: "counterexample",
+              verification_tag: "unverified_witness",
+              broken_guards: ["g_conv"],
+              supports: ["mathscape:semantic-entity/d"],
+            },
+          },
+        ],
+      },
+      result: { diagnostics: [], staged_ids: {} },
+    } as unknown as PendingChangeSet);
+    expect(e3Cards[0].title).toContain("§1 约定#sym/g_sym");
+    expect(e3Cards[1].title).toBe("证据 · 反例");
+    expect(e3Cards[1].lines.some((l) => l.includes("未校验手工见证"))).toBe(true);
+    expect(e3Cards[1].lines.some((l) => l.includes("g_conv"))).toBe(true);
   });
 });

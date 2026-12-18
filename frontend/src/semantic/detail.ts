@@ -18,8 +18,11 @@ import {
   alignmentStatusLabel,
   baselineStatusLabel,
   debtStatusLabel,
+  E3_PROPOSAL_KINDS,
+  e3PlainLabel,
   entityPlainLabel,
   failureModeLabel,
+  formatAlignmentSource,
   lostDirectionLabel,
   PROOF_LOCAL_PROPOSAL_KINDS,
   proofLocalPlainLabel,
@@ -30,6 +33,7 @@ import {
 import {
   computePayloadRevisionDiff,
   formatTermIndexEntry,
+  renderE3CardBody,
   renderFieldDiffTable,
   renderLocalSymbolsCard,
   renderMathNode,
@@ -211,7 +215,7 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
     root.append(
       row("白话", plain),
       row("关系", relationLabel(str(p.relation))),
-      row("来源", resolveTitle(str(p.source))),
+      row("来源", formatAlignmentSource(p.source, resolveTitle)),
       row("共享对象", resolveTitle(str(p.target))),
       row("状态", alignmentStatusLabel(str(p.status))),
     );
@@ -223,6 +227,21 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
       : [];
     if (targetBranches.length > 0) {
       root.append(row(t("semantic.s2.targetBranches"), targetBranches.join(", ")));
+    }
+    const targetGuards = Array.isArray(p.target_guards)
+      ? p.target_guards.map(str).filter((v): v is string => !!v)
+      : [];
+    if (targetGuards.length > 0) {
+      root.append(row(t("semantic.e3.targetGuards"), targetGuards.join(", ")));
+    }
+    if (str(p.theory_adapter)) {
+      root.append(row(t("semantic.e3.theoryAdapter"), resolveTitle(str(p.theory_adapter))));
+    }
+    const alignEvRefs = Array.isArray(p.evidence_refs)
+      ? p.evidence_refs.map(str).filter((v): v is string => !!v)
+      : [];
+    if (alignEvRefs.length > 0) {
+      root.append(row(t("semantic.e2.evidenceRefs"), alignEvRefs.map(resolveTitle).join(" / ")));
     }
     const params = arr(p.parameter_map);
     if (params.length) {
@@ -402,6 +421,18 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
     if (str(p.plain_note)) {
       root.append(row(t("semantic.s3.noteCol"), renderMathNode(sharedMd, str(p.plain_note)!, "semantic-value semantic-markdown")));
     }
+    if (str(p.theory_adapter)) {
+      root.append(row(t("semantic.e3.theoryAdapter"), resolveTitle(str(p.theory_adapter))));
+    }
+    if (str(p.operational_profile)) {
+      root.append(row(t("semantic.e3.operationalProfile"), resolveTitle(str(p.operational_profile))));
+    }
+    const rbEvRefs = Array.isArray(p.evidence_refs)
+      ? p.evidence_refs.map(str).filter((v): v is string => !!v)
+      : [];
+    if (rbEvRefs.length > 0) {
+      root.append(row(t("semantic.e2.evidenceRefs"), rbEvRefs.map(resolveTitle).join(" / ")));
+    }
     const symbolMap = arr(p.symbol_map);
     if (symbolMap.length > 0) {
       root.append(renderSymbolMapTable(sharedMd, symbolMap));
@@ -477,6 +508,24 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
             : "expression_candidate";
     root.append(renderProofLocalCardBody(sharedMd, snake, p, resolveTitle, detail.effective_assumptions ?? undefined));
     if (PROOF_LOCAL_PROPOSAL_KINDS.has(snake)) {
+      root.append(feedback(label));
+    }
+  }
+
+  if (
+    detail.kind === "Evidence" ||
+    detail.kind === "OperationalProfile" ||
+    detail.kind === "TheoryAdapter"
+  ) {
+    const label = e3PlainLabel(detail.kind, p);
+    const snake =
+      detail.kind === "Evidence"
+        ? "evidence"
+        : detail.kind === "OperationalProfile"
+          ? "operational_profile"
+          : "theory_adapter";
+    root.append(renderE3CardBody(sharedMd, snake, p, resolveTitle));
+    if (E3_PROPOSAL_KINDS.has(snake)) {
       root.append(feedback(label));
     }
   }

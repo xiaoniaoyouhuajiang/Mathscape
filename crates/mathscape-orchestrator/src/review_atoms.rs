@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 pub const SYSTEM_SPLIT_ACTOR: &str = "system:split";
 
 /// Semantic / representation proposal item kinds (always require explicit review per D19).
-const SEMANTIC_KINDS: [&str; 10] = [
+const SEMANTIC_KINDS: [&str; 13] = [
     "semantic_entity",
     "alignment",
     "debt",
@@ -40,16 +40,21 @@ const SEMANTIC_KINDS: [&str; 10] = [
     "proof_state",
     "proof_transition",
     "expression_candidate",
+    "evidence",
+    "operational_profile",
+    "theory_adapter",
 ];
 
 /// Keys whose string values (or arrays of strings) can carry bare local refs in
 /// source-layer payloads (`source_unit` / `source_relation`).
-const SOURCE_REF_KEYS: [&str; 5] = [
+const SOURCE_REF_KEYS: [&str; 7] = [
     "parent",
     "source",
     "target",
+    "source_span",
     "source_spans",
     "evidence_spans",
+    "candidate_targets",
 ];
 
 /// One independently reviewable item inside a staged proposal version.
@@ -1341,6 +1346,7 @@ mod tests {
                 parent: parent.map(str::to_owned),
                 source_spans: spans.iter().map(|s| (*s).to_owned()).collect(),
                 completeness: UnitCompleteness::Complete,
+                local_references: vec![],
             },
         }
     }
@@ -1382,7 +1388,7 @@ mod tests {
         UserChangeOperation::CreateAlignment {
             object_id: id.into(),
             draft: AlignmentDraft {
-                source: source.into(),
+                source: mathscape_domain::AlignmentSource::Object(source.into()),
                 target: target.into(),
                 relation: AlignmentRelation::Expresses,
                 source_context: SourceContext::Uncontextualized {
@@ -1391,11 +1397,14 @@ mod tests {
                 },
                 target_context: None,
                 target_branches: vec![],
+                target_guards: vec![],
+                theory_adapter: None,
                 parameter_map: vec![],
                 term_index_map: vec![],
                 required_assumptions: vec![],
                 lost_information: vec![],
                 evidence_spans: spans.iter().map(|s| (*s).to_owned()).collect(),
+                evidence_refs: vec![],
                 status: AlignmentReviewStatus::PartiallyAligned,
                 map_label: None,
                 plain_note: None,

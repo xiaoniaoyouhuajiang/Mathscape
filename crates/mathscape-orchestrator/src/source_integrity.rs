@@ -67,6 +67,43 @@ pub fn object_title(o: &MapEditObject) -> Option<String> {
                 .map(|latex| format!("表达式：{latex}"))
                 .unwrap_or_else(|| "表达式候选".into()),
         ),
+        "Evidence" => Some({
+            let kind_zh = match p["evidence_kind"].as_str() {
+                Some("source_quote") => "原文摘录",
+                Some("computation") => "计算回执",
+                Some("counterexample") => "反例",
+                Some("llm_analysis") => "分析说明",
+                Some("typecheck") => "类型检查",
+                Some("kernel_certificate") => "内核证书",
+                Some("parser_output") => "解析输出",
+                Some("human_review") => "人工审阅",
+                _ => "证据",
+            };
+            match p["summary"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(summary) => format!("证据（{kind_zh}）：{summary}"),
+                None => format!("证据：{kind_zh}"),
+            }
+        }),
+        "OperationalProfile" => Some(
+            p["label"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|label| format!("运行特性：{label}"))
+                .unwrap_or_else(|| "运行特性".into()),
+        ),
+        "TheoryAdapter" => Some(
+            p["label"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|label| format!("理论适配器：{label}"))
+                .unwrap_or_else(|| "理论适配器".into()),
+        ),
         _ => None,
     };
     if semantic.is_some() {

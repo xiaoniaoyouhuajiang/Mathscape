@@ -21,6 +21,9 @@ export const unitKindLabel = lookup({
   proof_state: t("semantic.kind.proof_state"),
   proof_transition: t("semantic.kind.proof_transition"),
   expression_candidate: t("semantic.kind.expression_candidate"),
+  evidence: t("semantic.kind.evidence"),
+  operational_profile: t("semantic.kind.operational_profile"),
+  theory_adapter: t("semantic.kind.theory_adapter"),
 });
 
 export const completenessLabel = lookup({
@@ -58,6 +61,13 @@ const knownRelationLabel = lookup({
   to_state: t("semantic.relation.to_state"),
   located_at: t("semantic.relation.located_at"),
   uses_expression: t("semantic.relation.uses_expression"),
+  child_of_scope: t("semantic.relation.child_of_scope"),
+  evidences: t("semantic.relation.evidences"),
+  supported_by: t("semantic.relation.supported_by"),
+  backed_by_span: t("semantic.relation.backed_by_span"),
+  profile_of: t("semantic.relation.profile_of"),
+  adapts_from: t("semantic.relation.adapts_from"),
+  adapts_to: t("semantic.relation.adapts_to"),
   in_theory: "属于理论", debt_on: "挂账", scope_of: "约定适用于", uses_entity: "引用对象",
 });
 

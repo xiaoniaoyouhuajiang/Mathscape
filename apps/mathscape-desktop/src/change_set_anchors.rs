@@ -429,6 +429,9 @@ impl<'a> AnchorContext<'a> {
             "proof_state" | "ProofState" => "proof_state",
             "proof_transition" | "ProofTransition" => "proof_transition",
             "expression_candidate" | "ExpressionCandidate" => "expression_candidate",
+            "evidence" | "Evidence" => "evidence",
+            "operational_profile" | "OperationalProfile" => "operational_profile",
+            "theory_adapter" | "TheoryAdapter" => "theory_adapter",
             "source_span" | "SourceSpan" => "source_span",
             other => other,
         }

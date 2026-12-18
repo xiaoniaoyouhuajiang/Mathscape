@@ -489,13 +489,150 @@ pub(crate) fn project_semantic_layer(
             .lifecycle(object.lifecycle),
         );
     }
+    for object in of_kind(EntityKind::Evidence) {
+        let payload = object_payload(object);
+        let kind_label = match text(payload, "evidence_kind") {
+            Some("source_quote") => "原文摘录",
+            Some("computation") => "计算回执",
+            Some("counterexample") => "反例",
+            Some("llm_analysis") => "分析说明（非证明）",
+            Some("typecheck") => "类型检查",
+            Some("kernel_certificate") => "内核证书",
+            Some("parser_output") => "解析输出",
+            Some("human_review") => "人工审阅",
+            _ => "证据",
+        };
+        let label = text(payload, "summary")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| shorten(s, 32))
+            .unwrap_or_else(|| format!("证据：{kind_label}"));
+        let mut parts = vec![format!("证据 · {kind_label}")];
+        if let Some(scope) = text(payload, "refutation_scope") {
+            let scope_zh = match scope {
+                "step" => "单步",
+                "branch" => "分支",
+                "transport_direction" => "运输方向",
+                "adapter" => "适配器",
+                "statement" => "陈述",
+                other => other,
+            };
+            parts.push(format!("反驳范围：{scope_zh}"));
+        }
+        let broken = payload
+            .get("broken_guards")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        if broken > 0 {
+            parts.push(format!("击破 {broken} 条守卫"));
+        }
+        if let Some(tag) = text(payload, "verification_tag") {
+            let tag_zh = match tag {
+                "unverified_witness" => "手工见证（未校验）",
+                "receipt_backed_witness" => "含回执反例",
+                "non_proof_analysis" => "非证明",
+                "source_excerpt" => "原文回链",
+                "sage_receipt_backed" => "Sage 回执",
+                "lean_typecheck_receipt" => "Lean 类型检查回执",
+                "lean_kernel_receipt" => "Lean 内核回执",
+                other => other,
+            };
+            parts.push(tag_zh.to_owned());
+        }
+        nodes.push(
+            ProjectionNode::new(
+                object.stable_id.clone(),
+                object.kind,
+                ViewLayer::Formalization,
+                label,
+            )?
+            .group(group.clone())
+            .summary(parts.join(" · "))?
+            .lifecycle(object.lifecycle),
+        );
+    }
+    for object in of_kind(EntityKind::OperationalProfile) {
+        let payload = object_payload(object);
+        let label = text(payload, "label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("运行特性");
+        let mut parts = vec!["运行特性".to_owned()];
+        if let Some(gran) = text(payload, "granularity") {
+            parts.push(format!("粒度：{gran}"));
+        }
+        if let Some(aud) = text(payload, "audience_kind") {
+            let aud_zh = match aud {
+                "learner_intro" => "入门学习者",
+                "learner_proof" => "证明学习者",
+                "cas_probe" => "CAS 探针",
+                "lean_kernel" => "Lean 内核",
+                "general" => "通用",
+                other => other,
+            };
+            parts.push(aud_zh.to_owned());
+        }
+        nodes.push(
+            ProjectionNode::new(
+                object.stable_id.clone(),
+                object.kind,
+                ViewLayer::Rdtx,
+                shorten(label, 32),
+            )?
+            .group(group.clone())
+            .summary(parts.join(" · "))?
+            .lifecycle(object.lifecycle),
+        );
+    }
+    for object in of_kind(EntityKind::TheoryAdapter) {
+        let payload = object_payload(object);
+        let label = text(payload, "label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("理论适配器");
+        let dir_zh = match text(payload, "directionality") {
+            Some("one_way") => "单向",
+            Some("partial_bidirectional") => "部分双向",
+            Some("bidirectional") => "双向",
+            _ => "未标方向",
+        };
+        let lost = payload
+            .get("lost_information")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let mut parts = vec![format!("理论适配器 · {dir_zh}")];
+        if lost > 0 {
+            parts.push(format!("记录 {lost} 处信息损失"));
+        }
+        nodes.push(
+            ProjectionNode::new(
+                object.stable_id.clone(),
+                object.kind,
+                ViewLayer::Alignment,
+                shorten(label, 32),
+            )?
+            .group(group.clone())
+            .summary(parts.join(" · "))?
+            .lifecycle(object.lifecycle),
+        );
+    }
     let node_ids: BTreeSet<StableId> = nodes.iter().map(|n| n.entity_id().clone()).collect();
     let mut alignment_target: BTreeMap<StableId, (StableId, String)> = BTreeMap::new();
 
     for object in of_kind(EntityKind::Alignment) {
         let payload = object_payload(object);
-        let (Some(source), Some(target)) = (id_at(payload, "source"), id_at(payload, "target"))
-        else {
+        let source_symbol_id = payload
+            .pointer("/source/symbol_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let source = id_at(payload, "source").or_else(|| {
+            payload
+                .pointer("/source/dialect_scope")
+                .and_then(Value::as_str)
+                .and_then(|value| StableId::parse(value).ok())
+        });
+        let (Some(source), Some(target)) = (source, id_at(payload, "target")) else {
             continue;
         };
         let relation = relation_label(text(payload, "relation").unwrap_or(""));
@@ -525,6 +662,17 @@ pub(crate) fn project_semantic_layer(
             .unwrap_or_default();
         if !target_branches.is_empty() {
             summary.push_str(&format!(" · 覆盖分支：{}", target_branches.join("、")));
+        }
+        if let Some(sid) = source_symbol_id {
+            summary.push_str(&format!(" · 局部符号：{sid}"));
+        }
+        let target_guards: Vec<&str> = payload
+            .get("target_guards")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        if !target_guards.is_empty() {
+            summary.push_str(&format!(" · 针对守卫：{}", target_guards.join("、")));
         }
         if !lost.is_empty() {
             summary.push_str(&format!(" · 对不上的部分：{}", lost.join("；")));
@@ -844,6 +992,28 @@ pub(crate) fn project_semantic_layer(
                 object.lifecycle,
             )?;
         }
+        let mut seen_proof_ev = BTreeSet::new();
+        for ev in payload
+            .pointer("/proof/formal_evidence_refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if ev != object.stable_id && seen_proof_ev.insert(ev.clone()) {
+                synthetic(
+                    "supported-by",
+                    EntityKind::SemanticEntity,
+                    ProjectionRelationKind::SupportedBy,
+                    "引用证据",
+                    "该共享证明关联的结构化证据".to_owned(),
+                    (&object.stable_id, "holder"),
+                    (&ev, "evidence"),
+                    object.lifecycle,
+                )?;
+            }
+        }
         let mut seen_used = BTreeSet::new();
         for ptr in [
             "/declaration/uses_entities",
@@ -932,7 +1102,8 @@ pub(crate) fn project_semantic_layer(
         }
     }
     for object in of_kind(EntityKind::DialectScope) {
-        if let Some(anchor) = id_at(object_payload(object), "anchor_unit") {
+        let payload = object_payload(object);
+        if let Some(anchor) = id_at(payload, "anchor_unit") {
             synthetic(
                 "scope-of",
                 EntityKind::DialectScope,
@@ -941,6 +1112,20 @@ pub(crate) fn project_semantic_layer(
                 "约定卡适用于这一节及其下的内容".to_owned(),
                 (&object.stable_id, "scope"),
                 (&anchor, "anchor"),
+                object.lifecycle,
+            )?;
+        }
+        if let Some(parent) = id_at(payload, "parent_scope")
+            && parent != object.stable_id
+        {
+            synthetic(
+                "child-of-scope",
+                EntityKind::DialectScope,
+                ProjectionRelationKind::ChildOfScope,
+                "继承约定卡",
+                "该约定卡继承的父约定卡".to_owned(),
+                (&object.stable_id, "child"),
+                (&parent, "parent"),
                 object.lifecycle,
             )?;
         }
@@ -1174,6 +1359,28 @@ pub(crate) fn project_semantic_layer(
                 object.lifecycle,
             )?;
         }
+        let mut seen_ev = BTreeSet::new();
+        for ev in payload
+            .get("evidence_refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if ev != object.stable_id && seen_ev.insert(ev.clone()) {
+                synthetic(
+                    "supported-by",
+                    EntityKind::ProofTransition,
+                    ProjectionRelationKind::SupportedBy,
+                    "引用证据",
+                    "该证明过渡关联的结构化证据".to_owned(),
+                    (&object.stable_id, "holder"),
+                    (&ev, "evidence"),
+                    object.lifecycle,
+                )?;
+            }
+        }
     }
     for object in of_kind(EntityKind::ExpressionCandidate) {
         let payload = object_payload(object);
@@ -1219,6 +1426,122 @@ pub(crate) fn project_semantic_layer(
                     "该表达式候选对应的原文片段".to_owned(),
                     (&object.stable_id, "expression"),
                     (&span, "source_span"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+    }
+    for object in of_kind(EntityKind::Evidence) {
+        let payload = object_payload(object);
+        let mut seen_supports = BTreeSet::new();
+        for target in payload
+            .get("supports")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if target != object.stable_id && seen_supports.insert(target.clone()) {
+                synthetic(
+                    "evidences",
+                    EntityKind::Evidence,
+                    ProjectionRelationKind::Evidences,
+                    "佐证",
+                    "该证据所支持或反驳的对象".to_owned(),
+                    (&object.stable_id, "evidence"),
+                    (&target, "target"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+        let mut seen_spans = BTreeSet::new();
+        for span in payload
+            .get("source_spans")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if span != object.stable_id && seen_spans.insert(span.clone()) {
+                synthetic(
+                    "backed-by-span",
+                    EntityKind::Evidence,
+                    ProjectionRelationKind::BackedBySpan,
+                    "原文依据",
+                    "该证据指向的原文片段".to_owned(),
+                    (&object.stable_id, "evidence"),
+                    (&span, "source_span"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+    }
+    for object in of_kind(EntityKind::OperationalProfile) {
+        if let Some(core) = id_at(object_payload(object), "representation_core")
+            && core != object.stable_id
+        {
+            synthetic(
+                "profile-of",
+                EntityKind::OperationalProfile,
+                ProjectionRelationKind::ProfileOf,
+                "属于表示核",
+                "该运行特性所描述的表示核".to_owned(),
+                (&object.stable_id, "profile"),
+                (&core, "representation_core"),
+                object.lifecycle,
+            )?;
+        }
+    }
+    for object in of_kind(EntityKind::TheoryAdapter) {
+        let payload = object_payload(object);
+        if let Some(src) = id_at(payload, "source")
+            && src != object.stable_id
+        {
+            synthetic(
+                "adapts-from",
+                EntityKind::TheoryAdapter,
+                ProjectionRelationKind::AdaptsFrom,
+                "适配自",
+                "该理论适配器的源约定卡或理论".to_owned(),
+                (&object.stable_id, "adapter"),
+                (&src, "source"),
+                object.lifecycle,
+            )?;
+        }
+        if let Some(dst) = id_at(payload, "target_theory")
+            && dst != object.stable_id
+        {
+            synthetic(
+                "adapts-to",
+                EntityKind::TheoryAdapter,
+                ProjectionRelationKind::AdaptsTo,
+                "适配至",
+                "该理论适配器的目标理论".to_owned(),
+                (&object.stable_id, "adapter"),
+                (&dst, "target_theory"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_ev = BTreeSet::new();
+        for ev in payload
+            .get("evidence_refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if ev != object.stable_id && seen_ev.insert(ev.clone()) {
+                synthetic(
+                    "supported-by",
+                    EntityKind::TheoryAdapter,
+                    ProjectionRelationKind::SupportedBy,
+                    "引用证据",
+                    "该理论适配器关联的证据或原文".to_owned(),
+                    (&object.stable_id, "holder"),
+                    (&ev, "evidence"),
                     object.lifecycle,
                 )?;
             }

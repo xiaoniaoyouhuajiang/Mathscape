@@ -42,6 +42,9 @@ pub const PROOF_CONTEXT_ID_KIND: &str = "proof-context";
 pub const PROOF_STATE_ID_KIND: &str = "proof-state";
 pub const PROOF_TRANSITION_ID_KIND: &str = "proof-transition";
 pub const EXPRESSION_CANDIDATE_ID_KIND: &str = "expression-candidate";
+pub const EVIDENCE_ID_KIND: &str = "evidence";
+pub const OPERATIONAL_PROFILE_ID_KIND: &str = "operational-profile";
+pub const THEORY_ADAPTER_ID_KIND: &str = "theory-adapter";
 
 /// Either layer's payload. Untagged: both inner enums carry their own
 /// `payload_kind` and their value spaces are disjoint.
@@ -82,6 +85,9 @@ pub enum SemanticPayload {
     ProofState(ProofState),
     ProofTransition(ProofTransition),
     ExpressionCandidate(ExpressionCandidate),
+    Evidence(EvidenceRecord),
+    OperationalProfile(OperationalProfile),
+    TheoryAdapter(TheoryAdapter),
 }
 
 impl SemanticPayload {
@@ -98,6 +104,9 @@ impl SemanticPayload {
             "proof_state" => EntityKind::ProofState,
             "proof_transition" => EntityKind::ProofTransition,
             "expression_candidate" => EntityKind::ExpressionCandidate,
+            "evidence" => EntityKind::Evidence,
+            "operational_profile" => EntityKind::OperationalProfile,
+            "theory_adapter" => EntityKind::TheoryAdapter,
             _ => return None,
         })
     }
@@ -116,6 +125,9 @@ impl EntityPayload for SemanticPayload {
             Self::ProofState(_) => EntityKind::ProofState,
             Self::ProofTransition(_) => EntityKind::ProofTransition,
             Self::ExpressionCandidate(_) => EntityKind::ExpressionCandidate,
+            Self::Evidence(_) => EntityKind::Evidence,
+            Self::OperationalProfile(_) => EntityKind::OperationalProfile,
+            Self::TheoryAdapter(_) => EntityKind::TheoryAdapter,
         }
     }
     // Alignments and representation bindings are revisable entities that the
@@ -316,6 +328,9 @@ pub struct ExclusionSpec {
     pub reason: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence_spans: Vec<String>,
+    /// Optional structured `Evidence` records supporting this exclusion (E3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_refs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -457,9 +472,9 @@ pub enum ProofStrategyKind {
     Other,
 }
 
-/// Shared proof route (EMIR §7.1/§7.3, E1.2 + E2), distinct from a book-local
-/// `source_unit(kind = "proof")`. `formal_evidence_refs` joins in E3.
-/// `structural_completeness` is server-authored on [`SemanticEntity`].
+/// Shared proof route (EMIR §7.1/§7.3, E1.2 + E2 + E3), distinct from a
+/// book-local `source_unit(kind = "proof")`. `structural_completeness` is
+/// server-authored on [`SemanticEntity`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProofBody {
@@ -482,6 +497,9 @@ pub struct ProofBody {
     pub uses_entities: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub method_patterns_used: Vec<String>,
+    /// Optional structured `Evidence` records linked to this proof (E3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formal_evidence_refs: Vec<String>,
 }
 
 /// Shared reusable method pattern (EMIR §7.5, E1.3), distinct from a
@@ -654,10 +672,50 @@ pub enum SourceContext {
     Scoped {
         dialect_scope: String,
     },
+    /// Used when an `Alignment` originates from a shared `SemanticEntity` (E3.5).
+    Theory {
+        home_theory: String,
+    },
     Uncontextualized {
         binding: UncontextualizedBinding,
         reason: String,
     },
+}
+
+/// Stable reference to one embedded `LocalSymbol` (`<dialect_scope>#sym/<symbol_id>`, E3.1).
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct LocalSymbolRef {
+    pub dialect_scope: String,
+    pub symbol_id: String,
+}
+
+/// Source endpoint of an `Alignment` (E3.5): a `SourceSemanticUnit`,
+/// `ExpressionCandidate`, or `SemanticEntity` id, or an addressable
+/// `LocalSymbolRef` inside a `DialectScope`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum AlignmentSource {
+    Object(String),
+    LocalSymbol(LocalSymbolRef),
+}
+
+impl AlignmentSource {
+    pub fn anchor_object_id(&self) -> &str {
+        match self {
+            Self::Object(id) => id,
+            Self::LocalSymbol(sym) => &sym.dialect_scope,
+        }
+    }
+
+    pub fn symbol_id(&self) -> Option<&str> {
+        match self {
+            Self::Object(_) => None,
+            Self::LocalSymbol(sym) => Some(&sym.symbol_id),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -732,7 +790,7 @@ pub struct LostInformation {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AlignmentDraft {
-    pub source: String,
+    pub source: AlignmentSource,
     pub target: String,
     pub relation: AlignmentRelation,
     pub source_context: SourceContext,
@@ -740,6 +798,12 @@ pub struct AlignmentDraft {
     pub target_context: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub target_branches: Vec<String>,
+    /// Optional `guard_id`s inside `target` (hook E-H1, symmetric with `target_branches`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_guards: Vec<String>,
+    /// Optional reusable cross-dialect/cross-theory adapter (E3.4/E3.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theory_adapter: Option<String>,
     #[serde(default)]
     pub parameter_map: Vec<ParameterMapEntry>,
     #[serde(default)]
@@ -748,7 +812,11 @@ pub struct AlignmentDraft {
     pub required_assumptions: Vec<RequiredAssumption>,
     #[serde(default)]
     pub lost_information: Vec<LostInformation>,
+    #[serde(default)]
     pub evidence_spans: Vec<String>,
+    /// Optional structured `Evidence` records supporting this alignment (E3.5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_refs: Vec<String>,
     pub status: AlignmentReviewStatus,
     #[serde(default)]
     pub map_label: Option<String>,
@@ -873,16 +941,27 @@ pub enum LocalSymbolRole {
     Variable,
     Index,
     Constant,
+    Overloaded,
+    Notation,
+    Binder,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocalSymbolEntry {
+    /// Scope-unique addressable key (`<dialect_scope>#sym/<symbol_id>`, E3.1).
+    /// When omitted on write, derived deterministically by the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_id: Option<String>,
     pub symbol: String,
     pub role: LocalSymbolRole,
     pub meaning: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub domain: Option<StructuredText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_type_candidates: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence_spans: Vec<String>,
 }
@@ -893,7 +972,7 @@ pub struct DialectScopeDraft {
     pub label: String,
     pub anchor_unit: String,
     pub applies_to: ScopeApplication,
-    /// Always null in the first slice (no inheritance tree).
+    /// Optional parent `DialectScope` (E3; cycles blocked with `scope_cycle`).
     #[serde(default)]
     pub parent_scope: Option<String>,
     #[serde(default)]
@@ -944,6 +1023,9 @@ pub struct RepresentationCoreDraft {
     pub mathlib_baseline: Option<MathlibBaseline>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses_entities: Vec<String>,
+    /// Optional default `OperationalProfile` bound to this core (E3.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_profile: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
 }
@@ -960,6 +1042,9 @@ pub struct RepresentationCore {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SymbolBindingEntry {
+    /// Optional stable `symbol_id` referencing `dialect_scope.local_symbols[]` (hook E-H3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_id: Option<String>,
     pub local_symbol: String,
     pub target_expr: StructuredText,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -974,11 +1059,21 @@ pub struct RepresentationBindingDraft {
     pub dialect_scope: String,
     pub representation: String,
     pub symbol_map: Vec<SymbolBindingEntry>,
+    /// Optional reusable `TheoryAdapter` (E3.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theory_adapter: Option<String>,
+    /// Optional `OperationalProfile` for `representation` (E3.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operational_profile: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub index_and_domain_adaptations: Vec<StructuredText>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lost_information: Vec<LostInformation>,
+    #[serde(default)]
     pub evidence_spans: Vec<String>,
+    /// Optional structured `Evidence` records supporting this binding (E3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_refs: Vec<String>,
     pub status: AlignmentReviewStatus,
     #[serde(default)]
     pub map_label: Option<String>,
@@ -1196,6 +1291,248 @@ pub struct ExpressionCandidate {
     pub typed_ast_artifact: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typecheck_evidence: Option<String>,
+    pub trust: TrustRecord,
+}
+
+// ------------------------------- Evidence, profiles & adapters (E3)
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    SourceQuote,
+    Computation,
+    Counterexample,
+    LlmAnalysis,
+    /// System-issued only (forbidden in Agent proposals).
+    ParserOutput,
+    Typecheck,
+    KernelCertificate,
+    /// User-issued only (forbidden in Agent proposals).
+    HumanReview,
+}
+
+impl EvidenceKind {
+    pub fn agent_proposable(self) -> bool {
+        !matches!(self, Self::ParserOutput | Self::HumanReview)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RefutationScope {
+    Step,
+    Branch,
+    TransportDirection,
+    Adapter,
+    Statement,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ReceiptRefKind {
+    SageReceipt,
+    LeanReceipt,
+    Scene,
+    Sketch,
+}
+
+/// Reference to a server-issued receipt or visualization artifact.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptRef {
+    pub kind: ReceiptRefKind,
+    pub id: String,
+    /// Optional managed Lean profile id when looking up a `lean_receipt`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
+}
+
+/// Concrete counterexample witness summary (E3.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WitnessSummary {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub assignment: std::collections::BTreeMap<String, String>,
+    pub expected_if_valid: String,
+    pub actual: String,
+}
+
+/// Structured evidence record bridging sources, counterexamples, and verified
+/// computation/kernel receipts onto the map (E3.2, EMIR §9.1).
+/// `evidence_kind`, `receipt_refs`, `source_spans`, `refutation_scope`,
+/// `broken_guards`, and `witness_summary` are identity fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EvidenceDraft {
+    pub evidence_kind: EvidenceKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supports: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refutation_scope: Option<RefutationScope>,
+    /// Optional `guard_id`s inside `supports` targeted by a counterexample (hook E-H1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub broken_guards: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witness_summary: Option<WitnessSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_spans: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub receipt_refs: Vec<ReceiptRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caveats: Vec<String>,
+}
+
+/// Stored evidence record. `verification_tag` and `trust` are server-authored;
+/// creating or accepting an `Evidence` record never silently raises `trust.proof`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EvidenceRecord {
+    #[serde(flatten)]
+    pub draft: EvidenceDraft,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_tag: Option<String>,
+    pub trust: TrustRecord,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum ProfileGranularity {
+    #[serde(rename = "L0")]
+    L0,
+    #[serde(rename = "L1")]
+    L1,
+    #[serde(rename = "L2")]
+    L2,
+    #[serde(rename = "custom")]
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileAudienceKind {
+    LearnerIntro,
+    LearnerProof,
+    CasProbe,
+    LeanKernel,
+    General,
+}
+
+/// Task/granularity/cost profile attached to one `RepresentationCore` (E3.3).
+/// `representation_core` and `granularity` are identity fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OperationalProfileDraft {
+    pub representation_core: String,
+    pub label: String,
+    pub granularity: ProfileGranularity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience_kind: Option<ProfileAudienceKind>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preferred_operators: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Stored operational profile.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OperationalProfile {
+    #[serde(flatten)]
+    pub draft: OperationalProfileDraft,
+    pub trust: TrustRecord,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AdapterDirectionality {
+    OneWay,
+    PartialBidirectional,
+    Bidirectional,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AssumptionStrengthChange {
+    Preserved,
+    Weakened,
+    Strengthened,
+    Incompatible,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AdapterSymbolMapEntry {
+    pub source_symbol: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_symbol_id: Option<String>,
+    pub target_expr: StructuredText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AdapterAssumptionMapEntry {
+    pub source_assumption: String,
+    pub target_assumption: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strength_change: Option<AssumptionStrengthChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AdapterException {
+    pub case: StructuredText,
+    pub reason: String,
+}
+
+/// Reusable cross-dialect / cross-theory adapter (E3.4, EMIR §8.5).
+/// `source`, `target_theory`, and `directionality` are identity fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TheoryAdapterDraft {
+    pub label: String,
+    /// `DialectScope` or `SemanticEntity(theory)`.
+    pub source: String,
+    /// `SemanticEntity(theory)`.
+    pub target_theory: String,
+    pub directionality: AdapterDirectionality,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbol_map: Vec<AdapterSymbolMapEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumption_map: Vec<AdapterAssumptionMapEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_guards: Vec<GuardSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inverse_guards: Vec<GuardSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preserved_properties: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost_information: Vec<LostInformation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<AdapterException>,
+    /// `Evidence` or `SourceSpan` ids.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_note: Option<String>,
+}
+
+/// Stored theory adapter.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TheoryAdapter {
+    #[serde(flatten)]
+    pub draft: TheoryAdapterDraft,
     pub trust: TrustRecord,
 }
 

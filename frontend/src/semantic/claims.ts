@@ -155,6 +155,39 @@ export function semanticClaims(kind: string, body: Json, anchors: ProposalAnchor
   } else if (kind === "expression_candidate") {
     const latex = str(body.surface_latex)?.trim();
     push(t("semantic.e2.claimExpression"), latex ? `$${latex}$` : null, body);
+  } else if (kind === "evidence") {
+    const ek = str(body.evidence_kind) ?? "evidence";
+    const summary = str(body.summary);
+    const ws = obj(body.witness_summary);
+    const parts: string[] = [];
+    if (summary) parts.push(summary);
+    if (ws) {
+      const exp = str(ws.expected_if_valid);
+      const act = str(ws.actual);
+      if (exp) parts.push(`${t("semantic.e3.expectedIfValid")}: ${exp}`);
+      if (act) parts.push(`${t("semantic.e3.actual")}: ${act}`);
+    }
+    if (parts.length > 0) {
+      push(t("semantic.e3.claimEvidence", { kind: ek }), parts.join("\n\n"), body);
+    }
+  } else if (kind === "theory_adapter") {
+    for (const entry of arr(body.symbol_map)) {
+      const sym = str(entry.source_symbol) ?? "?";
+      const sid = str(entry.source_symbol_id);
+      structured(
+        t("semantic.e3.claimAdapterSymbol", { symbol: sid ? `${sym} (#${sid})` : sym }),
+        entry.target_expr,
+        entry,
+      );
+    }
+    for (const lost of arr(body.lost_information)) {
+      const short = str(lost.short) ?? "";
+      const claim = str(lost.claim);
+      if (claim) push(t("semantic.e3.claimAdapterLoss", { short }), claim, body);
+    }
+  } else if (kind === "operational_profile") {
+    const cost = str(body.cost_notes) ?? str(body.description);
+    if (cost) push(t("semantic.e3.claimProfile"), cost, body);
   }
   return claims;
 }

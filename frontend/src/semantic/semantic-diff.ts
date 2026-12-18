@@ -17,8 +17,11 @@ import {
   alignmentStatusLabel,
   baselineStatusLabel,
   debtStatusLabel,
+  E3_PROPOSAL_KINDS,
+  e3PlainLabel,
   entityPlainLabel,
   failureModeLabel,
+  formatAlignmentSource,
   lostDirectionLabel,
   PROOF_LOCAL_PROPOSAL_KINDS,
   proofLocalPlainLabel,
@@ -191,6 +194,33 @@ const FIELD_LABELS: Record<string, string> = {
   symbol_refs: t("semantic.e2.symbolRefs"),
   parsed_ast_artifact: t("semantic.e2.parsedAstArtifact"),
   source_spans: t("semantic.e2.sourceSpans"),
+  formal_evidence_refs: t("semantic.e3.formalEvidenceRefs"),
+  target_guards: t("semantic.e3.targetGuards"),
+  broken_guards: t("semantic.e3.brokenGuards"),
+  theory_adapter: t("semantic.e3.theoryAdapter"),
+  operational_profile: t("semantic.e3.operationalProfile"),
+  default_profile: t("semantic.e3.defaultProfile"),
+  evidence_kind: t("semantic.e3.evidenceKind"),
+  refutation_scope: t("semantic.e3.refutationScope"),
+  witness_summary: t("semantic.e3.witnessSummary"),
+  supports: t("semantic.e3.supports"),
+  receipt_refs: t("semantic.e3.receiptRefs"),
+  caveats: t("semantic.e3.caveats"),
+  representation_core: t("semantic.s3.representationCore"),
+  granularity: t("semantic.e3.granularity"),
+  audience_kind: t("semantic.e3.audienceKind"),
+  preferred_operators: t("semantic.e3.preferredOperators"),
+  cost_notes: t("semantic.e3.costNotes"),
+  task_context: t("semantic.e3.taskContext"),
+  target_theory: t("semantic.e3.targetTheory"),
+  directionality: t("semantic.e3.directionality"),
+  required_guards: t("semantic.e3.requiredGuards"),
+  inverse_guards: t("semantic.e3.inverseGuards"),
+  assumption_map: t("semantic.e3.assumptionMap"),
+  preserved_properties: t("semantic.e3.preservedProperties"),
+  exceptions: t("semantic.e3.exceptions"),
+  parent_scope: t("semantic.e3.parentScope"),
+  local_references: t("semantic.e3.localReferences"),
 };
 
 function formatBinders(binders: Json[]): string {
@@ -255,7 +285,7 @@ function formatFieldValue(
     if (key === "semantic_kind") return semanticKindLabel(value);
     if (key === "relation") return relationLabel(value);
     if (key === "failure_mode") return failureModeLabel(value);
-    if (["home_theory", "source", "target", "target_context", "attached_to", "anchor_unit", "parent", "represented_object", "dialect_scope", "representation"].includes(key)) {
+    if (["home_theory", "source", "target", "target_context", "attached_to", "anchor_unit", "parent", "parent_scope", "represented_object", "dialect_scope", "representation", "representation_core", "default_profile", "theory_adapter", "operational_profile", "target_theory"].includes(key)) {
       return resolveTitle(value);
     }
     return value.trim() || "（空）";
@@ -296,7 +326,9 @@ function formatFieldValue(
       key === "goals" ||
       key === "input_states" ||
       key === "output_states" ||
-      key === "evidence_refs"
+      key === "evidence_refs" ||
+      key === "formal_evidence_refs" ||
+      key === "supports"
     ) {
       return value.map(str).filter(Boolean).map((id) => resolveTitle(id!)).join(" / ");
     }
@@ -312,7 +344,10 @@ function formatFieldValue(
     if (key === "trigger_cues") {
       return arr(value).map((c) => str(c.text) ?? "").filter(Boolean).join(" | ");
     }
-    if (key === "target_branches") return value.map(str).filter(Boolean).join(", ");
+    if (key === "target_branches" || key === "target_guards" || key === "broken_guards" || key === "preferred_operators" || key === "preserved_properties") {
+      return value.map(str).filter(Boolean).join(", ");
+    }
+    if (key === "caveats") return value.map(str).filter(Boolean).join("；");
     if (key === "local_symbols") {
       return arr(value).map((s) => `${str(s.symbol) ?? "?"}: ${str(s.meaning) ?? ""}`).join(" | ");
     }
@@ -334,13 +369,16 @@ function formatFieldValue(
     if (key === "symbol_map") {
       return arr(value).map((entry) => {
         const dst = entry.target_expr as Json | undefined;
-        return `${str(entry.local_symbol) ?? "?"} -> ${str(dst?.text) ?? "?"}`;
+        return `${str(entry.local_symbol) ?? str(entry.source_symbol) ?? "?"} -> ${str(dst?.text) ?? "?"}`;
       }).join(" | ");
     }
     return value.map((v) => formatFieldValue("", v, resolveTitle)).join("、");
   }
   if (typeof value === "object") {
     const obj = value as Json;
+    if (key === "source" && typeof obj.dialect_scope === "string") {
+      return formatAlignmentSource(obj, resolveTitle);
+    }
     if (key === "carrier") return str(obj.text) ?? "—";
     if (key === "mathlib_baseline") {
       if (!str(obj.decl)) return str(obj.note) ?? "暂无对应名称";
@@ -443,6 +481,7 @@ function objectDisplayName(obj: ProposedObject, resolveTitle: (ref: string | nul
   if (obj.kind === "alignment") return alignmentPlainLabel(body);
   if (obj.kind === "representation_binding") return representationBindingPlainLabel(body);
   if (PROOF_LOCAL_PROPOSAL_KINDS.has(obj.kind)) return proofLocalPlainLabel(obj.kind, body);
+  if (E3_PROPOSAL_KINDS.has(obj.kind)) return e3PlainLabel(obj.kind, body);
   return str(body.display_title) ?? str(body.label) ?? str(body.obligation) ?? resolveTitle(obj.target_id ?? null) ?? obj.local_ref;
 }
 
@@ -653,6 +692,9 @@ export function renderLocalSymbolsCard(md: MarkdownRenderer, symbols: Json[]): H
   for (const sym of symbols) {
     const tr = document.createElement("tr");
     const symCell = renderMathNode(md, `$${str(sym.symbol) ?? "?"}$`, "semantic-td-cell");
+    if (str(sym.symbol_id)) {
+      symCell.append(document.createTextNode(" "), textElement("small", "semantic-muted", `#${str(sym.symbol_id)}`));
+    }
     const roleCell = textElement("td", "", symbolRoleLabel(str(sym.role)));
     const meaningCell = document.createElement("td");
     meaningCell.append(renderMathNode(md, str(sym.meaning) ?? "—", "semantic-markdown"));
@@ -765,6 +807,141 @@ export function renderProofLocalCardBody(
   return wrap;
 }
 
+export function renderE3CardBody(
+  md: MarkdownRenderer,
+  kind: string,
+  p: Json,
+  resolveTitle: (ref: string | null) => string,
+): HTMLElement {
+  const wrap = textElement("div", "semantic-entity-body", "");
+  const badges = textElement("div", "semantic-badges", "");
+  const strList = (v: unknown): string[] =>
+    Array.isArray(v) ? v.map(str).filter((x): x is string => !!x) : [];
+
+  if (kind === "evidence") {
+    const ek = str(p.evidence_kind) ?? "";
+    const ekKey = `semantic.e3.evidenceKind.${ek}`;
+    badges.append(textElement("small", "semantic-tag", hasMessage(ekKey) ? t(ekKey) : ek || t("semantic.kind.evidence")));
+    const tag = str(p.verification_tag);
+    if (tag) {
+      const tagKey = `semantic.e3.tag.${tag}`;
+      badges.append(textElement("small", "semantic-tag", hasMessage(tagKey) ? t(tagKey) : tag));
+    }
+    wrap.append(badges);
+    if (str(p.summary)) {
+      wrap.append(kvRow(t("semantic.e3.summary"), renderMathNode(md, str(p.summary)!, "semantic-value semantic-markdown")));
+    }
+    const supports = strList(p.supports);
+    if (supports.length) wrap.append(kvRow(t("semantic.e3.supports"), supports.map(resolveTitle).join(" / ")));
+    if (str(p.refutation_scope)) {
+      const rs = str(p.refutation_scope)!;
+      const rsKey = `semantic.e3.refutationScope.${rs}`;
+      wrap.append(kvRow(t("semantic.e3.refutationScope"), hasMessage(rsKey) ? t(rsKey) : rs));
+    }
+    const broken = strList(p.broken_guards);
+    if (broken.length) wrap.append(kvRow(t("semantic.e3.brokenGuards"), broken.join(", ")));
+    const ws = p.witness_summary as Json | undefined;
+    if (ws && typeof ws === "object") {
+      const box = textElement("div", "semantic-context-box", "");
+      const asgn = ws.assignment && typeof ws.assignment === "object" ? (ws.assignment as Json) : {};
+      const pairs = Object.entries(asgn).map(([k, v]) => `${k} = ${String(v)}`);
+      if (pairs.length) box.append(kvRow(t("semantic.e3.assignment"), pairs.join(", ")));
+      if (str(ws.expected_if_valid)) box.append(kvRow(t("semantic.e3.expectedIfValid"), str(ws.expected_if_valid)!));
+      if (str(ws.actual)) box.append(kvRow(t("semantic.e3.actual"), str(ws.actual)!));
+      wrap.append(kvRow(t("semantic.e3.witnessSummary"), box));
+    }
+    const receipts = arr(p.receipt_refs);
+    if (receipts.length) {
+      wrap.append(
+        kvRow(
+          t("semantic.e3.receiptRefs"),
+          receipts.map((r) => `${str(r.kind) ?? "?"}: ${str(r.id) ?? "?"}${str(r.profile_id) ? ` (${str(r.profile_id)})` : ""}`).join(" / "),
+        ),
+      );
+    }
+    const caveats = strList(p.caveats);
+    if (caveats.length) wrap.append(kvRow(t("semantic.e3.caveats"), caveats.join("；")));
+    return wrap;
+  }
+
+  if (kind === "operational_profile") {
+    if (str(p.granularity)) badges.append(textElement("small", "semantic-tag", str(p.granularity)!));
+    if (str(p.audience_kind)) badges.append(textElement("small", "semantic-tag", str(p.audience_kind)!));
+    if (badges.childElementCount > 0) wrap.append(badges);
+    if (str(p.representation_core)) wrap.append(kvRow(t("semantic.s3.representationCore"), resolveTitle(str(p.representation_core))));
+    if (str(p.description)) wrap.append(kvRow(FIELD_LABELS.description, renderMathNode(md, str(p.description)!, "semantic-value semantic-markdown")));
+    const ops = strList(p.preferred_operators);
+    if (ops.length) wrap.append(kvRow(t("semantic.e3.preferredOperators"), ops.join(", ")));
+    if (str(p.cost_notes)) wrap.append(kvRow(t("semantic.e3.costNotes"), renderMathNode(md, str(p.cost_notes)!, "semantic-value semantic-markdown")));
+    if (str(p.task_context)) wrap.append(kvRow(t("semantic.e3.taskContext"), str(p.task_context)!));
+    return wrap;
+  }
+
+  if (kind === "theory_adapter") {
+    const dir = str(p.directionality) ?? "";
+    const dKey = `semantic.e3.directionality.${dir}`;
+    if (dir) badges.append(textElement("small", "semantic-tag", hasMessage(dKey) ? t(dKey) : dir));
+    if (badges.childElementCount > 0) wrap.append(badges);
+    if (str(p.source)) wrap.append(kvRow(t("semantic.e3.source"), resolveTitle(str(p.source))));
+    if (str(p.target_theory)) wrap.append(kvRow(t("semantic.e3.targetTheory"), resolveTitle(str(p.target_theory))));
+    const syms = arr(p.symbol_map).map((e) => ({
+      local_symbol: e.source_symbol,
+      symbol_id: e.source_symbol_id,
+      target_expr: e.target_expr,
+      note: e.note,
+    }));
+    if (syms.length) wrap.append(renderSymbolMapTable(md, syms));
+    const asms = arr(p.assumption_map);
+    if (asms.length) {
+      const ul = textElement("ul", "semantic-list", "");
+      for (const a of asms) {
+        const sc = str(a.strength_change) ? ` [${str(a.strength_change)}]` : "";
+        ul.append(textElement("li", "", `${str(a.source_assumption) ?? "?"} → ${str(a.target_assumption) ?? "?"}${sc}${str(a.note) ? ` · ${str(a.note)}` : ""}`));
+      }
+      wrap.append(kvRow(t("semantic.e3.assumptionMap"), ul));
+    }
+    const renderGuards = (label: string, guards: Json[]) => {
+      if (!guards.length) return;
+      const ul = textElement("ul", "semantic-list", "");
+      for (const g of guards) {
+        const pred = g.predicate as Json | undefined;
+        ul.append(textElement("li", "", `${str(g.label) ?? str(g.guard_id) ?? "?"}${str(g.guard_id) ? ` (#${str(g.guard_id)})` : ""}${str(pred?.text) ? `: ${str(pred?.text)}` : ""}`));
+      }
+      wrap.append(kvRow(label, ul));
+    };
+    renderGuards(t("semantic.e3.requiredGuards"), arr(p.required_guards));
+    renderGuards(t("semantic.e3.inverseGuards"), arr(p.inverse_guards));
+    const preserved = strList(p.preserved_properties);
+    if (preserved.length) wrap.append(kvRow(t("semantic.e3.preservedProperties"), preserved.join(", ")));
+    const lost = arr(p.lost_information);
+    if (lost.length) {
+      const ul = textElement("ul", "semantic-list", "");
+      for (const l of lost) {
+        const li = document.createElement("li");
+        li.append(textElement("strong", "", `${str(l.short) ?? ""}${l.direction ? ` · ${lostDirectionLabel(str(l.direction))}` : ""}`));
+        if (str(l.claim)) li.append(renderMathNode(md, str(l.claim)!, "semantic-markdown"));
+        ul.append(li);
+      }
+      wrap.append(kvRow(FIELD_LABELS.lost_information, ul));
+    }
+    const excs = arr(p.exceptions);
+    if (excs.length) {
+      const ul = textElement("ul", "semantic-list", "");
+      for (const ex of excs) {
+        const c = ex.case as Json | undefined;
+        ul.append(textElement("li", "", `${str(c?.text) ?? "?"} — ${str(ex.reason) ?? ""}`));
+      }
+      wrap.append(kvRow(t("semantic.e3.exceptions"), ul));
+    }
+    const evRefs = strList(p.evidence_refs);
+    if (evRefs.length) wrap.append(kvRow(t("semantic.e2.evidenceRefs"), evRefs.map(resolveTitle).join(" / ")));
+    if (str(p.plain_note)) {
+      wrap.append(kvRow(t("semantic.s3.noteCol"), renderMathNode(md, str(p.plain_note)!, "semantic-value semantic-markdown")));
+    }
+  }
+  return wrap;
+}
+
 export function renderRepresentationCoreCardBody(
   md: MarkdownRenderer,
   p: Json,
@@ -778,6 +955,7 @@ export function renderRepresentationCoreCardBody(
   if (aliases.length) wrap.append(kvRow(FIELD_LABELS.aliases, aliases.join(", ")));
   if (str(p.home_theory)) wrap.append(kvRow(FIELD_LABELS.home_theory, resolveTitle(str(p.home_theory))));
   if (str(p.represented_object)) wrap.append(kvRow(t("semantic.s3.representedObject"), resolveTitle(str(p.represented_object))));
+  if (str(p.default_profile)) wrap.append(kvRow(t("semantic.e3.defaultProfile"), resolveTitle(str(p.default_profile))));
   if (str(p.description)) {
     wrap.append(kvRow(FIELD_LABELS.description, renderMathNode(md, str(p.description)!, "semantic-value semantic-markdown")));
   }
@@ -856,8 +1034,11 @@ export function renderSymbolMapTable(md: MarkdownRenderer, entries: Json[]): HTM
   for (const entry of entries) {
     const tr = document.createElement("tr");
     const dst = entry.target_expr as Json | undefined;
+    const symCell = renderMathNode(md, `$${str(entry.local_symbol) ?? str(entry.source_symbol) ?? "?"}$`, "semantic-td-cell");
+    const sid = str(entry.symbol_id) ?? str(entry.source_symbol_id);
+    if (sid) symCell.append(document.createTextNode(" "), textElement("small", "semantic-muted", `#${sid}`));
     tr.append(
-      renderMathNode(md, `$${str(entry.local_symbol) ?? "?"}$`, "semantic-td-cell"),
+      symCell,
       textElement("td", "", "↦"),
       renderMathNode(md, str(dst?.text) ?? "—", "semantic-td-cell"),
       renderMathNode(md, str(entry.note) ?? "—", "semantic-td-cell"),
@@ -1045,6 +1226,10 @@ export function renderSemanticEntityCardBody(
     if (terminals.length) {
       proofBox.append(kvRow(t("semantic.e2.terminalStateRefs"), terminals.map((id) => resolveTitle(id)).join(" / ")));
     }
+    const formalEv = Array.isArray(proof.formal_evidence_refs) ? proof.formal_evidence_refs.map(str).filter((v): v is string => !!v) : [];
+    if (formalEv.length) {
+      proofBox.append(kvRow(t("semantic.e3.formalEvidenceRefs"), formalEv.map((id) => resolveTitle(id)).join(" / ")));
+    }
     const uses = Array.isArray(proof.uses_entities) ? proof.uses_entities.map(str).filter((v): v is string => !!v) : [];
     if (uses.length) proofBox.append(kvRow(FIELD_LABELS.uses_entities, uses.map((id) => resolveTitle(id)).join(" / ")));
     wrap.append(proofBox);
@@ -1170,6 +1355,7 @@ function resolveAnyRefTitle(item: PendingChangeSet, rawRef: string | null): stri
     if (proposed.kind === "alignment") return alignmentPlainLabel(p);
     if (proposed.kind === "representation_binding") return representationBindingPlainLabel(p);
     if (PROOF_LOCAL_PROPOSAL_KINDS.has(proposed.kind)) return proofLocalPlainLabel(proposed.kind, p);
+    if (E3_PROPOSAL_KINDS.has(proposed.kind)) return e3PlainLabel(proposed.kind, p);
     return str(p.display_title) ?? str(p.label) ?? str(p.obligation) ?? item.targetTitles?.[proposed.target_id ?? ""] ?? local;
   }
   return item.targetTitles?.[rawRef] ?? (rawRef.length > 32 ? `${rawRef.slice(0, 24)}…` : rawRef);
@@ -1273,6 +1459,27 @@ export function renderSemanticComparisonPanel(
         textElement("small", "semantic-tag", `${t("semantic.s2.targetBranches")}: ${targetBranches.join(", ")}`),
       );
     }
+    const targetGuards = Array.isArray(p.target_guards)
+      ? p.target_guards.map(str).filter((v): v is string => !!v)
+      : [];
+    if (targetGuards.length > 0) {
+      banner.append(
+        textElement("small", "semantic-tag", `${t("semantic.e3.targetGuards")}: ${targetGuards.join(", ")}`),
+      );
+    }
+    if (str(p.theory_adapter)) {
+      banner.append(
+        textElement("small", "semantic-tag", `${t("semantic.e3.theoryAdapter")}: ${resolveTitle(str(p.theory_adapter))}`),
+      );
+    }
+    const alignEvRefs = Array.isArray(p.evidence_refs)
+      ? p.evidence_refs.map(str).filter((v): v is string => !!v)
+      : [];
+    if (alignEvRefs.length > 0) {
+      banner.append(
+        textElement("small", "semantic-tag", `${t("semantic.e2.evidenceRefs")}: ${alignEvRefs.map(resolveTitle).join(", ")}`),
+      );
+    }
     panel.append(banner);
 
     // 左右并排：来源原文与约定卡 ↔ 共享数学对象
@@ -1281,7 +1488,7 @@ export function renderSemanticComparisonPanel(
     const sourceRef = str(p.source);
     leftCol.append(
       textElement("div", "semantic-pane-eyebrow", "来源表述（教材 / 手稿）"),
-      textElement("h4", "semantic-pane-title", resolveTitle(sourceRef)),
+      textElement("h4", "semantic-pane-title", formatAlignmentSource(p.source, resolveTitle)),
     );
 
     // 来源语境（DialectScope）
@@ -1300,6 +1507,10 @@ export function renderSemanticComparisonPanel(
           }
         }
         leftCol.append(scopeBox);
+      } else if (str(srcCtx.home_theory)) {
+        leftCol.append(
+          textElement("p", "semantic-context-box", `${t("semantic.common.homeTheory")}：${resolveTitle(str(srcCtx.home_theory))}`),
+        );
       } else {
         leftCol.append(
           textElement("p", "semantic-context-unscoped", `未设约定卡（原因：${str(srcCtx.reason) ?? "未注明"}）`),
@@ -1529,6 +1740,18 @@ export function renderSemanticComparisonPanel(
     return panel;
   }
 
+  if (E3_PROPOSAL_KINDS.has(object.kind)) {
+    const card = textElement("section", "semantic-card", "");
+    card.append(
+      textElement("h4", "", `${semanticObjectNoun(object.kind)} · ${e3PlainLabel(object.kind, p)}`),
+      renderE3CardBody(md, object.kind, p, resolveTitle),
+    );
+    panel.append(card);
+    const claims = object.op === "retire" ? null : renderClaimEvidence(md, item, object.kind, p);
+    if (claims) panel.append(claims);
+    return panel;
+  }
+
   if (object.kind === "representation_binding") {
     const plain = representationBindingPlainLabel(p);
     const banner = textElement("div", "semantic-alignment-banner", "");
@@ -1539,6 +1762,16 @@ export function renderSemanticComparisonPanel(
     );
     if (str(p.plain_note)) {
       banner.append(renderMathNode(md, str(p.plain_note)!, "semantic-plain-note semantic-markdown"));
+    }
+    if (str(p.theory_adapter)) {
+      banner.append(textElement("small", "semantic-tag", `${t("semantic.e3.theoryAdapter")}: ${resolveTitle(str(p.theory_adapter))}`));
+    }
+    if (str(p.operational_profile)) {
+      banner.append(textElement("small", "semantic-tag", `${t("semantic.e3.operationalProfile")}: ${resolveTitle(str(p.operational_profile))}`));
+    }
+    const rbEvRefs = Array.isArray(p.evidence_refs) ? p.evidence_refs.map(str).filter((v): v is string => !!v) : [];
+    if (rbEvRefs.length > 0) {
+      banner.append(textElement("small", "semantic-tag", `${t("semantic.e2.evidenceRefs")}: ${rbEvRefs.map(resolveTitle).join(", ")}`));
     }
     panel.append(banner);
 

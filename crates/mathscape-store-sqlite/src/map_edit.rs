@@ -238,6 +238,9 @@ pub(crate) fn write_patch(
                 | "ProofState"
                 | "ProofTransition"
                 | "ExpressionCandidate"
+                | "Evidence"
+                | "OperationalProfile"
+                | "TheoryAdapter"
         ) {
             return Err(invalid("unsupported edit kind"));
         }
