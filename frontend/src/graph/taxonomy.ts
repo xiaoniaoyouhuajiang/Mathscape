@@ -34,6 +34,9 @@ export type NodeTypeKey =
   | "evidence"
   | "operational_profile"
   | "theory_adapter"
+  | "inference"
+  | "transport"
+  | "macro"
   | "alignment_relation"
   | "representation_binding"
   | "semantic_link"
@@ -337,6 +340,39 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     backgroundOpacity: 0.18,
     fontSize: 9,
   },
+  inference: {
+    label: t("semantic.kind.inference"),
+    shape: "diamond",
+    width: 22,
+    height: 22,
+    background: "var(--ms-candidate)",
+    border: "var(--ms-candidate)",
+    borderStyle: "solid",
+    backgroundOpacity: 0.16,
+    fontSize: 9,
+  },
+  transport: {
+    label: t("semantic.kind.transport"),
+    shape: "round-octagon",
+    width: 24,
+    height: 20,
+    background: "var(--ms-accent)",
+    border: "var(--ms-accent)",
+    borderStyle: "solid",
+    backgroundOpacity: 0.18,
+    fontSize: 9,
+  },
+  macro: {
+    label: t("semantic.kind.macro"),
+    shape: "barrel",
+    width: 24,
+    height: 18,
+    background: "var(--ms-accent)",
+    border: "var(--ms-accent)",
+    borderStyle: "dashed",
+    backgroundOpacity: 0.16,
+    fontSize: 9,
+  },
   alignment_relation: {
     label: "对齐线",
     shape: "diamond",
@@ -447,6 +483,9 @@ const DOMAIN_KIND_LABELS: Record<string, string> = {
   ExpressionCandidate: t("semantic.kind.expression_candidate"),
   OperationalProfile: t("semantic.kind.operational_profile"),
   TheoryAdapter: t("semantic.kind.theory_adapter"),
+  Inference: t("semantic.kind.inference"),
+  Transport: t("semantic.kind.transport"),
+  Macro: t("semantic.kind.macro"),
   InkNote: "手稿",
 };
 
@@ -480,6 +519,9 @@ export function nodeTypeKey(node: IncidenceNode): NodeTypeKey {
       case "ExpressionCandidate":
       case "OperationalProfile":
       case "TheoryAdapter":
+      case "Inference":
+      case "Transport":
+      case "Macro":
         return "semantic_link";
       default:
         return "unknown_relation";
@@ -514,6 +556,12 @@ export function nodeTypeKey(node: IncidenceNode): NodeTypeKey {
       return "operational_profile";
     case "TheoryAdapter":
       return "theory_adapter";
+    case "Inference":
+      return "inference";
+    case "Transport":
+      return "transport";
+    case "Macro":
+      return "macro";
     default:
       return "unknown_entity";
   }

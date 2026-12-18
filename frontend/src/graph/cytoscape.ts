@@ -397,6 +397,9 @@ export function semanticLayerClass(domainKind: string | null): string {
     case "Evidence":
     case "OperationalProfile":
     case "TheoryAdapter":
+    case "Inference":
+    case "Transport":
+    case "Macro":
       return " semantic-link-edge";
     default:
       return "";

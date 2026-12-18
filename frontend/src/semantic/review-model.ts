@@ -12,6 +12,8 @@ import {
   debtStatusLabel,
   E3_PROPOSAL_KINDS,
   e3PlainLabel,
+  E4_PROPOSAL_KINDS,
+  e4PlainLabel,
   entityPlainLabel,
   failureModeLabel,
   formatAlignmentSource,
@@ -97,6 +99,7 @@ export function refTitle(item: PendingChangeSet, ref: string | null): string {
     if (object.kind === "representation_binding") return cleanPlain(representationBindingPlainLabel(body), 60);
     if (PROOF_LOCAL_PROPOSAL_KINDS.has(object.kind)) return cleanPlain(proofLocalPlainLabel(object.kind, body), 60);
     if (E3_PROPOSAL_KINDS.has(object.kind)) return cleanPlain(e3PlainLabel(object.kind, body), 60);
+    if (E4_PROPOSAL_KINDS.has(object.kind)) return cleanPlain(e4PlainLabel(object.kind, body), 60);
     const named = str(body.display_title) ?? str(body.label) ?? str(body.obligation);
     return named ? cleanPlain(named, 60) : local;
   }
@@ -349,6 +352,42 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
         if (lost > 0) lines.push(`${t("semantic.e3.claimAdapterLoss", { short: String(lost) })}`);
       }
       const title = object.op === "create" ? cleanPlain(e3PlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
+      return { title, lines };
+    }
+    case "inference": {
+      if (object.op === "create") {
+        const lvl = str(body.level) ?? "tactic_level";
+        const lKey = `semantic.e4.level.${lvl}`;
+        const cert = str(body.certification_status) ?? "candidate";
+        const cKey = `semantic.e4.cert.${cert}`;
+        lines.push(`AND · ${hasMessage(lKey) ? t(lKey) : lvl} · ${hasMessage(cKey) ? t(cKey) : cert}`);
+        const pre = Array.isArray(body.premises) ? body.premises.map(str).filter((v): v is string => !!v) : [];
+        lines.push(`${pre.length ? pre.map((r) => refTitle(item, r)).join(" ∧ ") : "⊤"} → ${refTitle(item, str(body.conclusion))}`);
+      }
+      const title = object.op === "create" ? cleanPlain(e4PlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
+      return { title, lines };
+    }
+    case "transport": {
+      if (object.op === "create") {
+        const tier = str(body.transport_tier) ?? "";
+        const tKey = `semantic.e4.tier.${tier}`;
+        const arrow = tier === "equivalence" ? "⇄" : "→";
+        if (tier) lines.push(hasMessage(tKey) ? t(tKey) : tier);
+        lines.push(`${refTitle(item, str(body.source_representation))} ${arrow} ${refTitle(item, str(body.target_representation))}`);
+      }
+      const title = object.op === "create" ? cleanPlain(e4PlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
+      return { title, lines };
+    }
+    case "macro": {
+      if (object.op === "create") {
+        const ext = str(body.extension_kind) ?? "";
+        const eKey = `semantic.e4.ext.${ext}`;
+        const meta = [hasMessage(eKey) ? t(eKey) : ext, str(body.scope)].filter(Boolean).join(" · ");
+        if (meta) lines.push(meta);
+        const exp = arr(body.expansion_refs).length;
+        if (exp > 0) lines.push(`${t("semantic.e4.expansionRefs")}: ${exp}`);
+      }
+      const title = object.op === "create" ? cleanPlain(e4PlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
       return { title, lines };
     }
     default: {

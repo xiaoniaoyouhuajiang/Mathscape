@@ -70,6 +70,8 @@ export const SEMANTIC_NODE_KINDS: ReadonlySet<string> = new Set([
   "Evidence",
   "OperationalProfile",
   "TheoryAdapter",
+  "Transport",
+  "Macro",
 ]);
 export const SEMANTIC_RELATION_KINDS: ReadonlySet<string> = new Set([
   "Alignment",
@@ -81,6 +83,8 @@ export const SEMANTIC_RELATION_KINDS: ReadonlySet<string> = new Set([
   "Evidence",
   "OperationalProfile",
   "TheoryAdapter",
+  "Transport",
+  "Macro",
 ]);
 
 /** E-D2: proof-local nodes and edges stay collapsed off the main canvas by default. */
@@ -89,11 +93,13 @@ export const PROOF_LOCAL_NODE_KINDS: ReadonlySet<string> = new Set([
   "ProofState",
   "ProofTransition",
   "ExpressionCandidate",
+  "Inference",
 ]);
 export const PROOF_LOCAL_EDGE_KINDS: ReadonlySet<string> = new Set([
   "has_proof_root",
   "has_proof_step",
   "has_terminal_state",
+  "has_inference",
   "child_of_context",
   "in_dialect_scope",
   "in_context",
@@ -102,6 +108,12 @@ export const PROOF_LOCAL_EDGE_KINDS: ReadonlySet<string> = new Set([
   "to_state",
   "located_at",
   "uses_expression",
+  "has_premise",
+  "concludes",
+  "in_representation",
+  "invokes_macro",
+  "witnessed_by",
+  "uses_transport",
 ]);
 
 /** 语义层上线前保存的过滤设置：没有 SemanticEntity 时补上，保持原预设。 */
@@ -451,7 +463,9 @@ export class GraphController {
         node.domain_kind === "Debt" ||
         node.domain_kind === "Evidence" ||
         node.domain_kind === "OperationalProfile" ||
-        node.domain_kind === "TheoryAdapter")
+        node.domain_kind === "TheoryAdapter" ||
+        node.domain_kind === "Transport" ||
+        node.domain_kind === "Macro")
     );
   }
 

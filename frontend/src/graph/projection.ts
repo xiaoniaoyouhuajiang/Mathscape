@@ -69,6 +69,19 @@ export type RelationKind =
   | "profile_of"
   | "adapts_from"
   | "adapts_to"
+  | "concludes"
+  | "has_premise"
+  | "in_representation"
+  | "expands_to"
+  | "invokes_macro"
+  | "witnessed_by"
+  | "has_inference"
+  | "transports_from"
+  | "transports_to"
+  | "uses_transport"
+  | "implements_method"
+  | "implemented_by_macro"
+  | "defined_by_declaration"
   | "paid_by"
   | "unknown";
 
@@ -118,6 +131,12 @@ export function relationHopClass(kind: RelationKind | null): HopClass {
     case "profile_of":
     case "adapts_from":
     case "adapts_to":
+    case "expands_to":
+    case "transports_from":
+    case "transports_to":
+    case "implements_method":
+    case "implemented_by_macro":
+    case "defined_by_declaration":
     case "paid_by":
       return "semantic_bridge";
     case "in_theory":
@@ -133,6 +152,13 @@ export function relationHopClass(kind: RelationKind | null): HopClass {
     case "to_state":
     case "located_at":
     case "uses_expression":
+    case "concludes":
+    case "has_premise":
+    case "in_representation":
+    case "invokes_macro":
+    case "witnessed_by":
+    case "has_inference":
+    case "uses_transport":
       return "proof_local";
     default:
       return "forbidden";

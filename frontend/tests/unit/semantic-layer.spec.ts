@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   alignmentPlainLabel,
   e3PlainLabel,
+  e4PlainLabel,
   entityPlainLabel,
   formatAlignmentSource,
   representationBindingPlainLabel,
@@ -664,5 +665,56 @@ describe("semantic taxonomy", () => {
     expect(e3Cards[1].title).toBe("证据 · 反例");
     expect(e3Cards[1].lines.some((l) => l.includes("未校验手工见证"))).toBe(true);
     expect(e3Cards[1].lines.some((l) => l.includes("g_conv"))).toBe(true);
+  });
+
+  it("formats E4 inference, transport, macro labels, graph classes, and review cards", () => {
+    expect(semanticObjectNoun("inference")).toBe("推理（AND）");
+    expect(semanticObjectNoun("Transport")).toBe("跨表示运输");
+    expect(semanticObjectNoun("macro")).toBe("可展开宏");
+    expect(e4PlainLabel("inference", { operator_label: "分情况" })).toBe("AND · 分情况");
+    expect(e4PlainLabel("transport", { label: "OGF 双程" })).toBe("OGF 双程");
+    expect(e4PlainLabel("macro", { label: "一阶宏" })).toBe("一阶宏");
+    expect(PROOF_LOCAL_NODE_KINDS.has("Inference")).toBe(true);
+    expect(SEMANTIC_NODE_KINDS.has("Transport")).toBe(true);
+    expect(SEMANTIC_NODE_KINDS.has("Macro")).toBe(true);
+    expect(relationHopClass("transports_from")).toBe("semantic_bridge");
+    expect(relationHopClass("concludes")).toBe("proof_local");
+    expect(relationHopClass("expands_to")).toBe("semantic_bridge");
+
+    const e4Cards = semanticReviewCards({
+      changeSetId: "cs-e4",
+      version: 1,
+      status: "staged",
+      createdAt: "2026-12-18T00:00:00Z",
+      investigationId: "inv-1",
+      targetTitles: { r1: "R_seq", r2: "R_fps", s0: "根", s1: "子1", s2: "子2" },
+      proposal: {
+        proposed_objects: [
+          {
+            local_ref: "inf.1",
+            kind: "inference",
+            op: "create",
+            payload: { level: "tactic_level", operator_label: "汇合", premises: ["s1", "s2"], conclusion: "s0" },
+          },
+          {
+            local_ref: "t.1",
+            kind: "transport",
+            op: "create",
+            payload: { label: "OGF", transport_tier: "equivalence", source_representation: "r1", target_representation: "r2" },
+          },
+          {
+            local_ref: "m.1",
+            kind: "macro",
+            op: "create",
+            payload: { label: "一阶宏", extension_kind: "bridge", scope: "theory", expansion_refs: [{ kind: "transport", id: "$new:t.1" }] },
+          },
+        ],
+      },
+      result: { diagnostics: [], staged_ids: {} },
+    } as unknown as PendingChangeSet);
+    expect(e4Cards[0].title).toBe("AND · 汇合");
+    expect(e4Cards[0].lines.some((l) => l.includes("子1 ∧ 子2 → 根"))).toBe(true);
+    expect(e4Cards[1].lines.some((l) => l.includes("R_seq ⇄ R_fps"))).toBe(true);
+    expect(e4Cards[2].lines.some((l) => l.includes("展开步骤"))).toBe(true);
   });
 });

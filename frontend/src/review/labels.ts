@@ -24,6 +24,9 @@ export const unitKindLabel = lookup({
   evidence: t("semantic.kind.evidence"),
   operational_profile: t("semantic.kind.operational_profile"),
   theory_adapter: t("semantic.kind.theory_adapter"),
+  inference: t("semantic.kind.inference"),
+  transport: t("semantic.kind.transport"),
+  macro: t("semantic.kind.macro"),
 });
 
 export const completenessLabel = lookup({
@@ -68,6 +71,19 @@ const knownRelationLabel = lookup({
   profile_of: t("semantic.relation.profile_of"),
   adapts_from: t("semantic.relation.adapts_from"),
   adapts_to: t("semantic.relation.adapts_to"),
+  concludes: t("semantic.relation.concludes"),
+  has_premise: t("semantic.relation.has_premise"),
+  in_representation: t("semantic.relation.in_representation"),
+  expands_to: t("semantic.relation.expands_to"),
+  invokes_macro: t("semantic.relation.invokes_macro"),
+  witnessed_by: t("semantic.relation.witnessed_by"),
+  has_inference: t("semantic.relation.has_inference"),
+  transports_from: t("semantic.relation.transports_from"),
+  transports_to: t("semantic.relation.transports_to"),
+  uses_transport: t("semantic.relation.uses_transport"),
+  implements_method: t("semantic.relation.implements_method"),
+  implemented_by_macro: t("semantic.relation.implemented_by_macro"),
+  defined_by_declaration: t("semantic.relation.defined_by_declaration"),
   in_theory: "属于理论", debt_on: "挂账", scope_of: "约定适用于", uses_entity: "引用对象",
 });
 

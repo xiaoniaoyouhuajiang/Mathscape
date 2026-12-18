@@ -18,6 +18,7 @@ export interface SemanticObjectDetail {
   titles: Record<string, string>;
   debts: Array<Record<string, unknown> & { object_id: string }>;
   effective_assumptions?: Array<Record<string, unknown>> | null;
+  reuse_sites?: string[] | null;
   staged?: StagedSemanticMeta | null;
 }
 

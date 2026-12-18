@@ -188,6 +188,26 @@ export function semanticClaims(kind: string, body: Json, anchors: ProposalAnchor
   } else if (kind === "operational_profile") {
     const cost = str(body.cost_notes) ?? str(body.description);
     if (cost) push(t("semantic.e3.claimProfile"), cost, body);
+  } else if (kind === "inference") {
+    const lvl = str(body.level) ?? "tactic_level";
+    const textParts = [str(body.operator_label), str(body.plain_note)].filter(Boolean);
+    if (textParts.length > 0) {
+      push(t("semantic.e4.claimInference", { level: lvl }), textParts.join("\n\n"), body);
+    }
+  } else if (kind === "transport") {
+    structured(t("semantic.e4.claimTransportForward"), body.forward_map, body);
+    if (body.reverse_map) structured(t("semantic.e4.claimTransportReverse"), body.reverse_map, body);
+    for (const g of arr(body.preconditions)) {
+      const gid = str(g.label) ?? str(g.guard_id) ?? "?";
+      structured(t("semantic.e4.claimTransportGuard", { id: gid }), g.predicate, g);
+    }
+    for (const lost of arr(body.lost_information)) {
+      const short = str(lost.short) ?? "";
+      const claim = str(lost.claim);
+      if (claim) push(t("semantic.e4.claimTransportLoss", { short }), claim, body);
+    }
+  } else if (kind === "macro") {
+    structured(t("semantic.e4.claimMacroContract"), body.contract, body);
   }
   return claims;
 }
