@@ -1231,6 +1231,18 @@ test.describe("S1 sandbox shell", () => {
     await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-pdf-notes"))).toContain("is-out-of-focus");
     await expect(capsule.getByRole("button", { name: "地图" })).toHaveAttribute("aria-pressed", "true");
     await page.screenshot({ path: "../.test-runs/inquiry-map-lens.png" });
+    // A node focus and the lens share the focus bar: entering one leaves the other.
+    await page.evaluate(() => window.appHarness.selectNode("r-unit-thm"));
+    await page.locator("#node-detail").getByRole("button", { name: "以此为中心聚焦" }).click();
+    await expect(page.locator("#focus-bar")).toBeVisible();
+    await expect(lensBar).toBeHidden();
+    await expect(capsule.getByRole("button", { name: "地图" })).toHaveAttribute("aria-pressed", "false");
+    expect(await page.evaluate(() => window.appHarness.withClass("is-focus-root"))).toEqual(["r-unit-thm"]);
+    await capsule.getByRole("button", { name: "地图" }).click();
+    await expect(lensBar).toBeVisible();
+    await expect(page.locator("#focus-bar")).toBeHidden();
+    expect(await page.evaluate(() => window.appHarness.withClass("is-focus-root"))).toEqual([]);
+    await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-pdf-notes"))).toContain("is-out-of-focus");
     await lensBar.getByRole("button", { name: "退出透镜" }).click();
     await expect(lensBar).toBeHidden();
     await expect.poll(() => page.evaluate(() => window.appHarness.nodeClasses("r-pdf-notes"))).not.toContain("is-out-of-focus");
@@ -1367,16 +1379,40 @@ test.describe("S1 sandbox shell", () => {
         inquiry.receipts[0].legacy_seeded = true;
       }
     }, revisionA);
+    // The review page announces the accept; the open panel follows without a reopen.
     await seed("rev-a1");
-    await reopen();
+    await page.evaluate(() => window.appHarness.mapChanged());
     const chips = receipt.locator(".inquiry-receipt-covers").first();
     await expect(chips.locator(".inquiry-cover-chip")).toHaveText(["形式幂级数 1/(1-x)", "收敛域 |x|<1"]);
     await expect(receipt.locator(".inquiry-cover-chip.is-legacy")).toContainText("两种 1/(1-x)");
+    // Typing a new question is never re-rendered away; the refresh waits until the box loses focus.
+    const box = panel.locator(".inquiry-inline-text");
+    await box.fill("还没写完的问题");
+    await page.evaluate(() => {
+      const inquiry = window.appHarness.inquiryBoard.inquiries[0] as Record<string, unknown>;
+      (inquiry.objects as Array<Record<string, unknown>>).push({ objectId: "obj-d", label: "新接受的对象 D", kind: "SemanticEntity", currentRevision: "rev-d1", retired: false });
+      ((inquiry.serving as Array<Record<string, unknown>>)[0].acceptedObjects as string[]).push("obj-d");
+      window.appHarness.mapChanged();
+    });
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("还没写完的问题");
+    await expect(chips.locator(".inquiry-cover-chip")).toHaveCount(2);
+    await panel.locator(".inquiry-receipt-body-view").first().click();
+    await expect(chips.locator(".inquiry-cover-chip")).toHaveCount(3);
+    await expect(box).toHaveValue("还没写完的问题");
     // The legacy link marks nothing on the map lens.
     const covered = () => page.evaluate(() => (window.appHarness.inquiryBoard.inquiries[0].receipts[0].covered_objects ?? []) as Array<{ object_id: string; revision_id: string }>);
 
-    await chips.getByRole("button", { name: "形式幂级数 1/(1-x)" }).click();
-    await expect(chips.getByRole("button", { name: "形式幂级数 1/(1-x)" })).toHaveAttribute("aria-pressed", "true");
+    // Acting inside the panel keeps the user's place instead of jumping to the top.
+    const scroller = panel.locator(".inquiry-inline-content");
+    await page.setViewportSize({ width: 1400, height: 620 });
+    const chipA = chips.getByRole("button", { name: "形式幂级数 1/(1-x)" });
+    await chipA.scrollIntoViewIfNeeded();
+    const before = await scroller.evaluate(node => node.scrollTop);
+    expect(before).toBeGreaterThan(0);
+    await chipA.click();
+    await expect(chipA).toHaveAttribute("aria-pressed", "true");
+    expect(Math.abs((await scroller.evaluate(node => node.scrollTop)) - before)).toBeLessThan(4);
     await expect.poll(covered).toEqual([{ object_id: "obj-a", revision_id: "rev-a1" }]);
 
     // The object is edited later: the receipt still points at what the user explained.

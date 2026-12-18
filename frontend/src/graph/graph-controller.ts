@@ -157,6 +157,7 @@ export class GraphController {
   private focusScope: ReadonlySet<string> | null = null;
   private focusRelationScope: ReadonlySet<string> | null = null;
   /** Temporary scope override from Map-Linked Review Drawer, kept separate so closing review restores Focus Mode. */
+  private readonly rootFocusListeners: Array<() => void> = [];
   private customFocusScope: {
     nodeIds: ReadonlySet<string>;
     relationIds: ReadonlySet<string> | null;
@@ -323,7 +324,13 @@ export class GraphController {
     }
   }
 
+  /** Runs before a root-node focus starts, so other focus modes can step aside. */
+  onRootFocusEnter(listener: () => void): void {
+    this.rootFocusListeners.push(listener);
+  }
+
   setFocus(id: string, depth?: FocusDepth, lens?: FocusLens): void {
+    for (const listener of this.rootFocusListeners) listener();
     if (this.studyActive) {
       this.studyActive = false;
       this.studyMaterialId = null;

@@ -4,6 +4,7 @@
 import type { Core } from "cytoscape";
 import type { InvestigationSnapshot } from "../src/artifact/types";
 import { mockWindows } from "@tauri-apps/api/mocks";
+import { eventBus } from "../src/core/events";
 import { a, b, behavior, documents, extraCommands, links, noteCalls, notes, snapshots, snapshotLabelCalls, sourceLabels } from "./ink-mock-store";
 
 const mdSource = "# 正确表述\n\n设 $a_n$ 为数列。\n";
@@ -1918,6 +1919,8 @@ const appHarness = {
   importedMarkdown, dropFiles, webSnapshot,
   sandboxCalls,
   inquiryBoard,
+  /** What the review page announces after accepting a change set. */
+  mapChanged: () => eventBus.emit("source-map-changed", { reason: "change-set-accepted" }),
   harnessBackends,
   sandboxRound,
   canonicalGap,

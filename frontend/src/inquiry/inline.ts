@@ -185,6 +185,10 @@ export class InquiryDock {
   private readonly browsedMountedFiles = new Map<string, Map<string, FreezeCandidate>>();
   private readonly subDraftMode = new Map<string, InquiryMode>();
   private readonly subDraftText = new Map<string, string>();
+  /** Unsent text of the new-question box, kept across re-renders. */
+  private newText = "";
+  /** The map changed while the user was typing here; reload once they stop. */
+  private refreshPending = false;
 
   private mountKey(inquiryId: string, mountId: string): string {
     return `${inquiryId}\u0000${mountId}`;
@@ -237,6 +241,30 @@ export class InquiryDock {
       this.renderCapsule(false);
       if (this.isOpen) this.render();
     });
+    // Accepting or discarding proposals elsewhere changes what each question
+    // serves; keep an open panel and an active lens in step without waiting
+    // for a reopen. Never re-render under the user's cursor.
+    eventBus.on("source-map-changed", () => {
+      if (!this.isOpen && this.lensId === null) return;
+      if (this.isEditing()) {
+        this.refreshPending = true;
+        return;
+      }
+      void this.reload();
+    });
+    this.panel.addEventListener("focusout", () => {
+      setTimeout(() => {
+        if (!this.refreshPending || this.isEditing()) return;
+        this.refreshPending = false;
+        void this.reload();
+      }, 0);
+    });
+  }
+
+  private isEditing(): boolean {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !this.panel.contains(active)) return false;
+    return active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable;
   }
 
   get isOpen(): boolean {
@@ -484,6 +512,8 @@ export class InquiryDock {
 
   private render(): void {
     const hadFocus = this.panel.contains(document.activeElement);
+    // The scroll container is rebuilt below; keep the user's place in it.
+    const scrollTop = this.inner.querySelector<HTMLElement>(".inquiry-inline-content")?.scrollTop ?? 0;
     const board = this.board;
     const content = el("div", "inquiry-inline-content");
     content.append(this.newForm());
@@ -492,6 +522,7 @@ export class InquiryDock {
       if (board.explorations.length > 0) content.append(this.explorationList(board));
     }
     this.inner.replaceChildren(content);
+    content.scrollTop = scrollTop;
     if (hadFocus && this.isOpen && !this.panel.contains(document.activeElement)) {
       this.panel.focus({ preventScroll: true });
     }
@@ -501,8 +532,10 @@ export class InquiryDock {
     const form = el("div", "inquiry-inline-form");
     const text = el("textarea", "sandbox-input inquiry-inline-text");
     text.rows = 2;
+    text.value = this.newText;
     text.placeholder = t("inquiry.new.placeholder");
     text.setAttribute("aria-label", t("inquiry.new.heading"));
+    text.addEventListener("input", () => { this.newText = text.value; });
     const submit = async () => {
       const value = text.value.trim();
       if (!value || !this.investigationId) return;
@@ -512,6 +545,7 @@ export class InquiryDock {
       });
       if (!ok || !created) return;
       text.value = "";
+      this.newText = "";
       this.collapse(true);
       this.setFocus(created, true);
     };

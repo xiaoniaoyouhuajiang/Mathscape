@@ -44,6 +44,13 @@ export class InquiryMapLens {
     this.bar.append(name, this.summary, exit);
     deps.host.append(this.bar);
     eventBus.on("inquiry-map-lens", detail => void this.apply(detail));
+    // The lens and a node focus share the map's focus bar and scope; focusing
+    // a node leaves the lens (applying the lens leaves a node focus below).
+    deps.graph.onRootFocusEnter(() => {
+      if (!this.active) return;
+      this.clear();
+      eventBus.emit("inquiry-map-lens-closed");
+    });
   }
 
   private async apply(detail: { active: boolean; question?: string; domainIds: string[]; receiptDomainIds: string[]; changedReceiptDomainIds?: string[] }): Promise<void> {
