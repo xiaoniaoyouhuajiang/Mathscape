@@ -29,6 +29,18 @@ skill 不能假设文档里写出的工具已经存在。每次启动一个工�
 
 这些工具用于找现状、读原文、看手稿、查数学库、做秒级符号/数值验算和取得 Lean 回执。它们不能直接改变正式地图。
 
+### 读工具的成本与副作用
+
+找东西时先用便宜的工具，把昂贵的调用留给已确认的目标。耗时随材料和机器变化，下表只给分级。
+
+| 成本 | 工具与用法 | 副作用与注意 |
+| --- | --- | --- |
+| 便宜 | `workspace.search`、`graph.get`、`graph.neighborhood`、`pdf.outline`、`material.read` 读已解析的页 | 无写入。`pdf.outline` 不运行 Marker，有解析视图时附带 `coverage`，可看出哪些页已解析 |
+| 中等 | `pdf.page_image`（每页一张图，占用上下文）、`material.grep` 收窄到一两本书 | 都不运行 Marker。`material.grep` 对整本、多本 PDF 逐页查文本层时会明显变慢；扫描页没有文本层，永远搜不到 |
+| 昂贵且有副作用 | `material.read` 读尚未解析的 PDF 页 | 在本次调用里同步运行 Marker，可能耗时数分钟，每次最多新解析 12 页，新快照写入工作区解析缓存。只用于已确认的目标页 |
+
+一次观测（2026-12，四本教材）：`workspace.search` 约 0.03 秒，`pdf.outline` 约 0.08 秒，`pdf.page_image` 约 0.8–0.9 秒，读已解析页约 0.1 秒，`material.grep` 查四本教材约 38 秒，读未解析页 72–90 秒。导航策略见 `pdf-navigation-guide.md`。
+
 ## 已实现但受限的文件暂存
 
 `artifact.stage` 只接受受控文本内容，要求非空 round token。它是文件暂存入口，不是正式图写入口。它可以保存：
