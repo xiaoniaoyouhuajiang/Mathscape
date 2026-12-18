@@ -36,11 +36,11 @@ import {
   detachInquiryRoot, listInquiries, mountInquiryRoot, readMathScene, readMathSketch, readSageReceipt,
   resolveInquiry, updateInquiry, updateReceipt, withdrawReceipt,
   type InquiryBoard, type InquiryMode, type InquiryMountedRoot, type InquiryReceipt,
-  type InquiryStatus, type InquiryView, type ReceiptForm, type SelfAssessment,
+  type InquiryStatus, type InquiryView, type ReceiptForm, type ReceiptUpdate, type SelfAssessment,
 } from "./api";
 import {
-  GROUP_FORMS, RECEIPT_GROUPS, assessmentLabel, canResolve, childrenOf, focusCapsuleParts, formLabel, groupLabel, groupOf, isCodeForm,
-  lensObjects, modeHint, modeLabel, modeRequirement, parentOf, questionText, receiptCoveredObjects, receiptMarkdown, receiptSummary,
+  GROUP_FORMS, RECEIPT_GROUPS, assessmentLabel, canResolve, childrenOf, coverState, coverableObjects, focusCapsuleParts, formLabel, groupLabel, groupOf, isCodeForm,
+  lensObjects, lensScopeViews, modeHint, modeLabel, modeRequirement, parentOf, questionText, receiptCoveredObjects, receiptMarkdown, receiptSummary,
   statusLabel, subInquiryProgress, understoodReceipts,
   type ReceiptGroup,
 } from "./model";
@@ -410,10 +410,26 @@ export class InquiryDock {
         question: summary(questionText(view)),
         domainIds: objects,
         receiptDomainIds: receiptCoveredObjects(view, all),
+        changedReceiptDomainIds: this.changedCoverage(view, all),
       });
     }
     this.renderCapsule(false);
     if (this.isOpen) this.render();
+  }
+
+  /** Covered objects in the lens scope that moved on since the user confirmed them. */
+  private changedCoverage(view: InquiryView, all: readonly InquiryView[]): string[] {
+    const ids = new Set<string>();
+    for (const item of lensScopeViews(view, all)) {
+      for (const receipt of item.receipts) {
+        if (receipt.withdrawn_at) continue;
+        for (const covered of receipt.covered_objects ?? []) {
+          const state = coverState(covered, item.objects);
+          if (state === "changed" || state === "retired") ids.add(covered.object_id);
+        }
+      }
+    }
+    return [...ids];
   }
 
   private toggleLens(view: InquiryView): void {
@@ -1443,20 +1459,7 @@ export class InquiryDock {
         }
       }, t("inquiry.receipt.field.assessment"))));
 
-    if (inquiry.serving.length > 0) {
-      const chips = el("div", "inquiry-receipt-covers");
-      for (const changeSet of inquiry.serving) {
-        const on = receipt.covers.includes(changeSet.changeSetId);
-        const chip = button(summary(changeSet.title || changeSet.changeSetId), `inquiry-cover-chip${on ? " is-on" : ""}`, () => {
-          const covers = on ? receipt.covers.filter(id => id !== changeSet.changeSetId) : [...receipt.covers, changeSet.changeSetId];
-          void this.run(() => updateReceipt({ receipt_id: receipt.receipt_id, covers }, this.investigationId));
-        });
-        chip.setAttribute("aria-pressed", String(on));
-        chip.title = changeSet.title || changeSet.changeSetId;
-        chips.append(chip);
-      }
-      card.append(this.labelled(t("inquiry.receipt.field.covers"), chips));
-    }
+    card.append(...this.receiptCoverRows(inquiry, receipt));
 
     const shelfChoices = this.availableShelfFiles(inquiry);
     const citedPaths = receipt.referenced_shelf_paths ?? [];
@@ -1791,6 +1794,57 @@ export class InquiryDock {
       section.append(el("span", "inquiry-inline-hint", t("inquiry.resolve.childrenBacked", { answered: prog.answered, total: prog.total })));
     }
     return section;
+  }
+
+  /**
+   * What a receipt covers: accepted objects of the question, each pinned to the
+   * revision the user confirmed (expansion flow v0.2, V1). Older whole-proposal
+   * covers stay visible and can only be removed.
+   */
+  private receiptCoverRows(inquiry: InquiryView, receipt: InquiryReceipt): HTMLElement[] {
+    const rows: HTMLElement[] = [];
+    const covered = receipt.covered_objects ?? [];
+    const coveredIds = covered.map(object => object.object_id);
+    const ids = [...coveredIds, ...coverableObjects(inquiry).map(object => object.objectId).filter(id => !coveredIds.includes(id))];
+    const update = (patch: Omit<ReceiptUpdate, "receipt_id">) =>
+      void this.run(() => updateReceipt({ receipt_id: receipt.receipt_id, ...patch }, this.investigationId));
+    const chips = el("div", "inquiry-receipt-covers");
+    for (const id of ids) {
+      const pinned = covered.find(object => object.object_id === id);
+      const state = pinned ? coverState(pinned, inquiry.objects) : "current";
+      const label = inquiry.objects?.find(object => object.objectId === id)?.label || id;
+      const chip = button(summary(label), `inquiry-cover-chip${pinned ? " is-on" : ""}${state === "current" ? "" : ` is-${state}`}`, () => {
+        update({ covered_objects: pinned ? coveredIds.filter(other => other !== id) : [...coveredIds, id] });
+      });
+      chip.dataset.objectId = id;
+      chip.setAttribute("aria-pressed", String(!!pinned));
+      chip.title = label;
+      chips.append(chip);
+      if (state === "changed") {
+        chips.append(
+          el("span", "inquiry-cover-note", t("inquiry.receipt.cover.changed")),
+          button(t("inquiry.receipt.cover.reconfirm"), "inquiry-cover-reconfirm", () => update({ reconfirm_objects: [id] })),
+        );
+      } else if (state === "retired" || state === "missing") {
+        chips.append(el("span", "inquiry-cover-note", t(`inquiry.receipt.cover.${state}`)));
+      }
+    }
+    if (ids.length === 0) chips.append(el("span", "inquiry-inline-hint", t("inquiry.receipt.cover.none")));
+    rows.push(this.labelled(t("inquiry.receipt.field.covers"), chips));
+    if (receipt.covers.length > 0) {
+      const legacy = el("div", "inquiry-receipt-covers inquiry-receipt-legacy");
+      for (const id of receipt.covers) {
+        const title = inquiry.serving.find(changeSet => changeSet.changeSetId === id)?.title || id;
+        const chip = button(`${summary(title)} ×`, "inquiry-cover-chip is-legacy", () => {
+          update({ covers: receipt.covers.filter(other => other !== id) });
+        });
+        chip.dataset.changeSetId = id;
+        chip.title = t("inquiry.receipt.cover.legacyRemove");
+        legacy.append(chip);
+      }
+      rows.push(this.labelled(t("inquiry.receipt.field.legacyCovers"), legacy));
+    }
+    return rows;
   }
 
   private labelled(label: string, ...controls: HTMLElement[]): HTMLElement {

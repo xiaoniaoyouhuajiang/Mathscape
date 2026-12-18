@@ -48,13 +48,21 @@ export interface ListenerFeedback {
   at: string;
 }
 
+/** An accepted map object a receipt covers, pinned to the revision the user confirmed. */
+export interface CoveredObject {
+  object_id: string;
+  revision_id: string;
+}
+
 export interface InquiryReceipt {
   receipt_id: string;
   inquiry_id: string;
   form: ReceiptForm;
   body: string;
   source: ReceiptSource;
+  /** Legacy whole-proposal covers of older receipts; can only be removed. */
   covers: string[];
+  covered_objects?: CoveredObject[];
   referenced_shelf_paths?: string[];
   self_assessment?: SelfAssessment | null;
   listener_feedback: ListenerFeedback[];
@@ -69,7 +77,7 @@ export interface NewReceipt {
   form: ReceiptForm;
   body?: string;
   source: ReceiptSource;
-  covers?: string[];
+  covered_objects?: string[];
   referenced_shelf_paths?: string[];
   self_assessment?: SelfAssessment | null;
 }
@@ -77,7 +85,12 @@ export interface NewReceipt {
 export interface ReceiptUpdate {
   receipt_id: string;
   self_assessment?: SelfAssessment | null;
+  /** Removal only. */
   covers?: string[];
+  /** Kept ids keep their pinned revision; new ids take the current one. */
+  covered_objects?: string[];
+  /** Covered ids to pin again at their current revision. */
+  reconfirm_objects?: string[];
   referenced_shelf_paths?: string[];
 }
 
@@ -118,8 +131,20 @@ export interface LinkedChangeSet {
   state: string | null;
   origin: "proposal" | "user";
   recordedAt: string;
-  /** Map object ids the active version creates, edits or retires. */
+  /** Map object ids the active version touches plus those earlier versions already wrote. */
   objects: string[];
+  /** The subset already accepted into the map; only these can be covered. */
+  acceptedObjects?: string[];
+}
+
+/** An accepted map object as the inquiry board names it. */
+export interface MapObjectBrief {
+  objectId: string;
+  label: string;
+  kind: string;
+  currentRevision: string;
+  /** Deprecated, superseded or rejected. */
+  retired: boolean;
 }
 
 export interface InquiryMaterialsView {
@@ -172,6 +197,8 @@ export interface InquirySageSummary {
 export type InquiryView = Inquiry & {
   serving: LinkedChangeSet[];
   receipts: InquiryReceipt[];
+  /** Accepted objects of this question and every object its receipts cover. */
+  objects?: MapObjectBrief[];
   materials?: InquiryMaterialsView;
   mountedRoots?: InquiryMountedRoot[];
   sketches?: InquirySketchSummary[];

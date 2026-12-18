@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   GROUP_FORMS, RECEIPT_GROUPS, canResolve, childrenOf, focusCapsuleParts, groupOf, lensObjects, modeHint, modeLabel,
-  parentOf, receiptCoveredObjects, modeRequirement, questionText, receiptMarkdown,
+  parentOf, receiptCoveredObjects, coverState, coverableObjects, modeRequirement, questionText, receiptMarkdown,
   receiptSummary, servesLines, subInquiryProgress, understoodReceipts,
 } from "../../src/inquiry/model";
 import type { InquiryReceipt } from "../../src/inquiry/api";
@@ -71,15 +71,36 @@ describe("inquiry model", () => {
     expect(modeHint("unblock")).not.toContain("系统掌握");
   });
 
-  it("lens objects: what serving proposals touch plus map anchors; receipts mark covered proposals", () => {
+  it("lens objects: what serving proposals touch plus map anchors; receipts mark only objects they explicitly cover", () => {
     const cs = (id: string, objects: string[]) => ({ changeSetId: id, investigationId: "i", title: id, state: "staged", origin: "proposal" as const, recordedAt: "t", objects });
+    const pin = (object_id: string, revision_id = "r1") => ({ object_id, revision_id });
     const view = {
       serving: [cs("cs-a", ["u1", "u2"]), cs("cs-b", ["u2", "u3"])],
       anchors: [{ kind: "map_object" as const, object_id: "u9" }, { kind: "ink_note" as const, document_id: "doc" }],
-      receipts: [receipt({ covers: ["cs-b"] }), receipt({ receipt_id: "gone", covers: ["cs-a"], withdrawn_at: "t2" })],
+      receipts: [
+        // An older whole-proposal cover is not spread over that proposal's objects (V1).
+        receipt({ covers: ["cs-b"], covered_objects: [pin("u3")] }),
+        receipt({ receipt_id: "gone", covered_objects: [pin("u1")], withdrawn_at: "t2" }),
+      ],
     };
     expect(lensObjects(view).sort()).toEqual(["u1", "u2", "u3", "u9"]);
-    expect(receiptCoveredObjects(view).sort()).toEqual(["u2", "u3"]);
+    expect(receiptCoveredObjects(view)).toEqual(["u3"]);
+  });
+
+  it("offers accepted, live, non-span objects for covering and flags covers that moved on", () => {
+    const brief = (objectId: string, over: Partial<{ kind: string; currentRevision: string; retired: boolean }> = {}) =>
+      ({ objectId, label: objectId, kind: "SemanticEntity", currentRevision: "r1", retired: false, ...over });
+    const view = {
+      serving: [{ changeSetId: "cs", investigationId: "i", title: "cs", state: "staged", origin: "proposal" as const, recordedAt: "t",
+        objects: ["a", "staged", "span", "old"], acceptedObjects: ["a", "span", "old"] }],
+      anchors: [{ kind: "map_object" as const, object_id: "anchor" }],
+      objects: [brief("a"), brief("span", { kind: "SourceSpan" }), brief("old", { retired: true }), brief("anchor"), brief("elsewhere")],
+    };
+    expect(coverableObjects(view).map(object => object.objectId)).toEqual(["a", "anchor"]);
+    expect(coverState({ object_id: "a", revision_id: "r1" }, view.objects)).toBe("current");
+    expect(coverState({ object_id: "a", revision_id: "r0" }, view.objects)).toBe("changed");
+    expect(coverState({ object_id: "old", revision_id: "r1" }, view.objects)).toBe("retired");
+    expect(coverState({ object_id: "gone", revision_id: "r1" }, view.objects)).toBe("missing");
   });
 
   it("supports 2-level sub-inquiry progress, parent lens aggregation, parent resolution, and capsule breadcrumbs", () => {
@@ -102,7 +123,7 @@ describe("inquiry model", () => {
       status: "open" as const,
       serving: [cs("cs-c1", ["u-c1"])],
       anchors: [],
-      receipts: [receipt({ receipt_id: "r-c1", inquiry_id: "q-c1", covers: ["cs-c1"], self_assessment: "understood" })],
+      receipts: [receipt({ receipt_id: "r-c1", inquiry_id: "q-c1", covered_objects: [{ object_id: "u-c1", revision_id: "r1" }], self_assessment: "understood" })],
     };
     const child2 = {
       inquiry_id: "q-c2",

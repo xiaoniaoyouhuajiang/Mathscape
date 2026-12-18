@@ -1377,6 +1377,14 @@ const inquiryBoard = {
   explorations: [{ changeSetId: "mathscape:change-set/explore", investigationId: "sandbox:sbx_demo", title: "【表示建模】试试表示核", state: "staged", origin: "proposal", recordedAt: "t0", note: null, objects: ["unit-thm", "sem-c"] }] as Array<Record<string, unknown>>,
   inkSnapshots: [{ snapshotId: "mathscape:ink-snapshot/s1", documentId: "doc-1", documentTitle: "第一章手稿", label: "习题 8", createdAt: "t0" }],
 };
+/** Current revision of an object as some inquiry view names it (V1 pinning in the harness). */
+const harnessRevision = (objectId: string): string => {
+  for (const inquiry of inquiryBoard.inquiries) {
+    const brief = (inquiry.objects as Array<{ objectId: string; currentRevision: string }> | undefined)?.find(object => object.objectId === objectId);
+    if (brief) return brief.currentRevision;
+  }
+  return "rev-1";
+};
 const findReceipt = (receiptId: unknown) => {
   for (const inquiry of inquiryBoard.inquiries) {
     const receipt = inquiry.receipts.find(item => item.receipt_id === receiptId);
@@ -1676,7 +1684,8 @@ extraCommands.set("create_inquiry_receipt", (args) => {
   const receipt: HarnessReceipt = {
     receipt_id: `mathscape:inquiry-receipt/${inquiry.receipts.length + 1}`, inquiry_id: inquiry.inquiry_id, form: input.form,
     body: String(input.body ?? "").trim(), source: snapshot ? { ...source, document_title: snapshot.documentTitle, label: snapshot.label } : source,
-    covers: input.covers ?? [], referenced_shelf_paths: input.referenced_shelf_paths ?? [], self_assessment: (input.self_assessment as string | null | undefined) ?? null, listener_feedback: [],
+    covers: [], covered_objects: ((input.covered_objects as string[] | undefined) ?? []).map(id => ({ object_id: id, revision_id: harnessRevision(id) })),
+    referenced_shelf_paths: input.referenced_shelf_paths ?? [], self_assessment: (input.self_assessment as string | null | undefined) ?? null, listener_feedback: [],
     created_by: "mathscape-desktop-user", created_at: "t2", updated_at: "t2",
   };
   inquiry.receipts.push(receipt);
@@ -1687,6 +1696,13 @@ extraCommands.set("update_inquiry_receipt", (args) => {
   const { receipt } = findReceipt(update.receipt_id);
   if ("self_assessment" in update) receipt.self_assessment = update.self_assessment as string | null;
   if ("covers" in update) receipt.covers = update.covers;
+  const pinned = (receipt.covered_objects as Array<{ object_id: string; revision_id: string }> | undefined) ?? [];
+  const requested = (update.covered_objects as string[] | undefined) ?? pinned.map(object => object.object_id);
+  const again = (update.reconfirm_objects as string[] | undefined) ?? [];
+  receipt.covered_objects = requested.map(id => ({
+    object_id: id,
+    revision_id: again.includes(id) ? harnessRevision(id) : pinned.find(object => object.object_id === id)?.revision_id ?? harnessRevision(id),
+  }));
   if ("referenced_shelf_paths" in update) receipt.referenced_shelf_paths = update.referenced_shelf_paths;
   return receipt;
 });
@@ -1901,6 +1917,7 @@ const appHarness = {
   windowEvents, requestWindowClose,
   importedMarkdown, dropFiles, webSnapshot,
   sandboxCalls,
+  inquiryBoard,
   harnessBackends,
   sandboxRound,
   canonicalGap,

@@ -403,6 +403,35 @@
   background: var(--ms-panel-raised);
 }
 
+/* Covered objects that moved on since the user confirmed them (V1). */
+.inquiry-cover-chip.is-changed,
+.inquiry-cover-chip.is-retired,
+.inquiry-cover-chip.is-missing {
+  border-color: var(--ms-warning, #b7791f);
+}
+
+.inquiry-cover-chip.is-legacy {
+  border-style: dotted;
+}
+
+.inquiry-cover-note {
+  align-self: center;
+  color: var(--ms-text-muted);
+  font-size: 11px;
+}
+
+.inquiry-cover-reconfirm {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 6px;
+  color: var(--ms-text);
+  background: var(--ms-panel-raised);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+
 .inquiry-receipt-feedback {
   display: flex;
   flex-direction: column;

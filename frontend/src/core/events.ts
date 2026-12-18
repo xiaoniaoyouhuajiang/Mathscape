@@ -90,6 +90,8 @@ export interface MathscapeEventMap {
     question?: string;
     domainIds: string[];
     receiptDomainIds: string[];
+    /** Covered objects edited or retired since the user confirmed them. */
+    changedReceiptDomainIds?: string[];
   };
   /** 透镜在地图一侧被关闭（地图上的「退出透镜」）。 */
   "inquiry-map-lens-closed": void;

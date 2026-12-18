@@ -46,7 +46,7 @@ export class InquiryMapLens {
     eventBus.on("inquiry-map-lens", detail => void this.apply(detail));
   }
 
-  private async apply(detail: { active: boolean; question?: string; domainIds: string[]; receiptDomainIds: string[] }): Promise<void> {
+  private async apply(detail: { active: boolean; question?: string; domainIds: string[]; receiptDomainIds: string[]; changedReceiptDomainIds?: string[] }): Promise<void> {
     if (!detail.active) {
       this.clear();
       return;
@@ -69,9 +69,11 @@ export class InquiryMapLens {
     this.label.textContent = detail.question ?? "";
     const covered = [...shown].filter(id => id && receipts.has(id)).length;
     const total = new Set(detail.domainIds).size;
-    this.summary.textContent = shown.size < total
+    const changed = (detail.changedReceiptDomainIds ?? []).filter(id => receipts.has(id)).length;
+    this.summary.textContent = (shown.size < total
       ? t("inquiry.lens.summaryPartial", { shown: shown.size, total, receipts: covered })
-      : t("inquiry.lens.summary", { objects: shown.size, receipts: covered });
+      : t("inquiry.lens.summary", { objects: shown.size, receipts: covered }))
+      + (changed > 0 ? t("inquiry.lens.changed", { count: changed }) : "");
     this.bar.hidden = false;
     if (!this.active) this.deps.graph.fitFocus();
     this.active = true;
