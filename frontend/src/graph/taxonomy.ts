@@ -31,6 +31,9 @@ export type NodeTypeKey =
   | "proof_state"
   | "proof_transition"
   | "expression_candidate"
+  | "evidence"
+  | "operational_profile"
+  | "theory_adapter"
   | "alignment_relation"
   | "representation_binding"
   | "semantic_link"
@@ -301,6 +304,39 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     backgroundOpacity: 0.14,
     fontSize: 9,
   },
+  evidence: {
+    label: t("semantic.kind.evidence"),
+    shape: "round-rectangle",
+    width: 22,
+    height: 16,
+    background: "var(--ms-accent)",
+    border: "var(--ms-accent)",
+    borderStyle: "solid",
+    backgroundOpacity: 0.16,
+    fontSize: 9,
+  },
+  operational_profile: {
+    label: t("semantic.kind.operational_profile"),
+    shape: "tag",
+    width: 22,
+    height: 16,
+    background: "var(--ms-text-muted)",
+    border: "var(--ms-text-muted)",
+    borderStyle: "solid",
+    backgroundOpacity: 0.15,
+    fontSize: 9,
+  },
+  theory_adapter: {
+    label: t("semantic.kind.theory_adapter"),
+    shape: "hexagon",
+    width: 24,
+    height: 20,
+    background: "var(--ms-candidate)",
+    border: "var(--ms-candidate)",
+    borderStyle: "solid",
+    backgroundOpacity: 0.18,
+    fontSize: 9,
+  },
   alignment_relation: {
     label: "对齐线",
     shape: "diamond",
@@ -397,7 +433,7 @@ const DOMAIN_KIND_LABELS: Record<string, string> = {
   SourceSpan: "原文证据",
   SourceSemanticUnit: "内容单元",
   SourceUnitRelation: "来源关系",
-  Evidence: "证据关系",
+  Evidence: t("semantic.kind.evidence"),
   FocusContraction: "已折叠的派生路径",
   SemanticEntity: "共享对象",
   RepresentationCore: t("semantic.kind.representation_core"),
@@ -409,6 +445,8 @@ const DOMAIN_KIND_LABELS: Record<string, string> = {
   ProofState: t("semantic.kind.proof_state"),
   ProofTransition: t("semantic.kind.proof_transition"),
   ExpressionCandidate: t("semantic.kind.expression_candidate"),
+  OperationalProfile: t("semantic.kind.operational_profile"),
+  TheoryAdapter: t("semantic.kind.theory_adapter"),
   InkNote: "手稿",
 };
 
@@ -440,6 +478,8 @@ export function nodeTypeKey(node: IncidenceNode): NodeTypeKey {
       case "ProofState":
       case "ProofTransition":
       case "ExpressionCandidate":
+      case "OperationalProfile":
+      case "TheoryAdapter":
         return "semantic_link";
       default:
         return "unknown_relation";
@@ -468,6 +508,12 @@ export function nodeTypeKey(node: IncidenceNode): NodeTypeKey {
       return "proof_transition";
     case "ExpressionCandidate":
       return "expression_candidate";
+    case "Evidence":
+      return "evidence";
+    case "OperationalProfile":
+      return "operational_profile";
+    case "TheoryAdapter":
+      return "theory_adapter";
     default:
       return "unknown_entity";
   }

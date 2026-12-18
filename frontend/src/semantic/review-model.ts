@@ -3,15 +3,18 @@
  * 变成白话卡片，并挑出不阻塞的审核项。纯函数，便于单测；不显示 JSON。
  */
 import { texToPlain, truncatePlain } from "../graph/tex-plain";
-import { t } from "../i18n";
+import { hasMessage, t } from "../i18n";
 import type { PendingChangeSet, ProposalDiagnostic, ProposedObject } from "../review/proposal-model";
 import {
   alignmentPlainLabel,
   alignmentStatusLabel,
   baselineStatusLabel,
   debtStatusLabel,
+  E3_PROPOSAL_KINDS,
+  e3PlainLabel,
   entityPlainLabel,
   failureModeLabel,
+  formatAlignmentSource,
   lostDirectionLabel,
   PROOF_LOCAL_PROPOSAL_KINDS,
   proofLocalPlainLabel,
@@ -93,6 +96,7 @@ export function refTitle(item: PendingChangeSet, ref: string | null): string {
     if (object.kind === "semantic_entity" || object.kind === "representation_core") return cleanPlain(entityPlainLabel(body), 60);
     if (object.kind === "representation_binding") return cleanPlain(representationBindingPlainLabel(body), 60);
     if (PROOF_LOCAL_PROPOSAL_KINDS.has(object.kind)) return cleanPlain(proofLocalPlainLabel(object.kind, body), 60);
+    if (E3_PROPOSAL_KINDS.has(object.kind)) return cleanPlain(e3PlainLabel(object.kind, body), 60);
     const named = str(body.display_title) ?? str(body.label) ?? str(body.obligation);
     return named ? cleanPlain(named, 60) : local;
   }
@@ -208,7 +212,7 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
       }
       const title =
         object.op === "create"
-          ? `${refTitle(item, str(body.source))} —${plain}→ ${refTitle(item, str(body.target))}`
+          ? `${formatAlignmentSource(body.source, (r) => refTitle(item, r))} —${plain}→ ${refTitle(item, str(body.target))}`
           : refTitle(item, object.target_id ?? null);
       return { title, lines };
     }
@@ -306,6 +310,45 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
         if (str(body.proof_context)) lines.push(`${t("semantic.e2.context")}: ${refTitle(item, str(body.proof_context))}`);
       }
       const title = object.op === "create" ? cleanPlain(proofLocalPlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
+      return { title, lines };
+    }
+    case "evidence": {
+      if (object.op === "create") {
+        const ek = str(body.evidence_kind) ?? "";
+        const ekKey = `semantic.e3.evidenceKind.${ek}`;
+        const tag = str(body.verification_tag);
+        const tagKey = tag ? `semantic.e3.tag.${tag}` : "";
+        const head = hasMessage(ekKey) ? t(ekKey) : ek;
+        lines.push(tag && hasMessage(tagKey) ? `${head} · ${t(tagKey)}` : head);
+        const supports = Array.isArray(body.supports) ? body.supports.map(str).filter((v): v is string => !!v) : [];
+        if (supports.length > 0) lines.push(`${t("semantic.e3.supports")}: ${supports.map((r) => refTitle(item, r)).join(", ")}`);
+        const broken = Array.isArray(body.broken_guards) ? body.broken_guards.map(str).filter((v): v is string => !!v) : [];
+        if (broken.length > 0) lines.push(`${t("semantic.e3.brokenGuards")}: ${broken.join(", ")}`);
+      }
+      const title = object.op === "create" ? cleanPlain(e3PlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
+      return { title, lines };
+    }
+    case "operational_profile": {
+      if (object.op === "create") {
+        const meta = [str(body.granularity), str(body.audience_kind)].filter(Boolean).join(" · ");
+        if (meta) lines.push(meta);
+        if (str(body.representation_core)) lines.push(`${t("semantic.s3.representationCore")}: ${refTitle(item, str(body.representation_core))}`);
+      }
+      const title = object.op === "create" ? cleanPlain(e3PlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
+      return { title, lines };
+    }
+    case "theory_adapter": {
+      if (object.op === "create") {
+        const dir = str(body.directionality) ?? "";
+        const dKey = `semantic.e3.directionality.${dir}`;
+        if (dir) lines.push(hasMessage(dKey) ? t(dKey) : dir);
+        if (str(body.source) && str(body.target_theory)) {
+          lines.push(`${refTitle(item, str(body.source))} → ${refTitle(item, str(body.target_theory))}`);
+        }
+        const lost = arr(body.lost_information).length;
+        if (lost > 0) lines.push(`${t("semantic.e3.claimAdapterLoss", { short: String(lost) })}`);
+      }
+      const title = object.op === "create" ? cleanPlain(e3PlainLabel(object.kind, body), 64) : refTitle(item, object.target_id ?? null);
       return { title, lines };
     }
     default: {
