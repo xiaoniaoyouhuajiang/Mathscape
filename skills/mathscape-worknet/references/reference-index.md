@@ -23,6 +23,7 @@
 | `ink-alignment-postures` | 手稿片段对齐四姿态纪律 | `references/ink-alignment-postures.md` | 本轮含 `[mathscape.ink_alignment]` 时走快车道直接按姿态回应 |
 | `sage-probe-guide` | SageMath / SymPy 探针指南 | `references/sage-probe-guide.md` | 使用 `sage.docs` / `sage.probe` 前必读：纯 Python 语法、Prelude 与认识论纪律 |
 | `math-scene-guide` | 声明式交互数学场景指南 | `references/math-scene-guide.md` | 使用 `scene.propose` / `scene.get` 构建 `matrix_stepper`、`vector_space_3d`、`composite` 与先预测再演示的规范 |
+| `pdf-navigation-guide` | PDF 教材导航 | `references/pdf-navigation-guide.md` | 在 PDF 教材里找还没定位的内容时读：先导航后精读、页码换算、印刷目录校准、翻页上限与找不到时的四类原因 |
 | `sketch-explainer-guide` | 受控沙箱交互图解指南 | `references/sketch-explainer-guide.md` | 使用 `sketch.propose` / `sketch.get` 桥接工程结构与空间同构的 Sketch Kit、安全红线与克制边界 |
 | `EMIR-0.2` | 来源—语义—对齐中间表示 | `docs/rdtx/emir-source-semantics-alignment.md` | 定义来源层、语义层、对齐层和成熟度 |
 | `RDTX-0.1-draft` | R/D/T/X 工作网规范 | `docs/rdtx/rdtx-map-construction-spec.md` | 设计草案，不是冻结数据库 Schema |
