@@ -11,10 +11,10 @@
 | **E0** 可开始 | [核心写入矩阵](proposals/emir-proposal-coverage-v0.1.md) 逐项补齐有效与失败样例，比较 T 独立存储和由证明步骤派生 | 每类有身份策略、引用与重开设计。列出现有接口无法表达的请求。核心边界请负责人裁决，未定项不计支持 |
 | **H0** 可开始 | [续写复现表](proposals/ink-resume-v0.1.md)，先量出返回原稿、能写、同步三者各慢在哪里 | 同站点锁屏、隔夜、半开连接、服务重启、地址变化、转交与旧队列逐项记录。模拟与真机分开 |
 | **R2** 可开始 | 安装包内资源和启动诊断，优先复现缺失再修复 | 在无源码、无开发环境变量、PATH 无项目 CLI 的机器安装。核验包内 `mathscape mcp`、Skill、InkPad，模型未配时可看示例，已配置后能读工作区并提交一条真实提案 |
-| **F0** 可开始 | [扩图时机走查](proposals/expansion-action-charter-draft-v0.1.md#preview-flow) | 教材与工程两类轨迹。明确“何时问、何时停、何时直接提”，记录不应触发却触发的写调用 |
-| **C0** 可开始 | [共建试演](proposals/participatory-subgraph-v0.1.md)，手画和文字选关系各走一轮 | 一条错误连接被用户自己修正、一条不同的正确连接被保留、一次跳过无写入。记清谁先给出关键条件 |
-| **R3** 可开始 | 复现部分接受后的透镜和回执覆盖，再补对象级关联与兼容策略 | 见下文分拆用例。提交失败测试、修复后结果与旧库回归 |
-| **F0a** 可开始 | [PDF 教材导航](../skills/mathscape-worknet/references/pdf-navigation-guide.md)写进 Skill：先用书签、印刷目录和页面图片导航，再精读目标页。跨会话持久化导航索引另行提案 | 用对话 6 的同一问题和教材在新会话重跑：新解析页只含目标页，工具总耗时下降，正式引用仍经 `material.read` 与 `material.locate` |
+| **F0** 待真人走查 | [扩图时机与六种引导](proposals/expansion-flow-v0.2.md) | 教材与工程两类轨迹。明确“何时问、何时停、何时直接提”，记录不应触发却触发的写调用 |
+| **C0** 待真人走查 | [共建试演](proposals/expansion-flow-v0.2.md)，允许自由手画或文字表达 | 一条错误连接被用户自己修正、一条不同的正确连接被保留、一次跳过无写入。记清谁先给出关键条件 |
+| **R3** 已合入 #130 | 复现部分接受后的透镜和回执覆盖，再补对象级关联与兼容策略 | 见下文分拆用例。提交失败测试、修复后结果与旧库回归 |
+| **F0a** 已合入 #131 | [PDF 教材导航](../skills/mathscape-worknet/references/pdf-navigation-guide.md)写进 Skill：先用书签、印刷目录和页面图片导航，再精读目标页。跨会话持久化导航索引另行提案 | 用对话 6 的同一问题和教材在新会话重跑：新解析页只含目标页，工具总耗时下降，正式引用仍经 `material.read` 与 `material.locate` |
 
 **推荐同时开 E0 和 H0**，互不需要对方修改代码。R2 可独立补位。F0 和 C0 可共用两份材料，分别交付触发规则与交互观察。任何一项遇到前置未定，只提交复现与候选差异，其他项继续推进。
 
@@ -29,7 +29,7 @@
 | **E5** 待 E1–E4 与 R3/R4 | 逐类核销写入矩阵，工具、审核和地图联测 | 两套旧夹具与新分支、回程案例均走正式接口。每个核心对象有正反例、部分拒绝和重启读回证据 |
 | **F1** 待 F0 | 校正并简化 Skill 入口，版本与可用工具同步。加入三模式、父子问题、挂载和冻结 | 普通轮与特殊轮重放，不抢答、不擅自扩图。新能力随对应实现合入后再开放 |
 | **C1** 待 C0 | 可纠正的用户草稿与逐项反馈，先用现有类型 | 无平板可用，手稿可作为输入。读者可跳过、反驳、修订和重开。留档不产生提案 |
-| **R4** 待 R3 确定引用方式 | [切片 5 与 D18](proposals/inquiry-anchored-learning-map-v0.1.md)，用户改暂存条目、版本、回传及署名 | 白名单变更保留合法依赖，身份变更仅限未接受 create 并阻断下游。区分照收、修改后接受、批量和拒绝。下一轮返回差异及理由，覆盖用户修改先告警并问询 |
+| **R4** R3 已合入 | [切片 5 与 D18](proposals/inquiry-anchored-learning-map-v0.1.md)，用户改暂存条目、版本、回传及署名 | 白名单变更保留合法依赖，身份变更仅限未接受 create 并阻断下游。区分照收、修改后接受、批量和拒绝。下一轮返回差异及理由，覆盖用户修改先告警并问询 |
 | **C2** 待 C1、F1、R3/R4 | 从草稿到正式提案，回到原稿与决定 | 修改、部分拒绝再重开，能逐项区分用户、Agent 和系统拆分。用现有类型先验收，发布前接 E5 新种类 |
 | **H1** 待 H0 | 同一有效设备的快速恢复 | 唤醒后原稿原页、无重复笔迹、无需再次扫码，记录五个时间点 |
 | **H2** 待 H0 | 处理服务、地址、授权、存储和文稿冲突 | 不丢未同步队列，不能拿旧授权写入新会话或另一份稿，恢复动作可执行 |
@@ -54,8 +54,8 @@ R6a/R6b 可按试用反馈提前。若现有路径已能完成任务，它们不
 
 **R3 的最短复现**　同一提案 v1 含独立 A、B。给问题关联提案并保留旧式回执，接受 A 后 B 拆到 v2。修复前先确认 A 是否从透镜消失、B 是否被误标。新增对象级关联后，再给 A 关联精确回执，修改或拒绝 B，重开子问题与父透镜。分别检查“与问题有关”和“用户明确覆盖”两组结果。A 必须仍能找回，精确回执不能漂到 B。历史提案级回执保留原粒度和来源，不猜测用户当时覆盖了哪些对象。
 
-- [回执校验](../crates/mathscape-store-sqlite/src/inquiry_receipts.rs) 当前只认 change set，[Desktop 摘要](../apps/mathscape-desktop/src/inquiries.rs) 取活动版本，[透镜](../frontend/src/inquiry/model.ts) 把覆盖应用到该提案的对象集合。此为静态风险，尚未运行复现。
-- [审核原子](../crates/mathscape-orchestrator/src/review_atoms.rs) 和[决定存储](../crates/mathscape-store-sqlite/src/proposals.rs) 已区分部分接受与剩余项。建议暂存时保存提案 ID、版本和 local_ref，接受后关联稳定 ID 与当时修订。系统拆分可继承未变项，身份改写不得暗中继承理解证据。另测回执撤回和下游依赖。
+- [回执校验](../crates/mathscape-store-sqlite/src/inquiry_receipts.rs) 只允许新增已入图对象的版本覆盖。[Desktop 摘要](../apps/mathscape-desktop/src/inquiries.rs) 合并历史版本中实际接受的对象与活动版本，[透镜](../frontend/src/inquiry/model.ts) 单独标记读者明确覆盖的对象。后续共建回归沿用 [V1](proposals/expansion-flow-v0.2.md)。
+- [审核原子](../crates/mathscape-orchestrator/src/review_atoms.rs) 和[决定存储](../crates/mathscape-store-sqlite/src/proposals.rs) 区分部分接受与剩余项。C2 的草稿到条目追溯另做，系统拆分不产生新的理解证据。
 
 **R2 / R5**　[打包 CI](../.github/workflows/cross-platform.yml) 和 [Tauri 配置](../apps/mathscape-desktop/tauri.conf.json) 有构建路径，尚需证明安装包包含 [CLI](../apps/mathscape-desktop/src/sandbox_dialogue.rs) 与 [Skill](../apps/mathscape-desktop/src/skill_pack.rs)。分别检查 macOS、Windows、Linux 的实际包内容、启动日志和 GUI 的可执行路径。使用测试构建，不用发布 tag 做试验。[空白地图](../frontend/src/graph/graph-controller.ts) 仍主推导入，[帮助菜单](../frontend/src/shell/app-shell.ts) 已有两集教程。
 

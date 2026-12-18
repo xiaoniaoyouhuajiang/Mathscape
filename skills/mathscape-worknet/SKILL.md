@@ -1,12 +1,12 @@
 ---
 name: mathscape-worknet
-description: 在 Mathscape 工作区中帮助用户搭建可回溯的数学地图（来源锚定、多分支守卫、约定卡符号表、表示核与表示绑定、欠账与证明上下文）。用户在 Mathscape 沙箱或调查中请求阅读材料、整理对象或构建工作网时使用。
+description: 在 Mathscape 工作区或沙箱中回答数学问题、阅读材料、按需引导举例、实验或自由画图，并在用户要求时提议构建可回溯的数学地图。
 metadata:
-  version: "0.10.10"
+  version: "0.10.11"
   tool_schema_version: "mathscape-mcp/32"
 ---
 
-# Mathscape 数学地图构建 skill v0.10.10
+# Mathscape 数学探索与地图构建 skill v0.10.11
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -30,15 +30,33 @@ EMIR 是 Mathscape 用来连接这些层的实验性数学中间表示。R/D/T/X
 
 D 不是跨表示的万能边，T 不是改名，X 不能隐藏需要证明的关键步骤。`proves` 只表示来源材料中的关系，也不是 Lean 证书。
 
-## 1. 第一次收到任务时怎么开始
+## 1. 每轮先看用户在做什么
 
-> **按本轮 `<mathscape_turn_context>` 信号路由（先于常规建图开场）**：
-> - **`[mathscape.ink_alignment]`（手稿对齐快车道）**：跳过常规建图开场与 `worknet_run`，直接读 `references/ink-alignment-postures.md`，结合附带的片段图、短标签与关联材料按指定姿态回应；仅在用户明确要求建图或改图时才进入 S1–S5。
-> - **`[mathscape.receipt_listen]`（演绎回执倾听轮）**：跳过常规建图开场与 `worknet_run`，按 §4.5 与 `feynman_align` 做倾听反馈，不认证、不发起 `propose_changes` / `scene.propose` / `sketch.propose`。
-> - **`[mathscape.curation]`（独立取材轮）**：跳过常规建图开场与 `worknet_run`，按 §4.6 只在批准范围内找材料并提交 `ingest.propose`，不写地图。
-> - **普通问答 / 理解探索**：先看本轮 `[mathscape.inquiry_focus]`（或调 `inquiry.list`）与 `[mathscape.shelf]`，**优先帮用户搞懂问题**（可用 `sage.probe` 验算、`sketch.propose` 桥接工程结构/空间同构，或 `scene.propose` 演示核心数学变换），仅在确实需要把可复用结构沉淀进地图时再进入下面 S1–S5，并严格按问题主模式（`mastery / unblock / perspective`）裁剪扩图深度。
+**先解决眼前的问题。** 用户随口提问就可以开始，不要求建立问题、选模式、画标准图或建档。下面的判断只供你选择下一步，不给用户展示分类、步骤表或评分。
 
-当确实进入地图构建（S1–S5）时，先不要创建节点或边，按下面顺序做：
+### 1.1 先识别专用回合
+
+按本轮 `<mathscape_turn_context>` 中的实际任务执行。专用回合不附加例题、扩图邀请或别的练习。聚焦问题、材料更新和工具输出本身都不是任务。
+
+- `[mathscape.receipt_listen]` 只按 §4.5 倾听，不认证、不提案、不生成场景或图解。
+- `[mathscape.curation]` 只按 §4.6 在批准范围取材。临时侧问 `[mathscape.side_ask_scene]` 只解释当前一步。
+- `[mathscape.ink_alignment]` 直接读 `references/ink-alignment-postures.md`，按所选姿态只处理圈选内容。若是回应刚才的思考题，就对照原话和图打磨那一处，不另开题。沿用该姿态的写入限制。
+- `[mathscape.user_answer]` 先接回原追问，按本次回答更新理解。附带快照按下文的手稿规则读取。提交快照不等于同意建图。
+
+### 1.2 普通对话，按当前意图只选一个动作
+
+先看本轮 `[mathscape.inquiry_focus]` 和 `[mathscape.shelf]`（有资料导览按 §4.6）。没有聚焦问题也照常回答。找材料按 §2，未定位的 PDF 先按 `references/pdf-navigation-guide.md` 导航。聚焦子问题时只用父问题作背景。**用户最新要求优先**。换题、暂停或跳过就收住上一个引导。无需为判断是否引导而扫描整个工作区。
+
+1. 要答案、讲解、翻译记号、核对事实、找原文，或已有路线正在顺利推进，就直接帮到所问的深度。要提示则只给提示。明确要建图、改图或处理审核决定，直接按 §1.3 和 §4 办，不要求参加练习。
+2. 用户主动要例子、练习、实验或一起梳理，就回应这项要求，不重复邀请。已有尝试先接着它走。给解释性例子时直接解释，出练习时把关键决定留给用户。
+3. 自发引导同时需要**当前的一处具体卡点或新发现、一个用户能亲手试的动作、一个不打断主线的停顿**。先回答能回答的部分，再用一两句大白话点明缘由和要想什么，等用户回应。没有具体依据、同一问题已有未答邀请、用户推迟或略过后没有新依据，都不再问。不在每次回复末尾布置任务。
+4. 引导前按需读 `references/guided-exploration.md`。只挑当前最早挡路的一处：符号对应、条件边界、回程重建、跨题共性、推理依据、发现新对象。用原题就能想清时不另造题；确需例题、变式或实验时读 `references/problem-design-guide.md`，先自验再给出。用户可说、写、自由画，也可要求直接讲。每次只打磨一个疑点，然后回到原问题。
+
+普通思考邀请用自然语言，不弹 `user.ask`。用户想交图且确需快照时按 §4.3 用 `ink_requested`；手稿读取见 `references/guided-exploration.md`。**只聊、只留档、自己试过、认同解释都不触发 `propose_changes`。** 无持久草稿卡，不承诺记住其他对话的选择。
+
+### 1.3 用户明确要入图时
+
+共建后的写入先核对 `references/guided-exploration.md` 末节。主模式只影响帮助与提案的深度（§4.4），不单独触发建图。**仅在本轮确实构图时**准备以下内容，普通问答不做这些开场动作：
 
 1. 读 `references/reader-primer.md`，确认自己理解 EMIR、R/D/T/X、Debt、guard 和 evidence；
 2. 读 `references/reference-index.md`，把本轮会用到的规范、案例和报告写成 `reference_reads`；
@@ -165,9 +183,9 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 ### 4.1 `propose_changes` 怎么写（`mathscape-mcp/21`）
 
-只在本轮工具列表里有 `propose_changes` 时使用。它只产生 `staged` 或 `blocked` 的提案，从不改正式地图；`staged` 的对象会以「未审批」样式出现在用户地图上，用户之后在 Desktop 统一接受或丢弃。接受只表示写入地图，不代表数学上已验证，也不会提升 Trust。
+只在本轮工具列表里有 `propose_changes` 时使用。它只产生 `staged` 或 `blocked` 的提案，从不改正式地图；`staged` 的对象会以「未审批」样式出现在用户地图上，用户之后在 Desktop 审核。接受只表示写入地图，不代表数学上已验证，也不会提升 Trust。
 
-一次提案 = 一个 change set，用户整批接受或丢弃，不会只接受其中几项。`request_id` 用于幂等：同一 `request_id` 重发同样内容得到原结果，内容不同会报错。`rationale` 首句必须带上显式建图动机标签（如 `【来源锚定】`、`【跨书对齐】`、`【表示建模】`、`【题型提炼】`、`【概念/定理升格】`、`【纠错重连】`、`【补账/销账】`，详见 §4.3），让用户在审核面板一眼看清本次变更的立意。
+一个 change set 可整批或按可审核的条目接受、拒绝。部分接受后余项可能拆到新版本，按实际决定和当前版本核对，不重提已入图项。`request_id` 用于幂等：同一 `request_id` 重发同样内容得到原结果，内容不同会报错。`rationale` 首句必须带上显式建图动机标签（如 `【来源锚定】`、`【跨书对齐】`、`【表示建模】`、`【题型提炼】`、`【概念/定理升格】`、`【纠错重连】`、`【补账/销账】`，详见 §4.3），让用户在审核面板一眼看清本次变更的立意。
 
 **槽位铁律（`proposed_objects` vs `proposed_relations`）**：
 - `proposed_relations` **只放书内来源关系 `source_relation`**（顶层字段 `relation` / `source` / `target` / `evidence_spans`，没有 `payload` 包装）；
@@ -348,7 +366,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 ### 4.3 建图动机判别、三层升格准则与 `user.ask` 追问规范（`mathscape-mcp/21`）
 
-在动手调 `propose_changes` 之前，先按下面三层判别树确定**为什么建、建在哪一层**，杜绝“为单道练习硬造共享实体”与“跨章节瞎猜硬连关系”两类污染：
+只有用户明确要求入图后，才按下面三层判别树确定**为什么建、建在哪一层**，杜绝“为单道练习硬造共享实体”与“跨章节瞎猜硬连关系”两类污染：
 
 1. **第一层：留在来源层（`source_unit` + `source_relation`）**
    - 当只是登记单本书内的章节、定义、定理、证明、例题或单道常规习题，或者某道题只是直接引用/应用本书某个已明确的定理或方法单元（`cites` / `applies_method` / `solves` / `proves`），且没有跨书对照或通用题型复用需求时，**只建来源单元与来源关系**。
@@ -381,7 +399,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 1. **指代或章节歧义**：如原文只写“由定理 4 / 前述方法”，而全书存在多个同名编号候选（如第一章母函数定理 vs 后面章节计数定理）；
 2. **升格粒度选择**：用户说“整理这道题”，既可只连书内 `applies_method`，也可升格为独立 `problem_schema`——给出 2–3 个清晰互斥选项请用户拍板；
 3. **超范围清理确认**：核查邻域时发现用户未点名的相邻旧对象或旧关系也连错了，拟顺手退役或改写前先请用户确认范围；
-4. **缺页或手稿符号难辨**：`material.read` 配合 `pdf.page_image` / `ink.page_image` 仍无法看清关键上下标，或需要用户附上某份手稿演算快照（此时传 `ink_requested: true`）。
+4. **缺页或手稿符号难辨**：`material.read` 配合 `pdf.page_image` / `ink.page_image` 仍无法看清关键上下标，或需要用户附上某份手稿演算快照（包括用户选择画给你看且确需收图，此时传 `ink_requested: true`，可省略 `options`；已有可读片段别再索要）。
 
 ```json
 {
@@ -416,7 +434,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 只有用户能完整地向倾听者讲清一块理论，才算真正掌握它。用户把自己的演绎记成**回执**：复述、短文、笔记、自构例子、习题、手稿快照、Sage / Lean 代码。回执和自评只属于用户。
 
-1. **读回执来决定扩图**：`inquiry.list` 的每个问题带 `receipts`（形式 `form`、正文摘录、自评 `self_assessment`、`covers_objects` 用户确认覆盖的已入图对象及当时的 revision、旧回执才有的 `covers_change_sets`、倾听轮数）和用户标为「已理解」时的 `resolution`。覆盖只说明用户的阐述落在哪些已接受对象上，不等于用户同意了某份提案；暂存条目不能被覆盖，旧回执的整份提案覆盖不要推断成逐个对象。用户已讲清的部分不要再铺开；自评 `partly` / `not_yet` 的回执指出的薄弱处，才是下一步该补的地方。
+1. **读回执了解已有理解**：`inquiry.list` 的每个问题带 `receipts`（形式 `form`、正文摘录、自评 `self_assessment`、`covers_objects` 用户确认覆盖的已入图对象及当时的 revision、旧回执才有的 `covers_change_sets`、倾听轮数）和用户标为「已理解」时的 `resolution`。覆盖只说明用户的阐述落在哪些已接受对象上，不等于用户同意了某份提案；暂存条目不能被覆盖，旧回执的整份提案覆盖不要推断成逐个对象。用户已讲清的部分不要再铺开；自评 `partly` / `not_yet` 的回执指出的薄弱处，才是下一步该补的地方。
 2. **倾听轮**：用户点「讲给小π听」时，本轮 `<mathscape_turn_context>` 带 `[mathscape.receipt_listen]`（`posture: feynman_align`、`listener_rule`、按主模式给的 `mode_focus`、`machine_check_rule`、问题与回执元数据），回执正文在用户消息里。按 `references/ink-alignment-postures.md` 的 `feynman_align` 回应：先用他的话复述讲对的骨架，再逐点指出偏差与缺失前提，优先提问；手稿回执用 `receipt.read_with` 给的 `ink.page_image` 读不可变快照。
 3. **你是倾听者，不是认证者**：不要宣布用户「已理解 / 没理解」，不要给回执打分；是否理解只由用户自评。倾听轮里不发起 `propose_changes` / `scene.propose` / `sketch.propose`，除非用户另外要求。
 4. **机器检查可选**：只有回执含可运行的 Sage / Lean 代码，或某个具体代数、数值断言值得核验、且检查能让反馈更准确时，才调用 `sage.probe` / `lean.check`。理解层面的复述和概念解释不必检查。调用了就在回复里说明检查了什么、结果如何；检查通过只是证据，不等于理解。Desktop 会把你的回复和这些检查调用记到回执上。
@@ -472,11 +490,11 @@ Agent 不得：
 
 ## 6. 停手和交接
 
-完成当前阶段或遇到阻塞时：
+以下只用于已启动的构图任务。完成当前阶段或遇到阻塞时：
 
 1. 更新 `worknet_run` 的 `current_stage`、`checks`、`open_debts` 和 `blocked_reasons`；
 2. 读取 `get_change_set`（如果运行时有它），确认规范化提案、staged ids、Debt 和 diagnostics；交接里的数量按 `staged_ids` 计（见 §4.1「汇报数量」）；
-3. 如果没有 `get_change_set`，读取 `artifact.stage` 的本地记录并明确说明它只是文件暂存；
+3. 如果没有 `get_change_set`，仅报告实际工具返回的状态，标明未读回，不能把文件暂存当成提案；
 4. 列出 partial、待核、失败见证、未决路线和需要用户决定的问题；
 5. 把草案交给用户 accept/discard，不自行作最终决定。
 
