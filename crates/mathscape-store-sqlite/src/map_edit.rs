@@ -241,6 +241,9 @@ pub(crate) fn write_patch(
                 | "Evidence"
                 | "OperationalProfile"
                 | "TheoryAdapter"
+                | "Inference"
+                | "Transport"
+                | "Macro"
         ) {
             return Err(invalid("unsupported edit kind"));
         }

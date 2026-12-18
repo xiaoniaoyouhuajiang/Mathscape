@@ -633,6 +633,9 @@ pub struct SemanticObjectDetail {
     /// `ProofContext` 专用：读时沿父链展开并剔除已释放项后的有效假设列表（不持久化）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effective_assumptions: Option<Vec<Value>>,
+    /// `Macro` 专用：读时从活动 `Inference.macro_ref` 反查的复用站点 ID 列表（不持久化）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reuse_sites: Option<Vec<String>>,
     /// 若该对象来自当前调查的未审批提案，附带暂存归属与已接受旧版本。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub staged: Option<StagedSemanticMeta>,
@@ -679,6 +682,22 @@ pub fn semantic_object_detail(
             collect_ids(entry, &mut ids);
         }
     }
+    let reuse_sites = if o.kind == "Macro" {
+        let mut sites: Vec<&str> = snapshot
+            .objects
+            .iter()
+            .filter(|other| other.kind == "Inference" && live(other))
+            .filter(|other| text(payload(other), "macro_ref") == Some(object_id))
+            .map(|other| other.object_id.as_str())
+            .collect();
+        sites.sort_unstable();
+        for sid in &sites {
+            ids.insert(sid);
+        }
+        Some(sites.into_iter().map(str::to_owned).collect())
+    } else {
+        None
+    };
     let titles = snapshot
         .objects
         .iter()
@@ -699,6 +718,7 @@ pub fn semantic_object_detail(
         titles,
         debts,
         effective_assumptions,
+        reuse_sites,
         staged: None,
     })
 }
@@ -864,6 +884,21 @@ fn title(o: &MapEditObject, lang: mathscape_domain::DisplayLang) -> String {
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| "理论适配器".to_owned()),
+        "Inference" => text(p, "operator_label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "推理".to_owned()),
+        "Transport" => text(p, "label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "跨表示运输".to_owned()),
+        "Macro" => text(p, "label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "宏".to_owned()),
         "SourceSpan" => text(p, "quote")
             .or_else(|| p.pointer("/markdown/quote").and_then(Value::as_str))
             .unwrap_or("原文证据")

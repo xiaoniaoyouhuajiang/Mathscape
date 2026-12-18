@@ -48,6 +48,8 @@ pub enum SearchKind {
     Theory,
     SemanticEntity,
     RepresentationCore,
+    Transport,
+    Macro,
     Material,
     Snapshot,
     Shelf,
@@ -62,6 +64,8 @@ impl SearchKind {
             Self::Theory => "理论",
             Self::SemanticEntity => "共享对象",
             Self::RepresentationCore => "表示核",
+            Self::Transport => "跨表示运输",
+            Self::Macro => "可展开宏",
             Self::Material => "材料",
             Self::Snapshot => "命名快照",
             Self::Shelf => "问题资料区",
@@ -156,6 +160,8 @@ impl SearchRegistry {
         registry.register(Box::new(providers::TheoryProvider));
         registry.register(Box::new(providers::SemanticEntityProvider));
         registry.register(Box::new(providers::RepresentationCoreProvider));
+        registry.register(Box::new(providers::TransportProvider));
+        registry.register(Box::new(providers::MacroProvider));
         registry.register(Box::new(providers::MaterialProvider));
         registry.register(Box::new(providers::SnapshotProvider));
         registry.register(Box::new(providers::ShelfProvider));

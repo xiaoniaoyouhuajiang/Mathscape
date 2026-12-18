@@ -432,6 +432,42 @@ impl SearchProvider for RepresentationCoreProvider {
     }
 }
 
+/// Cross-representation transport contracts (`Transport`) by label (E4.2).
+pub struct TransportProvider;
+
+impl SearchProvider for TransportProvider {
+    fn kind(&self) -> SearchKind {
+        SearchKind::Transport
+    }
+    fn candidates(&self, corpus: &SearchCorpus) -> Vec<SearchCandidate> {
+        let empty = BTreeMap::new();
+        corpus
+            .transports
+            .iter()
+            .filter(|row| !retired(&row.lifecycle))
+            .map(|row| semantic_entity_candidate(row, &empty))
+            .collect()
+    }
+}
+
+/// Expandable reusable macros (`Macro`) by label and `trigger_cues` (E4.3 / E-H2).
+pub struct MacroProvider;
+
+impl SearchProvider for MacroProvider {
+    fn kind(&self) -> SearchKind {
+        SearchKind::Macro
+    }
+    fn candidates(&self, corpus: &SearchCorpus) -> Vec<SearchCandidate> {
+        let empty = BTreeMap::new();
+        corpus
+            .macros
+            .iter()
+            .filter(|row| !retired(&row.lifecycle))
+            .map(|row| semantic_entity_candidate(row, &empty))
+            .collect()
+    }
+}
+
 fn shelf_media_label(media: &str) -> &'static str {
     match media {
         "markdown" => "Markdown",

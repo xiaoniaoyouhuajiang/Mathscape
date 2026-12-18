@@ -25,6 +25,9 @@ pub fn semantic_kind_label(kind: &str) -> &'static str {
         "proof" => "共享证明",
         "method_pattern" => "方法模式",
         "representation_core" => "表示核",
+        "inference" => "推理",
+        "transport" => "跨表示运输",
+        "macro" => "可展开宏",
         _ => "共享对象",
     }
 }
@@ -616,6 +619,109 @@ pub(crate) fn project_semantic_layer(
             .lifecycle(object.lifecycle),
         );
     }
+    for object in of_kind(EntityKind::Inference) {
+        let payload = object_payload(object);
+        let label = text(payload, "operator_label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("推理");
+        let level_zh = match text(payload, "level") {
+            Some("kernel_level") => "内核级",
+            Some("macro_level") => "宏展开级",
+            _ => "策略级",
+        };
+        let cert_zh = match text(payload, "certification_status") {
+            Some("certified") => "已附内核证书",
+            _ => "候选（未形式认证）",
+        };
+        let n_pre = payload
+            .get("premises")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        nodes.push(
+            ProjectionNode::new(
+                object.stable_id.clone(),
+                object.kind,
+                ViewLayer::Rdtx,
+                shorten(&format!("AND · {label}"), 34),
+            )?
+            .group(group.clone())
+            .summary(format!(
+                "推理（AND · {n_pre} 条前提 → 结论）· {level_zh} · {cert_zh}"
+            ))?
+            .lifecycle(object.lifecycle),
+        );
+    }
+    for object in of_kind(EntityKind::Transport) {
+        let payload = object_payload(object);
+        let label = text(payload, "label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("跨表示运输");
+        let (tier_zh, arrow) = match text(payload, "transport_tier") {
+            Some("equivalence") => ("等价", "⇄"),
+            Some("embedding") => ("嵌入", "→"),
+            Some("theory_morphism") => ("理论态射", "→"),
+            Some("heuristic_analogy") => ("启发类比", "⇢"),
+            _ => ("目标归约", "→"),
+        };
+        let ver_zh = match text(payload, "verification_status") {
+            Some("verified") => "已附内核证书",
+            Some("computation_checked") => "已计算/类型核验",
+            _ => "未验证候选",
+        };
+        let lost = payload
+            .get("lost_information")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let mut parts = vec![format!("运输 {arrow} · {tier_zh} · {ver_zh}")];
+        if lost > 0 {
+            parts.push(format!("{lost} 处信息损失"));
+        }
+        nodes.push(
+            ProjectionNode::new(
+                object.stable_id.clone(),
+                object.kind,
+                ViewLayer::Rdtx,
+                shorten(&format!("{arrow} {label}"), 34),
+            )?
+            .group(group.clone())
+            .summary(parts.join(" · "))?
+            .lifecycle(object.lifecycle),
+        );
+    }
+    for object in of_kind(EntityKind::Macro) {
+        let payload = object_payload(object);
+        let label = text(payload, "label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("宏");
+        let ext_zh = match text(payload, "extension_kind") {
+            Some("definitional") => "定义型",
+            Some("propositional") => "命题型",
+            Some("witness") => "见证型",
+            Some("interface") => "接口型",
+            Some("bridge") => "桥接型",
+            Some("schema") => "模式型",
+            _ => "扩展",
+        };
+        let val_zh = match text(payload, "validity") {
+            Some("verified") => "已验证",
+            Some("open_debt") => "含未结欠账",
+            _ => "未验证",
+        };
+        nodes.push(
+            ProjectionNode::new(
+                object.stable_id.clone(),
+                object.kind,
+                ViewLayer::Rdtx,
+                shorten(label, 32),
+            )?
+            .group(group.clone())
+            .summary(format!("宏 · {ext_zh} · {val_zh}"))?
+            .lifecycle(object.lifecycle),
+        );
+    }
     let node_ids: BTreeSet<StableId> = nodes.iter().map(|n| n.entity_id().clone()).collect();
     let mut alignment_target: BTreeMap<StableId, (StableId, String)> = BTreeMap::new();
 
@@ -992,6 +1098,50 @@ pub(crate) fn project_semantic_layer(
                 object.lifecycle,
             )?;
         }
+        let mut seen_macros = BTreeSet::new();
+        for mac in payload
+            .pointer("/method_pattern/macro_refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if mac != object.stable_id && seen_macros.insert(mac.clone()) {
+                synthetic(
+                    "implemented-by-macro",
+                    EntityKind::SemanticEntity,
+                    ProjectionRelationKind::ImplementedByMacro,
+                    "由宏实现",
+                    "实现该共享方法模式的可展开宏".to_owned(),
+                    (&object.stable_id, "method"),
+                    (&mac, "macro"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+        let mut seen_proof_inf = BTreeSet::new();
+        for inf in payload
+            .pointer("/proof/inference_refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if inf != object.stable_id && seen_proof_inf.insert(inf.clone()) {
+                synthetic(
+                    "has-inference",
+                    EntityKind::SemanticEntity,
+                    ProjectionRelationKind::HasInference,
+                    "含推理步",
+                    "该共享证明包含的 AND 推理超边".to_owned(),
+                    (&object.stable_id, "proof"),
+                    (&inf, "inference"),
+                    object.lifecycle,
+                )?;
+            }
+        }
         let mut seen_proof_ev = BTreeSet::new();
         for ev in payload
             .pointer("/proof/formal_evidence_refs")
@@ -1359,6 +1509,32 @@ pub(crate) fn project_semantic_layer(
                 object.lifecycle,
             )?;
         }
+        if let Some(tr_id) = payload
+            .pointer("/transport_ref/transport")
+            .and_then(Value::as_str)
+            .and_then(|value| StableId::parse(value).ok())
+            && tr_id != object.stable_id
+        {
+            let dir_zh = if payload
+                .pointer("/transport_ref/direction")
+                .and_then(Value::as_str)
+                == Some("reverse")
+            {
+                "反向使用运输"
+            } else {
+                "使用运输"
+            };
+            synthetic(
+                "uses-transport",
+                EntityKind::ProofTransition,
+                ProjectionRelationKind::UsesTransport,
+                dir_zh,
+                "该证明过渡应用的跨表示运输契约".to_owned(),
+                (&object.stable_id, "transition"),
+                (&tr_id, "transport"),
+                object.lifecycle,
+            )?;
+        }
         let mut seen_ev = BTreeSet::new();
         for ev in payload
             .get("evidence_refs")
@@ -1540,6 +1716,324 @@ pub(crate) fn project_semantic_layer(
                     ProjectionRelationKind::SupportedBy,
                     "引用证据",
                     "该理论适配器关联的证据或原文".to_owned(),
+                    (&object.stable_id, "holder"),
+                    (&ev, "evidence"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+    }
+    for object in of_kind(EntityKind::Inference) {
+        let payload = object_payload(object);
+        let mut seen_pre = BTreeSet::new();
+        for pre in payload
+            .get("premises")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if pre != object.stable_id && seen_pre.insert(pre.clone()) {
+                synthetic(
+                    "has-premise",
+                    EntityKind::Inference,
+                    ProjectionRelationKind::HasPremise,
+                    "前提",
+                    "证书方向：前提 → AND 推理（搜索方向相反）".to_owned(),
+                    (&pre, "premise"),
+                    (&object.stable_id, "inference"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+        if let Some(concl) = id_at(payload, "conclusion")
+            && concl != object.stable_id
+        {
+            synthetic(
+                "concludes",
+                EntityKind::Inference,
+                ProjectionRelationKind::Concludes,
+                "推出",
+                "证书方向：AND 推理 → 结论（搜索方向相反）".to_owned(),
+                (&object.stable_id, "inference"),
+                (&concl, "conclusion"),
+                object.lifecycle,
+            )?;
+        }
+        if let Some(rep) = id_at(payload, "representation")
+            && rep != object.stable_id
+        {
+            synthetic(
+                "in-representation",
+                EntityKind::Inference,
+                ProjectionRelationKind::InRepresentation,
+                "所属表示",
+                "该推理所在的表示核".to_owned(),
+                (&object.stable_id, "inference"),
+                (&rep, "representation"),
+                object.lifecycle,
+            )?;
+        }
+        if let Some(mac) = id_at(payload, "macro_ref")
+            && mac != object.stable_id
+        {
+            synthetic(
+                "invokes-macro",
+                EntityKind::Inference,
+                ProjectionRelationKind::InvokesMacro,
+                "调用宏",
+                "该宏级推理调用的可展开宏".to_owned(),
+                (&object.stable_id, "inference"),
+                (&mac, "macro"),
+                object.lifecycle,
+            )?;
+        }
+        if let Some(wt) = id_at(payload, "witness_transition")
+            && wt != object.stable_id
+        {
+            synthetic(
+                "witnessed-by",
+                EntityKind::Inference,
+                ProjectionRelationKind::WitnessedBy,
+                "见证步骤",
+                "该推理对应的中性证明过渡".to_owned(),
+                (&object.stable_id, "inference"),
+                (&wt, "witness"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_exp = BTreeSet::new();
+        for exp in payload
+            .get("expands_to")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if exp != object.stable_id && seen_exp.insert(exp.clone()) {
+                synthetic(
+                    "expands-to",
+                    EntityKind::Inference,
+                    ProjectionRelationKind::ExpandsTo,
+                    "展开为",
+                    "该推理展开后的更细粒度推理".to_owned(),
+                    (&object.stable_id, "outer"),
+                    (&exp, "inner"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+        let mut seen_ev = BTreeSet::new();
+        for ev in payload
+            .get("evidence_refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if ev != object.stable_id && seen_ev.insert(ev.clone()) {
+                synthetic(
+                    "supported-by",
+                    EntityKind::Inference,
+                    ProjectionRelationKind::SupportedBy,
+                    "引用证据",
+                    "该推理关联的证据".to_owned(),
+                    (&object.stable_id, "holder"),
+                    (&ev, "evidence"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+    }
+    for object in of_kind(EntityKind::Transport) {
+        let payload = object_payload(object);
+        let is_equiv = text(payload, "transport_tier") == Some("equivalence");
+        if let Some(src) = id_at(payload, "source_representation")
+            && src != object.stable_id
+        {
+            synthetic(
+                "transports-from",
+                EntityKind::Transport,
+                ProjectionRelationKind::TransportsFrom,
+                if is_equiv {
+                    "双向运输源"
+                } else {
+                    "运输自"
+                },
+                "该跨表示运输的源表示核".to_owned(),
+                (&src, "source"),
+                (&object.stable_id, "transport"),
+                object.lifecycle,
+            )?;
+        }
+        if let Some(dst) = id_at(payload, "target_representation")
+            && dst != object.stable_id
+        {
+            synthetic(
+                "transports-to",
+                EntityKind::Transport,
+                ProjectionRelationKind::TransportsTo,
+                if is_equiv {
+                    "双向运输至"
+                } else {
+                    "运输至"
+                },
+                "该跨表示运输的目标表示核".to_owned(),
+                (&object.stable_id, "transport"),
+                (&dst, "target"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_w = BTreeSet::new();
+        for wt in payload
+            .get("witness_transitions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if wt != object.stable_id && seen_w.insert(wt.clone()) {
+                synthetic(
+                    "witnessed-by",
+                    EntityKind::Transport,
+                    ProjectionRelationKind::WitnessedBy,
+                    "见证步骤",
+                    "见证该运输的具体证明过渡".to_owned(),
+                    (&object.stable_id, "transport"),
+                    (&wt, "witness"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+        let mut seen_ev = BTreeSet::new();
+        for key in ["rebuild_evidence_refs", "reverse_evidence_refs"] {
+            for ev in payload
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter_map(|value| StableId::parse(value).ok())
+            {
+                if ev != object.stable_id && seen_ev.insert(ev.clone()) {
+                    synthetic(
+                        "supported-by",
+                        EntityKind::Transport,
+                        ProjectionRelationKind::SupportedBy,
+                        "引用证据",
+                        "该运输关联的重建或反向证据".to_owned(),
+                        (&object.stable_id, "holder"),
+                        (&ev, "evidence"),
+                        object.lifecycle,
+                    )?;
+                }
+            }
+        }
+        for ex in payload
+            .get("exclusions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            for ev in ex
+                .get("evidence_refs")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter_map(|value| StableId::parse(value).ok())
+            {
+                if ev != object.stable_id && seen_ev.insert(ev.clone()) {
+                    synthetic(
+                        "supported-by",
+                        EntityKind::Transport,
+                        ProjectionRelationKind::SupportedBy,
+                        "引用证据",
+                        "该运输排除情形关联的反例/证据".to_owned(),
+                        (&object.stable_id, "holder"),
+                        (&ev, "evidence"),
+                        object.lifecycle,
+                    )?;
+                }
+            }
+        }
+    }
+    for object in of_kind(EntityKind::Macro) {
+        let payload = object_payload(object);
+        if let Some(mp) = id_at(payload, "method_pattern")
+            && mp != object.stable_id
+        {
+            synthetic(
+                "implements-method",
+                EntityKind::Macro,
+                ProjectionRelationKind::ImplementsMethod,
+                "实现方法",
+                "该宏实现的共享方法模式".to_owned(),
+                (&object.stable_id, "macro"),
+                (&mp, "method"),
+                object.lifecycle,
+            )?;
+        }
+        if let Some(decl) = id_at(payload, "declaration")
+            && decl != object.stable_id
+        {
+            synthetic(
+                "defined-by-declaration",
+                EntityKind::Macro,
+                ProjectionRelationKind::DefinedByDeclaration,
+                "关联声明",
+                "该宏对应的共享声明".to_owned(),
+                (&object.stable_id, "macro"),
+                (&decl, "declaration"),
+                object.lifecycle,
+            )?;
+        }
+        let mut seen_exp = BTreeSet::new();
+        for entry in payload
+            .get("expansion_refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(eid) = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|value| StableId::parse(value).ok())
+                && eid != object.stable_id
+                && seen_exp.insert(eid.clone())
+            {
+                synthetic(
+                    "expands-to",
+                    EntityKind::Macro,
+                    ProjectionRelationKind::ExpandsTo,
+                    "展开为",
+                    "该宏展开依赖的步骤、推理、运输或外部信任证据".to_owned(),
+                    (&object.stable_id, "macro"),
+                    (&eid, "expansion"),
+                    object.lifecycle,
+                )?;
+            }
+        }
+        let mut seen_ev = BTreeSet::new();
+        for ev in payload
+            .get("evidence_refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|value| StableId::parse(value).ok())
+        {
+            if ev != object.stable_id && seen_ev.insert(ev.clone()) {
+                synthetic(
+                    "supported-by",
+                    EntityKind::Macro,
+                    ProjectionRelationKind::SupportedBy,
+                    "引用证据",
+                    "该宏关联的证据".to_owned(),
                     (&object.stable_id, "holder"),
                     (&ev, "evidence"),
                     object.lifecycle,
