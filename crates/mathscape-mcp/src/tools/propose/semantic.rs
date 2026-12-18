@@ -10,17 +10,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mathscape_domain::{
     AlignmentChanges, AlignmentDraft, AlignmentRelation, DebtChanges, DebtDraft,
-    DialectScopeChanges, DialectScopeDraft, ExpressionCandidateChanges, ExpressionCandidateDraft,
-    MapEditObject, MapEditSnapshot, ProofContextDraft, ProofStateDraft, ProofTransitionChanges,
-    ProofTransitionDraft, RepresentationBindingChanges, RepresentationBindingDraft,
-    RepresentationCoreChanges, RepresentationCoreDraft, SemanticEntityChanges, SemanticEntityDraft,
+    DialectScopeChanges, DialectScopeDraft, EvidenceChanges, EvidenceDraft,
+    ExpressionCandidateChanges, ExpressionCandidateDraft, MapEditObject, MapEditSnapshot,
+    OperationalProfileChanges, OperationalProfileDraft, ProofContextDraft, ProofStateDraft,
+    ProofTransitionChanges, ProofTransitionDraft, RepresentationBindingChanges,
+    RepresentationBindingDraft, RepresentationCoreChanges, RepresentationCoreDraft,
+    SemanticEntityChanges, SemanticEntityDraft, TheoryAdapterChanges, TheoryAdapterDraft,
     UserChangeOperation,
 };
 use serde_json::Value;
 
 use super::{Diagnostic, Level, ProposeArgs, ProposedObject};
 
-pub(super) const SEMANTIC_KINDS: [&str; 10] = [
+pub(super) const SEMANTIC_KINDS: [&str; 13] = [
     "semantic_entity",
     "alignment",
     "debt",
@@ -31,13 +33,16 @@ pub(super) const SEMANTIC_KINDS: [&str; 10] = [
     "proof_state",
     "proof_transition",
     "expression_candidate",
+    "evidence",
+    "operational_profile",
+    "theory_adapter",
 ];
 
 pub(super) fn is_semantic(kind: &str) -> bool {
     SEMANTIC_KINDS.contains(&kind)
 }
 
-/// Stable-id kind segment of a newly created object (contract S3, S14 & S16).
+/// Stable-id kind segment of a newly created object (contract S3, S14, S16 & S17).
 pub(super) fn id_kind(kind: &str) -> &'static str {
     match kind {
         "semantic_entity" => mathscape_domain::SEMANTIC_ENTITY_ID_KIND,
@@ -49,6 +54,9 @@ pub(super) fn id_kind(kind: &str) -> &'static str {
         "proof_state" => mathscape_domain::PROOF_STATE_ID_KIND,
         "proof_transition" => mathscape_domain::PROOF_TRANSITION_ID_KIND,
         "expression_candidate" => mathscape_domain::EXPRESSION_CANDIDATE_ID_KIND,
+        "evidence" => mathscape_domain::EVIDENCE_ID_KIND,
+        "operational_profile" => mathscape_domain::OPERATIONAL_PROFILE_ID_KIND,
+        "theory_adapter" => mathscape_domain::THEORY_ADAPTER_ID_KIND,
         _ => mathscape_domain::DIALECT_SCOPE_ID_KIND,
     }
 }
@@ -65,13 +73,16 @@ fn entity_kind(kind: &str) -> &'static str {
         "proof_state" => "ProofState",
         "proof_transition" => "ProofTransition",
         "expression_candidate" => "ExpressionCandidate",
+        "evidence" => "Evidence",
+        "operational_profile" => "OperationalProfile",
+        "theory_adapter" => "TheoryAdapter",
         _ => "DialectScope",
     }
 }
 
 /// Keys whose string values (or arrays of strings) are object references
-/// in semantic payloads (contract S4.5, S14 & S16).
-pub(super) const REFERENCE_KEYS: [&str; 33] = [
+/// in semantic payloads (contract S4.5, S14, S16 & S17).
+pub(super) const REFERENCE_KEYS: [&str; 42] = [
     "home_theory",
     "uses_entities",
     "concept",
@@ -81,13 +92,22 @@ pub(super) const REFERENCE_KEYS: [&str; 33] = [
     "transition_refs",
     "terminal_state_refs",
     "method_patterns_used",
+    "formal_evidence_refs",
     "instance_refs",
     "uses_representations",
     "represented_object",
     "representation",
+    "representation_core",
     "representation_binding",
+    "default_profile",
+    "operational_profile",
+    "theory_adapter",
+    "target_theory",
+    "supports",
     "target_context",
     "dialect_scope",
+    "introduced_at",
+    "local_type_candidates",
     "parent_context",
     "proof_context",
     "context",
@@ -107,7 +127,7 @@ pub(super) const REFERENCE_KEYS: [&str; 33] = [
     "parent_scope",
 ];
 
-const EDITABLE: [(&str, &[&str]); 8] = [
+const EDITABLE: [(&str, &[&str]); 11] = [
     (
         "semantic_entity",
         &[
@@ -124,6 +144,7 @@ const EDITABLE: [(&str, &[&str]); 8] = [
             "transition_refs",
             "terminal_state_refs",
             "method_patterns_used",
+            "formal_evidence_refs",
             "skeleton_steps",
             "instance_refs",
             "trigger_cues",
@@ -137,11 +158,14 @@ const EDITABLE: [(&str, &[&str]); 8] = [
             "source_context",
             "target_context",
             "target_branches",
+            "target_guards",
+            "theory_adapter",
             "parameter_map",
             "term_index_map",
             "required_assumptions",
             "lost_information",
             "evidence_spans",
+            "evidence_refs",
             "status",
             "map_label",
             "plain_note",
@@ -173,6 +197,7 @@ const EDITABLE: [(&str, &[&str]); 8] = [
             "conventions",
             "mathlib_baseline",
             "uses_entities",
+            "default_profile",
             "description",
         ],
     ),
@@ -180,9 +205,12 @@ const EDITABLE: [(&str, &[&str]); 8] = [
         "representation_binding",
         &[
             "symbol_map",
+            "theory_adapter",
+            "operational_profile",
             "index_and_domain_adaptations",
             "lost_information",
             "evidence_spans",
+            "evidence_refs",
             "status",
             "map_label",
             "plain_note",
@@ -208,6 +236,33 @@ const EDITABLE: [(&str, &[&str]); 8] = [
             "parsed_ast_artifact",
             "source_spans",
             "symbol_refs",
+            "plain_note",
+        ],
+    ),
+    ("evidence", &["summary", "supports", "caveats"]),
+    (
+        "operational_profile",
+        &[
+            "label",
+            "audience_kind",
+            "preferred_operators",
+            "cost_notes",
+            "task_context",
+            "description",
+        ],
+    ),
+    (
+        "theory_adapter",
+        &[
+            "label",
+            "symbol_map",
+            "assumption_map",
+            "required_guards",
+            "inverse_guards",
+            "preserved_properties",
+            "lost_information",
+            "exceptions",
+            "evidence_refs",
             "plain_note",
         ],
     ),
@@ -292,6 +347,7 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
         "effective_assumptions",
         "typed_ast_artifact",
         "typecheck_evidence",
+        "verification_tag",
     ] {
         if contains_key(body, reserved) {
             out.push(error(
@@ -381,6 +437,19 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
             lr,
         ));
     }
+    if object.kind == "evidence"
+        && object.op == "create"
+        && let Some(kind) = body.get("evidence_kind").and_then(Value::as_str)
+        && matches!(kind, "parser_output" | "human_review")
+    {
+        out.push(error(
+            "forbidden_evidence_kind",
+            format!(
+                "evidence_kind {kind} is system- or user-issued only; proposals cannot create it"
+            ),
+            lr,
+        ));
+    }
     if matches!(
         object.kind.as_str(),
         "semantic_entity" | "representation_core"
@@ -462,17 +531,37 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
         ("expression_candidate", _) => {
             serde_json::from_value::<ExpressionCandidateChanges>(resolved).err()
         }
+        ("evidence", "create") => serde_json::from_value::<EvidenceDraft>(resolved).err(),
+        ("evidence", _) => serde_json::from_value::<EvidenceChanges>(resolved).err(),
+        ("operational_profile", "create") => {
+            serde_json::from_value::<OperationalProfileDraft>(resolved).err()
+        }
+        ("operational_profile", _) => {
+            serde_json::from_value::<OperationalProfileChanges>(resolved).err()
+        }
+        ("theory_adapter", "create") => {
+            serde_json::from_value::<TheoryAdapterDraft>(resolved).err()
+        }
+        ("theory_adapter", _) => serde_json::from_value::<TheoryAdapterChanges>(resolved).err(),
         _ => None,
     };
     if let Some(e) = parsed {
-        let code = if e.to_string().contains("same_as") {
+        let msg = e.to_string();
+        let code = if msg.contains("same_as") {
             "same_as_forbidden"
-        } else if e.to_string().contains("unknown variant") && e.to_string().contains("relation") {
+        } else if msg.contains("unknown variant") && msg.contains("relation") {
             "invalid_relation"
+        } else if msg.contains("unknown variant")
+            && matches!(
+                object.kind.as_str(),
+                "evidence" | "operational_profile" | "theory_adapter"
+            )
+        {
+            "invalid_enum_value"
         } else {
             "invalid_arg"
         };
-        out.push(error(code, format!("{} payload: {e}", object.kind), lr));
+        out.push(error(code, format!("{} payload: {msg}", object.kind), lr));
     }
     out
 }
@@ -488,18 +577,26 @@ fn blank_new_refs(value: &mut Value) {
     }
 }
 
-/// Resolves every `$new:<local_ref>` anywhere in a semantic payload.
+/// Resolves every `$new:<local_ref>` (and `$new:<local_ref>#<fragment>`) anywhere in a semantic payload.
 pub(super) fn resolve_new_refs(
     value: &mut Value,
     ids: &BTreeMap<String, String>,
 ) -> Result<(), String> {
     match value {
         Value::String(s) if s.starts_with("$new:") => {
-            let local = &s["$new:".len()..];
-            *s = ids
+            let rest = &s["$new:".len()..];
+            let (local, frag) = match rest.split_once('#') {
+                Some((l, f)) => (l, Some(f)),
+                None => (rest, None),
+            };
+            let resolved = ids
                 .get(local)
                 .cloned()
                 .ok_or_else(|| format!("$new:{local} does not name an item in this version"))?;
+            *s = match frag {
+                Some(f) => format!("{resolved}#{f}"),
+                None => resolved,
+            };
         }
         Value::Array(values) => {
             for v in values {
@@ -615,6 +712,33 @@ pub(super) fn compile(
             draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
         },
         ("expression_candidate", "edit") => UserChangeOperation::EditExpressionCandidate {
+            object_id,
+            expected_revision: expected()?,
+            changes: serde_json::from_value(body(&object.changes)?).map_err(parse)?,
+        },
+        ("evidence", "create") => UserChangeOperation::CreateEvidence {
+            object_id,
+            draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
+        },
+        ("evidence", "edit") => UserChangeOperation::EditEvidence {
+            object_id,
+            expected_revision: expected()?,
+            changes: serde_json::from_value(body(&object.changes)?).map_err(parse)?,
+        },
+        ("operational_profile", "create") => UserChangeOperation::CreateOperationalProfile {
+            object_id,
+            draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
+        },
+        ("operational_profile", "edit") => UserChangeOperation::EditOperationalProfile {
+            object_id,
+            expected_revision: expected()?,
+            changes: serde_json::from_value(body(&object.changes)?).map_err(parse)?,
+        },
+        ("theory_adapter", "create") => UserChangeOperation::CreateTheoryAdapter {
+            object_id,
+            draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
+        },
+        ("theory_adapter", "edit") => UserChangeOperation::EditTheoryAdapter {
             object_id,
             expected_revision: expected()?,
             changes: serde_json::from_value(body(&object.changes)?).map_err(parse)?,

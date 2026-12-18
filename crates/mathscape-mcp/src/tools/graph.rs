@@ -37,9 +37,9 @@ use super::{GRAPH_GET, GRAPH_NEIGHBORHOOD, diagnostic, parse_args};
 use crate::McpWorkspace;
 use crate::investigation::{InvestigationMarks, investigation_landscape};
 
-const GET_DESCRIPTION: &str = "Resolve one id from the material & semantic landscape graph (artifacts, source units, source spans, ink snapshots, notes, plus semantic_entity, representation_core, alignment, representation_binding, debt, dialect_scope, and proof-local proof_context, proof_state, proof_transition, expression_candidate) without expanding neighbors. Accepts any workspace.search hit id as-is (a snapshot_id is canonicalized to its snapshot artifact id; use canonical_id afterwards) and any graph id (source-span, source-relation, semantic-entity, representation-core, alignment, representation-binding, debt, dialect-scope, proof-context, proof-state, proof-transition, expression-candidate, projection-relation, conversion run). Returns kind (artifact|source_span|source_unit|semantic_entity|representation_core|debt|dialect_scope|proof_context|proof_state|proof_transition|expression_candidate|snapshot|note|relation|unsupported), entity_kind, label, lifecycle, parent_artifact_id, content_ref, semantic payload details (`semantic` for semantic/proof-local objects, plus read-time `effective_assumptions` for proof_context), plus edge_summary counts per relation and direction. No source body text: when content_ref is not null, call material.read with content_ref.artifact_id and content_ref.locator unchanged (md_byte_range, or pdf_pages 1-based). Notes, snapshots and ink spans get content_ref.type=ink_page (tool ink.page_image, node_id, page_id, stroke_ids for spans): pass content_ref.node_id and page_id to ink.page_image. content_ref is null with a content_unavailable diagnostic for units without located spans (no_span_locator; do not guess byte ranges), semantic objects (semantic_node), unsupported media, and relations. A missing id is status not_found with node null; an existing id of an unsupported kind is status ok with kind unsupported. Read-only.";
+const GET_DESCRIPTION: &str = "Resolve one id from the material & semantic landscape graph (artifacts, source units, source spans, ink snapshots, notes, plus semantic_entity, representation_core, alignment, representation_binding, debt, dialect_scope, evidence, operational_profile, theory_adapter, and proof-local proof_context, proof_state, proof_transition, expression_candidate) without expanding neighbors. Accepts any workspace.search hit id as-is (a snapshot_id is canonicalized to its snapshot artifact id; use canonical_id afterwards) and any graph id (source-span, source-relation, semantic-entity, representation-core, alignment, representation-binding, debt, dialect-scope, evidence, operational-profile, theory-adapter, proof-context, proof-state, proof-transition, expression-candidate, projection-relation, conversion run). Returns kind (artifact|source_span|source_unit|semantic_entity|representation_core|debt|dialect_scope|evidence|operational_profile|theory_adapter|proof_context|proof_state|proof_transition|expression_candidate|snapshot|note|relation|unsupported), entity_kind, label, lifecycle, parent_artifact_id, content_ref, semantic payload details (`semantic` for semantic/proof-local objects, plus read-time `effective_assumptions` for proof_context), plus edge_summary counts per relation and direction. No source body text: when content_ref is not null, call material.read with content_ref.artifact_id and content_ref.locator unchanged (md_byte_range, or pdf_pages 1-based). Notes, snapshots and ink spans get content_ref.type=ink_page (tool ink.page_image, node_id, page_id, stroke_ids for spans): pass content_ref.node_id and page_id to ink.page_image. content_ref is null with a content_unavailable diagnostic for units without located spans (no_span_locator; do not guess byte ranges), semantic objects (semantic_node), unsupported media, and relations. A missing id is status not_found with node null; an existing id of an unsupported kind is status ok with kind unsupported. Read-only.";
 
-const NEIGHBORHOOD_DESCRIPTION: &str = "Bounded typed-hop exploration from one node_id or 1-8 seed_ids over the material & semantic landscape graph (synthetic bridges: contains_span unit->span, has_part parent->child, located_in span->artifact, conversion pdf->markdown, has_snapshot note->ink snapshot, in_theory entity/rep_core->theory, debt_on debt->holder, scope_of dialect_scope->anchor_unit, uses_entity entity/rep_core/transition->used, of_concept declaration/object/rep_core->concept, defined_by object->declaration, proves_declaration proof->declaration, uses_method proof->method_pattern, instantiated_by method_pattern->proof/source_unit, uses_representation method_pattern->rep_core, paid_by debt->payer, note_link note->linked target; proof-local bridges collapsed out of heuristic/semantic_only by default: has_proof_root, has_proof_step, has_terminal_state, child_of_context, in_dialect_scope, in_context, has_goal, from_state, to_state, located_at, uses_expression; plus aligns unit->semantic_entity, binds_representation dialect_scope->representation_core, and source relations). `preset` selects the typed-hop lens when `edge_types` is omitted: `heuristic` (default: 0-cost provenance & context attachment for conventions/debts, 1-cost intra-source reasoning and cross-book semantic/representation bridges, and hub-sink boundary on non-seed Theory shelves and foreign Artifacts; excludes proof-local internals), `structural` (single-source hierarchy & reasoning only), `semantic_only` (shared semantic & representation web only; excludes proof-local internals), `proof_local` (expands proof-local contexts, states, transitions, expression candidates and attached debts while sinking shared declarations/scopes/sources), or `raw` (legacy 1-relation-1-hop structural five [conversion, located_in, contains_span, has_part, has_snapshot]). Passing explicit `edge_types` without `preset` runs `raw` over those exact relation types; [] walks no edges. `depth` defaults to 1 (max 3; 0 = seeds only). `direction` defaults to both (out: from->to; in: to->from). `node_kinds` filters returned nodes only; traversal is not cut. `max_nodes` defaults to 40 (max 100), `max_edges` to 80 (max 200); over a cap returns status truncated, shallower layers first, never a dangling edge. Retired and trashed objects are hidden unless include_trashed; include_virtual must be false. Nodes carry depth, via_edge, parent_artifact_id and content_ref for material.read, never body text. Any missing seed makes the whole result not_found. Read-only.";
+const NEIGHBORHOOD_DESCRIPTION: &str = "Bounded typed-hop exploration from one node_id or 1-8 seed_ids over the material & semantic landscape graph (synthetic bridges: contains_span unit->span, has_part parent->child, located_in span->artifact, conversion pdf->markdown, has_snapshot note->ink snapshot, in_theory entity/rep_core->theory, debt_on debt->holder, scope_of dialect_scope->anchor_unit, uses_entity entity/rep_core/transition->used, of_concept declaration/object/rep_core->concept, defined_by object->declaration, proves_declaration proof->declaration, uses_method proof->method_pattern, instantiated_by method_pattern->proof/source_unit, uses_representation method_pattern->rep_core, paid_by debt->payer, child_of_scope dialect_scope->parent_scope, evidences evidence->target, supported_by holder->evidence, backed_by_span evidence->span, profile_of operational_profile->rep_core, adapts_from theory_adapter->source, adapts_to theory_adapter->target_theory, note_link note->linked target; proof-local bridges collapsed out of heuristic/semantic_only by default: has_proof_root, has_proof_step, has_terminal_state, child_of_context, in_dialect_scope, in_context, has_goal, from_state, to_state, located_at, uses_expression; plus aligns unit->semantic_entity, binds_representation dialect_scope->representation_core, and source relations). `preset` selects the typed-hop lens when `edge_types` is omitted: `heuristic` (default: 0-cost provenance & context attachment for conventions/debts, 1-cost intra-source reasoning and cross-book semantic/representation bridges, and hub-sink boundary on non-seed Theory shelves and foreign Artifacts; excludes proof-local internals), `structural` (single-source hierarchy & reasoning only), `semantic_only` (shared semantic & representation web only; excludes proof-local internals), `proof_local` (expands proof-local contexts, states, transitions, expression candidates and attached debts while sinking shared declarations/scopes/sources), or `raw` (legacy 1-relation-1-hop structural five [conversion, located_in, contains_span, has_part, has_snapshot]). Passing explicit `edge_types` without `preset` runs `raw` over those exact relation types; [] walks no edges. `depth` defaults to 1 (max 3; 0 = seeds only). `direction` defaults to both (out: from->to; in: to->from). `node_kinds` filters returned nodes only; traversal is not cut. `max_nodes` defaults to 40 (max 100), `max_edges` to 80 (max 200); over a cap returns status truncated, shallower layers first, never a dangling edge. Retired and trashed objects are hidden unless include_trashed; include_virtual must be false. Nodes carry depth, via_edge, parent_artifact_id and content_ref for material.read, never body text. Any missing seed makes the whole result not_found. Read-only.";
 
 const SNAPSHOT_MEDIA_TYPE: &str = "application/vnd.mathscape.ink-snapshot+json";
 const SYNTHETIC_PREFIX: &str = "mathscape:projection-relation/";
@@ -59,8 +59,8 @@ const ARTIFACT_HEAD_BYTES: u64 = 32 * 1024;
 /// Most dangling-endpoint items listed in one diagnostic.
 const MAX_DANGLING_LISTED: usize = 20;
 
-/// Closed relation enum (contract §7 + semantic & E2 proof-local extensions), in contract order.
-pub const RELATION_TYPES: [&str; 38] = [
+/// Closed relation enum (contract §7 + semantic, E2 proof-local & E3 extensions), in contract order.
+pub const RELATION_TYPES: [&str; 45] = [
     "conversion",
     "located_in",
     "contains_span",
@@ -80,6 +80,13 @@ pub const RELATION_TYPES: [&str; 38] = [
     "in_theory",
     "debt_on",
     "scope_of",
+    "child_of_scope",
+    "evidences",
+    "supported_by",
+    "backed_by_span",
+    "profile_of",
+    "adapts_from",
+    "adapts_to",
     "uses_entity",
     "of_concept",
     "paid_by",
@@ -101,7 +108,7 @@ pub const RELATION_TYPES: [&str; 38] = [
     "uses_expression",
 ];
 /// Default edges walked by `preset = "heuristic"` (excludes proof-local internals per E-D2).
-const HEURISTIC_EDGE_TYPES: [&str; 27] = [
+const HEURISTIC_EDGE_TYPES: [&str; 34] = [
     "conversion",
     "located_in",
     "contains_span",
@@ -121,6 +128,13 @@ const HEURISTIC_EDGE_TYPES: [&str; 27] = [
     "in_theory",
     "debt_on",
     "scope_of",
+    "child_of_scope",
+    "evidences",
+    "supported_by",
+    "backed_by_span",
+    "profile_of",
+    "adapts_from",
+    "adapts_to",
     "uses_entity",
     "of_concept",
     "paid_by",
@@ -131,7 +145,7 @@ const HEURISTIC_EDGE_TYPES: [&str; 27] = [
     "uses_representation",
 ];
 /// Default edges walked by `preset = "proof_local"`.
-const PROOF_LOCAL_EDGE_TYPES: [&str; 13] = [
+const PROOF_LOCAL_EDGE_TYPES: [&str; 15] = [
     "has_proof_root",
     "has_proof_step",
     "has_terminal_state",
@@ -144,6 +158,8 @@ const PROOF_LOCAL_EDGE_TYPES: [&str; 13] = [
     "located_at",
     "uses_expression",
     "debt_on",
+    "evidences",
+    "supported_by",
     "uses_entity",
 ];
 pub const DEFAULT_EDGE_TYPES: [&str; 5] = [
@@ -153,7 +169,7 @@ pub const DEFAULT_EDGE_TYPES: [&str; 5] = [
     "has_part",
     "has_snapshot",
 ];
-const STRUCTURAL_EDGE_TYPES: [&str; 15] = [
+const STRUCTURAL_EDGE_TYPES: [&str; 16] = [
     "conversion",
     "located_in",
     "contains_span",
@@ -169,12 +185,18 @@ const STRUCTURAL_EDGE_TYPES: [&str; 15] = [
     "applies_method",
     "cites",
     "scope_of",
+    "child_of_scope",
 ];
-const SEMANTIC_ONLY_EDGE_TYPES: [&str; 13] = [
+const SEMANTIC_ONLY_EDGE_TYPES: [&str; 19] = [
     "aligns",
     "binds_representation",
     "in_theory",
     "debt_on",
+    "evidences",
+    "supported_by",
+    "profile_of",
+    "adapts_from",
+    "adapts_to",
     "uses_entity",
     "of_concept",
     "defined_by",
@@ -184,6 +206,7 @@ const SEMANTIC_ONLY_EDGE_TYPES: [&str; 13] = [
     "uses_representation",
     "paid_by",
     "scope_of",
+    "child_of_scope",
 ];
 const PRESETS: [&str; 5] = [
     "heuristic",
@@ -196,7 +219,7 @@ const PRESETS: [&str; 5] = [
 const INK_PAGE_TOOL: &str = "ink.page_image";
 /// Most stroke ids carried by one `ink_page` content ref.
 const MAX_CONTENT_STROKE_IDS: usize = 50;
-const NODE_KINDS: [&str; 13] = [
+const NODE_KINDS: [&str; 16] = [
     "artifact",
     "source_span",
     "source_unit",
@@ -204,6 +227,9 @@ const NODE_KINDS: [&str; 13] = [
     "representation_core",
     "debt",
     "dialect_scope",
+    "evidence",
+    "operational_profile",
+    "theory_adapter",
     "proof_context",
     "proof_state",
     "proof_transition",
@@ -883,6 +909,9 @@ impl Graph {
             EntityKind::ProofState => "proof_state",
             EntityKind::ProofTransition => "proof_transition",
             EntityKind::ExpressionCandidate => "expression_candidate",
+            EntityKind::Evidence => "evidence",
+            EntityKind::OperationalProfile => "operational_profile",
+            EntityKind::TheoryAdapter => "theory_adapter",
             _ => "unsupported",
         }
     }
@@ -1221,6 +1250,9 @@ impl Graph {
                     | "representation_core"
                     | "debt"
                     | "dialect_scope"
+                    | "evidence"
+                    | "operational_profile"
+                    | "theory_adapter"
                     | "proof_context"
                     | "proof_state"
                     | "proof_transition"
@@ -1437,6 +1469,15 @@ impl Graph {
         }
         if let Some(revision) = self.relation_revisions.get(&id) {
             edge["revision"] = json!(revision);
+        }
+        if self.relation_kind(index) == "aligns"
+            && let Some(obj) = self.objects.get(&id)
+            && let Some(sid) = inner_payload(&obj.payload)
+                .pointer("/source/symbol_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+        {
+            edge["source_symbol_id"] = json!(sid);
         }
         if let Some(object) = edge.as_object_mut() {
             self.annotate_scope(&id, object);
@@ -2068,13 +2109,23 @@ fn evaluate_typed_hop(
                             Some((1, NodeMode::Full))
                         }
                     }
-                    HopClass::ContextAttach if rel_kind == "debt_on" => {
+                    HopClass::ContextAttach
+                        if matches!(
+                            rel_kind,
+                            "debt_on" | "evidences" | "supported_by" | "child_of_scope"
+                        ) =>
+                    {
                         let next = if target_is_theory {
                             NodeMode::Sink
                         } else {
                             NodeMode::Full
                         };
-                        Some((0, next))
+                        let cost = if rel_kind == "evidences" && forward {
+                            1
+                        } else {
+                            0
+                        };
+                        Some((cost, next))
                     }
                     HopClass::ContainerHub => {
                         if forward && target_is_theory {
@@ -2115,9 +2166,10 @@ fn evaluate_typed_hop(
                                 Some((0, NodeMode::Sink))
                             }
                         }
-                        // Upward provenance from a content unit or span
+                        // Upward provenance from a content unit, span, or evidence
                         "contains_span" if forward => Some((0, NodeMode::ProvenanceUp)),
                         "located_in" if forward => Some((0, NodeMode::ProvenanceUp)),
+                        "backed_by_span" if forward => Some((0, NodeMode::ProvenanceUp)),
                         "conversion" if backward => Some((0, NodeMode::Sink)),
                         _ => None,
                     },
@@ -2141,8 +2193,8 @@ fn evaluate_typed_hop(
                                 None
                             }
                         }
-                        // debt --debt_on--> holder
-                        "debt_on" if preset == Preset::Heuristic => {
+                        // debt --debt_on--> holder; evidence --evidences--> target; holder --supported_by--> evidence
+                        "debt_on" | "evidences" if preset == Preset::Heuristic => {
                             let cost = if backward { 0 } else { 1 };
                             let next = if target_is_theory {
                                 NodeMode::Sink
@@ -2150,6 +2202,25 @@ fn evaluate_typed_hop(
                                 NodeMode::Full
                             };
                             Some((cost, next))
+                        }
+                        "supported_by" if preset == Preset::Heuristic => {
+                            let cost = if forward { 0 } else { 1 };
+                            let next = if target_is_theory {
+                                NodeMode::Sink
+                            } else {
+                                NodeMode::Full
+                            };
+                            Some((cost, next))
+                        }
+                        // child_scope --child_of_scope--> parent_scope
+                        "child_of_scope" => {
+                            if forward {
+                                Some((0, NodeMode::Full))
+                            } else if current_is_seed {
+                                Some((1, NodeMode::Full))
+                            } else {
+                                None
+                            }
                         }
                         _ => None,
                     },

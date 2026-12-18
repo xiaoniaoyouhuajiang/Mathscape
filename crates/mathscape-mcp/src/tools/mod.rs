@@ -148,7 +148,17 @@ pub const SKETCH_GET: &str = "sketch.get";
 /// on `proof_context`; `graph.neighborhood` adds the 4 node kinds, 11
 /// proof-local relation types, and `proof_local` preset (collapsed out of
 /// `heuristic` / `semantic_only` by default).
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/31";
+/// `/32`: EMIR E3 — `propose_changes` adds `evidence`, `operational_profile`,
+/// and `theory_adapter`, opens `dialect_scope.parent_scope` (cycle-checked) and
+/// addressable `local_symbols[].symbol_id`, exposes addressable
+/// `source_unit.local_references`, extends `alignment.source` (string id or
+/// `{dialect_scope, symbol_id}`), adds `E-H1` (`evidence.broken_guards`,
+/// `alignment.target_guards`) and `E-H3` (`representation_binding.symbol_map[].symbol_id`),
+/// adds `evidence_refs` / `theory_adapter` / `operational_profile` /
+/// `default_profile` / `proof.formal_evidence_refs`, verifies `evidence.receipt_refs`
+/// against local Sage/Lean/Scene/Sketch stores, and extends `graph.get` /
+/// `graph.neighborhood` with the 3 node kinds, 7 relations, and `source_symbol_id`.
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/32";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -398,8 +408,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/31",
-        "81dc903dc031ba82162765a2c4b4c597b5da542eddee2920ca23210ebb0ccb82",
+        "mathscape-mcp/32",
+        "5ee05ffe3dbe0ce7491e2a8ea0b1d0dc1aa811143244358125806ee503242c15",
     );
 
     #[test]

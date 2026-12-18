@@ -199,7 +199,7 @@ impl Diagnostic {
 pub(super) fn definition() -> Value {
     json!({
         "name": PROPOSE_CHANGES,
-        "description": "Validate and persist a Phase2 proposal. It supports immutable source_span creation, source_unit/source_relation create/edit, source_relation retire (the only source-layer retire: op retire with target_id and expected_revision, in proposed_relations or proposed_objects; source_relation create/edit only go in proposed_relations), and the semantic, representation & proof-local layer (docs/semantic-write-contract.md): semantic_entity (concept, declaration, theory, problem_schema, mathematical_object, proof, method_pattern — declarations and problem_schemas may carry cohesive guards, guard_partition, branches with is_degenerate, and exclusions; mathematical_object requires canonical_type plus defining_declaration or defining_properties; proof requires target_declaration pointing to a shared declaration plus non-empty outline_steps or transition_refs, and may bind immutable root_state plus editable transition_refs / terminal_state_refs with server-derived structural_completeness = outline_only | transition_partial | transition_closed; method_pattern requires applicability_guards, input_contract, output_contract, and non-empty instance_refs, with optional trigger_cues retrieval hints and server-derived promotion_status), alignment (with optional target_branches), debt (attached_to covers alignment, semantic_entity, representation_core, representation_binding, and proof-local kinds), dialect_scope (with conventions and optional local_symbols), representation_core (shared R carrier & operations), representation_binding (binds a dialect_scope to a representation_core via symbol_map), proof_context (immutable create/retire delta with parent_context, dialect_scope, introduced_locals, embedded introduced_assumptions with unique assumption_id, and discharged_assumptions; server computes effective_context_hash), proof_state (immutable create/retire binding context + state_kind open|closed + goals expression candidates), proof_transition (create/edit/retire step linking input_states to output_states with operator_label, used_assumptions checked against every input state's ancestor context, optional E-H3 instantiations, and optional evidence_refs), and expression_candidate (create/edit/retire surface_latex scoped to dialect_scope and optional proof_context; candidate_status parsed|disambiguated|rejected — typechecked is server-only), plus retire of semantic objects (op retire with target_id and expected_revision). Theories are flat topic shelves (search existing/staged ones with workspace.search kinds=[\"theory\"] before creating one; give aliases and topic-level names without concrete formulas; home_theory on non-theory entities can be edited later to reorganize). Search existing/staged representations with workspace.search kinds=[\"representation_core\"]. It returns staged or blocked and never changes the accepted map; accepting later only writes to the map and never raises trust. Semantic payloads reference new items as $new:<local_ref>. Never set trust or server-authored fields (promotion_status, structural_completeness, effective_context_hash, effective_assumptions, typed_ast_artifact, typecheck_evidence); alignment / representation_binding status at most partially_aligned / disputed / incompatible (reviewed and accepted are user actions; there is no same_as); debt status at most claimed_paid (with paid_by); mathlib_baseline.status always unchecked (confirmed / not_found are written by the server re-check); expression_candidate.candidate_status never typechecked. Set target_object to the one shared object, representation_core or section unit the change set is about. Only deterministic checks block; warn / info diagnostics are review items for the user. A source_span payload is {artifact_id, md_byte_range, granularity, quote}: quote is the full text of that range, the range is at most 4096 bytes (span_too_long; split a chapter by problem or paragraph), and material.locate returns a range that passes the quote check. Use granularity page when material.locate returned a page (page_granularity_available true); inline records no page, so never claim a page number for an inline span. To revise an earlier proposal of this investigation, pass the supersedes object from list_change_sets; without it a new change set is created. Problems of existing workspace objects this proposal does not touch are warn head_integrity and never block. Requires a bound round token.",
+        "description": "Validate and persist a Phase2 proposal. It supports immutable source_span creation, source_unit/source_relation create/edit (source_unit accepts optional addressable local_references[] with unique ref_id; unresolved/candidate/ambiguous/broken references never project as cites edges), source_relation retire (the only source-layer retire: op retire with target_id and expected_revision, in proposed_relations or proposed_objects; source_relation create/edit only go in proposed_relations), and the semantic, representation, proof-local & evidence/adapter layer (docs/semantic-write-contract.md): semantic_entity (concept, declaration, theory, problem_schema, mathematical_object, proof, method_pattern — declarations and problem_schemas may carry cohesive guards, guard_partition, branches with is_degenerate, and exclusions with optional evidence_refs; mathematical_object requires canonical_type plus defining_declaration or defining_properties; proof requires target_declaration pointing to a shared declaration plus non-empty outline_steps or transition_refs, and may bind immutable root_state plus editable transition_refs / terminal_state_refs / formal_evidence_refs with server-derived structural_completeness = outline_only | transition_partial | transition_closed; method_pattern requires applicability_guards, input_contract, output_contract, and non-empty instance_refs, with optional trigger_cues retrieval hints and server-derived promotion_status), alignment (source may be a source_unit, expression_candidate, semantic_entity, or addressable local symbol {dialect_scope, symbol_id}; optional target_branches, E-H1 target_guards, theory_adapter, evidence_refs; requires evidence_spans or evidence_refs), debt (attached_to covers alignment, semantic_entity, representation_core, representation_binding, proof-local kinds, evidence, theory_adapter, and operational_profile), dialect_scope (with optional parent_scope inheritance checked for scope_cycle, conventions, and addressable local_symbols[] with scope-unique symbol_id derived when omitted), representation_core (shared R carrier & operations, optional default_profile), representation_binding (binds a dialect_scope to a representation_core via symbol_map with optional E-H3 symbol_id, optional theory_adapter, operational_profile, and evidence_refs; requires evidence_spans or evidence_refs), proof_context (immutable create/retire delta with parent_context, dialect_scope, introduced_locals, embedded introduced_assumptions with unique assumption_id, and discharged_assumptions; server computes effective_context_hash), proof_state (immutable create/retire binding context + state_kind open|closed + goals expression candidates), proof_transition (create/edit/retire step linking input_states to output_states with operator_label, used_assumptions checked against every input state's ancestor context, optional E-H3 instantiations, and optional evidence_refs), expression_candidate (create/edit/retire surface_latex scoped to dialect_scope and optional proof_context; candidate_status parsed|disambiguated|rejected — typechecked is server-only), evidence (create/edit/retire bridging source_quote, computation [requires local sage_receipt], counterexample [requires refutation_scope, witness_summary, optional E-H1 broken_guards], llm_analysis [non-proof summary], typecheck / kernel_certificate [requires checked local lean_receipt]; parser_output and human_review are forbidden), operational_profile (create/edit/retire granularity L0|L1|L2|custom & cost/audience profile of one representation_core), and theory_adapter (create/edit/retire reusable adapter from dialect_scope or theory to target_theory; directionality one_way|partial_bidirectional|bidirectional; bidirectional with lost_information requires inverse_guards; requires symbol_map or assumption_map), plus retire of semantic objects (op retire with target_id and expected_revision). Theories are flat topic shelves (search existing/staged ones with workspace.search kinds=[\"theory\"] before creating one; give aliases and topic-level names without concrete formulas; home_theory on non-theory entities can be edited later to reorganize). Search existing/staged representations with workspace.search kinds=[\"representation_core\"]. It returns staged or blocked and never changes the accepted map; accepting later only writes to the map and never raises trust. Semantic payloads reference new items as $new:<local_ref> (or $new:<local_ref>#sym/<sid> for fragment refs). Never set trust or server-authored fields (promotion_status, structural_completeness, effective_context_hash, effective_assumptions, typed_ast_artifact, typecheck_evidence, verification_tag); alignment / representation_binding status at most partially_aligned / disputed / incompatible (reviewed and accepted are user actions; there is no same_as); debt status at most claimed_paid (with paid_by); mathlib_baseline.status always unchecked (confirmed / not_found are written by the server re-check); expression_candidate.candidate_status never typechecked. Set target_object to the one shared object, representation_core or section unit the change set is about. Only deterministic checks block; warn / info diagnostics are review items for the user. A source_span payload is {artifact_id, md_byte_range, granularity, quote}: quote is the full text of that range, the range is at most 4096 bytes (span_too_long; split a chapter by problem or paragraph), and material.locate returns a range that passes the quote check. Use granularity page when material.locate returned a page (page_granularity_available true); inline records no page, so never claim a page number for an inline span. To revise an earlier proposal of this investigation, pass the supersedes object from list_change_sets; without it a new change set is created. Problems of existing workspace objects this proposal does not touch are warn head_integrity and never block. Requires a bound round token.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -355,6 +355,7 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
     let (span_drafts, span_diagnostics) =
         materialize_span_drafts(workspace, &store, &snapshot, &args, &ids);
     diagnostics.extend(span_diagnostics);
+    diagnostics.extend(verify_evidence_receipts(workspace, &args));
     diagnostics.extend(section_anchor_diagnostics(&args));
     diagnostics.extend(serves_diagnostics(&args, &store)?);
 
@@ -936,7 +937,7 @@ fn compile_diagnostics(args: &ProposeArgs, ids: &BTreeMap<String, String>) -> Ve
             result.push(Diagnostic {
                 level: Level::Error,
                 code: "kind_not_supported".to_owned(),
-                message: "supported kinds: source_unit, source_span, source_relation, semantic_entity, alignment, debt, dialect_scope, representation_core, representation_binding, proof_context, proof_state, proof_transition, expression_candidate"
+                message: "supported kinds: source_unit, source_span, source_relation, semantic_entity, alignment, debt, dialect_scope, representation_core, representation_binding, proof_context, proof_state, proof_transition, expression_candidate, evidence, operational_profile, theory_adapter"
                     .to_owned(),
                 local_ref: Some(object.local_ref.clone()),
                 target_id: None,
@@ -1112,7 +1113,8 @@ fn compile_diagnostics(args: &ProposeArgs, ids: &BTreeMap<String, String>) -> Ve
                 local_ref: owner,
                 target_id: None,
             });
-        } else if let Some(local) = value.strip_prefix("$new:") {
+        } else if let Some(rest) = value.strip_prefix("$new:") {
+            let local = rest.split_once('#').map_or(rest, |(l, _)| l);
             if !local_refs.contains(local) {
                 result.push(Diagnostic {
                     level: Level::Error,
@@ -1140,11 +1142,14 @@ fn inspect_refs(value: &Value, owner: Option<&str>, output: &mut Vec<(Option<Str
     match value {
         Value::Object(map) => {
             for (key, value) in map {
-                if matches!(key.as_str(), "parent" | "source" | "target")
+                if matches!(key.as_str(), "parent" | "source" | "target" | "source_span")
                     && value.as_str().is_some()
                 {
                     output.push((owner.map(str::to_owned), value.as_str().unwrap().to_owned()));
-                } else if key == "source_spans" || key == "evidence_spans" {
+                } else if matches!(
+                    key.as_str(),
+                    "source_spans" | "evidence_spans" | "candidate_targets"
+                ) {
                     if let Some(values) = value.as_array() {
                         output.extend(
                             values
@@ -1184,11 +1189,12 @@ fn semantic_new_refs(value: &Value, owner: &str, output: &mut Vec<(Option<String
                 match value {
                     // `source` / `target` inside parameter_map / term_index_map
                     // are variable names, not references: only the top-level
-                    // alignment endpoints and evidence lists are references.
+                    // alignment/adapter endpoints and evidence lists are references.
                     Value::String(text)
                         if reference
                             && bare(text)
                             && (map.contains_key("relation")
+                                || map.contains_key("target_theory")
                                 || !matches!(key.as_str(), "source" | "target")) =>
                     {
                         output.push((Some(owner.to_owned()), format!("bare:{text}")));
@@ -1494,6 +1500,163 @@ fn serves_diagnostics(
         }
     }
     Ok(out)
+}
+
+/// Verifies `receipt_refs` on newly created `evidence` proposals against the
+/// workspace's local Sage, Lean, Scene, and Sketch receipt stores (E3.2).
+/// Missing receipts, tampered/unparseable receipts, or non-passing statuses for
+/// `computation` / `typecheck` / `kernel_certificate` block with `invalid_receipt_ref`.
+fn verify_evidence_receipts(workspace: &McpWorkspace, args: &ProposeArgs) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let sage_store = workspace.sage_receipt_store();
+    let scene_store = workspace.scene_store();
+    let sketch_store = workspace.sketch_store();
+    let mut cached_lean_store: Option<Option<mathscape_tool_lean::LeanProfileStore>> = None;
+    for object in &args.proposed_objects {
+        if object.kind != "evidence" || object.op != "create" {
+            continue;
+        }
+        let Some(payload) = object.payload.as_ref() else {
+            continue;
+        };
+        let lr = object.local_ref.as_str();
+        let ev_kind = payload
+            .get("evidence_kind")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let Some(receipts) = payload.get("receipt_refs").and_then(Value::as_array) else {
+            continue;
+        };
+        for rec in receipts {
+            let rkind = rec.get("kind").and_then(Value::as_str).unwrap_or_default();
+            let rid = rec
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default();
+            if rid.is_empty() {
+                continue;
+            }
+            match rkind {
+                "sage_receipt" => match sage_store.load(rid) {
+                    Ok(receipt) => {
+                        let status_ok = match ev_kind {
+                            "computation" => {
+                                receipt.status == mathscape_tool_sage::SageProbeStatus::Ok
+                            }
+                            "counterexample" => matches!(
+                                receipt.status,
+                                mathscape_tool_sage::SageProbeStatus::Ok
+                                    | mathscape_tool_sage::SageProbeStatus::AssertionFailed
+                            ),
+                            _ => matches!(
+                                receipt.status,
+                                mathscape_tool_sage::SageProbeStatus::Ok
+                                    | mathscape_tool_sage::SageProbeStatus::AssertionFailed
+                            ),
+                        };
+                        if !status_ok {
+                            out.push(Diagnostic::error(
+                                "invalid_receipt_ref",
+                                format!(
+                                    "Sage 回执 {rid} 状态为 {:?}，不能作为 {ev_kind} 证据",
+                                    receipt.status
+                                ),
+                                Some(lr),
+                            ));
+                        } else if receipt.exactness
+                            == mathscape_tool_sage::SageExactness::NumericFloat
+                        {
+                            out.push(Diagnostic::with_level(
+                                Level::Info,
+                                "numeric_float_receipt",
+                                format!("Sage 回执 {rid} 为浮点数值抽查（numeric_float），非精确符号证明"),
+                                Some(lr),
+                            ));
+                        }
+                    }
+                    Err(err) => out.push(Diagnostic::error(
+                        "invalid_receipt_ref",
+                        format!("找不到或无法读取本地 Sage 回执 {rid}：{err}"),
+                        Some(lr),
+                    )),
+                },
+                "lean_receipt" => {
+                    let lean_store = cached_lean_store
+                        .get_or_insert_with(|| workspace.lean_profile_store().ok());
+                    let requested_profile = rec
+                        .get("profile_id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let loaded = match lean_store.as_ref() {
+                        None => Err("无法打开本地 Lean profile 存储".to_owned()),
+                        Some(store) => {
+                            let profile_ids: Vec<String> = match requested_profile {
+                                Some(pid) => vec![pid.to_owned()],
+                                None => mathscape_tool_lean::list_profiles(store.root())
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .map(|p| p.id)
+                                    .collect(),
+                            };
+                            let mut found = None;
+                            for pid in profile_ids {
+                                if let Ok(profile) = store.open(&pid)
+                                    && let Ok(rstore) =
+                                        mathscape_tool_lean::LeanReceiptStore::for_profile(&profile)
+                                    && let Ok(receipt) = rstore.load(rid)
+                                {
+                                    found = Some(receipt);
+                                    break;
+                                }
+                            }
+                            found.ok_or_else(|| {
+                                format!(
+                                    "在本地 Lean profile 存储中找不到通过完整性校验的回执 {rid}"
+                                )
+                            })
+                        }
+                    };
+                    match loaded {
+                        Ok(receipt) => {
+                            if matches!(ev_kind, "typecheck" | "kernel_certificate")
+                                && !receipt.is_checked()
+                            {
+                                out.push(Diagnostic::error(
+                                    "invalid_receipt_ref",
+                                    format!(
+                                        "Lean 回执 {rid} 状态为 {:?}（非 checked），不能作为 {ev_kind} 证据",
+                                        receipt.check_status
+                                    ),
+                                    Some(lr),
+                                ));
+                            }
+                        }
+                        Err(msg) => {
+                            out.push(Diagnostic::error("invalid_receipt_ref", msg, Some(lr)))
+                        }
+                    }
+                }
+                "scene" if scene_store.load(rid).is_err() => {
+                    out.push(Diagnostic::error(
+                        "invalid_receipt_ref",
+                        format!("找不到本地 Math Scene 制品 {rid}"),
+                        Some(lr),
+                    ));
+                }
+                "sketch" if sketch_store.load(rid).is_err() => {
+                    out.push(Diagnostic::error(
+                        "invalid_receipt_ref",
+                        format!("找不到本地 Math Sketch 制品 {rid}"),
+                        Some(lr),
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 /// A new `section` unit whose new evidence spans are none of them a
@@ -1897,8 +2060,10 @@ fn collect_evidence_span_refs(value: &Value, refs: &mut BTreeSet<String>) {
     match value {
         Value::Object(map) => {
             for (key, child) in map {
-                if matches!(key.as_str(), "evidence_spans" | "source_spans")
-                    && let Some(values) = child.as_array()
+                if matches!(
+                    key.as_str(),
+                    "evidence_spans" | "source_spans" | "evidence_refs"
+                ) && let Some(values) = child.as_array()
                 {
                     refs.extend(
                         values
@@ -1906,6 +2071,10 @@ fn collect_evidence_span_refs(value: &Value, refs: &mut BTreeSet<String>) {
                             .filter_map(Value::as_str)
                             .filter_map(reference_local_key),
                     );
+                } else if matches!(key.as_str(), "source_span" | "introduced_at")
+                    && let Some(text) = child.as_str()
+                {
+                    refs.extend(reference_local_key(text));
                 } else {
                     collect_evidence_span_refs(child, refs);
                 }
@@ -2049,6 +2218,37 @@ fn resolve_payload_refs(payload: &mut Value, ids: &BTreeMap<String, String>) -> 
             }
         }
     }
+    resolve_local_reference_refs(payload, ids)?;
+    Ok(())
+}
+
+fn resolve_local_reference_refs(
+    container: &mut Value,
+    ids: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let Some(items) = container
+        .get_mut("local_references")
+        .and_then(Value::as_array_mut)
+    else {
+        return Ok(());
+    };
+    for item in items {
+        if let Some(span) = item.get_mut("source_span")
+            && let Some(text) = span.as_str()
+        {
+            *span = Value::String(resolve_ref(text, ids)?);
+        }
+        if let Some(targets) = item
+            .get_mut("candidate_targets")
+            .and_then(Value::as_array_mut)
+        {
+            for target in targets {
+                if let Some(text) = target.as_str() {
+                    *target = Value::String(resolve_ref(text, ids)?);
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -2087,6 +2287,7 @@ fn resolve_change_refs(changes: &mut Value, ids: &BTreeMap<String, String>) -> R
             }
         }
     }
+    resolve_local_reference_refs(changes, ids)?;
     Ok(())
 }
 
@@ -2455,9 +2656,11 @@ fn collect_string_refs(value: &Value, output: &mut Vec<String>) {
     match value {
         Value::Object(map) => {
             for (key, value) in map {
-                if matches!(key.as_str(), "parent" | "source" | "target")
-                    || key == "source_spans"
-                    || key == "evidence_spans"
+                if matches!(key.as_str(), "parent" | "source" | "target" | "source_span")
+                    || matches!(
+                        key.as_str(),
+                        "source_spans" | "evidence_spans" | "candidate_targets"
+                    )
                     || semantic::REFERENCE_KEYS.contains(&key.as_str())
                 {
                     match value {

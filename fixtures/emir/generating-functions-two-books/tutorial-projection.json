@@ -2319,7 +2319,8 @@
             ],
             "meaning": "下标从 0 起的系数数列通项",
             "role": "sequence",
-            "symbol": "a_n"
+            "symbol": "a_n",
+            "symbol_id": "a_n"
           },
           {
             "domain": {
@@ -2332,7 +2333,8 @@
             ],
             "meaning": "数列 (a_n) 的普通母函数（形式幂级数）",
             "role": "series",
-            "symbol": "A(x)"
+            "symbol": "A(x)",
+            "symbol_id": "a_x"
           },
           {
             "domain": {
@@ -2345,7 +2347,8 @@
             ],
             "meaning": "提取形式幂级数的第 n 次项系数",
             "role": "operator",
-            "symbol": "[x^n]"
+            "symbol": "[x^n]",
+            "symbol_id": "x_n"
           }
         ],
         "parent_scope": null
@@ -2393,7 +2396,8 @@
             ],
             "meaning": "下标从 1 起的实系数数列通项",
             "role": "sequence",
-            "symbol": "b_m"
+            "symbol": "b_m",
+            "symbol_id": "b_m"
           },
           {
             "domain": {
@@ -2406,7 +2410,8 @@
             ],
             "meaning": "收敛区间 (-r, r) 上由幂级数定义的生成函数",
             "role": "function",
-            "symbol": "g(t)"
+            "symbol": "g(t)",
+            "symbol_id": "g_t"
           },
           {
             "domain": {
@@ -2419,7 +2424,8 @@
             ],
             "meaning": "保证幂级数绝对收敛的正半径参数",
             "role": "constant",
-            "symbol": "r"
+            "symbol": "r",
+            "symbol_id": "r"
           }
         ],
         "parent_scope": null

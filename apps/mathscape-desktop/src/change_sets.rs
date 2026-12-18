@@ -423,7 +423,12 @@ fn view(
             "alignment" | "source_relation" | "Alignment" | "SourceUnitRelation"
         ) {
             for end in ["source", "target"] {
-                if let Some(end_id) = base.payload.get(end).and_then(Value::as_str)
+                let end_id = base
+                    .payload
+                    .get(end)
+                    .and_then(Value::as_str)
+                    .or_else(|| base.payload.get(end)?.get("dialect_scope")?.as_str());
+                if let Some(end_id) = end_id
                     && !ids.iter().any(|existing| existing == end_id)
                     && !extra_ids.iter().any(|existing| existing == end_id)
                 {
@@ -558,6 +563,7 @@ fn payload_short_title(payload: &Value, lang: mathscape_domain::DisplayLang) -> 
         .or_else(|| str_at("operator_label"))
         .or_else(|| str_at("branch_label"))
         .or_else(|| str_at("surface_latex"))
+        .or_else(|| str_at("summary"))
         .or_else(|| str_at("obligation"))
 }
 
@@ -622,16 +628,30 @@ fn staged_title(
     let base = staged_object(versions, id)?;
     if base.kind == "alignment" {
         let end_title = |key: &str| -> String {
-            let Some(end_id) = base.payload.get(key).and_then(Value::as_str) else {
+            let sym_id = base
+                .payload
+                .get(key)
+                .and_then(|v| v.get("symbol_id"))
+                .and_then(Value::as_str);
+            let Some(end_id) = base
+                .payload
+                .get(key)
+                .and_then(Value::as_str)
+                .or_else(|| base.payload.get(key)?.get("dialect_scope")?.as_str())
+            else {
                 return "?".into();
             };
-            anchors
+            let title = anchors
                 .head_title(end_id)
                 .or_else(|| {
                     staged_object(versions, end_id)
                         .and_then(|o| payload_short_title(&o.payload, anchors.lang()))
                 })
-                .unwrap_or_else(|| end_id.to_owned())
+                .unwrap_or_else(|| end_id.to_owned());
+            match sym_id {
+                Some(sid) => format!("{title}#sym/{sid}"),
+                None => title,
+            }
         };
         let label = base
             .payload
@@ -809,11 +829,17 @@ fn resolve_target_object_title(
                     && obj.get("op").and_then(Value::as_str).unwrap_or("create") == "create"
                 {
                     let payload = obj.get("payload")?;
-                    let src = payload
-                        .get("source")
-                        .and_then(Value::as_str)
+                    let src_val = payload.get("source")?;
+                    let src_sym = src_val.get("symbol_id").and_then(Value::as_str);
+                    let src_base = src_val
+                        .as_str()
+                        .or_else(|| src_val.get("dialect_scope").and_then(Value::as_str))
                         .map(|s| s.strip_prefix("$new:").unwrap_or(s))
                         .and_then(|s| local_titles.get(s).or_else(|| target_titles.get(s)))?;
+                    let src = match src_sym {
+                        Some(sid) => format!("{src_base}#sym/{sid}"),
+                        None => src_base.clone(),
+                    };
                     let dst = payload
                         .get("target")
                         .and_then(Value::as_str)
@@ -839,9 +865,9 @@ fn resolve_target_object_title(
     // Fallback when `target_object` is omitted: pick the primary non-span proposed object.
     let priority = |kind: &str| match kind {
         "semantic_entity" | "representation_core" => 0,
-        "alignment" | "representation_binding" => 1,
-        "dialect_scope" => 2,
-        "debt" => 3,
+        "alignment" | "representation_binding" | "theory_adapter" => 1,
+        "dialect_scope" | "operational_profile" => 2,
+        "debt" | "evidence" => 3,
         "source_unit" => 4,
         "proof_transition" => 5,
         "proof_state" => 6,
@@ -4970,5 +4996,204 @@ mod tests {
         let debt_after = obj(&snap3, &debt_id);
         assert_eq!(debt_after.lifecycle, "deprecated");
         assert_eq!(debt_after.payload["payload"]["status"], "obsolete");
+    }
+
+    #[test]
+    fn e3_accept_edit_referenced_symbol_guard_retire_and_reopen() {
+        let fx = fixture();
+        let quote = "第一段内容。";
+        let start = MD.find(quote).unwrap() as u64;
+        let end = start + quote.len() as u64;
+        let created = propose(
+            &fx,
+            json!({
+                "request_id": "e3-accept-1",
+                "rationale": "【表示建模】验收 E3 接受、D19、can_retire、符号删除保护、编辑与退役级联",
+                "target_object": "ta.1",
+                "proposed_objects": [
+                    { "local_ref": "sp.1", "kind": "source_span", "op": "create",
+                      "payload": { "artifact_id": fx.md, "md_byte_range": { "start": start, "end": end }, "granularity": "inline", "quote": quote } },
+                    { "local_ref": "u.sec", "kind": "source_unit", "op": "create",
+                      "payload": { "kind": "section", "display_title": "§1 级数", "parent": null, "source_spans": ["$new:sp.1"], "completeness": "complete",
+                                   "local_references": [{ "ref_id": "ref1", "surface_form": "见上文", "source_span": "$new:sp.1", "candidate_targets": [], "status": "unresolved", "resolution_reason": "待补" }] } },
+                    { "local_ref": "ds.1", "kind": "dialect_scope", "op": "create",
+                      "payload": { "label": "约定卡", "anchor_unit": "$new:u.sec", "applies_to": "anchor_subtree",
+                                   "conventions": [{ "key": "notation", "subject": "g", "value": "series", "text": "级数", "evidence_spans": ["$new:sp.1"] }],
+                                   "local_symbols": [{ "symbol_id": "g_sym", "symbol": "g(t)", "role": "series", "meaning": "幂级数" }] } },
+                    { "local_ref": "th.1", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "theory", "preferred_labels": [{ "lang": "zh", "label": "幂级数" }, { "lang": "en", "label": "Power series" }] } },
+                    { "local_ref": "e.d", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "declaration", "home_theory": "$new:th.1",
+                                   "preferred_labels": [{ "lang": "zh", "label": "恒等式" }, { "lang": "en", "label": "Identity" }],
+                                   "declaration": { "declaration_kind": "theorem", "statement": { "text": "$g=F$" },
+                                                    "guards": [{ "guard_id": "g_main", "predicate": { "text": "$|t|<r$" } }] } } },
+                    { "local_ref": "r.1", "kind": "representation_core", "op": "create",
+                      "payload": { "home_theory": "$new:th.1", "preferred_labels": [{ "lang": "zh", "label": "FPS" }, { "lang": "en", "label": "FPS" }],
+                                   "carrier": { "text": "$\\mathbb{R}[[X]]$" } } },
+                    { "local_ref": "op.1", "kind": "operational_profile", "op": "create",
+                      "payload": { "representation_core": "$new:r.1", "label": "手算", "granularity": "L1" } },
+                    { "local_ref": "ta.1", "kind": "theory_adapter", "op": "create",
+                      "payload": { "label": "解析到形式", "source": "$new:ds.1", "target_theory": "$new:th.1", "directionality": "one_way",
+                                   "symbol_map": [{ "source_symbol": "g(t)", "source_symbol_id": "g_sym", "target_expr": { "text": "$F(X)$" } }],
+                                   "required_guards": [{ "guard_id": "g_conv", "predicate": { "text": "$|t|<r$" } }] } },
+                    { "local_ref": "ev.q", "kind": "evidence", "op": "create",
+                      "payload": { "evidence_kind": "source_quote", "summary": "原文摘录", "source_spans": ["$new:sp.1"] } },
+                    { "local_ref": "a.1", "kind": "alignment", "op": "create",
+                      "payload": { "source": { "dialect_scope": "$new:ds.1", "symbol_id": "g_sym" }, "target": "$new:e.d", "relation": "notation_for",
+                                   "source_context": { "dialect_scope": "$new:ds.1" }, "theory_adapter": "$new:ta.1", "target_guards": ["g_main"],
+                                   "evidence_refs": ["$new:ev.q"], "status": "context_checked" } },
+                    { "local_ref": "rb.1", "kind": "representation_binding", "op": "create",
+                      "payload": { "dialect_scope": "$new:ds.1", "representation": "$new:r.1",
+                                   "symbol_map": [{ "symbol_id": "g_sym", "local_symbol": "g(t)", "target_expr": { "text": "$F(X)$" } }],
+                                   "theory_adapter": "$new:ta.1", "operational_profile": "$new:op.1", "evidence_refs": ["$new:ev.q"], "status": "context_checked" } },
+                    { "local_ref": "ev.leaf", "kind": "evidence", "op": "create",
+                      "payload": { "evidence_kind": "counterexample", "supports": ["$new:ta.1"], "refutation_scope": "adapter",
+                                   "broken_guards": ["g_conv"],
+                                   "witness_summary": { "assignment": { "t": "1" }, "expected_if_valid": "ok", "actual": "div" } } },
+                    { "local_ref": "d.ev", "kind": "debt", "op": "create",
+                      "payload": { "debt_kind": "assumption_debt", "attached_to": "$new:ev.leaf", "status": "open",
+                                   "obligation": "复核反例", "quantifier": "exists t", "failure_mode": "route" } }
+                ]
+            }),
+        );
+        assert_eq!(created["status"], "staged", "{created}");
+        let queue = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let entry = queue
+            .items
+            .iter()
+            .find(|i| i.change_set_id == created["change_set_id"].as_str().unwrap())
+            .unwrap();
+        for kind in ["evidence", "operational_profile", "theory_adapter"] {
+            let atom = entry.atoms.iter().find(|a| a.kind == kind).unwrap();
+            assert!(
+                !atom.default_selected,
+                "{kind} must not be default_selected"
+            );
+        }
+        accept(&fx, vec![sel(&created)]).unwrap();
+
+        let ds_id = staged_id(&created, "ds.1");
+        let a_id = staged_id(&created, "a.1");
+        let op_id = staged_id(&created, "op.1");
+        let ta_id = staged_id(&created, "ta.1");
+        let ev_leaf_id = staged_id(&created, "ev.leaf");
+        let debt_id = staged_id(&created, "d.ev");
+
+        let snap = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        let obj = |s: &mathscape_domain::MapEditSnapshot, id: &str| {
+            s.objects
+                .iter()
+                .find(|o| o.object_id == id)
+                .unwrap()
+                .clone()
+        };
+        for id in [&op_id, &ta_id, &ev_leaf_id] {
+            assert!(
+                mathscape_orchestrator::map_edit::get_edit_context(&snap, id)
+                    .unwrap()
+                    .can_retire
+            );
+        }
+        let a_title = mathscape_orchestrator::semantic_view::semantic_object_title_in(
+            &snap,
+            &obj(&snap, &a_id),
+            Default::default(),
+        );
+        assert!(a_title.contains("#sym/g_sym"), "{a_title}");
+        assert_eq!(
+            obj(&snap, &ev_leaf_id).payload["payload"]["trust"]["proof"],
+            "none"
+        );
+
+        // Deleting referenced local symbol g_sym blocks with referenced_local_symbol.
+        let bad_del = propose(
+            &fx,
+            json!({
+                "request_id": "e3-del-sym",
+                "rationale": "【纠错重连】尝试删除仍被引用的符号",
+                "proposed_objects": [{
+                    "local_ref": "ed", "kind": "dialect_scope", "op": "edit",
+                    "target_id": ds_id, "expected_revision": obj(&snap, &ds_id).revision,
+                    "changes": { "local_symbols": [] }
+                }]
+            }),
+        );
+        assert_eq!(bad_del["status"], "blocked", "{bad_del}");
+        assert!(
+            bad_del["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "referenced_local_symbol"),
+            "{bad_del}"
+        );
+
+        // Identity field edits on evidence / operational_profile / theory_adapter are rejected.
+        let bad_edit = propose(
+            &fx,
+            json!({
+                "request_id": "e3-bad-edit",
+                "rationale": "【纠错重连】尝试改身份字段",
+                "proposed_objects": [
+                    { "local_ref": "e1", "kind": "evidence", "op": "edit", "target_id": ev_leaf_id, "expected_revision": obj(&snap, &ev_leaf_id).revision, "changes": { "broken_guards": [] } },
+                    { "local_ref": "e2", "kind": "operational_profile", "op": "edit", "target_id": op_id, "expected_revision": obj(&snap, &op_id).revision, "changes": { "granularity": "L2" } },
+                    { "local_ref": "e3", "kind": "theory_adapter", "op": "edit", "target_id": ta_id, "expected_revision": obj(&snap, &ta_id).revision, "changes": { "directionality": "bidirectional" } }
+                ]
+            }),
+        );
+        assert_eq!(bad_edit["status"], "blocked", "{bad_edit}");
+        assert_eq!(
+            bad_edit["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|d| d["code"] == "identity_field_edit")
+                .count(),
+            3,
+            "{bad_edit}"
+        );
+
+        // Whitelist edits succeed.
+        let good_edit = propose(
+            &fx,
+            json!({
+                "request_id": "e3-good-edit",
+                "rationale": "【表示建模】白名单编辑",
+                "proposed_objects": [
+                    { "local_ref": "e1", "kind": "evidence", "op": "edit", "target_id": ev_leaf_id, "expected_revision": obj(&snap, &ev_leaf_id).revision, "changes": { "caveats": ["updated caveat"] } },
+                    { "local_ref": "e2", "kind": "operational_profile", "op": "edit", "target_id": op_id, "expected_revision": obj(&snap, &op_id).revision, "changes": { "cost_notes": { "action": "set", "value": "快" } } },
+                    { "local_ref": "e3", "kind": "theory_adapter", "op": "edit", "target_id": ta_id, "expected_revision": obj(&snap, &ta_id).revision, "changes": { "preserved_properties": ["加法"] } }
+                ]
+            }),
+        );
+        assert_eq!(good_edit["status"], "staged", "{good_edit}");
+        accept(&fx, vec![sel(&good_edit)]).unwrap();
+
+        // Retiring referenced operational_profile is blocked; retiring ev.leaf cascades debt.
+        let snap2 = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        let bad_retire = propose(
+            &fx,
+            json!({
+                "request_id": "e3-bad-retire",
+                "rationale": "【纠错重连】退役被引用的画像",
+                "proposed_objects": [{ "local_ref": "ro", "kind": "operational_profile", "op": "retire", "target_id": op_id, "expected_revision": obj(&snap2, &op_id).revision }]
+            }),
+        );
+        assert_eq!(bad_retire["status"], "blocked", "{bad_retire}");
+        let ok_retire = propose(
+            &fx,
+            json!({
+                "request_id": "e3-ok-retire",
+                "rationale": "【纠错重连】退役叶子证据并级联账目",
+                "proposed_objects": [{ "local_ref": "re", "kind": "evidence", "op": "retire", "target_id": ev_leaf_id, "expected_revision": obj(&snap2, &ev_leaf_id).revision }]
+            }),
+        );
+        assert_eq!(ok_retire["status"], "staged", "{ok_retire}");
+        accept(&fx, vec![sel(&ok_retire)]).unwrap();
+        let snap3 = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        assert_eq!(
+            obj(&snap3, &debt_id).payload["payload"]["status"],
+            "obsolete"
+        );
     }
 }
