@@ -9,8 +9,9 @@
 | 提案 | 当前边界 | 去向 |
 | --- | --- | --- |
 | [EMIR 核心写入](emir-proposal-coverage-v0.1.md) | 新草案。9 类提案条目与待补对象分列，核心身份边界待裁决 | E0–E5 |
-| [扩图时机与流程](expansion-action-charter-draft-v0.1.md#preview-flow) | 原预案保留，§6 新增首发走查。未改动 Skill | F0–F1 |
-| [用户参与子图设计](participatory-subgraph-v0.1.md) | 新草案。比较手稿与选关系，验证反馈、修订和退出 | C0–C2 |
+| [扩图流程 v0.2](expansion-flow-v0.2.md) | 合并 F 与 C：小π挂出引子，读者用文字或手稿梳理，经闸门后再生成提案。V1 已定，V2–V5 待确认。未改动 Skill | F0–F1、C0–C2 |
+| [扩图时机与流程](expansion-action-charter-draft-v0.1.md#preview-flow) | 原预案保留，§6 第 3 行由 v0.2 取代，其余仍有效 | F0–F1 |
+| [用户参与子图设计](participatory-subgraph-v0.1.md) | 试演与 C0–C2 细则保留，流程以 v0.2 为准 | C0–C2 |
 | [平板离开后续写](ink-resume-v0.1.md) | 新草案。在现有离线恢复上补长断线测量与异常处理 | H0–H3 |
 | [问题与学习地图](inquiry-anchored-learning-map-v0.1.md) | 切片 1–4 已落地，#120 条目审核，#123 两层问题。切片 5 有决定，尚待实现 | R3、R4、R6a。切片 6 探索，学习 Debt 与查阅透镜待评估 |
 

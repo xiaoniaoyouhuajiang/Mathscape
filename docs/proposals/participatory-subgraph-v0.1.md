@@ -2,6 +2,8 @@
 
 **C · 交互提案草案**　[路线图](../roadmap.md) · [扩图时机 F](expansion-action-charter-draft-v0.1.md#preview-flow) · [写入边界 E](emir-proposal-coverage-v0.1.md) · [已有手稿姿态](../../skills/mathscape-worknet/references/ink-alignment-postures.md)
 
+> 2026-12-18：引子、残缺子图、打磨、闸门与回执位置已并入[扩图流程 v0.2](expansion-flow-v0.2.md)，冲突处以 v0.2 为准。本文的试演与 C0–C2 验收仍作为实例和细则保留。
+
 目标是让读者有机会先做一个真实的数学决定，再通过质疑和修订弄懂它。首版至少提供一个低门槛、可撤回的参与入口。手画、选类型、口述关系都是可试方案，尚未指定唯一交互。已有手稿与对话足够先试演。
 
 ## 1. 一个三分钟试演
