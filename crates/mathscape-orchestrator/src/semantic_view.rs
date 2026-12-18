@@ -716,13 +716,25 @@ pub fn semantic_object_title_in(
         let p = payload(o);
         let rel = relation_plain(text(p, "relation").unwrap_or(""));
         let label = text(p, "map_label").unwrap_or(rel);
-        let src = text(p, "source").and_then(|id| {
+        let src = if let Some(id) = text(p, "source") {
             snapshot
                 .objects
                 .iter()
                 .find(|cand| cand.object_id == id)
                 .map(|cand| title(cand, lang))
-        });
+        } else if let Some(scope_id) = p.pointer("/source/dialect_scope").and_then(Value::as_str) {
+            let sid = p
+                .pointer("/source/symbol_id")
+                .and_then(Value::as_str)
+                .unwrap_or("?");
+            snapshot
+                .objects
+                .iter()
+                .find(|cand| cand.object_id == scope_id)
+                .map(|cand| format!("{}#sym/{sid}", title(cand, lang)))
+        } else {
+            None
+        };
         let dst = text(p, "target").and_then(|id| {
             snapshot
                 .objects
@@ -818,6 +830,40 @@ fn title(o: &MapEditObject, lang: mathscape_domain::DisplayLang) -> String {
                 }
             })
             .unwrap_or_else(|| "表达式候选".to_owned()),
+        "Evidence" => {
+            let kind_zh = match text(p, "evidence_kind") {
+                Some("source_quote") => "原文摘录证据",
+                Some("computation") => "计算证据",
+                Some("counterexample") => "反例证据",
+                Some("llm_analysis") => "分析证据（非证明）",
+                Some("typecheck") => "类型检查证据",
+                Some("kernel_certificate") => "内核证书证据",
+                Some("parser_output") => "解析证据",
+                Some("human_review") => "人工审阅证据",
+                _ => "证据",
+            };
+            text(p, "summary")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| {
+                    if s.chars().count() <= 40 {
+                        s.to_owned()
+                    } else {
+                        format!("{}…", s.chars().take(40).collect::<String>())
+                    }
+                })
+                .unwrap_or_else(|| kind_zh.to_owned())
+        }
+        "OperationalProfile" => text(p, "label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "运行特性".to_owned()),
+        "TheoryAdapter" => text(p, "label")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "理论适配器".to_owned()),
         "SourceSpan" => text(p, "quote")
             .or_else(|| p.pointer("/markdown/quote").and_then(Value::as_str))
             .unwrap_or("原文证据")

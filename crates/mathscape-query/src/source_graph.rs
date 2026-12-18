@@ -128,6 +128,9 @@ fn project_source_map_internal(
                 | EntityKind::ProofState
                 | EntityKind::ProofTransition
                 | EntityKind::ExpressionCandidate
+                | EntityKind::Evidence
+                | EntityKind::OperationalProfile
+                | EntityKind::TheoryAdapter
         ) {
             objects.insert(object.stable_id.clone(), object);
         }
