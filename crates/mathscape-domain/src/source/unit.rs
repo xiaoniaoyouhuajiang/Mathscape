@@ -38,7 +38,7 @@ pub enum UnitCompleteness {
     Uncertain,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LocalReferenceStatus {
     Unresolved,
@@ -107,6 +107,8 @@ impl LocatedSourceText {
 /// A source-local citation such as “see Definition 4.1.2”.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct LocalReference {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ref_id: Option<String>,
     surface_form: String,
     source_span: StableId,
     target_local_label: Option<String>,
@@ -149,6 +151,7 @@ impl LocalReference {
             });
         }
         Ok(Self {
+            ref_id: None,
             surface_form,
             source_span,
             target_local_label,
@@ -157,6 +160,15 @@ impl LocalReference {
             resolution_reason,
             origins,
         })
+    }
+
+    pub fn with_ref_id(mut self, ref_id: impl Into<String>) -> Self {
+        self.ref_id = Some(ref_id.into());
+        self
+    }
+
+    pub fn ref_id(&self) -> Option<&str> {
+        self.ref_id.as_deref()
     }
 
     pub fn source_span(&self) -> &StableId {
