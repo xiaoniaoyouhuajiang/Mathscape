@@ -14,7 +14,7 @@ use super::{WORKSPACE_SEARCH, diagnostic, parse_args, to_object};
 use crate::McpWorkspace;
 use crate::investigation::{investigation_overlay, overlay_search_corpus};
 
-const DESCRIPTION: &str = "Search the Mathscape workspace (notes, source units, theories, shared objects, representation cores, materials, snapshots, and optionally problem shelf files) with the same unified matcher as the desktop search box. Returns hits grouped by kind; highlights are UTF-16 [start,end) offsets into each hit title. Material hits that belong to a canonical markdown view include canonical_id, coverage and partial. Use kinds=[\"theory\"] or kinds=[\"representation_core\"] (often with scope=\"investigation\") to find existing or staged theories and representation cores before proposing a new one. Pass include_shelf=true or kinds=[\"shelf\"] (optionally with inquiry_id) to search shelved problem-dossier files and INDEX.md under shelf/. Read-only; this tool never runs Marker.";
+const DESCRIPTION: &str = "Search the Mathscape workspace (notes, source units, theories, shared objects, representation cores, transports, macros, materials, snapshots, and optionally problem shelf files) with the same unified matcher as the desktop search box. Returns hits grouped by kind; highlights are UTF-16 [start,end) offsets into each hit title. Material hits that belong to a canonical markdown view include canonical_id, coverage and partial. Use kinds=[\"theory\"], [\"representation_core\"], [\"transport\"], or [\"macro\"] (often with scope=\"investigation\") to find existing or staged objects before proposing a new one. Pass include_shelf=true or kinds=[\"shelf\"] (optionally with inquiry_id) to search shelved problem-dossier files and INDEX.md under shelf/. Read-only; this tool never runs Marker.";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,7 +49,7 @@ pub(super) fn definition() -> Value {
                 },
                 "kinds": {
                     "type": "array",
-                    "items": { "type": "string", "enum": ["note", "source_unit", "theory", "semantic_entity", "representation_core", "material", "snapshot", "shelf"] },
+                    "items": { "type": "string", "enum": ["note", "source_unit", "theory", "semantic_entity", "representation_core", "transport", "macro", "material", "snapshot", "shelf"] },
                     "description": "Restrict to these kinds; empty or omitted means all formal kinds (plus shelf when include_shelf=true).",
                 },
                 "semantic_kind": {

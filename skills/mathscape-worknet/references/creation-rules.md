@@ -2,7 +2,7 @@
 
 # 逐类创建、调整与废弃规则
 
-以下“创建”都表示提出草案，实际写入走 `propose_changes` → `staged/blocked` → 用户 `accept/discard`。已开放写入的包括来源层（`source_span`、`source_unit`、`source_relation`）、语义层（`semantic_entity` 含内聚 `guards`/`branches`/`exclusions`、`alignment` 含 `target_branches`、`debt`、`dialect_scope` 含 `local_symbols`）与表示层前半（`representation_core`、`representation_binding`）与证明局部层（`proof_context`、`proof_state`、`proof_transition`、`expression_candidate`）与证据/适配/运行特性层（`evidence`、`operational_profile`、`theory_adapter`，并开放 `dialect_scope.parent_scope`、`local_symbols[].symbol_id`、`source_unit.local_references` 与 `alignment.source` 扩展）；其余 E4 对象（D/T/X：`inference`、`transport`、`macro`）仍标为【假定】。任何 `edit` / `retire` 都带 `target_id` 和 `expected_revision`；不要自带正式 id。
+以下“创建”都表示提出草案，实际写入走 `propose_changes` → `staged/blocked` → 用户 `accept/discard`。已开放写入的包括来源层（`source_span`、`source_unit`、`source_relation`）、语义层（`semantic_entity` 含内聚 `guards`/`branches`/`exclusions`、`alignment` 含 `target_branches`、`debt`、`dialect_scope` 含 `local_symbols`）与表示层前半（`representation_core`、`representation_binding`）与证明局部层（`proof_context`、`proof_state`、`proof_transition`、`expression_candidate`）与证据/适配/运行特性层（`evidence`、`operational_profile`、`theory_adapter`，并开放 `dialect_scope.parent_scope`、`local_symbols[].symbol_id`、`source_unit.local_references` 与 `alignment.source` 扩展）以及 R/D/T/X 演绎层（`inference`、`transport`、`macro`，并开放 `proof.inference_refs`、`method_pattern.macro_refs`、`proof_transition.transport_ref` 与 `Debt.FailureMode` `step|branch|transport`；`representation_core.carrier`/`binders` 不可 `edit`）；12 类系统签发对象禁止写入（`forbidden_system_kind`）。任何 `edit` / `retire` 都带 `target_id` 和 `expected_revision`；不要自带正式 id。
 
 ## 通用前置
 

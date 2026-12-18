@@ -432,6 +432,9 @@ impl<'a> AnchorContext<'a> {
             "evidence" | "Evidence" => "evidence",
             "operational_profile" | "OperationalProfile" => "operational_profile",
             "theory_adapter" | "TheoryAdapter" => "theory_adapter",
+            "inference" | "Inference" => "inference",
+            "transport" | "Transport" => "transport",
+            "macro" | "Macro" => "macro",
             "source_span" | "SourceSpan" => "source_span",
             other => other,
         }

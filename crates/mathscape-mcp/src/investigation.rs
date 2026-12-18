@@ -298,6 +298,35 @@ pub fn overlay_search_corpus(corpus: &mut SearchCorpus, overlay: &InvestigationO
                     corpus.representation_cores.push(row);
                 }
             }
+            "Transport" | "Macro" => {
+                let default_kind = if obj.kind == "Transport" {
+                    "transport"
+                } else {
+                    "macro"
+                };
+                let mut row = search_semantic_entity_row_from_payload(
+                    obj.object_id.clone(),
+                    obj.lifecycle.clone(),
+                    &obj.payload,
+                    mathscape_domain::DisplayLang::Zh,
+                );
+                if row.semantic_kind.is_none() {
+                    row.semantic_kind = Some(default_kind.into());
+                }
+                let target = if obj.kind == "Transport" {
+                    &mut corpus.transports
+                } else {
+                    &mut corpus.macros
+                };
+                if let Some(pos) = target
+                    .iter()
+                    .position(|existing| existing.object_id == obj.object_id)
+                {
+                    target[pos] = row;
+                } else {
+                    target.push(row);
+                }
+            }
             _ => {}
         }
     }
