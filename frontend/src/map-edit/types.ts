@@ -143,6 +143,15 @@ export interface EditableField {
   constraints: string[];
 }
 
+export interface ObjectOwnership {
+  decisionMode: "accepted_as_proposed" | "accepted_with_amendment" | "batch_accepted" | string;
+  changeSetId: string;
+  version: number;
+  decidedBy: string;
+  decidedAt: string;
+  amendedFields?: string[];
+}
+
 export interface EditContext {
   version: string;
   base_commit: string | null;
@@ -155,6 +164,7 @@ export interface EditContext {
   related_relations: EditOption[];
   evidence_spans: EditOption[];
   can_retire: boolean;
+  ownership?: ObjectOwnership | null;
 }
 
 // ---------------------------------------------------------------------------
