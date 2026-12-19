@@ -820,6 +820,55 @@ async fn root_for(
 }
 
 #[tauri::command]
+pub async fn open_study_reading(
+    pin: mathscape_store_sqlite::ReadingPin,
+    investigation_id: String,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<tauri::ipc::Response, String> {
+    let root = workspace_for(&desktop, &sandbox, &investigation_id).await?;
+    blocking(move || {
+        crate::study_reading::open(&root, &pin)
+            .map(tauri::ipc::Response::new)
+            .ok_or_else(|| "study_reading_unavailable".into())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_study_routes(
+    inquiry_id: String,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<Vec<mathscape_store_sqlite::StudyRoute>, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || {
+        open_store(&root)?
+            .study_routes(&inquiry_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_study_route(
+    request_id: String,
+    route: mathscape_store_sqlite::StudyRoute,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<(), String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || {
+        open_store(&root)?
+            .save_study_route(&request_id, &route)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn list_inquiries(
     investigation_id: Option<String>,
     desktop: State<'_, DesktopState>,
