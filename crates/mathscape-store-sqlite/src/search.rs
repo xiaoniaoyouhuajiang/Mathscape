@@ -27,6 +27,10 @@ pub struct SearchCorpus {
     pub semantic_entities: Vec<SearchSemanticEntityRow>,
     #[serde(default)]
     pub representation_cores: Vec<SearchSemanticEntityRow>,
+    #[serde(default)]
+    pub transports: Vec<SearchSemanticEntityRow>,
+    #[serde(default)]
+    pub macros: Vec<SearchSemanticEntityRow>,
     /// Registered canonical markdown lineages (the same rows the map folds),
     /// so the material provider collapses folded snapshots into one hit.
     #[serde(default)]
@@ -283,21 +287,20 @@ pub fn search_semantic_entity_row_from_payload(
                 .collect()
         })
         .unwrap_or_default();
-    // Hook E-H2: index method_pattern trigger_cues as retrieval aliases without
+    // Hook E-H2: index method_pattern / Macro trigger_cues as retrieval aliases without
     // changing the SearchCorpus schema.
-    if let Some(cues) = inner
-        .pointer("/method_pattern/trigger_cues")
-        .and_then(Value::as_array)
-    {
-        for cue in cues {
-            if let Some(text) = cue
-                .get("text")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                && !aliases.iter().any(|existing| existing == text)
-            {
-                aliases.push(text.to_owned());
+    for ptr in ["/method_pattern/trigger_cues", "/trigger_cues"] {
+        if let Some(cues) = inner.pointer(ptr).and_then(Value::as_array) {
+            for cue in cues {
+                if let Some(text) = cue
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    && !aliases.iter().any(|existing| existing == text)
+                {
+                    aliases.push(text.to_owned());
+                }
             }
         }
     }
@@ -312,7 +315,7 @@ pub fn search_semantic_entity_row_from_payload(
         object_id,
         lifecycle,
         semantic_kind: str_field("semantic_kind"),
-        plain_label: str_field("plain_label"),
+        plain_label: str_field("plain_label").or_else(|| str_field("label")),
         display_label,
         preferred_labels,
         aliases,
@@ -466,6 +469,8 @@ impl SqliteArtifactStore {
                 Some("representation_core"),
                 lang,
             )?,
+            transports: semantic_rows_by_kind(&transaction, "Transport", Some("transport"), lang)?,
+            macros: semantic_rows_by_kind(&transaction, "Macro", Some("macro"), lang)?,
             canonical_markdown: crate::canonical_markdown::list_canonical_markdown(&transaction)?,
             shelf_items: shelf_items(&transaction)?,
         };

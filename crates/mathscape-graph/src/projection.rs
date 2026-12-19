@@ -118,6 +118,32 @@ pub enum ProjectionRelationKind {
     AdaptsFrom,
     /// E3: a `TheoryAdapter` mapping into a target `SemanticEntity(theory)`.
     AdaptsTo,
+    /// E4: an `Inference` pointing to its concluded `ProofState` (certificate direction).
+    Concludes,
+    /// E4: a premise `ProofState` feeding into an `Inference` AND-hyperedge.
+    HasPremise,
+    /// E4: an `Inference` anchored inside a `RepresentationCore`.
+    InRepresentation,
+    /// E4: an `Inference` or `Macro` expanding into lower-level steps/objects.
+    ExpandsTo,
+    /// E4: an `Inference` invoking a reusable `Macro`.
+    InvokesMacro,
+    /// E4: an `Inference` or `Transport` witnessed by a `ProofTransition`.
+    WitnessedBy,
+    /// E4: a shared `proof` entity referencing an `Inference`.
+    HasInference,
+    /// E4: a source `RepresentationCore` entering a `Transport`.
+    TransportsFrom,
+    /// E4: a `Transport` targeting a destination `RepresentationCore`.
+    TransportsTo,
+    /// E4: a `ProofTransition` applying a `Transport` contract.
+    UsesTransport,
+    /// E4: a `Macro` implementing a shared `method_pattern`.
+    ImplementsMethod,
+    /// E4: a shared `method_pattern` pointing to an implementing `Macro`.
+    ImplementedByMacro,
+    /// E4: a `Macro` linked to its defining `declaration`.
+    DefinedByDeclaration,
     #[default]
     Unknown,
 }
@@ -196,7 +222,13 @@ impl ProjectionRelationKind {
             | Self::UsesRepresentation
             | Self::ProfileOf
             | Self::AdaptsFrom
-            | Self::AdaptsTo => HopClass::SemanticBridge,
+            | Self::AdaptsTo
+            | Self::ExpandsTo
+            | Self::TransportsFrom
+            | Self::TransportsTo
+            | Self::ImplementsMethod
+            | Self::ImplementedByMacro
+            | Self::DefinedByDeclaration => HopClass::SemanticBridge,
             Self::InTheory => HopClass::ContainerHub,
             Self::HasProofRoot
             | Self::HasProofStep
@@ -208,7 +240,14 @@ impl ProjectionRelationKind {
             | Self::FromState
             | Self::ToState
             | Self::LocatedAt
-            | Self::UsesExpression => HopClass::ProofLocal,
+            | Self::UsesExpression
+            | Self::Concludes
+            | Self::HasPremise
+            | Self::InRepresentation
+            | Self::InvokesMacro
+            | Self::WitnessedBy
+            | Self::HasInference
+            | Self::UsesTransport => HopClass::ProofLocal,
             Self::Unknown => HopClass::Forbidden,
         }
     }

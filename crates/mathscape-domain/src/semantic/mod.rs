@@ -45,6 +45,9 @@ pub const EXPRESSION_CANDIDATE_ID_KIND: &str = "expression-candidate";
 pub const EVIDENCE_ID_KIND: &str = "evidence";
 pub const OPERATIONAL_PROFILE_ID_KIND: &str = "operational-profile";
 pub const THEORY_ADAPTER_ID_KIND: &str = "theory-adapter";
+pub const INFERENCE_ID_KIND: &str = "inference";
+pub const TRANSPORT_ID_KIND: &str = "transport";
+pub const MACRO_ID_KIND: &str = "macro";
 
 /// Either layer's payload. Untagged: both inner enums carry their own
 /// `payload_kind` and their value spaces are disjoint.
@@ -88,6 +91,9 @@ pub enum SemanticPayload {
     Evidence(EvidenceRecord),
     OperationalProfile(OperationalProfile),
     TheoryAdapter(TheoryAdapter),
+    Inference(InferenceRecord),
+    Transport(TransportRecord),
+    Macro(MacroRecord),
 }
 
 impl SemanticPayload {
@@ -107,6 +113,9 @@ impl SemanticPayload {
             "evidence" => EntityKind::Evidence,
             "operational_profile" => EntityKind::OperationalProfile,
             "theory_adapter" => EntityKind::TheoryAdapter,
+            "inference" => EntityKind::Inference,
+            "transport" => EntityKind::Transport,
+            "macro" => EntityKind::Macro,
             _ => return None,
         })
     }
@@ -128,6 +137,9 @@ impl EntityPayload for SemanticPayload {
             Self::Evidence(_) => EntityKind::Evidence,
             Self::OperationalProfile(_) => EntityKind::OperationalProfile,
             Self::TheoryAdapter(_) => EntityKind::TheoryAdapter,
+            Self::Inference(_) => EntityKind::Inference,
+            Self::Transport(_) => EntityKind::Transport,
+            Self::Macro(_) => EntityKind::Macro,
         }
     }
     // Alignments and representation bindings are revisable entities that the
@@ -500,6 +512,9 @@ pub struct ProofBody {
     /// Optional structured `Evidence` records linked to this proof (E3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub formal_evidence_refs: Vec<String>,
+    /// Optional `Inference` AND-hyperedges backing this proof (E4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inference_refs: Vec<String>,
 }
 
 /// Shared reusable method pattern (EMIR §7.5, E1.3), distinct from a
@@ -525,6 +540,9 @@ pub struct MethodPatternBody {
     pub uses_representations: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclusions: Vec<ExclusionSpec>,
+    /// Optional expandable `Macro` records implementing this method pattern (E4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub macro_refs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses_entities: Vec<String>,
 }
@@ -883,6 +901,9 @@ pub enum FailureMode {
     Theorem,
     Statement,
     Route,
+    Step,
+    Branch,
+    Transport,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1209,6 +1230,27 @@ pub struct InstantiationEntry {
     pub note: Option<String>,
 }
 
+/// Direction in which a `ProofTransition` invokes a `Transport` contract (E4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransportDirection {
+    Forward,
+    Reverse,
+}
+
+/// Optional reference from a `ProofTransition` to the `Transport` it witnesses
+/// or applies, enabling deterministic unidirectional-reversal checks (E4.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransportStepRef {
+    pub transport: String,
+    pub direction: TransportDirection,
+    /// Optional explicit inverse `Transport` (with reversed endpoints) when
+    /// running `direction = reverse` on a non-equivalence transport.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverse_transport: Option<String>,
+}
+
 /// Neutral proof transition prior to D/T/X classification (E2.3, EMIR §6.5).
 /// `transition_kind`, `input_states`, and `output_states` are identity fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1232,6 +1274,9 @@ pub struct ProofTransitionDraft {
     pub source_unit: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence_refs: Vec<String>,
+    /// Optional reference to a `Transport` contract (E4.2 reversal check).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport_ref: Option<TransportStepRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plain_note: Option<String>,
 }
@@ -1533,6 +1578,233 @@ pub struct TheoryAdapterDraft {
 pub struct TheoryAdapter {
     #[serde(flatten)]
     pub draft: TheoryAdapterDraft,
+    pub trust: TrustRecord,
+}
+
+// ------------------------------------------------------------ E4: D / T / X
+
+/// Fixed aggregation operator of an `Inference` AND-hyperedge (E4.1).
+/// Multiple `Inference` records sharing a `conclusion` form an OR choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum InferenceAggregation {
+    #[serde(rename = "AND")]
+    And,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InferenceLevel {
+    TacticLevel,
+    KernelLevel,
+    MacroLevel,
+}
+
+/// Server-authored certification status of an [`InferenceRecord`].
+/// Never raises `TrustRecord.proof` by itself; proposals cannot set it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InferenceCertificationStatus {
+    Candidate,
+    Certified,
+}
+
+/// Fixed-representation AND-inference hyperedge (`D`, E4.1, RDTX §8).
+/// `representation`, `conclusion`, `premises`, and `aggregation` are identity fields.
+/// Search direction is `goal_to_premises`; certificate direction is `premises_to_goal`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InferenceDraft {
+    pub representation: String,
+    pub conclusion: String,
+    #[serde(default)]
+    pub premises: Vec<String>,
+    pub aggregation: InferenceAggregation,
+    pub level: InferenceLevel,
+    pub operator_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macro_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witness_transition: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expands_to: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_note: Option<String>,
+}
+
+/// Stored AND-inference hyperedge.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InferenceRecord {
+    #[serde(flatten)]
+    pub draft: InferenceDraft,
+    pub certification_status: InferenceCertificationStatus,
+    pub trust: TrustRecord,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransportTier {
+    GoalReduction,
+    Embedding,
+    Equivalence,
+    TheoryMorphism,
+    HeuristicAnalogy,
+}
+
+/// Server-authored verification status of a [`TransportRecord`] derived from
+/// `rebuild_evidence_refs` (never `verified` without a `kernel_certificate`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransportVerificationStatus {
+    UnverifiedCandidate,
+    ComputationChecked,
+    Verified,
+}
+
+/// Cross-representation transport contract (`T`, E4.2, RDTX §9, E-D1 Option A).
+/// `source_representation`, `target_representation`, and `transport_tier` are identity fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransportDraft {
+    pub label: String,
+    pub source_representation: String,
+    pub target_representation: String,
+    pub transport_tier: TransportTier,
+    pub forward_map: StructuredText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverse_map: Option<StructuredText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_schema: Option<StructuredText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_schema: Option<StructuredText>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preconditions: Vec<GuardSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preserved_invariants: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost_information: Vec<LostInformation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclusions: Vec<ExclusionSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rebuild_evidence_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reverse_evidence_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub witness_transitions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_note: Option<String>,
+}
+
+/// Stored cross-representation transport contract.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TransportRecord {
+    #[serde(flatten)]
+    pub draft: TransportDraft,
+    pub verification_status: TransportVerificationStatus,
+    pub trust: TrustRecord,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MacroExtensionKind {
+    Definitional,
+    Propositional,
+    Witness,
+    Interface,
+    Bridge,
+    Schema,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MacroScope {
+    LocalProof,
+    Document,
+    Theory,
+    Library,
+    Global,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum MacroExpansionRefKind {
+    ProofTransition,
+    Inference,
+    Transport,
+    Evidence,
+}
+
+/// Typed reference inside [`MacroDraft::expansion_refs`].
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct MacroExpansionRef {
+    pub kind: MacroExpansionRefKind,
+    pub id: String,
+}
+
+/// Non-validity utility notes on a [`MacroDraft`] (kept separate from validity).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MacroValueNotes {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compression_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pedagogical_note: Option<String>,
+}
+
+/// Server-authored validity axis of a [`MacroRecord`], derived from attached
+/// open debts and `kernel_certificate` evidence across the macro and its expansion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MacroValidity {
+    Unverified,
+    OpenDebt,
+    Verified,
+}
+
+/// Expandable reusable macro (`X`, E4.3, RDTX §10).
+/// `extension_kind`, `parameters`, and `contract` are identity fields.
+/// `ExtensionEvent` is derived from revision provenance; `reuse_sites` is derived
+/// on read from active `Inference.macro_ref` references.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MacroDraft {
+    pub label: String,
+    pub extension_kind: MacroExtensionKind,
+    #[serde(default)]
+    pub parameters: Vec<Binder>,
+    pub contract: StructuredText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method_pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expansion_refs: Vec<MacroExpansionRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_boundary_note: Option<String>,
+    /// Optional retrieval cues (hook E-H2); never replaces `contract`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trigger_cues: Vec<StructuredText>,
+    pub scope: MacroScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_notes: Option<MacroValueNotes>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_refs: Vec<String>,
+}
+
+/// Stored expandable macro record.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MacroRecord {
+    #[serde(flatten)]
+    pub draft: MacroDraft,
+    pub validity: MacroValidity,
     pub trust: TrustRecord,
 }
 

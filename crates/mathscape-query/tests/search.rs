@@ -117,6 +117,8 @@ fn corpus() -> SearchCorpus {
             },
         ],
         representation_cores: vec![],
+        transports: vec![],
+        macros: vec![],
         canonical_markdown: vec![],
         shelf_items: vec![],
     }

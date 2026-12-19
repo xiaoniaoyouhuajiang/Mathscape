@@ -305,6 +305,9 @@ const SEMANTIC_ATOM_KINDS = new Set([
   "evidence",
   "operational_profile",
   "theory_adapter",
+  "inference",
+  "transport",
+  "macro",
 ]);
 
 const SEMANTIC_NODE_PROPOSAL_KINDS = new Set([
@@ -319,6 +322,9 @@ const SEMANTIC_NODE_PROPOSAL_KINDS = new Set([
   "evidence",
   "operational_profile",
   "theory_adapter",
+  "inference",
+  "transport",
+  "macro",
 ]);
 
 const SOURCE_REF_KEYS = new Set([
@@ -840,8 +846,11 @@ function semanticNodeTitle(object: ProposedObject, fields: Record<string, unknow
   if (object.kind === "proof_transition") return typeof fields.operator_label === "string" && fields.operator_label.trim() ? fields.operator_label : object.local_ref;
   if (object.kind === "expression_candidate") return typeof fields.surface_latex === "string" && fields.surface_latex.trim() ? fields.surface_latex : object.local_ref;
   if (object.kind === "evidence") return typeof fields.summary === "string" && fields.summary.trim() ? fields.summary : object.local_ref;
-  if (object.kind === "operational_profile" || object.kind === "theory_adapter") {
+  if (object.kind === "operational_profile" || object.kind === "theory_adapter" || object.kind === "transport" || object.kind === "macro") {
     return typeof fields.label === "string" && fields.label.trim() ? fields.label : object.local_ref;
+  }
+  if (object.kind === "inference") {
+    return typeof fields.operator_label === "string" && fields.operator_label.trim() ? fields.operator_label : object.local_ref;
   }
   return object.local_ref;
 }

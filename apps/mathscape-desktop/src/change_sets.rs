@@ -868,11 +868,11 @@ fn resolve_target_object_title(
     // Fallback when `target_object` is omitted: pick the primary non-span proposed object.
     let priority = |kind: &str| match kind {
         "semantic_entity" | "representation_core" => 0,
-        "alignment" | "representation_binding" | "theory_adapter" => 1,
+        "alignment" | "representation_binding" | "theory_adapter" | "transport" | "macro" => 1,
         "dialect_scope" | "operational_profile" => 2,
         "debt" | "evidence" => 3,
         "source_unit" => 4,
-        "proof_transition" => 5,
+        "proof_transition" | "inference" => 5,
         "proof_state" => 6,
         "proof_context" => 7,
         "expression_candidate" => 8,
@@ -5289,5 +5289,243 @@ mod tests {
             obj(&snap3, &debt_id).payload["payload"]["status"],
             "obsolete"
         );
+    }
+
+    #[test]
+    fn e4_accept_edit_macro_validity_carrier_guard_retire_and_reopen() {
+        let fx = fixture();
+        let quote = "第一段内容。";
+        let start = MD.find(quote).unwrap() as u64;
+        let end = start + quote.len() as u64;
+        let created = propose(
+            &fx,
+            json!({
+                "request_id": "e4-create",
+                "rationale": "【正常建图】验证 E4 运输、宏、AND 推理、载体不可变与欠账驱动 validity",
+                "target_object": "t.seq_fps",
+                "serves": "exploration",
+                "proposed_objects": [
+                    { "local_ref": "sp.1", "kind": "source_span", "op": "create",
+                      "payload": { "artifact_id": fx.md, "md_byte_range": { "start": start, "end": end }, "granularity": "inline", "quote": quote } },
+                    { "local_ref": "u.1", "kind": "source_unit", "op": "create",
+                      "payload": { "kind": "statement", "display_title": "递推节", "parent": null, "source_spans": ["$new:sp.1"], "completeness": "complete" } },
+                    { "local_ref": "ds.1", "kind": "dialect_scope", "op": "create",
+                      "payload": { "label": "递推约定", "anchor_unit": "$new:u.1", "applies_to": "anchor_subtree",
+                                   "conventions": [{ "key": "other", "subject": "x", "value": "formal", "text": "x 为形式不定元", "evidence_spans": ["$new:sp.1"] }],
+                                   "local_symbols": [] } },
+                    { "local_ref": "e.th", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "theory", "preferred_labels": [{ "lang": "zh", "label": "组合递推" }, { "lang": "en", "label": "Combinatorics" }], "aliases": ["OGF"] } },
+                    { "local_ref": "r.seq", "kind": "representation_core", "op": "create",
+                      "payload": { "home_theory": "$new:e.th", "preferred_labels": [{ "lang": "zh", "label": "数列表示" }, { "lang": "en", "label": "Seq" }], "carrier": { "text": "$\\mathbb{N}\\to\\mathbb{Q}$" } } },
+                    { "local_ref": "r.fps", "kind": "representation_core", "op": "create",
+                      "payload": { "home_theory": "$new:e.th", "preferred_labels": [{ "lang": "zh", "label": "形式幂级数" }, { "lang": "en", "label": "FPS" }], "carrier": { "text": "$\\mathbb{Q}[[x]]$" } } },
+                    { "local_ref": "r.eval", "kind": "representation_core", "op": "create",
+                      "payload": { "home_theory": "$new:e.th", "preferred_labels": [{ "lang": "zh", "label": "点态求值" }, { "lang": "en", "label": "Eval" }], "carrier": { "text": "$\\mathbb{R}$" } } },
+                    { "local_ref": "ctx.1", "kind": "proof_context", "op": "create",
+                      "payload": { "dialect_scope": "$new:ds.1", "branch_label": "root", "introduced_locals": [], "introduced_assumptions": [], "discharged_assumptions": [] } },
+                    { "local_ref": "ex.1", "kind": "expression_candidate", "op": "create",
+                      "payload": { "surface_latex": "a_n = 2^n", "dialect_scope": "$new:ds.1", "proof_context": "$new:ctx.1", "candidate_status": "disambiguated" } },
+                    { "local_ref": "st.root", "kind": "proof_state", "op": "create",
+                      "payload": { "context": "$new:ctx.1", "state_kind": "open", "goals": ["$new:ex.1"], "label": "根目标" } },
+                    { "local_ref": "st.sub", "kind": "proof_state", "op": "create",
+                      "payload": { "context": "$new:ctx.1", "state_kind": "closed", "goals": [], "label": "子目标" } },
+                    { "local_ref": "tr.1", "kind": "proof_transition", "op": "create",
+                      "payload": { "transition_kind": "transport_step", "input_states": ["$new:st.root"], "output_states": ["$new:st.sub"], "operator_label": "OGF 编码", "transport_ref": { "transport": "$new:t.seq_fps", "direction": "forward" } } },
+                    { "local_ref": "t.seq_fps", "kind": "transport", "op": "create",
+                      "payload": { "label": "数列 ↔ 形式幂级数", "source_representation": "$new:r.seq", "target_representation": "$new:r.fps", "transport_tier": "equivalence",
+                                   "forward_map": { "text": "$a_n \\mapsto \\sum a_n x^n$" }, "reverse_map": { "text": "$A(x) \\mapsto [x^n]A(x)$" },
+                                   "preconditions": [{ "guard_id": "same_ring", "predicate": { "text": "同环" } }], "witness_transitions": ["$new:tr.1"] } },
+                    { "local_ref": "t.fps_eval", "kind": "transport", "op": "create",
+                      "payload": { "label": "FPS → 点态求值", "source_representation": "$new:r.fps", "target_representation": "$new:r.eval", "transport_tier": "goal_reduction",
+                                   "forward_map": { "text": "$|x|<1/2$ 代值" }, "reverse_map": null,
+                                   "preconditions": [{ "guard_id": "radius_half", "predicate": { "text": "$|x|<1/2$" } }],
+                                   "exclusions": [{ "case": { "text": "$x=1$" }, "kind": "diverges", "reason": "发散", "evidence_refs": ["$new:ev.x1"] }] } },
+                    { "local_ref": "ev.x1", "kind": "evidence", "op": "create",
+                      "payload": { "evidence_kind": "counterexample", "supports": ["$new:t.fps_eval"], "refutation_scope": "transport_direction",
+                                   "broken_guards": ["radius_half"], "witness_summary": { "assignment": { "x": "1" }, "expected_if_valid": "-1", "actual": "+infty" } } },
+                    { "local_ref": "x.ogf", "kind": "macro", "op": "create",
+                      "payload": { "label": "一阶母函数宏", "extension_kind": "bridge", "parameters": [], "contract": { "text": "$a_n = 2^n$" },
+                                   "expansion_refs": [{ "kind": "transport", "id": "$new:t.seq_fps" }], "trigger_cues": [{ "text": "一阶常系数线性递推" }], "scope": "theory" } },
+                    { "local_ref": "inf.1", "kind": "inference", "op": "create",
+                      "payload": { "representation": "$new:r.fps", "conclusion": "$new:st.root", "premises": ["$new:st.sub"], "aggregation": "AND",
+                                   "level": "macro_level", "macro_ref": "$new:x.ogf", "operator_label": "应用一阶母函数宏", "witness_transition": "$new:tr.1" } },
+                    { "local_ref": "d.tr", "kind": "debt", "op": "create",
+                      "payload": { "debt_kind": "proof_debt", "attached_to": "$new:t.seq_fps", "status": "open", "obligation": "补全形式逆元", "quantifier": "∀ x", "failure_mode": "transport" } },
+                    { "local_ref": "d.leaf", "kind": "debt", "op": "create",
+                      "payload": { "debt_kind": "proof_debt", "attached_to": "$new:t.fps_eval", "status": "open", "obligation": "补全收敛半径", "quantifier": "|x|<1/2", "failure_mode": "transport" } }
+                ]
+            }),
+        );
+        assert_eq!(created["status"], "staged", "{created}");
+        let queue = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let entry = queue
+            .items
+            .iter()
+            .find(|i| i.change_set_id == created["change_set_id"].as_str().unwrap())
+            .unwrap();
+        for kind in ["inference", "transport", "macro"] {
+            let atom = entry.atoms.iter().find(|a| a.kind == kind).unwrap();
+            assert!(
+                !atom.default_selected,
+                "{kind} must not be default_selected"
+            );
+        }
+        accept(&fx, vec![sel(&created)]).unwrap();
+
+        let r_seq_id = staged_id(&created, "r.seq");
+        let t_seq_id = staged_id(&created, "t.seq_fps");
+        let t_eval_id = staged_id(&created, "t.fps_eval");
+        let mac_id = staged_id(&created, "x.ogf");
+        let inf_id = staged_id(&created, "inf.1");
+        let d_tr_id = staged_id(&created, "d.tr");
+        let d_leaf_id = staged_id(&created, "d.leaf");
+
+        let snap = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        let obj = |s: &mathscape_domain::MapEditSnapshot, id: &str| {
+            s.objects
+                .iter()
+                .find(|o| o.object_id == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            obj(&snap, &inf_id).payload["payload"]["certification_status"],
+            "candidate"
+        );
+        assert_eq!(
+            obj(&snap, &t_seq_id).payload["payload"]["verification_status"],
+            "unverified_candidate"
+        );
+        assert_eq!(
+            obj(&snap, &mac_id).payload["payload"]["validity"],
+            "open_debt"
+        );
+
+        let mac_detail = mathscape_orchestrator::semantic_view::semantic_object_detail(
+            &snap,
+            &mac_id,
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(mac_detail.reuse_sites, Some(vec![inf_id.clone()]));
+        for id in [&inf_id, &t_seq_id, &mac_id] {
+            assert!(
+                mathscape_orchestrator::map_edit::get_edit_context(&snap, id)
+                    .unwrap()
+                    .can_retire
+            );
+        }
+
+        // Tightened RepresentationCore edit whitelist rejects carrier/binders, and E4 kinds
+        // reject edits to their identity fields, all with identity_field_edit.
+        let bad_core_edit = propose(
+            &fx,
+            json!({
+                "request_id": "e4-bad-core",
+                "rationale": "【纠错重连】尝试修改表示核载体与 E4 身份字段",
+                "serves": "exploration",
+                "proposed_objects": [
+                    { "local_ref": "ec", "kind": "representation_core", "op": "edit",
+                      "target_id": r_seq_id, "expected_revision": obj(&snap, &r_seq_id).revision,
+                      "changes": { "carrier": { "text": "$\\mathbb{Z}$" }, "binders": [] } },
+                    { "local_ref": "ei", "kind": "inference", "op": "edit",
+                      "target_id": inf_id, "expected_revision": obj(&snap, &inf_id).revision,
+                      "changes": { "conclusion": staged_id(&created, "st.root") } },
+                    { "local_ref": "et", "kind": "transport", "op": "edit",
+                      "target_id": t_seq_id, "expected_revision": obj(&snap, &t_seq_id).revision,
+                      "changes": { "transport_tier": "embedding" } },
+                    { "local_ref": "em", "kind": "macro", "op": "edit",
+                      "target_id": mac_id, "expected_revision": obj(&snap, &mac_id).revision,
+                      "changes": { "extension_kind": "schema" } }
+                ]
+            }),
+        );
+        assert_eq!(bad_core_edit["status"], "blocked", "{bad_core_edit}");
+        let bad_errors: Vec<&str> = bad_core_edit["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["level"] == "error")
+            .filter_map(|d| d["code"].as_str())
+            .collect();
+        assert_eq!(
+            bad_errors,
+            vec!["identity_field_edit"; 5],
+            "{bad_core_edit}"
+        );
+
+        // Whitelist edits on inference, transport, and macro succeed and persist across reopen.
+        let good_edit = propose(
+            &fx,
+            json!({
+                "request_id": "e4-good-edit",
+                "rationale": "【表示建模】E4 白名单编辑",
+                "serves": "exploration",
+                "proposed_objects": [
+                    { "local_ref": "ei", "kind": "inference", "op": "edit",
+                      "target_id": inf_id, "expected_revision": obj(&snap, &inf_id).revision,
+                      "changes": { "plain_note": { "action": "set", "value": "展开可回到 OGF 运输" } } },
+                    { "local_ref": "et", "kind": "transport", "op": "edit",
+                      "target_id": t_seq_id, "expected_revision": obj(&snap, &t_seq_id).revision,
+                      "changes": { "plain_note": { "action": "set", "value": "双向形式恒等" } } },
+                    { "local_ref": "em", "kind": "macro", "op": "edit",
+                      "target_id": mac_id, "expected_revision": obj(&snap, &mac_id).revision,
+                      "changes": { "scope": "library" } }
+                ]
+            }),
+        );
+        assert_eq!(good_edit["status"], "staged", "{good_edit}");
+        accept(&fx, vec![sel(&good_edit)]).unwrap();
+        let snap = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        assert_eq!(obj(&snap, &mac_id).payload["payload"]["scope"], "library");
+        assert_eq!(
+            obj(&snap, &t_seq_id).payload["payload"]["plain_note"],
+            "双向形式恒等"
+        );
+        assert_eq!(
+            obj(&snap, &inf_id).payload["payload"]["plain_note"],
+            "展开可回到 OGF 运输"
+        );
+
+        // Retiring referenced macro is blocked.
+        let bad_retire = propose(
+            &fx,
+            json!({
+                "request_id": "e4-bad-retire",
+                "rationale": "【纠错重连】退役被引用的宏",
+                "proposed_objects": [{ "local_ref": "rm", "kind": "macro", "op": "retire",
+                    "target_id": mac_id, "expected_revision": obj(&snap, &mac_id).revision }]
+            }),
+        );
+        assert_eq!(bad_retire["status"], "blocked", "{bad_retire}");
+
+        // Retiring the open debt attached to t.seq_fps transitions x.ogf validity to unverified;
+        // retiring ev.x1 + t.fps_eval cascades d.leaf to obsolete.
+        let ev_x1_id = staged_id(&created, "ev.x1");
+        let ok_retire = propose(
+            &fx,
+            json!({
+                "request_id": "e4-retire-leaf",
+                "rationale": "【纠错重连】退役欠账与发散求值运输",
+                "proposed_objects": [
+                    { "local_ref": "rd", "kind": "debt", "op": "retire", "target_id": d_tr_id, "expected_revision": obj(&snap, &d_tr_id).revision },
+                    { "local_ref": "rev", "kind": "evidence", "op": "retire", "target_id": ev_x1_id, "expected_revision": obj(&snap, &ev_x1_id).revision },
+                    { "local_ref": "rt", "kind": "transport", "op": "retire", "target_id": t_eval_id, "expected_revision": obj(&snap, &t_eval_id).revision }
+                ]
+            }),
+        );
+        assert_eq!(ok_retire["status"], "staged", "{ok_retire}");
+        accept(&fx, vec![sel(&ok_retire)]).unwrap();
+        let snap2 = open_store(&fx.root).unwrap().map_edit_snapshot().unwrap();
+        assert_eq!(
+            obj(&snap2, &d_leaf_id).payload["payload"]["status"],
+            "obsolete"
+        );
+        assert_eq!(
+            obj(&snap2, &mac_id).payload["payload"]["validity"],
+            "unverified"
+        );
+        // Formal equivalence transport remains intact.
+        assert_eq!(obj(&snap2, &t_seq_id).lifecycle, "active");
     }
 }

@@ -11,18 +11,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use mathscape_domain::{
     AlignmentChanges, AlignmentDraft, AlignmentRelation, DebtChanges, DebtDraft,
     DialectScopeChanges, DialectScopeDraft, EvidenceChanges, EvidenceDraft,
-    ExpressionCandidateChanges, ExpressionCandidateDraft, MapEditObject, MapEditSnapshot,
-    OperationalProfileChanges, OperationalProfileDraft, ProofContextDraft, ProofStateDraft,
-    ProofTransitionChanges, ProofTransitionDraft, RepresentationBindingChanges,
-    RepresentationBindingDraft, RepresentationCoreChanges, RepresentationCoreDraft,
-    SemanticEntityChanges, SemanticEntityDraft, TheoryAdapterChanges, TheoryAdapterDraft,
+    ExpressionCandidateChanges, ExpressionCandidateDraft, InferenceChanges, InferenceDraft,
+    MacroChanges, MacroDraft, MapEditObject, MapEditSnapshot, OperationalProfileChanges,
+    OperationalProfileDraft, ProofContextDraft, ProofStateDraft, ProofTransitionChanges,
+    ProofTransitionDraft, RepresentationBindingChanges, RepresentationBindingDraft,
+    RepresentationCoreChanges, RepresentationCoreDraft, SemanticEntityChanges, SemanticEntityDraft,
+    TheoryAdapterChanges, TheoryAdapterDraft, TransportChanges, TransportDraft,
     UserChangeOperation,
 };
 use serde_json::Value;
 
 use super::{Diagnostic, Level, ProposeArgs, ProposedObject};
 
-pub(super) const SEMANTIC_KINDS: [&str; 13] = [
+pub(super) const SEMANTIC_KINDS: [&str; 16] = [
     "semantic_entity",
     "alignment",
     "debt",
@@ -36,6 +37,9 @@ pub(super) const SEMANTIC_KINDS: [&str; 13] = [
     "evidence",
     "operational_profile",
     "theory_adapter",
+    "inference",
+    "transport",
+    "macro",
 ];
 
 pub(super) fn is_semantic(kind: &str) -> bool {
@@ -57,6 +61,9 @@ pub(super) fn id_kind(kind: &str) -> &'static str {
         "evidence" => mathscape_domain::EVIDENCE_ID_KIND,
         "operational_profile" => mathscape_domain::OPERATIONAL_PROFILE_ID_KIND,
         "theory_adapter" => mathscape_domain::THEORY_ADAPTER_ID_KIND,
+        "inference" => mathscape_domain::INFERENCE_ID_KIND,
+        "transport" => mathscape_domain::TRANSPORT_ID_KIND,
+        "macro" => mathscape_domain::MACRO_ID_KIND,
         _ => mathscape_domain::DIALECT_SCOPE_ID_KIND,
     }
 }
@@ -76,13 +83,16 @@ fn entity_kind(kind: &str) -> &'static str {
         "evidence" => "Evidence",
         "operational_profile" => "OperationalProfile",
         "theory_adapter" => "TheoryAdapter",
+        "inference" => "Inference",
+        "transport" => "Transport",
+        "macro" => "Macro",
         _ => "DialectScope",
     }
 }
 
 /// Keys whose string values (or arrays of strings) are object references
 /// in semantic payloads (contract S4.5, S14, S16 & S17).
-pub(super) const REFERENCE_KEYS: [&str; 42] = [
+pub(super) const REFERENCE_KEYS: [&str; 58] = [
     "home_theory",
     "uses_entities",
     "concept",
@@ -93,8 +103,10 @@ pub(super) const REFERENCE_KEYS: [&str; 42] = [
     "terminal_state_refs",
     "method_patterns_used",
     "formal_evidence_refs",
+    "inference_refs",
     "instance_refs",
     "uses_representations",
+    "macro_refs",
     "represented_object",
     "representation",
     "representation_core",
@@ -125,9 +137,23 @@ pub(super) const REFERENCE_KEYS: [&str; 42] = [
     "anchor_unit",
     "introduced_by_unit",
     "parent_scope",
+    "conclusion",
+    "premises",
+    "macro_ref",
+    "witness_transition",
+    "expands_to",
+    "source_representation",
+    "target_representation",
+    "rebuild_evidence_refs",
+    "reverse_evidence_refs",
+    "witness_transitions",
+    "declaration",
+    "method_pattern",
+    "transport",
+    "reverse_transport",
 ];
 
-const EDITABLE: [(&str, &[&str]); 11] = [
+const EDITABLE: [(&str, &[&str]); 14] = [
     (
         "semantic_entity",
         &[
@@ -145,10 +171,12 @@ const EDITABLE: [(&str, &[&str]); 11] = [
             "terminal_state_refs",
             "method_patterns_used",
             "formal_evidence_refs",
+            "inference_refs",
             "skeleton_steps",
             "instance_refs",
             "trigger_cues",
             "uses_representations",
+            "macro_refs",
         ],
     ),
     (
@@ -189,9 +217,7 @@ const EDITABLE: [(&str, &[&str]); 11] = [
             "preferred_labels",
             "aliases",
             "plain_label",
-            "carrier",
             "represented_object",
-            "binders",
             "operations",
             "invariants_and_domain",
             "conventions",
@@ -226,6 +252,7 @@ const EDITABLE: [(&str, &[&str]); 11] = [
             "discharges_assumptions",
             "source_unit",
             "evidence_refs",
+            "transport_ref",
             "plain_note",
         ],
     ),
@@ -264,6 +291,50 @@ const EDITABLE: [(&str, &[&str]); 11] = [
             "exceptions",
             "evidence_refs",
             "plain_note",
+        ],
+    ),
+    (
+        "inference",
+        &[
+            "level",
+            "operator_label",
+            "macro_ref",
+            "witness_transition",
+            "expands_to",
+            "evidence_refs",
+            "plain_note",
+        ],
+    ),
+    (
+        "transport",
+        &[
+            "label",
+            "forward_map",
+            "reverse_map",
+            "source_schema",
+            "target_schema",
+            "preconditions",
+            "preserved_invariants",
+            "lost_information",
+            "exclusions",
+            "rebuild_evidence_refs",
+            "reverse_evidence_refs",
+            "witness_transitions",
+            "plain_note",
+        ],
+    ),
+    (
+        "macro",
+        &[
+            "label",
+            "declaration",
+            "method_pattern",
+            "expansion_refs",
+            "trust_boundary_note",
+            "trigger_cues",
+            "scope",
+            "value_notes",
+            "evidence_refs",
         ],
     ),
 ];
@@ -348,6 +419,10 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
         "typed_ast_artifact",
         "typecheck_evidence",
         "verification_tag",
+        "certification_status",
+        "verification_status",
+        "validity",
+        "reuse_sites",
     ] {
         if contains_key(body, reserved) {
             out.push(error(
@@ -543,6 +618,12 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
             serde_json::from_value::<TheoryAdapterDraft>(resolved).err()
         }
         ("theory_adapter", _) => serde_json::from_value::<TheoryAdapterChanges>(resolved).err(),
+        ("inference", "create") => serde_json::from_value::<InferenceDraft>(resolved).err(),
+        ("inference", _) => serde_json::from_value::<InferenceChanges>(resolved).err(),
+        ("transport", "create") => serde_json::from_value::<TransportDraft>(resolved).err(),
+        ("transport", _) => serde_json::from_value::<TransportChanges>(resolved).err(),
+        ("macro", "create") => serde_json::from_value::<MacroDraft>(resolved).err(),
+        ("macro", _) => serde_json::from_value::<MacroChanges>(resolved).err(),
         _ => None,
     };
     if let Some(e) = parsed {
@@ -554,7 +635,12 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
         } else if msg.contains("unknown variant")
             && matches!(
                 object.kind.as_str(),
-                "evidence" | "operational_profile" | "theory_adapter"
+                "evidence"
+                    | "operational_profile"
+                    | "theory_adapter"
+                    | "inference"
+                    | "transport"
+                    | "macro"
             )
         {
             "invalid_enum_value"
@@ -739,6 +825,33 @@ pub(super) fn compile(
             draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
         },
         ("theory_adapter", "edit") => UserChangeOperation::EditTheoryAdapter {
+            object_id,
+            expected_revision: expected()?,
+            changes: serde_json::from_value(body(&object.changes)?).map_err(parse)?,
+        },
+        ("inference", "create") => UserChangeOperation::CreateInference {
+            object_id,
+            draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
+        },
+        ("inference", "edit") => UserChangeOperation::EditInference {
+            object_id,
+            expected_revision: expected()?,
+            changes: serde_json::from_value(body(&object.changes)?).map_err(parse)?,
+        },
+        ("transport", "create") => UserChangeOperation::CreateTransport {
+            object_id,
+            draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
+        },
+        ("transport", "edit") => UserChangeOperation::EditTransport {
+            object_id,
+            expected_revision: expected()?,
+            changes: serde_json::from_value(body(&object.changes)?).map_err(parse)?,
+        },
+        ("macro", "create") => UserChangeOperation::CreateMacro {
+            object_id,
+            draft: serde_json::from_value(body(&object.payload)?).map_err(parse)?,
+        },
+        ("macro", "edit") => UserChangeOperation::EditMacro {
             object_id,
             expected_revision: expected()?,
             changes: serde_json::from_value(body(&object.changes)?).map_err(parse)?,

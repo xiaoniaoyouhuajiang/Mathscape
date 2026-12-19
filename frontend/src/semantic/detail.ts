@@ -20,6 +20,8 @@ import {
   debtStatusLabel,
   E3_PROPOSAL_KINDS,
   e3PlainLabel,
+  E4_PROPOSAL_KINDS,
+  e4PlainLabel,
   entityPlainLabel,
   failureModeLabel,
   formatAlignmentSource,
@@ -34,6 +36,7 @@ import {
   computePayloadRevisionDiff,
   formatTermIndexEntry,
   renderE3CardBody,
+  renderE4CardBody,
   renderFieldDiffTable,
   renderLocalSymbolsCard,
   renderMathNode,
@@ -526,6 +529,24 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
           : "theory_adapter";
     root.append(renderE3CardBody(sharedMd, snake, p, resolveTitle));
     if (E3_PROPOSAL_KINDS.has(snake)) {
+      root.append(feedback(label));
+    }
+  }
+
+  if (
+    detail.kind === "Inference" ||
+    detail.kind === "Transport" ||
+    detail.kind === "Macro"
+  ) {
+    const label = e4PlainLabel(detail.kind, p);
+    const snake =
+      detail.kind === "Inference"
+        ? "inference"
+        : detail.kind === "Transport"
+          ? "transport"
+          : "macro";
+    root.append(renderE4CardBody(sharedMd, snake, p, resolveTitle, detail.reuse_sites ?? undefined));
+    if (E4_PROPOSAL_KINDS.has(snake)) {
       root.append(feedback(label));
     }
   }

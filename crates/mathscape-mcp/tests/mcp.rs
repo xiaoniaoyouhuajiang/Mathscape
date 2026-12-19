@@ -6490,3 +6490,430 @@ fn e3_local_symbols_evidence_profiles_adapters_and_alignment_hooks() {
         );
     }
 }
+
+#[test]
+fn e4_inference_transport_macro_search_and_guards() {
+    use mathscape_tool_sage::{
+        SAGE_EPISTEMIC_GRADE, SAGE_RECEIPT_SCHEMA_VERSION, SageAssertion, SageBackendKind,
+        SageExactness, SageProbePurpose, SageProbeReceipt, SageProbeStatus, SageProfileSummary,
+        SageReceiptStore, SageStructuredOutputs,
+    };
+
+    let f = fixture();
+    let span = seed_source_span(&f.root, &f.markdown);
+    let diag_codes = |resp: &Value| -> Vec<String> {
+        resp["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d["code"].as_str().map(str::to_owned))
+            .collect()
+    };
+
+    // Save one exact Sage receipt to verify Transport.verification_status = computation_checked.
+    let sage_store = SageReceiptStore::for_workspace(&f.root);
+    let profile = SageProfileSummary {
+        id: "sage-e4".into(),
+        backend_kind: SageBackendKind::SympyFallback,
+        version: "SymPy 1.13".into(),
+        fingerprint: "sha256:e4".into(),
+    };
+    let code_sha = SageProbeReceipt::sha256_hex(b"pow2_ogf");
+    let assertions = vec![SageAssertion {
+        name: "coeff".into(),
+        passed: true,
+        latex: None,
+        detail: None,
+    }];
+    let sage_id = SageProbeReceipt::compute_receipt_id(
+        &profile,
+        SageProbePurpose::VerifyIdentity,
+        SageProbeStatus::Ok,
+        SageExactness::ExactSymbolic,
+        &code_sha,
+        &assertions,
+        &SageStructuredOutputs::default(),
+    );
+    sage_store
+        .save(&SageProbeReceipt {
+            schema_version: SAGE_RECEIPT_SCHEMA_VERSION.into(),
+            receipt_id: sage_id.clone(),
+            profile,
+            purpose: SageProbePurpose::VerifyIdentity,
+            target_refs: vec![],
+            inquiry_id: None,
+            status: SageProbeStatus::Ok,
+            epistemic_grade: SAGE_EPISTEMIC_GRADE.into(),
+            exactness: SageExactness::ExactSymbolic,
+            assertions,
+            structured_outputs: SageStructuredOutputs::default(),
+            diagnostics: vec![],
+            stdout_excerpt: String::new(),
+            error_message: None,
+            elapsed_ms: 2,
+            code_sha256: code_sha,
+            created_at: "2026-12-18T00:00:00Z".into(),
+        })
+        .unwrap();
+
+    // 1. Valid E4 proposal: ax=b AND inference + a_n=2^n OGF transport + macro + E-H2 cue +
+    //    proof.inference_refs + method_pattern.macro_refs + trust-boundary macro + mutual ref x=1.
+    let mut objs = json!([
+                { "local_ref": "u.1", "kind": "source_unit", "op": "create",
+                  "payload": { "kind": "statement", "display_title": "母函数与线性方程", "parent": null, "source_spans": [span], "completeness": "complete" } },
+                { "local_ref": "ds.1", "kind": "dialect_scope", "op": "create",
+                  "payload": { "label": "E4 约定", "anchor_unit": "$new:u.1", "applies_to": "anchor_subtree",
+                               "conventions": [{ "key": "other", "subject": "x", "value": "formal", "text": "x 为形式不定元", "evidence_spans": [span] }],
+                               "local_symbols": [] } },
+                { "local_ref": "e.th", "kind": "semantic_entity", "op": "create",
+                  "payload": { "semantic_kind": "theory", "preferred_labels": [{ "lang": "zh", "label": "形式幂级数" }, { "lang": "en", "label": "FPS" }], "aliases": ["OGF"] } },
+                { "local_ref": "e.decl", "kind": "semantic_entity", "op": "create",
+                  "payload": { "semantic_kind": "declaration", "home_theory": "$new:e.th",
+                               "preferred_labels": [{ "lang": "zh", "label": "一阶递推闭式" }, { "lang": "en", "label": "Order-1 recurrence" }],
+                               "declaration": { "declaration_kind": "theorem", "statement": { "text": "$a_n = 2^n$" } } } },
+                { "local_ref": "r.seq", "kind": "representation_core", "op": "create",
+                  "payload": { "home_theory": "$new:e.th", "preferred_labels": [{ "lang": "zh", "label": "数列" }, { "lang": "en", "label": "Seq" }], "carrier": { "text": "$\\mathbb{N}\\to\\mathbb{Q}$" } } },
+                { "local_ref": "r.fps", "kind": "representation_core", "op": "create",
+                  "payload": { "home_theory": "$new:e.th", "preferred_labels": [{ "lang": "zh", "label": "幂级数" }, { "lang": "en", "label": "FPS" }], "carrier": { "text": "$\\mathbb{Q}[[x]]$" } } },
+                { "local_ref": "r.eval", "kind": "representation_core", "op": "create",
+                  "payload": { "home_theory": "$new:e.th", "preferred_labels": [{ "lang": "zh", "label": "点态求值" }, { "lang": "en", "label": "Eval" }], "carrier": { "text": "$\\mathbb{R}$" } } },
+                { "local_ref": "rb.seq", "kind": "representation_binding", "op": "create",
+                  "payload": { "dialect_scope": "$new:ds.1", "representation": "$new:r.seq",
+                               "symbol_map": [{ "local_symbol": "a_n", "target_expr": { "text": "$a(n)$" } }],
+                               "evidence_spans": [span], "status": "context_checked" } },
+                { "local_ref": "rb.fps", "kind": "representation_binding", "op": "create",
+                  "payload": { "dialect_scope": "$new:ds.1", "representation": "$new:r.fps",
+                               "symbol_map": [{ "local_symbol": "A(x)", "target_expr": { "text": "$\\sum a_n x^n$" } }],
+                               "evidence_spans": [span], "status": "context_checked" } },
+                { "local_ref": "ctx.root", "kind": "proof_context", "op": "create",
+                  "payload": { "dialect_scope": "$new:ds.1", "representation_binding": "$new:rb.fps", "branch_label": "root", "introduced_locals": [], "introduced_assumptions": [], "discharged_assumptions": [] } },
+                { "local_ref": "ctx.z", "kind": "proof_context", "op": "create",
+                  "payload": { "parent_context": "$new:ctx.root", "dialect_scope": "$new:ds.1", "branch_label": "a=0",
+                               "introduced_locals": [], "introduced_assumptions": [{ "assumption_id": "a0", "surface_statement": { "text": "$a=0$" }, "explicitness": "explicit" }], "discharged_assumptions": [] } },
+                { "local_ref": "ctx.nz", "kind": "proof_context", "op": "create",
+                  "payload": { "parent_context": "$new:ctx.root", "dialect_scope": "$new:ds.1", "branch_label": "a!=0",
+                               "introduced_locals": [], "introduced_assumptions": [{ "assumption_id": "an0", "surface_statement": { "text": "$a\\ne 0$" }, "explicitness": "explicit" }], "discharged_assumptions": [] } },
+                { "local_ref": "ex.g", "kind": "expression_candidate", "op": "create",
+                  "payload": { "surface_latex": "ax=b", "dialect_scope": "$new:ds.1", "proof_context": "$new:ctx.root", "candidate_status": "disambiguated" } },
+                { "local_ref": "st.root", "kind": "proof_state", "op": "create",
+                  "payload": { "context": "$new:ctx.root", "state_kind": "open", "goals": ["$new:ex.g"], "representation_binding": "$new:rb.fps" } },
+                { "local_ref": "st.z", "kind": "proof_state", "op": "create",
+                  "payload": { "context": "$new:ctx.z", "state_kind": "closed", "goals": [], "representation_binding": "$new:rb.fps" } },
+                { "local_ref": "st.nz", "kind": "proof_state", "op": "create",
+                  "payload": { "context": "$new:ctx.nz", "state_kind": "closed", "goals": [], "representation_binding": "$new:rb.fps" } },
+                { "local_ref": "st.seq", "kind": "proof_state", "op": "create",
+                  "payload": { "context": "$new:ctx.root", "state_kind": "open", "goals": ["$new:ex.g"], "representation_binding": "$new:rb.seq" } }
+    ])
+    .as_array()
+    .unwrap()
+    .clone();
+    objs.extend(
+        json!([
+                { "local_ref": "ev.sage", "kind": "evidence", "op": "create",
+                  "payload": { "evidence_kind": "computation", "supports": ["$new:t.seq_fps"],
+                               "receipt_refs": [{ "kind": "sage_receipt", "id": sage_id }] } },
+                { "local_ref": "ev.x1", "kind": "evidence", "op": "create",
+                  "payload": { "evidence_kind": "counterexample", "supports": ["$new:t.fps_eval"], "refutation_scope": "transport_direction",
+                               "broken_guards": ["radius_half"], "witness_summary": { "assignment": { "x": "1" }, "expected_if_valid": "-1", "actual": "+infty" } } },
+                { "local_ref": "t.seq_fps", "kind": "transport", "op": "create",
+                  "payload": { "label": "普通母函数双程运输", "source_representation": "$new:r.seq", "target_representation": "$new:r.fps",
+                               "transport_tier": "equivalence",
+                               "forward_map": { "text": "$a_n \\mapsto \\sum a_n x^n$" },
+                               "reverse_map": { "text": "$A(x) \\mapsto [x^n]A(x)$" },
+                               "preconditions": [{ "guard_id": "same_ring", "predicate": { "text": "同环" } }],
+                               "rebuild_evidence_refs": ["$new:ev.sage"],
+                               "witness_transitions": ["$new:tr.extract"] } },
+                { "local_ref": "t.fps_eval", "kind": "transport", "op": "create",
+                  "payload": { "label": "点态实级数条件运输", "source_representation": "$new:r.fps", "target_representation": "$new:r.eval",
+                               "transport_tier": "goal_reduction",
+                               "forward_map": { "text": "$|x|<1/2$ 代值求和" }, "reverse_map": null,
+                               "preconditions": [{ "guard_id": "radius_half", "predicate": { "text": "$|x|<1/2$" } }],
+                               "lost_information": [{ "short": "收敛域外不可代值", "claim": "x=1 发散", "direction": "source_has_target_lacks" }],
+                               "exclusions": [{ "case": { "text": "$x=1$" }, "kind": "diverges", "reason": "发散", "evidence_refs": ["$new:ev.x1"] }] } },
+                { "local_ref": "t.eval_fps_rev", "kind": "transport", "op": "create",
+                  "payload": { "label": "解析函数泰勒展开反向运输", "source_representation": "$new:r.eval", "target_representation": "$new:r.fps",
+                               "transport_tier": "embedding", "forward_map": { "text": "Taylor 系数" } } },
+                { "local_ref": "tr.split", "kind": "proof_transition", "op": "create",
+                  "payload": { "transition_kind": "case_split", "input_states": ["$new:st.root"], "output_states": ["$new:st.z", "$new:st.nz"], "operator_label": "分情况" } },
+                { "local_ref": "tr.extract", "kind": "proof_transition", "op": "create",
+                  "payload": { "transition_kind": "transport_step", "input_states": ["$new:st.root"], "output_states": ["$new:st.seq"], "operator_label": "提取系数",
+                               "transport_ref": { "transport": "$new:t.seq_fps", "direction": "reverse" } } },
+                { "local_ref": "tr.rev_ok", "kind": "proof_transition", "op": "create",
+                  "payload": { "transition_kind": "transport_step", "input_states": ["$new:st.root"], "output_states": ["$new:st.z"], "operator_label": "经反向运输返回",
+                               "transport_ref": { "transport": "$new:t.fps_eval", "direction": "reverse", "reverse_transport": "$new:t.eval_fps_rev" } } },
+                { "local_ref": "e.method", "kind": "semantic_entity", "op": "create",
+                  "payload": { "semantic_kind": "method_pattern", "home_theory": "$new:e.th",
+                               "preferred_labels": [{ "lang": "zh", "label": "母函数解法" }, { "lang": "en", "label": "OGF method" }],
+                               "method_pattern": { "applicability_guards": [{ "guard_id": "g1", "predicate": { "text": "常系数" } }],
+                                                   "input_contract": { "text": "递推" }, "output_contract": { "text": "闭式" },
+                                                   "instance_refs": ["$new:e.proof"], "macro_refs": ["$new:x.ogf"] } } },
+                { "local_ref": "x.ogf", "kind": "macro", "op": "create",
+                  "payload": { "label": "一阶常系数母函数宏", "extension_kind": "bridge",
+                               "parameters": [{ "name": "r", "type": "Q", "role": "parameter" }],
+                               "contract": { "text": "$a_n = c r^n$" },
+                               "declaration": "$new:e.decl", "method_pattern": "$new:e.method",
+                               "expansion_refs": [{ "kind": "transport", "id": "$new:t.seq_fps" }, { "kind": "inference", "id": "$new:inf.inner" }],
+                               "trigger_cues": [{ "text": "移位消项求解一阶线性递推" }],
+                               "scope": "theory",
+                               "value_notes": { "compression_note": "4步折1步", "transfer_note": "任意 r", "pedagogical_note": "可展开" } } },
+                { "local_ref": "x.boundary", "kind": "macro", "op": "create",
+                  "payload": { "label": "外部CAS信任边界宏", "extension_kind": "interface", "parameters": [],
+                               "contract": { "text": "外包符号展开" }, "expansion_refs": [],
+                               "trust_boundary_note": "由 Sage 回执支撑", "evidence_refs": ["$new:ev.sage"], "scope": "document" } },
+                { "local_ref": "inf.inner", "kind": "inference", "op": "create",
+                  "payload": { "representation": "$new:r.fps", "conclusion": "$new:st.z", "premises": [], "aggregation": "AND",
+                               "level": "tactic_level", "operator_label": "直接闭合" } },
+                { "local_ref": "inf.join", "kind": "inference", "op": "create",
+                  "payload": { "representation": "$new:r.fps", "conclusion": "$new:st.root", "premises": ["$new:st.z", "$new:st.nz"], "aggregation": "AND",
+                               "level": "macro_level", "macro_ref": "$new:x.ogf", "operator_label": "分情况汇合",
+                               "witness_transition": "$new:tr.split", "expands_to": ["$new:inf.inner"] } },
+                { "local_ref": "e.proof", "kind": "semantic_entity", "op": "create",
+                  "payload": { "semantic_kind": "proof", "home_theory": "$new:e.th",
+                               "preferred_labels": [{ "lang": "zh", "label": "递推推理证明" }, { "lang": "en", "label": "Proof" }],
+                               "proof": { "target_declaration": "$new:e.decl", "proof_strategy_kind": "transport", "inference_refs": ["$new:inf.join"] } } }
+        ])
+        .as_array()
+        .unwrap()
+        .clone(),
+    );
+    let (ok, is_err) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e4-valid",
+            "rationale": "【正常建图】E4 D/T/X 端到端闭环（含双向/单向运输、宏展开、AND 推理与反例）",
+            "target_object": "t.seq_fps",
+            "serves": "exploration",
+            "proposed_objects": objs
+        }),
+    );
+    assert!(!is_err, "{ok}");
+    assert_eq!(ok["status"], "staged", "{ok}");
+
+    let sid = |k: &str| ok["staged_ids"][k].as_str().unwrap().to_owned();
+    let t_seq_id = sid("t.seq_fps");
+    let mac_id = sid("x.ogf");
+    let inf_id = sid("inf.join");
+    let r_seq_id = sid("r.seq");
+    let r_fps_id = sid("r.fps");
+    let st_root_id = sid("st.root");
+    let st_seq_id = sid("st.seq");
+    let t_eval_id = sid("t.fps_eval");
+    let st_z_id = sid("st.z");
+    let st_nz_id = sid("st.nz");
+    let e_proof_id = sid("e.proof");
+    let e_method_id = sid("e.method");
+
+    // graph.get: derived fields, direction_semantics, reuse_sites, extension_event.
+    let (got_t, _) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": t_seq_id, "scope": "investigation" }),
+    );
+    assert_eq!(
+        got_t["node"]["semantic"]["verification_status"], "computation_checked",
+        "{got_t}"
+    );
+    let (got_inf, _) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": inf_id, "scope": "investigation" }),
+    );
+    assert_eq!(
+        got_inf["node"]["semantic"]["certification_status"], "candidate",
+        "{got_inf}"
+    );
+    assert_eq!(
+        got_inf["node"]["direction_semantics"]["certificate_direction"],
+        "premises_to_goal"
+    );
+    assert_eq!(
+        got_inf["node"]["direction_semantics"]["search_direction"],
+        "goal_to_premises"
+    );
+    let (got_mac, _) = call(
+        &f.server,
+        "graph.get",
+        json!({ "node_id": mac_id, "scope": "investigation" }),
+    );
+    assert_eq!(got_mac["node"]["reuse_sites"], json!([inf_id]), "{got_mac}");
+    assert_eq!(
+        got_mac["node"]["extension_event"]["derivation"],
+        "map_object_revision"
+    );
+    assert_eq!(got_mac["node"]["semantic"]["validity"], "unverified");
+
+    // graph.neighborhood: Transport visible in heuristic; Inference visible in proof_local.
+    let (nb_h, _) = call(
+        &f.server,
+        "graph.neighborhood",
+        json!({ "node_id": t_seq_id, "preset": "heuristic", "scope": "investigation" }),
+    );
+    let h_rels: Vec<&str> = nb_h["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["relation"].as_str())
+        .collect();
+    assert!(
+        h_rels.contains(&"transports_from") && h_rels.contains(&"transports_to"),
+        "{h_rels:?}"
+    );
+    let (nb_pl, _) = call(
+        &f.server,
+        "graph.neighborhood",
+        json!({ "node_id": inf_id, "preset": "proof_local", "scope": "investigation" }),
+    );
+    let pl_rels: Vec<&str> = nb_pl["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["relation"].as_str())
+        .collect();
+    for rel in [
+        "has_premise",
+        "concludes",
+        "invokes_macro",
+        "witnessed_by",
+        "expands_to",
+        "has_inference",
+    ] {
+        assert!(pl_rels.contains(&rel), "missing {rel} in {pl_rels:?}");
+    }
+    let (nb_m, _) = call(
+        &f.server,
+        "graph.neighborhood",
+        json!({ "node_id": e_method_id, "preset": "semantic_only", "scope": "investigation" }),
+    );
+    let m_rels: Vec<&str> = nb_m["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["relation"].as_str())
+        .collect();
+    assert!(
+        m_rels.contains(&"implemented_by_macro"),
+        "missing implemented_by_macro in {m_rels:?}"
+    );
+    let _ = e_proof_id;
+
+    // workspace.search finds transport by label and macro by E-H2 trigger_cues in investigation scope.
+    let (sr_t, _) = call(
+        &f.server,
+        "workspace.search",
+        json!({ "query": "双程运输", "kinds": ["transport"], "scope": "investigation" }),
+    );
+    assert!(
+        sr_t["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["kind"] == "transport" && !g["hits"].as_array().unwrap().is_empty()),
+        "{sr_t}"
+    );
+    let (sr_m, _) = call(
+        &f.server,
+        "workspace.search",
+        json!({ "query": "移位消项", "kinds": ["macro"], "scope": "investigation" }),
+    );
+    assert!(
+        sr_m["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["kind"] == "macro" && !g["hits"].as_array().unwrap().is_empty()),
+        "{sr_m}"
+    );
+
+    // 2. Precheck negatives: forbidden_system_kind, forbidden_server_field, invalid_enum_value.
+    let (bad1, _) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e4-bad-precheck",
+            "rationale": "【纠错重连】E4 precheck 反向测试",
+            "proposed_objects": [
+                { "local_ref": "sys", "kind": "source_artifact", "op": "create", "payload": {} },
+                { "local_ref": "b.inf", "kind": "inference", "op": "create",
+                  "payload": { "representation": r_fps_id, "conclusion": st_root_id, "premises": [], "aggregation": "AND",
+                               "level": "tactic_level", "operator_label": "x", "certification_status": "certified" } },
+                { "local_ref": "b.tr", "kind": "transport", "op": "create",
+                  "payload": { "label": "x", "source_representation": r_seq_id, "target_representation": r_fps_id,
+                               "transport_tier": "invalid_tier", "forward_map": { "text": "x" } } },
+                { "local_ref": "b.mac", "kind": "macro", "op": "create",
+                  "payload": { "label": "x", "extension_kind": "bridge", "contract": { "text": "x" },
+                               "scope": "theory", "validity": "verified" } }
+            ]
+        }),
+    );
+    assert_eq!(bad1["status"], "blocked", "{bad1}");
+    let b1 = diag_codes(&bad1);
+    for expected in [
+        "forbidden_system_kind",
+        "forbidden_server_field",
+        "invalid_enum_value",
+    ] {
+        assert!(
+            b1.contains(&expected.to_owned()),
+            "missing {expected} in {b1:?}"
+        );
+    }
+
+    // 3. Planner negatives: self_cyclic_inference, cross_representation_inference,
+    //    inference_expansion_cycle, same_representation_transport, missing_reverse_map,
+    //    unidirectional_transport_reversal, unexpandable_macro, macro_cycle.
+    let (bad2, _) = call(
+        &f.server,
+        "propose_changes",
+        json!({
+            "request_id": "e4-bad-plan",
+            "rationale": "【纠错重连】E4 planner 反向测试",
+            "proposed_objects": [
+                { "local_ref": "i.self", "kind": "inference", "op": "create",
+                  "payload": { "representation": r_fps_id, "conclusion": st_root_id, "premises": [st_root_id], "aggregation": "AND",
+                               "level": "tactic_level", "operator_label": "loop" } },
+                { "local_ref": "i.xrep", "kind": "inference", "op": "create",
+                  "payload": { "representation": r_fps_id, "conclusion": st_root_id, "premises": [st_seq_id], "aggregation": "AND",
+                               "level": "tactic_level", "operator_label": "cross" } },
+                { "local_ref": "i.c1", "kind": "inference", "op": "create",
+                  "payload": { "representation": r_fps_id, "conclusion": st_root_id, "premises": [], "aggregation": "AND",
+                               "level": "tactic_level", "operator_label": "c1", "expands_to": ["$new:i.c2"] } },
+                { "local_ref": "i.c2", "kind": "inference", "op": "create",
+                  "payload": { "representation": r_fps_id, "conclusion": st_nz_id, "premises": [], "aggregation": "AND",
+                               "level": "tactic_level", "operator_label": "c2", "expands_to": ["$new:i.c1"] } },
+                { "local_ref": "t.bad", "kind": "transport", "op": "create",
+                  "payload": { "label": "bad", "source_representation": r_fps_id, "target_representation": r_fps_id,
+                               "transport_tier": "equivalence", "forward_map": { "text": "id" }, "reverse_map": null } },
+                { "local_ref": "tr.bad_rev", "kind": "proof_transition", "op": "create",
+                  "payload": { "transition_kind": "transport_step", "input_states": [st_root_id], "output_states": [st_z_id],
+                               "operator_label": "非法反转", "transport_ref": { "transport": t_eval_id, "direction": "reverse" } } },
+                { "local_ref": "m.empty", "kind": "macro", "op": "create",
+                  "payload": { "label": "blackbox", "extension_kind": "schema", "contract": { "text": "x" },
+                               "expansion_refs": [], "scope": "global" } },
+                { "local_ref": "m.cyc", "kind": "macro", "op": "create",
+                  "payload": { "label": "rec", "extension_kind": "bridge", "contract": { "text": "x" },
+                               "expansion_refs": [{ "kind": "inference", "id": "$new:i.mc" }], "scope": "theory" } },
+                { "local_ref": "i.mc", "kind": "inference", "op": "create",
+                  "payload": { "representation": r_fps_id, "conclusion": st_nz_id, "premises": [st_z_id], "aggregation": "AND",
+                               "level": "macro_level", "macro_ref": "$new:m.cyc", "operator_label": "call self" } }
+            ]
+        }),
+    );
+    assert_eq!(bad2["status"], "blocked", "{bad2}");
+    let b2 = diag_codes(&bad2);
+    for expected in [
+        "self_cyclic_inference",
+        "cross_representation_inference",
+        "inference_expansion_cycle",
+        "same_representation_transport",
+        "missing_reverse_map",
+        "unidirectional_transport_reversal",
+        "unexpandable_macro",
+        "macro_cycle",
+    ] {
+        assert!(
+            b2.contains(&expected.to_owned()),
+            "missing {expected} in {b2:?}"
+        );
+    }
+}

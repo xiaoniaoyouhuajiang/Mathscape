@@ -158,7 +158,17 @@ pub const SKETCH_GET: &str = "sketch.get";
 /// `default_profile` / `proof.formal_evidence_refs`, verifies `evidence.receipt_refs`
 /// against local Sage/Lean/Scene/Sketch stores, and extends `graph.get` /
 /// `graph.neighborhood` with the 3 node kinds, 7 relations, and `source_symbol_id`.
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/32";
+/// `/33`: EMIR E4 — `propose_changes` adds `inference` (D, AND-hyperedge),
+/// `transport` (T, E-D1 Option A), and `macro` (X, expandable, hook E-H2
+/// `trigger_cues`), opens `proof.inference_refs`, `method_pattern.macro_refs`,
+/// `proof_transition.transport_ref` (`unidirectional_transport_reversal`),
+/// expands `Debt.attached_to` & `FailureMode` (`step|branch|transport`),
+/// tightens `representation_core` edit whitelist (removes `carrier`/`binders`),
+/// rejects the 12 system-issued kinds with `forbidden_system_kind`;
+/// `workspace.search` adds `transport` & `macro` (indexing `trigger_cues`);
+/// `graph.get` / `graph.neighborhood` adds the 3 node kinds, 13 relations,
+/// `direction_semantics`, `reuse_sites`, and derived `extension_event`.
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/33";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -408,8 +418,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/32",
-        "5ee05ffe3dbe0ce7491e2a8ea0b1d0dc1aa811143244358125806ee503242c15",
+        "mathscape-mcp/33",
+        "19ccada1e23cb35d67ba127c99ad42276f60a9189615a671334c83451256f466",
     );
 
     #[test]

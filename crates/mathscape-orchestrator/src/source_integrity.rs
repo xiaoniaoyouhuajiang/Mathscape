@@ -104,6 +104,30 @@ pub fn object_title(o: &MapEditObject) -> Option<String> {
                 .map(|label| format!("理论适配器：{label}"))
                 .unwrap_or_else(|| "理论适配器".into()),
         ),
+        "Inference" => Some(
+            p["operator_label"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|label| format!("推理：{label}"))
+                .unwrap_or_else(|| "推理".into()),
+        ),
+        "Transport" => Some(
+            p["label"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|label| format!("跨表示运输：{label}"))
+                .unwrap_or_else(|| "跨表示运输".into()),
+        ),
+        "Macro" => Some(
+            p["label"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|label| format!("宏：{label}"))
+                .unwrap_or_else(|| "宏".into()),
+        ),
         _ => None,
     };
     if semantic.is_some() {

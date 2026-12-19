@@ -155,7 +155,7 @@ fn e1_subclasses_round_trip_and_reject_deferred_fields() {
         let decoded: SemanticPayload = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded.entity_kind(), EntityKind::SemanticEntity);
     }
-    // Deferred E4 fields stay rejected until their slice lands.
+    // E4 opens inference_refs and macro_refs; unknown fields stay rejected.
     assert!(
         serde_json::from_value::<ProofBody>(json!({
             "target_declaration": "mathscape:semantic-entity/d",
@@ -163,13 +163,21 @@ fn e1_subclasses_round_trip_and_reject_deferred_fields() {
             "outline_steps": [],
             "inference_refs": ["mathscape:inference/x"]
         }))
-        .is_err()
+        .is_ok()
     );
     assert!(
         serde_json::from_value::<MethodPatternBody>(json!({
             "input_contract": { "text": "a" },
             "output_contract": { "text": "b" },
             "macro_refs": ["mathscape:macro/x"]
+        }))
+        .is_ok()
+    );
+    assert!(
+        serde_json::from_value::<ProofBody>(json!({
+            "target_declaration": "mathscape:semantic-entity/d",
+            "proof_strategy_kind": "direct",
+            "future_unknown_field": true
         }))
         .is_err()
     );
@@ -460,6 +468,113 @@ fn e3_types_hooks_and_alignment_sources_round_trip() {
             "symbol_id": "g_of_t",
             "local_symbol": "g(t)",
             "target_expr": { "text": "$F(X)$" }
+        }))
+        .is_ok()
+    );
+}
+
+#[test]
+fn e4_types_hooks_and_identity_guards_round_trip() {
+    let inf: InferenceDraft = serde_json::from_value(json!({
+        "representation": "mathscape:representation-core/r1",
+        "conclusion": "mathscape:proof-state/root",
+        "premises": ["mathscape:proof-state/p1", "mathscape:proof-state/p2"],
+        "aggregation": "AND",
+        "level": "tactic_level",
+        "operator_label": "case split",
+        "witness_transition": "mathscape:proof-transition/tr1"
+    }))
+    .unwrap();
+    let inf_rec = SemanticPayload::Inference(InferenceRecord {
+        draft: inf,
+        certification_status: InferenceCertificationStatus::Candidate,
+        trust: semantic_trust(AlignmentStatus::Unmatched, &actor()),
+    });
+    assert_eq!(
+        serde_json::from_value::<SemanticPayload>(serde_json::to_value(&inf_rec).unwrap())
+            .unwrap()
+            .entity_kind(),
+        EntityKind::Inference
+    );
+
+    let tr: TransportDraft = serde_json::from_value(json!({
+        "label": "OGF equivalence",
+        "source_representation": "mathscape:representation-core/r_seq",
+        "target_representation": "mathscape:representation-core/r_fps",
+        "transport_tier": "equivalence",
+        "forward_map": { "text": "$a_n \\mapsto \\sum a_n x^n$" },
+        "reverse_map": { "text": "$A(x) \\mapsto [x^n]A(x)$" },
+        "preconditions": [{ "guard_id": "g1", "predicate": { "text": "same ring" } }],
+        "preserved_invariants": ["linearity"]
+    }))
+    .unwrap();
+    let tr_rec = SemanticPayload::Transport(TransportRecord {
+        draft: tr,
+        verification_status: TransportVerificationStatus::UnverifiedCandidate,
+        trust: semantic_trust(AlignmentStatus::Unmatched, &actor()),
+    });
+    assert_eq!(
+        serde_json::from_value::<SemanticPayload>(serde_json::to_value(&tr_rec).unwrap())
+            .unwrap()
+            .entity_kind(),
+        EntityKind::Transport
+    );
+
+    let mac: MacroDraft = serde_json::from_value(json!({
+        "label": "OGF order 1",
+        "extension_kind": "bridge",
+        "parameters": [{ "name": "r", "type": "Q", "role": "parameter" }],
+        "contract": { "text": "$a_n = c r^n$" },
+        "expansion_refs": [{ "kind": "transport", "id": "mathscape:transport/t1" }],
+        "trigger_cues": [{ "text": "first-order linear recurrence" }],
+        "scope": "theory",
+        "value_notes": { "compression_note": "4 steps -> 1" }
+    }))
+    .unwrap();
+    let mac_rec = SemanticPayload::Macro(MacroRecord {
+        draft: mac,
+        validity: MacroValidity::Unverified,
+        trust: semantic_trust(AlignmentStatus::Unmatched, &actor()),
+    });
+    assert_eq!(
+        serde_json::from_value::<SemanticPayload>(serde_json::to_value(&mac_rec).unwrap())
+            .unwrap()
+            .entity_kind(),
+        EntityKind::Macro
+    );
+
+    // Server-authored and identity fields are rejected on drafts and changes.
+    assert!(serde_json::from_value::<InferenceChanges>(json!({ "conclusion": "x" })).is_err());
+    assert!(serde_json::from_value::<InferenceChanges>(json!({ "aggregation": "AND" })).is_err());
+    assert!(
+        serde_json::from_value::<TransportChanges>(json!({ "transport_tier": "embedding" }))
+            .is_err()
+    );
+    assert!(serde_json::from_value::<MacroChanges>(json!({ "extension_kind": "schema" })).is_err());
+    assert!(
+        serde_json::from_value::<RepresentationCoreChanges>(json!({ "carrier": { "text": "X" } }))
+            .is_err()
+    );
+    assert!(serde_json::from_value::<RepresentationCoreChanges>(json!({ "binders": [] })).is_err());
+    // Extended FailureMode variants (E4.4).
+    for mode in [
+        "theorem",
+        "statement",
+        "route",
+        "step",
+        "branch",
+        "transport",
+    ] {
+        assert!(serde_json::from_value::<FailureMode>(json!(mode)).is_ok());
+    }
+    // ProofTransition optional transport_ref (E4.2).
+    assert!(
+        serde_json::from_value::<ProofTransitionDraft>(json!({
+            "transition_kind": "transport_step",
+            "input_states": ["mathscape:proof-state/s1"],
+            "output_states": ["mathscape:proof-state/s2"],
+            "operator_label": "extract coeff",
+            "transport_ref": { "transport": "mathscape:transport/t1", "direction": "reverse" }
         }))
         .is_ok()
     );

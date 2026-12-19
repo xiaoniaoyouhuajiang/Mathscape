@@ -153,4 +153,32 @@ describe("semantic claims (逐条对照)", () => {
     ]);
     expect(taClaims[0].anchors).toHaveLength(1);
   });
+
+  it("extracts checkable claims for E4 inference, transport, and macro objects", () => {
+    const infClaims = semanticClaims("inference", {
+      level: "tactic_level",
+      operator_label: "分情况汇合",
+    });
+    expect(infClaims).toHaveLength(1);
+    expect(infClaims[0].label).toBe("推理（AND）· tactic_level");
+
+    const trClaims = semanticClaims("transport", {
+      forward_map: { text: "$a_n \\mapsto \\sum a_n x^n$", evidence_spans: ["s1"] },
+      reverse_map: { text: "$A(x) \\mapsto [x^n]A(x)$" },
+      preconditions: [{ guard_id: "same_ring", predicate: { text: "同环" } }],
+      lost_information: [{ short: "丢弃收敛", claim: "仅保留形式系数" }],
+    }, [anchor("s1", "母函数")]);
+    expect(trClaims.map((c) => c.label)).toEqual([
+      "运输正向映射",
+      "运输反向映射",
+      "运输前置守卫 · same_ring",
+      "运输信息损失 · 丢弃收敛",
+    ]);
+    expect(trClaims[0].anchors).toHaveLength(1);
+
+    const macClaims = semanticClaims("macro", {
+      contract: { text: "$a_n = c r^n$" },
+    });
+    expect(macClaims.map((c) => c.label)).toEqual(["宏契约"]);
+  });
 });

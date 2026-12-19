@@ -35,9 +35,14 @@ export const debtStatusLabel = lookup({
   open: "还欠着", claimed_paid: "Agent 说已还清，待你确认", paid: "你已确认还清", waived: "你已免除", obsolete: "已失效",
 }, "未知状态");
 
-export const failureModeLabel = lookup({
-  theorem: "定理本身可能不成立", statement: "命题的说法可能不对", route: "证明路线可能走不通",
-}, "—");
+export const failureModeLabel = (value: string | null | undefined): string => {
+  if (value === "step") return t("semantic.e4.failureMode.step");
+  if (value === "branch") return t("semantic.e4.failureMode.branch");
+  if (value === "transport") return t("semantic.e4.failureMode.transport");
+  return lookup({
+    theorem: "定理本身可能不成立", statement: "命题的说法可能不对", route: "证明路线可能走不通",
+  }, "—")(value);
+};
 
 export const baselineStatusLabel = lookup({
   unchecked: "未核对", confirmed: "已在本机 mathlib 中找到", not_found: "本机 mathlib 中没找到",
@@ -82,11 +87,13 @@ export const SEMANTIC_PROPOSAL_KINDS = new Set([
   "semantic_entity", "alignment", "debt", "dialect_scope", "representation_core", "representation_binding",
   "proof_context", "proof_state", "proof_transition", "expression_candidate",
   "evidence", "operational_profile", "theory_adapter",
+  "inference", "transport", "macro",
 ]);
 export const SEMANTIC_DOMAIN_KINDS = new Set([
   "SemanticEntity", "Alignment", "Debt", "DialectScope", "RepresentationCore", "RepresentationBinding",
   "ProofContext", "ProofState", "ProofTransition", "ExpressionCandidate",
   "Evidence", "OperationalProfile", "TheoryAdapter",
+  "Inference", "Transport", "Macro",
 ]);
 
 export const PROOF_LOCAL_PROPOSAL_KINDS = new Set([
@@ -94,6 +101,9 @@ export const PROOF_LOCAL_PROPOSAL_KINDS = new Set([
 ]);
 export const E3_PROPOSAL_KINDS = new Set([
   "evidence", "operational_profile", "theory_adapter",
+]);
+export const E4_PROPOSAL_KINDS = new Set([
+  "inference", "transport", "macro",
 ]);
 
 export const semanticObjectNoun = (value: string | null | undefined): string => {
@@ -106,6 +116,9 @@ export const semanticObjectNoun = (value: string | null | undefined): string => 
   if (value === "evidence" || value === "Evidence") return t("semantic.kind.evidence");
   if (value === "operational_profile" || value === "OperationalProfile") return t("semantic.kind.operational_profile");
   if (value === "theory_adapter" || value === "TheoryAdapter") return t("semantic.kind.theory_adapter");
+  if (value === "inference" || value === "Inference") return t("semantic.kind.inference");
+  if (value === "transport" || value === "Transport") return t("semantic.kind.transport");
+  if (value === "macro" || value === "Macro") return t("semantic.kind.macro");
   return lookup({
     semantic_entity: "共享对象", alignment: "对齐线", debt: "一笔账", dialect_scope: "约定卡",
     SemanticEntity: "共享对象", Alignment: "对齐线", Debt: "一笔账", DialectScope: "约定卡",
@@ -228,6 +241,20 @@ export function e3PlainLabel(kind: string, payload: Json): string {
   }
   if (kind === "theory_adapter" || kind === "TheoryAdapter") {
     return str(payload.label)?.trim() || t("semantic.kind.theory_adapter");
+  }
+  return semanticObjectNoun(kind);
+}
+
+export function e4PlainLabel(kind: string, payload: Json): string {
+  if (kind === "inference" || kind === "Inference") {
+    const op = str(payload.operator_label)?.trim();
+    return op ? `AND · ${op}` : t("semantic.kind.inference");
+  }
+  if (kind === "transport" || kind === "Transport") {
+    return str(payload.label)?.trim() || t("semantic.kind.transport");
+  }
+  if (kind === "macro" || kind === "Macro") {
+    return str(payload.label)?.trim() || t("semantic.kind.macro");
   }
   return semanticObjectNoun(kind);
 }

@@ -189,6 +189,8 @@ export class InquiryDock {
   private newText = "";
   /** The map changed while the user was typing here; reload once they stop. */
   private refreshPending = false;
+  /** Rendered focus-capsule signature; skips DOM replacement when unchanged so clicks aren't swallowed mid-refresh. */
+  private capsuleKey: string | null = null;
 
   private mountKey(inquiryId: string, mountId: string): string {
     return `${inquiryId}\u0000${mountId}`;
@@ -474,16 +476,23 @@ export class InquiryDock {
     const view = this.focusedView();
     this.capsule.classList.toggle("is-visible", view !== null);
     if (!view) {
+      this.capsuleKey = null;
       this.capsule.replaceChildren();
       return;
     }
+    const { parentLabel, label } = focusCapsuleParts(view, this.board?.inquiries ?? []);
+    const shortLabel = summary(label);
+    const lensOn = this.lensId === view.inquiry_id;
+    const eyebrow = t("inquiry.focus.eyebrow");
+    const key = JSON.stringify([eyebrow, view.inquiry_id, parentLabel ?? "", shortLabel, view.mode, lensOn]);
+    if (!pulse && this.capsuleKey === key && this.capsule.firstElementChild) return;
+    this.capsuleKey = key;
     const capsule = el("div", "inquiry-focus-capsule");
     capsule.setAttribute("role", "group");
     capsule.setAttribute("aria-label", t("inquiry.focus.label"));
     const main = button("", "inquiry-focus-main", () => void this.expand());
     main.title = t("inquiry.focus.switch");
-    const { parentLabel, label } = focusCapsuleParts(view, this.board?.inquiries ?? []);
-    main.append(el("span", "inquiry-focus-eyebrow", t("inquiry.focus.eyebrow")));
+    main.append(el("span", "inquiry-focus-eyebrow", eyebrow));
     if (parentLabel) {
       main.append(
         el("span", "inquiry-focus-parent", parentLabel),
@@ -491,11 +500,13 @@ export class InquiryDock {
       );
     }
     main.append(
-      el("span", "inquiry-focus-text", summary(label)),
+      el("span", "inquiry-focus-text", shortLabel),
       el("span", `inquiry-mode-chip mode-${view.mode}`, modeLabel(view.mode)),
     );
-    const lensOn = this.lensId === view.inquiry_id;
-    const lens = button(t("inquiry.lens.capsule"), `inquiry-focus-lens${lensOn ? " is-on" : ""}`, () => this.toggleLens(view));
+    const lens = button(t("inquiry.lens.capsule"), `inquiry-focus-lens${lensOn ? " is-on" : ""}`, () => {
+      const current = this.focusedView();
+      if (current) this.toggleLens(current);
+    });
     lens.setAttribute("aria-pressed", String(lensOn));
     lens.title = lensOn ? t("inquiry.lens.hide") : t("inquiry.lens.showTitle");
     const clear = button("×", "inquiry-focus-clear", () => this.setFocus(null, false));

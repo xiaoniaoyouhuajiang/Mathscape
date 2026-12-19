@@ -17,7 +17,7 @@ fn fail(id: &str, code: &str, message: impl Into<String>) -> ImpactDiagnostic {
     }
 }
 
-pub const SEMANTIC_KINDS: [&str; 13] = [
+pub const SEMANTIC_KINDS: [&str; 16] = [
     "SemanticEntity",
     "Alignment",
     "Debt",
@@ -31,6 +31,9 @@ pub const SEMANTIC_KINDS: [&str; 13] = [
     "Evidence",
     "OperationalProfile",
     "TheoryAdapter",
+    "Inference",
+    "Transport",
+    "Macro",
 ];
 
 /// Derives a deterministic, URL-fragment-safe `symbol_id` from a `LocalSymbolEntry::symbol`
@@ -202,6 +205,7 @@ fn object_guard_ids(obj: &MapEditObject) -> BTreeSet<String> {
             &p["method_pattern"]["applicability_guards"],
         ],
         "TheoryAdapter" => vec![&p["required_guards"], &p["inverse_guards"]],
+        "Transport" => vec![&p["preconditions"]],
         _ => vec![],
     };
     for list in lists {
@@ -613,6 +617,12 @@ pub fn apply(
                     };
                     pr.formal_evidence_refs = evs.clone();
                 }
+                if let Some(infs) = &changes.inference_refs {
+                    let Some(pr) = entity.draft.proof.as_mut() else {
+                        return Err(fail(&id, "invalid_arg", "只有 proof 有 inference_refs"));
+                    };
+                    pr.inference_refs = infs.clone();
+                }
                 if let Some(steps) = &changes.skeleton_steps {
                     let Some(mp) = entity.draft.method_pattern.as_mut() else {
                         return Err(fail(
@@ -652,6 +662,16 @@ pub fn apply(
                         ));
                     };
                     mp.uses_representations = reps.clone();
+                }
+                if let Some(macros) = &changes.macro_refs {
+                    let Some(mp) = entity.draft.method_pattern.as_mut() else {
+                        return Err(fail(
+                            &id,
+                            "invalid_arg",
+                            "只有 method_pattern 有 macro_refs",
+                        ));
+                    };
+                    mp.macro_refs = macros.clone();
                 }
                 store(
                     out,
@@ -846,15 +866,9 @@ pub fn apply(
                     core.draft.aliases = aliases.clone();
                 }
                 changes.plain_label.apply_to(&mut core.draft.plain_label);
-                if let Some(carrier) = &changes.carrier {
-                    core.draft.carrier = carrier.clone();
-                }
                 changes
                     .represented_object
                     .apply_to(&mut core.draft.represented_object);
-                if let Some(binders) = &changes.binders {
-                    core.draft.binders = binders.clone();
-                }
                 if let Some(operations) = &changes.operations {
                     core.draft.operations = operations.clone();
                 }
@@ -1034,6 +1048,7 @@ pub fn apply(
                 if let Some(v) = &changes.evidence_refs {
                     tr.draft.evidence_refs = v.clone();
                 }
+                changes.transport_ref.apply_to(&mut tr.draft.transport_ref);
                 changes.plain_note.apply_to(&mut tr.draft.plain_note);
                 tr.trust = semantic_trust(AlignmentStatus::Unmatched, actor);
                 store(out, "ProofTransition", SemanticPayload::ProofTransition(tr));
@@ -1203,6 +1218,131 @@ pub fn apply(
                     "TheoryAdapter",
                     SemanticPayload::TheoryAdapter(adapter),
                 );
+            }
+            UserChangeOperation::CreateInference { draft, .. } => {
+                store(
+                    out,
+                    "Inference",
+                    SemanticPayload::Inference(InferenceRecord {
+                        draft: draft.clone(),
+                        certification_status: InferenceCertificationStatus::Candidate,
+                        trust: semantic_trust(AlignmentStatus::Unmatched, actor),
+                    }),
+                );
+            }
+            UserChangeOperation::EditInference { changes, .. } => {
+                expect_kind(out, "Inference")?;
+                let mut inf: InferenceRecord =
+                    semantic(out).map_err(|e| fail(&id, "invalid_object", e))?;
+                if let Some(level) = changes.level {
+                    inf.draft.level = level;
+                }
+                if let Some(label) = &changes.operator_label {
+                    inf.draft.operator_label = label.clone();
+                }
+                changes.macro_ref.apply_to(&mut inf.draft.macro_ref);
+                changes
+                    .witness_transition
+                    .apply_to(&mut inf.draft.witness_transition);
+                if let Some(v) = &changes.expands_to {
+                    inf.draft.expands_to = v.clone();
+                }
+                if let Some(v) = &changes.evidence_refs {
+                    inf.draft.evidence_refs = v.clone();
+                }
+                changes.plain_note.apply_to(&mut inf.draft.plain_note);
+                inf.trust = semantic_trust(AlignmentStatus::Unmatched, actor);
+                store(out, "Inference", SemanticPayload::Inference(inf));
+            }
+            UserChangeOperation::CreateTransport { draft, .. } => {
+                store(
+                    out,
+                    "Transport",
+                    SemanticPayload::Transport(TransportRecord {
+                        draft: draft.clone(),
+                        verification_status: TransportVerificationStatus::UnverifiedCandidate,
+                        trust: semantic_trust(AlignmentStatus::Unmatched, actor),
+                    }),
+                );
+            }
+            UserChangeOperation::EditTransport { changes, .. } => {
+                expect_kind(out, "Transport")?;
+                let mut tr: TransportRecord =
+                    semantic(out).map_err(|e| fail(&id, "invalid_object", e))?;
+                if let Some(v) = &changes.label {
+                    tr.draft.label = v.clone();
+                }
+                if let Some(v) = &changes.forward_map {
+                    tr.draft.forward_map = v.clone();
+                }
+                changes.reverse_map.apply_to(&mut tr.draft.reverse_map);
+                changes.source_schema.apply_to(&mut tr.draft.source_schema);
+                changes.target_schema.apply_to(&mut tr.draft.target_schema);
+                if let Some(v) = &changes.preconditions {
+                    tr.draft.preconditions = v.clone();
+                }
+                if let Some(v) = &changes.preserved_invariants {
+                    tr.draft.preserved_invariants = v.clone();
+                }
+                if let Some(v) = &changes.lost_information {
+                    tr.draft.lost_information = v.clone();
+                }
+                if let Some(v) = &changes.exclusions {
+                    tr.draft.exclusions = v.clone();
+                }
+                if let Some(v) = &changes.rebuild_evidence_refs {
+                    tr.draft.rebuild_evidence_refs = v.clone();
+                }
+                if let Some(v) = &changes.reverse_evidence_refs {
+                    tr.draft.reverse_evidence_refs = v.clone();
+                }
+                if let Some(v) = &changes.witness_transitions {
+                    tr.draft.witness_transitions = v.clone();
+                }
+                changes.plain_note.apply_to(&mut tr.draft.plain_note);
+                tr.trust = semantic_trust(AlignmentStatus::Unmatched, actor);
+                store(out, "Transport", SemanticPayload::Transport(tr));
+            }
+            UserChangeOperation::CreateMacro { draft, .. } => {
+                store(
+                    out,
+                    "Macro",
+                    SemanticPayload::Macro(MacroRecord {
+                        draft: draft.clone(),
+                        validity: MacroValidity::Unverified,
+                        trust: semantic_trust(AlignmentStatus::Unmatched, actor),
+                    }),
+                );
+            }
+            UserChangeOperation::EditMacro { changes, .. } => {
+                expect_kind(out, "Macro")?;
+                let mut mac: MacroRecord =
+                    semantic(out).map_err(|e| fail(&id, "invalid_object", e))?;
+                if let Some(v) = &changes.label {
+                    mac.draft.label = v.clone();
+                }
+                changes.declaration.apply_to(&mut mac.draft.declaration);
+                changes
+                    .method_pattern
+                    .apply_to(&mut mac.draft.method_pattern);
+                if let Some(v) = &changes.expansion_refs {
+                    mac.draft.expansion_refs = v.clone();
+                }
+                changes
+                    .trust_boundary_note
+                    .apply_to(&mut mac.draft.trust_boundary_note);
+                if let Some(v) = &changes.trigger_cues {
+                    mac.draft.trigger_cues = v.clone();
+                }
+                if let Some(v) = changes.scope {
+                    mac.draft.scope = v;
+                }
+                changes.value_notes.apply_to(&mut mac.draft.value_notes);
+                if let Some(v) = &changes.evidence_refs {
+                    mac.draft.evidence_refs = v.clone();
+                }
+                mac.trust = semantic_trust(AlignmentStatus::Unmatched, actor);
+                store(out, "Macro", SemanticPayload::Macro(mac));
             }
             UserChangeOperation::SetAlignmentReview { status, note, .. } => {
                 expect_kind(out, "Alignment")?;
@@ -1450,9 +1590,26 @@ pub fn write_rank(final_map: &BTreeMap<String, MapEditObject>, o: &MapEditObject
             (6, depth)
         }
         "Alignment" | "RepresentationBinding" => (7, 0),
-        "Evidence" => (8, 0),
-        "Debt" => (9, 0),
-        _ => (10, 0),
+        "Transport" => (7, 1),
+        "Macro" => (7, 2),
+        "Inference" => {
+            let mut depth = 0;
+            let mut seen = BTreeSet::from([o.object_id.clone()]);
+            let mut frontier = strings(&o.payload["payload"]["expands_to"]);
+            while !frontier.is_empty() && depth < 64 {
+                depth += 1;
+                frontier = frontier
+                    .into_iter()
+                    .filter(|id| seen.insert(id.clone()))
+                    .filter_map(|id| final_map.get(&id))
+                    .flat_map(|inf| strings(&inf.payload["payload"]["expands_to"]))
+                    .collect();
+            }
+            (8, depth)
+        }
+        "Evidence" => (9, 0),
+        "Debt" => (10, 0),
+        _ => (11, 0),
     }
 }
 
@@ -1595,6 +1752,13 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
             {
                 add(v, "evidence_ref");
             }
+            for v in p["proof"]["inference_refs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                add(v, "inference");
+            }
             for v in p["method_pattern"]["instance_refs"]
                 .as_array()
                 .into_iter()
@@ -1608,6 +1772,13 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
                 .flatten()
             {
                 add(v, "representation_target");
+            }
+            for v in p["method_pattern"]["macro_refs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                add(v, "macro");
             }
             let mut texts = vec![];
             for key in ["statement", "definiens"] {
@@ -1858,6 +2029,14 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
             for v in p["evidence_refs"].as_array().into_iter().flatten() {
                 add(v, "evidence_ref");
             }
+            if let Some(tr_ref) = p["transport_ref"].as_object() {
+                if let Some(t) = tr_ref.get("transport") {
+                    add(t, "transport");
+                }
+                if let Some(rt) = tr_ref.get("reverse_transport") {
+                    add(rt, "transport");
+                }
+            }
         }
         "ExpressionCandidate" => {
             add(&p["dialect_scope"], "dialect_scope");
@@ -1905,6 +2084,83 @@ pub fn references(o: &MapEditObject) -> Vec<(String, String)> {
                 text_spans(t, &mut out);
             }
         }
+        "Inference" => {
+            add(&p["representation"], "representation_target");
+            add(&p["conclusion"], "proof_state");
+            for v in p["premises"].as_array().into_iter().flatten() {
+                add(v, "proof_state");
+            }
+            add(&p["macro_ref"], "macro");
+            add(&p["witness_transition"], "proof_transition");
+            for v in p["expands_to"].as_array().into_iter().flatten() {
+                add(v, "inference");
+            }
+            for v in p["evidence_refs"].as_array().into_iter().flatten() {
+                add(v, "evidence_ref");
+            }
+        }
+        "Transport" => {
+            add(&p["source_representation"], "representation_target");
+            add(&p["target_representation"], "representation_target");
+            for v in p["rebuild_evidence_refs"].as_array().into_iter().flatten() {
+                add(v, "evidence_ref");
+            }
+            for v in p["reverse_evidence_refs"].as_array().into_iter().flatten() {
+                add(v, "evidence_ref");
+            }
+            for v in p["witness_transitions"].as_array().into_iter().flatten() {
+                add(v, "proof_transition");
+            }
+            for v in p["lost_information"].as_array().into_iter().flatten() {
+                add(&v["see_also"], "see_also");
+            }
+            let mut texts = vec![
+                p["forward_map"].clone(),
+                p["reverse_map"].clone(),
+                p["source_schema"].clone(),
+                p["target_schema"].clone(),
+            ];
+            for g in p["preconditions"].as_array().into_iter().flatten() {
+                texts.push(g["predicate"].clone());
+                for v in g["evidence_spans"].as_array().into_iter().flatten() {
+                    add(v, "evidence_span");
+                }
+            }
+            for ex in p["exclusions"].as_array().into_iter().flatten() {
+                texts.push(ex["case"].clone());
+                for v in ex["evidence_spans"].as_array().into_iter().flatten() {
+                    add(v, "evidence_span");
+                }
+                for v in ex["evidence_refs"].as_array().into_iter().flatten() {
+                    add(v, "evidence_ref");
+                }
+            }
+            for t in &texts {
+                text_spans(t, &mut out);
+            }
+        }
+        "Macro" => {
+            add(&p["declaration"], "defining_declaration");
+            add(&p["method_pattern"], "method_pattern_used");
+            for entry in p["expansion_refs"].as_array().into_iter().flatten() {
+                let role = match entry["kind"].as_str() {
+                    Some("proof_transition") => "proof_transition",
+                    Some("inference") => "inference",
+                    Some("transport") => "transport",
+                    Some("evidence") => "evidence_ref",
+                    _ => continue,
+                };
+                add(&entry["id"], role);
+            }
+            for v in p["evidence_refs"].as_array().into_iter().flatten() {
+                add(v, "evidence_ref");
+            }
+            let mut texts = vec![p["contract"].clone()];
+            texts.extend(p["trigger_cues"].as_array().cloned().unwrap_or_default());
+            for t in &texts {
+                text_spans(t, &mut out);
+            }
+        }
         _ => {}
     }
     out
@@ -1934,6 +2190,9 @@ pub fn expected_kinds(role: &str) -> &'static [&'static str] {
         "adapter_evidence_ref" => &["Evidence", "SourceSpan"],
         "operational_profile" => &["OperationalProfile"],
         "theory_adapter" => &["TheoryAdapter"],
+        "inference" => &["Inference"],
+        "transport" => &["Transport"],
+        "macro" => &["Macro"],
         "adapter_source" => &["DialectScope", "SemanticEntity"],
         "evidence_supports" => &[
             "SemanticEntity",
@@ -1941,6 +2200,9 @@ pub fn expected_kinds(role: &str) -> &'static [&'static str] {
             "RepresentationBinding",
             "ProofTransition",
             "TheoryAdapter",
+            "Inference",
+            "Transport",
+            "Macro",
             "Debt",
         ],
         "alignment_source" => &[
@@ -1964,6 +2226,10 @@ pub fn expected_kinds(role: &str) -> &'static [&'static str] {
             "Evidence",
             "TheoryAdapter",
             "OperationalProfile",
+            "Inference",
+            "Transport",
+            "Macro",
+            "SourceSemanticUnit",
         ],
         _ => &[],
     }
@@ -2329,11 +2595,14 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                             let has_transitions = pr["transition_refs"]
                                 .as_array()
                                 .is_some_and(|items| !items.is_empty());
-                            if !has_outline && !has_transitions {
+                            let has_inferences = pr["inference_refs"]
+                                .as_array()
+                                .is_some_and(|items| !items.is_empty());
+                            if !has_outline && !has_transitions && !has_inferences {
                                 out.push(fail(
                                     id,
                                     "empty_outline_steps",
-                                    "共享证明（proof）至少需要一条 outline_steps 或 transition_refs",
+                                    "共享证明（proof）至少需要一条 outline_steps、transition_refs 或 inference_refs",
                                 ));
                             } else if has_outline {
                                 validate_outline_steps(
@@ -2394,6 +2663,18 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                                     ));
                                 }
                             }
+                            let mut seen_infs = BTreeSet::new();
+                            for raw in pr["inference_refs"].as_array().into_iter().flatten() {
+                                if let Some(iid) = raw.as_str()
+                                    && !seen_infs.insert(iid)
+                                {
+                                    out.push(fail(
+                                        id,
+                                        "invalid_arg",
+                                        format!("proof.inference_refs 重复引用了：{iid}"),
+                                    ));
+                                }
+                            }
                         }
                     }
                     "method_pattern" => {
@@ -2435,6 +2716,18 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                                 .is_some_and(|items| items.iter().any(|item| blank(&item["text"])))
                             {
                                 out.push(missing("method_pattern.trigger_cues[].text"));
+                            }
+                            let mut seen_macros = BTreeSet::new();
+                            for raw in mp["macro_refs"].as_array().into_iter().flatten() {
+                                if let Some(mid) = raw.as_str()
+                                    && !seen_macros.insert(mid)
+                                {
+                                    out.push(fail(
+                                        id,
+                                        "invalid_arg",
+                                        format!("method_pattern.macro_refs 重复引用了：{mid}"),
+                                    ));
+                                }
                             }
                             let instances = mp["instance_refs"].as_array();
                             if instances.is_none_or(Vec::is_empty) {
@@ -3178,6 +3471,66 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                         }
                     }
                 }
+                if let Some(tr_ref) = p["transport_ref"].as_object() {
+                    let tid = tr_ref
+                        .get("transport")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if tid.trim().is_empty() {
+                        out.push(missing("transport_ref.transport"));
+                    } else if let Some(t_obj) = final_map
+                        .get(tid)
+                        .filter(|o| active(o) && o.kind == "Transport")
+                    {
+                        let tp = &t_obj.payload["payload"];
+                        let t_src = tp["source_representation"].as_str().unwrap_or("");
+                        let t_dst = tp["target_representation"].as_str().unwrap_or("");
+                        let rev_tid = tr_ref
+                            .get("reverse_transport")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty());
+                        let mut has_valid_rev_transport = false;
+                        if let Some(rtid) = rev_tid
+                            && let Some(rt_obj) = final_map
+                                .get(rtid)
+                                .filter(|o| active(o) && o.kind == "Transport")
+                        {
+                            let rtp = &rt_obj.payload["payload"];
+                            if rtp["source_representation"].as_str() == Some(t_dst)
+                                && rtp["target_representation"].as_str() == Some(t_src)
+                            {
+                                has_valid_rev_transport = true;
+                            } else {
+                                out.push(fail(
+                                    id,
+                                    "unidirectional_transport_reversal",
+                                    format!(
+                                        "transport_ref.reverse_transport ({rtid}) 的端点必须与原 transport ({tid}) 严格相反"
+                                    ),
+                                ));
+                            }
+                        }
+                        if tr_ref.get("direction").and_then(Value::as_str) == Some("reverse")
+                            && tp["transport_tier"].as_str() != Some("equivalence")
+                        {
+                            let has_backed_reverse_map = !tp["reverse_map"].is_null()
+                                && !blank(&tp["reverse_map"]["text"])
+                                && tp["reverse_evidence_refs"]
+                                    .as_array()
+                                    .is_some_and(|items| !items.is_empty());
+                            if !has_backed_reverse_map && !has_valid_rev_transport {
+                                out.push(fail(
+                                    id,
+                                    "unidirectional_transport_reversal",
+                                    format!(
+                                        "不能直接反向使用非 equivalence 运输 {tid}：需要带 reverse_evidence_refs 的 reverse_map，或显式提供反向 reverse_transport"
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                }
             }
             "ExpressionCandidate" => {
                 if blank(&p["surface_latex"]) {
@@ -3554,6 +3907,251 @@ pub fn graph_diagnostics(final_map: &BTreeMap<String, MapEditObject>) -> Vec<Imp
                     ));
                 }
             }
+            "Inference" => {
+                if blank(&p["operator_label"]) {
+                    out.push(missing("operator_label"));
+                }
+                let rep = p["representation"].as_str().unwrap_or("");
+                let concl = p["conclusion"].as_str().unwrap_or("");
+                let mut seen_premises = BTreeSet::new();
+                for raw in p["premises"].as_array().into_iter().flatten() {
+                    if let Some(pid) = raw.as_str() {
+                        if pid == concl && !concl.is_empty() {
+                            out.push(fail(
+                                id,
+                                "self_cyclic_inference",
+                                format!(
+                                    "inference 的 conclusion ({concl}) 不能同时出现在 premises 中"
+                                ),
+                            ));
+                        }
+                        if !seen_premises.insert(pid) {
+                            out.push(fail(
+                                id,
+                                "invalid_arg",
+                                format!("inference.premises 重复引用了：{pid}"),
+                            ));
+                        }
+                        if let Some(st_rep) = state_representation(final_map, pid)
+                            && !rep.is_empty()
+                            && st_rep != rep
+                        {
+                            out.push(fail(
+                                id,
+                                "cross_representation_inference",
+                                format!(
+                                    "前提状态 {pid} 属于表示核 {st_rep}，与 inference.representation ({rep}) 不一致；跨表示请改用 transport"
+                                ),
+                            ));
+                        }
+                    }
+                }
+                if !concl.is_empty()
+                    && let Some(st_rep) = state_representation(final_map, concl)
+                    && !rep.is_empty()
+                    && st_rep != rep
+                {
+                    out.push(fail(
+                        id,
+                        "cross_representation_inference",
+                        format!(
+                            "结论状态 {concl} 属于表示核 {st_rep}，与 inference.representation ({rep}) 不一致；跨表示请改用 transport"
+                        ),
+                    ));
+                }
+                if p["level"].as_str() == Some("macro_level") && blank(&p["macro_ref"]) {
+                    out.push(missing("macro_ref（level = macro_level 时必填）"));
+                }
+                let mut seen_exp = BTreeSet::new();
+                for raw in p["expands_to"].as_array().into_iter().flatten() {
+                    if let Some(eid) = raw.as_str()
+                        && !seen_exp.insert(eid)
+                    {
+                        out.push(fail(
+                            id,
+                            "invalid_arg",
+                            format!("inference.expands_to 重复引用了：{eid}"),
+                        ));
+                    }
+                }
+                if inference_expansion_in_cycle(final_map, id) {
+                    out.push(fail(
+                        id,
+                        "inference_expansion_cycle",
+                        "inference.expands_to 展开链存在环路",
+                    ));
+                }
+                let mut seen_evs = BTreeSet::new();
+                for raw in p["evidence_refs"].as_array().into_iter().flatten() {
+                    if let Some(eid) = raw.as_str()
+                        && !seen_evs.insert(eid)
+                    {
+                        out.push(fail(
+                            id,
+                            "invalid_arg",
+                            format!("inference.evidence_refs 重复引用了：{eid}"),
+                        ));
+                    }
+                }
+            }
+            "Transport" => {
+                if blank(&p["label"]) {
+                    out.push(missing("label"));
+                }
+                if blank(&p["forward_map"]["text"]) {
+                    out.push(missing("forward_map.text"));
+                }
+                let src = p["source_representation"].as_str().unwrap_or("");
+                let dst = p["target_representation"].as_str().unwrap_or("");
+                if !src.is_empty() && src == dst {
+                    out.push(fail(
+                        id,
+                        "same_representation_transport",
+                        "transport.source_representation 与 target_representation 不能相同；同表示内请使用 inference",
+                    ));
+                }
+                let rev_missing = p["reverse_map"].is_null() || blank(&p["reverse_map"]["text"]);
+                if p["transport_tier"].as_str() == Some("equivalence") && rev_missing {
+                    out.push(fail(
+                        id,
+                        "missing_reverse_map",
+                        "transport_tier = equivalence 必须同时提供非空的 forward_map 与 reverse_map",
+                    ));
+                } else if !p["reverse_map"].is_null() && blank(&p["reverse_map"]["text"]) {
+                    out.push(missing("reverse_map.text"));
+                }
+                validate_guards(id, &p["preconditions"], "preconditions", &mut out);
+                if p["preserved_invariants"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(blank))
+                {
+                    out.push(fail(
+                        id,
+                        "invalid_arg",
+                        "preserved_invariants 不能包含空字符串",
+                    ));
+                }
+                for ex in p["exclusions"].as_array().into_iter().flatten() {
+                    if blank(&ex["case"]["text"]) || blank(&ex["reason"]) {
+                        out.push(missing("exclusions[].case.text 与 exclusions[].reason"));
+                    }
+                    let mut seen_ex_ev = BTreeSet::new();
+                    for raw in ex["evidence_refs"].as_array().into_iter().flatten() {
+                        if let Some(eid) = raw.as_str()
+                            && !seen_ex_ev.insert(eid)
+                        {
+                            out.push(fail(
+                                id,
+                                "invalid_arg",
+                                format!("exclusions[].evidence_refs 重复引用了：{eid}"),
+                            ));
+                        }
+                    }
+                }
+                for field in [
+                    "rebuild_evidence_refs",
+                    "reverse_evidence_refs",
+                    "witness_transitions",
+                ] {
+                    let mut seen = BTreeSet::new();
+                    for raw in p[field].as_array().into_iter().flatten() {
+                        if let Some(rid) = raw.as_str()
+                            && !seen.insert(rid)
+                        {
+                            out.push(fail(
+                                id,
+                                "invalid_arg",
+                                format!("transport.{field} 重复引用了：{rid}"),
+                            ));
+                        }
+                    }
+                }
+            }
+            "Macro" => {
+                if blank(&p["label"]) {
+                    out.push(missing("label"));
+                }
+                if blank(&p["contract"]["text"]) {
+                    out.push(missing("contract.text"));
+                }
+                if let Some(did) = p["declaration"].as_str()
+                    && final_map
+                        .get(did)
+                        .filter(|o| active(o))
+                        .and_then(semantic_kind_of)
+                        .is_some_and(|k| k != "declaration")
+                {
+                    out.push(fail(
+                        id,
+                        "invalid_reference_kind",
+                        "macro.declaration 必须指向 declaration",
+                    ));
+                }
+                if let Some(mid) = p["method_pattern"].as_str()
+                    && final_map
+                        .get(mid)
+                        .filter(|o| active(o))
+                        .and_then(semantic_kind_of)
+                        .is_some_and(|k| k != "method_pattern")
+                {
+                    out.push(fail(
+                        id,
+                        "invalid_reference_kind",
+                        "macro.method_pattern 必须指向 method_pattern",
+                    ));
+                }
+                let exp_refs = p["expansion_refs"].as_array().cloned().unwrap_or_default();
+                let mut seen_exp = BTreeSet::new();
+                for entry in &exp_refs {
+                    let ek = entry["kind"].as_str().unwrap_or("");
+                    let eid = entry["id"].as_str().map(str::trim).unwrap_or("");
+                    if eid.is_empty() {
+                        out.push(missing("expansion_refs[].id"));
+                    } else if !seen_exp.insert((ek.to_owned(), eid.to_owned())) {
+                        out.push(fail(
+                            id,
+                            "invalid_arg",
+                            format!("macro.expansion_refs 重复引用了：{ek}:{eid}"),
+                        ));
+                    }
+                }
+                let has_trust_boundary = !blank(&p["trust_boundary_note"])
+                    && p["evidence_refs"]
+                        .as_array()
+                        .is_some_and(|items| !items.is_empty());
+                if exp_refs.is_empty() && !has_trust_boundary {
+                    out.push(fail(
+                        id,
+                        "unexpandable_macro",
+                        "macro.expansion_refs 为空时，必须同时提供 trust_boundary_note 与非空 evidence_refs",
+                    ));
+                }
+                if macro_in_cycle(final_map, id) {
+                    out.push(fail(
+                        id,
+                        "macro_cycle",
+                        "macro 展开链（Macro -> Inference -> macro_ref）存在环路",
+                    ));
+                }
+                if p["trigger_cues"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| blank(&item["text"])))
+                {
+                    out.push(missing("macro.trigger_cues[].text"));
+                }
+                let mut seen_evs = BTreeSet::new();
+                for raw in p["evidence_refs"].as_array().into_iter().flatten() {
+                    if let Some(eid) = raw.as_str()
+                        && !seen_evs.insert(eid)
+                    {
+                        out.push(fail(
+                            id,
+                            "invalid_arg",
+                            format!("macro.evidence_refs 重复引用了：{eid}"),
+                        ));
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -3659,32 +4257,65 @@ pub fn distinct_method_instance_keys(
     keys
 }
 
-/// Recomputes server-authored derived fields on active `SemanticEntity` rows
-/// (`structural_completeness` on `proof`, `promotion_status` on `method_pattern`)
-/// without disturbing unrelated objects or identical values.
+/// Recomputes server-authored derived fields on active semantic rows
+/// (`structural_completeness` on `proof`, `promotion_status` on `method_pattern`,
+/// `certification_status` on `Inference`, `verification_status` on `Transport`,
+/// `validity` on `Macro`) without disturbing unrelated objects or identical values.
 pub fn refresh_derived_semantic_fields(final_map: &mut BTreeMap<String, MapEditObject>) {
     let mut updates: Vec<(String, &'static str, &'static str)> = Vec::new();
     for (id, o) in final_map.iter() {
-        if o.kind != "SemanticEntity" || !active(o) {
+        if !active(o) {
             continue;
         }
         let p = &o.payload["payload"];
-        match p["semantic_kind"].as_str() {
-            Some("proof") => {
-                let desired = derive_proof_completeness(final_map, &p["proof"]);
-                if p["structural_completeness"].as_str() != Some(desired) {
-                    updates.push((id.clone(), "structural_completeness", desired));
+        match o.kind.as_str() {
+            "SemanticEntity" => match p["semantic_kind"].as_str() {
+                Some("proof") => {
+                    let desired = derive_proof_completeness(final_map, &p["proof"]);
+                    if p["structural_completeness"].as_str() != Some(desired) {
+                        updates.push((id.clone(), "structural_completeness", desired));
+                    }
+                }
+                Some("method_pattern") => {
+                    let refs = strings(&p["method_pattern"]["instance_refs"]);
+                    let desired = if distinct_method_instance_keys(final_map, &refs).len() >= 2 {
+                        "promoted_multi_instance"
+                    } else {
+                        "candidate_single_instance"
+                    };
+                    if p["promotion_status"].as_str() != Some(desired) {
+                        updates.push((id.clone(), "promotion_status", desired));
+                    }
+                }
+                _ => {}
+            },
+            "Inference" => {
+                let desired = if has_kernel_certificate(final_map, &strings(&p["evidence_refs"])) {
+                    "certified"
+                } else {
+                    "candidate"
+                };
+                if p["certification_status"].as_str() != Some(desired) {
+                    updates.push((id.clone(), "certification_status", desired));
                 }
             }
-            Some("method_pattern") => {
-                let refs = strings(&p["method_pattern"]["instance_refs"]);
-                let desired = if distinct_method_instance_keys(final_map, &refs).len() >= 2 {
-                    "promoted_multi_instance"
+            "Transport" => {
+                let refs = strings(&p["rebuild_evidence_refs"]);
+                let desired = if has_kernel_certificate(final_map, &refs) {
+                    "verified"
+                } else if refs.iter().any(|eid| {
+                    final_map
+                        .get(eid)
+                        .filter(|e| active(e) && e.kind == "Evidence")
+                        .and_then(|e| e.payload["payload"]["evidence_kind"].as_str())
+                        .is_some_and(|k| matches!(k, "computation" | "typecheck"))
+                }) {
+                    "computation_checked"
                 } else {
-                    "candidate_single_instance"
+                    "unverified_candidate"
                 };
-                if p["promotion_status"].as_str() != Some(desired) {
-                    updates.push((id.clone(), "promotion_status", desired));
+                if p["verification_status"].as_str() != Some(desired) {
+                    updates.push((id.clone(), "verification_status", desired));
                 }
             }
             _ => {}
@@ -3695,6 +4326,208 @@ pub fn refresh_derived_semantic_fields(final_map: &mut BTreeMap<String, MapEditO
             o.payload["payload"][field] = json!(value);
         }
     }
+    // Pass 2: Macro.validity reads freshly updated Inference/Transport statuses and open debts.
+    let mut macro_updates: Vec<(String, &'static str)> = Vec::new();
+    for (id, o) in final_map.iter() {
+        if o.kind != "Macro" || !active(o) {
+            continue;
+        }
+        let desired = derive_macro_validity(final_map, id, &o.payload["payload"]);
+        if o.payload["payload"]["validity"].as_str() != Some(desired) {
+            macro_updates.push((id.clone(), desired));
+        }
+    }
+    for (id, value) in macro_updates {
+        if let Some(o) = final_map.get_mut(&id) {
+            o.payload["payload"]["validity"] = json!(value);
+        }
+    }
+}
+
+fn is_kernel_certificate(obj: &MapEditObject) -> bool {
+    active(obj)
+        && obj.kind == "Evidence"
+        && obj.payload["payload"]["evidence_kind"].as_str() == Some("kernel_certificate")
+        && obj.payload["payload"]["verification_tag"].as_str() == Some("lean_kernel_receipt")
+}
+
+fn has_kernel_certificate(final_map: &BTreeMap<String, MapEditObject>, ids: &[String]) -> bool {
+    ids.iter()
+        .any(|eid| final_map.get(eid).is_some_and(is_kernel_certificate))
+}
+
+fn state_representation<'a>(
+    final_map: &'a BTreeMap<String, MapEditObject>,
+    state_id: &str,
+) -> Option<&'a str> {
+    let st = final_map
+        .get(state_id)
+        .filter(|o| active(o) && o.kind == "ProofState")?;
+    let binding_id = st.payload["payload"]["representation_binding"]
+        .as_str()
+        .or_else(|| {
+            let cid = st.payload["payload"]["context"].as_str()?;
+            final_map
+                .get(cid)
+                .filter(|o| active(o) && o.kind == "ProofContext")?
+                .payload["payload"]["representation_binding"]
+                .as_str()
+        })?;
+    final_map
+        .get(binding_id)
+        .filter(|o| active(o) && o.kind == "RepresentationBinding")?
+        .payload["payload"]["representation"]
+        .as_str()
+}
+
+fn inference_expansion_in_cycle(final_map: &BTreeMap<String, MapEditObject>, start: &str) -> bool {
+    let Some(root) = final_map
+        .get(start)
+        .filter(|o| active(o) && o.kind == "Inference")
+    else {
+        return false;
+    };
+    let mut stack = strings(&root.payload["payload"]["expands_to"]);
+    let mut visited = BTreeSet::new();
+    while let Some(cur) = stack.pop() {
+        if cur == start {
+            return true;
+        }
+        if !visited.insert(cur.clone()) {
+            continue;
+        }
+        if let Some(obj) = final_map
+            .get(&cur)
+            .filter(|o| active(o) && o.kind == "Inference")
+        {
+            stack.extend(strings(&obj.payload["payload"]["expands_to"]));
+        }
+    }
+    false
+}
+
+fn macro_in_cycle(final_map: &BTreeMap<String, MapEditObject>, start: &str) -> bool {
+    let mut mac_stack = vec![start.to_owned()];
+    let mut visited_mac = BTreeSet::from([start.to_owned()]);
+    let mut visited_inf = BTreeSet::new();
+    while let Some(mid) = mac_stack.pop() {
+        let Some(mac) = final_map
+            .get(&mid)
+            .filter(|o| active(o) && o.kind == "Macro")
+        else {
+            continue;
+        };
+        let mut inf_stack: Vec<String> = mac.payload["payload"]["expansion_refs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["kind"].as_str() == Some("inference"))
+            .filter_map(|e| e["id"].as_str().map(str::to_owned))
+            .collect();
+        while let Some(iid) = inf_stack.pop() {
+            if !visited_inf.insert(iid.clone()) {
+                continue;
+            }
+            let Some(inf) = final_map
+                .get(&iid)
+                .filter(|o| active(o) && o.kind == "Inference")
+            else {
+                continue;
+            };
+            let ip = &inf.payload["payload"];
+            if let Some(next_mac) = ip["macro_ref"].as_str() {
+                if next_mac == start {
+                    return true;
+                }
+                if visited_mac.insert(next_mac.to_owned()) {
+                    mac_stack.push(next_mac.to_owned());
+                }
+            }
+            inf_stack.extend(strings(&ip["expands_to"]));
+        }
+    }
+    false
+}
+
+fn derive_macro_validity(
+    final_map: &BTreeMap<String, MapEditObject>,
+    macro_id: &str,
+    p: &Value,
+) -> &'static str {
+    let mut scope_ids = BTreeSet::from([macro_id.to_owned()]);
+    let mut frontier: Vec<String> = p["expansion_refs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e["id"].as_str().map(str::to_owned))
+        .collect();
+    while let Some(cur) = frontier.pop() {
+        if scope_ids.len() >= 256 || !scope_ids.insert(cur.clone()) {
+            continue;
+        }
+        if let Some(obj) = final_map.get(&cur).filter(|o| active(o)) {
+            if obj.kind == "Inference" {
+                frontier.extend(strings(&obj.payload["payload"]["expands_to"]));
+                if let Some(m) = obj.payload["payload"]["macro_ref"].as_str() {
+                    frontier.push(m.to_owned());
+                }
+            } else if obj.kind == "Macro" {
+                frontier.extend(
+                    obj.payload["payload"]["expansion_refs"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|e| e["id"].as_str().map(str::to_owned)),
+                );
+            }
+        }
+    }
+    let has_open_debt = final_map.values().any(|o| {
+        active(o)
+            && o.kind == "Debt"
+            && matches!(
+                o.payload["payload"]["status"].as_str(),
+                Some("open" | "claimed_paid")
+            )
+            && o.payload["payload"]["attached_to"]
+                .as_str()
+                .is_some_and(|t| scope_ids.contains(t))
+    });
+    if has_open_debt {
+        return "open_debt";
+    }
+    if has_kernel_certificate(final_map, &strings(&p["evidence_refs"])) {
+        return "verified";
+    }
+    let exp_refs = p["expansion_refs"].as_array();
+    if let Some(entries) = exp_refs
+        && !entries.is_empty()
+        && entries.iter().all(|e| {
+            let Some(eid) = e["id"].as_str() else {
+                return false;
+            };
+            let Some(obj) = final_map.get(eid).filter(|o| active(o)) else {
+                return false;
+            };
+            match e["kind"].as_str() {
+                Some("inference") => {
+                    obj.payload["payload"]["certification_status"].as_str() == Some("certified")
+                }
+                Some("transport") => {
+                    obj.payload["payload"]["verification_status"].as_str() == Some("verified")
+                }
+                Some("proof_transition") => has_kernel_certificate(
+                    final_map,
+                    &strings(&obj.payload["payload"]["evidence_refs"]),
+                ),
+                Some("evidence") => is_kernel_certificate(obj),
+                _ => false,
+            }
+        })
+    {
+        return "verified";
+    }
+    "unverified"
 }
 
 fn derive_proof_completeness(

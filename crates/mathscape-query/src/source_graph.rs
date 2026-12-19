@@ -131,6 +131,9 @@ fn project_source_map_internal(
                 | EntityKind::Evidence
                 | EntityKind::OperationalProfile
                 | EntityKind::TheoryAdapter
+                | EntityKind::Inference
+                | EntityKind::Transport
+                | EntityKind::Macro
         ) {
             objects.insert(object.stable_id.clone(), object);
         }
