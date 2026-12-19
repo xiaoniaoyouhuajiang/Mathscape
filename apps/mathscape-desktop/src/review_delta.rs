@@ -53,11 +53,19 @@ pub(crate) fn load_cursor(state_dir: &Path, thread_id: &str) -> ReviewDeltaCurso
 
 pub(crate) fn save_cursor(state_dir: &Path, thread_id: &str, cursor: &ReviewDeltaCursor) {
     let path = cursor_path(state_dir, thread_id);
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+    if let Some(parent) = path.parent()
+        && let Err(error) = fs::create_dir_all(parent)
+    {
+        eprintln!("mathscape: failed to create review_delta dir: {error}");
+        return;
     }
-    if let Ok(bytes) = serde_json::to_vec_pretty(cursor) {
-        let _ = fs::write(path, bytes);
+    if let Ok(bytes) = serde_json::to_vec_pretty(cursor)
+        && let Err(error) = fs::write(&path, bytes)
+    {
+        eprintln!(
+            "mathscape: failed to save review_delta cursor {}: {error}",
+            path.display()
+        );
     }
 }
 
@@ -99,12 +107,17 @@ fn compact_diffs(diffs: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// Builds an incremental `mathscape.review_delta` context note if the user has
-/// made any review decisions or direct staged-item amendments since the last
-/// delivered watermark for `(state_dir, thread_id)`.
+/// Builds the next paginated `mathscape.review_delta` context note if the user
+/// has any undelivered review decisions or direct staged-item amendments since
+/// the last committed watermark for `(state_dir, thread_id)`.
 ///
-/// Does not write the updated cursor; callers persist `next_cursor` once the
-/// turn is committed to launch so failed turn validation never drops a delta.
+/// Pagination is strictly chronological (oldest unseen first) and `next_cursor`
+/// advances **only** through the records actually included in this note, so
+/// exceeding `MAX_DECISIONS` or `MAX_PENDING_AMENDMENTS` never drops older
+/// records — subsequent turns automatically receive the remaining pages.
+///
+/// Does not write the updated cursor; callers persist `next_cursor` only after
+/// the turn actually succeeds so failed startup / failed turns never lose deltas.
 pub(crate) fn build_note(
     store: &SqliteArtifactStore,
     investigation_id: &str,
@@ -118,12 +131,15 @@ pub(crate) fn build_note(
         .ok()?;
     let versions = store.list_change_set_versions(investigation_id).ok()?;
 
-    let mut new_max_rowid = cursor.last_decision_rowid;
-    let mut decision_items = Vec::<Value>::new();
-    for (rowid, dec) in &decisions {
-        if *rowid > new_max_rowid {
-            new_max_rowid = *rowid;
-        }
+    let emitted_decisions = &decisions[..decisions.len().min(MAX_DECISIONS)];
+    let remaining_decisions = decisions.len().saturating_sub(emitted_decisions.len());
+    let next_last_decision_rowid = emitted_decisions
+        .last()
+        .map(|(rowid, _)| *rowid)
+        .unwrap_or(cursor.last_decision_rowid);
+
+    let mut decision_items = Vec::<Value>::with_capacity(emitted_decisions.len());
+    for (_, dec) in emitted_decisions {
         let receipt = dec.receipt.as_ref();
         let decision_mode = receipt
             .and_then(|r| r.get("decision_mode"))
@@ -186,8 +202,8 @@ pub(crate) fn build_note(
         decision_items.push(entry);
     }
 
-    let mut pending_amendments = Vec::<Value>::new();
-    let mut newly_delivered_keys = Vec::<String>::new();
+    let mut closed_amendment_keys = Vec::<String>::new();
+    let mut active_pending = Vec::<(String, String, i64, String, Value)>::new();
     for item in &versions {
         let rec = &item.record;
         if rec.proposed_by != USER_AMEND_ACTOR {
@@ -197,14 +213,14 @@ pub(crate) fn build_note(
         if cursor.delivered_amendments.contains(&key) {
             continue;
         }
-        newly_delivered_keys.push(key);
-        // Only emit as a standalone pending amendment when not already superseded/accepted
-        // (accepted amendments are already summarized on their decision row above; still
-        // record the key in `delivered_amendments` so it won't re-emit later).
+        // Only emit as a standalone pending amendment when still staged/blocked;
+        // closed versions are already covered by their decision rows above.
         if !matches!(rec.state.as_str(), "staged" | "blocked") {
+            closed_amendment_keys.push(key);
             continue;
         }
         let Some(amend) = rec.result.get("amendment") else {
+            closed_amendment_keys.push(key);
             continue;
         };
         let mut entry = json!({
@@ -221,6 +237,22 @@ pub(crate) fn build_note(
         if let Some(reason) = amend.get("reason").filter(|v| !v.is_null()) {
             entry["reason"] = reason.clone();
         }
+        active_pending.push((
+            rec.created_at.clone(),
+            rec.change_set_id.clone(),
+            rec.version,
+            key,
+            entry,
+        ));
+    }
+
+    active_pending.sort_by(|a, b| (&a.0, &a.1, a.2).cmp(&(&b.0, &b.1, b.2)));
+    let remaining_amendments = active_pending.len().saturating_sub(MAX_PENDING_AMENDMENTS);
+    let mut pending_amendments =
+        Vec::<Value>::with_capacity(active_pending.len().min(MAX_PENDING_AMENDMENTS));
+    let mut emitted_amendment_keys = Vec::<String>::with_capacity(pending_amendments.capacity());
+    for (_, _, _, key, entry) in active_pending.into_iter().take(MAX_PENDING_AMENDMENTS) {
+        emitted_amendment_keys.push(key);
         pending_amendments.push(entry);
     }
 
@@ -228,19 +260,11 @@ pub(crate) fn build_note(
         return None;
     }
 
-    let truncated_decisions = decision_items.len().saturating_sub(MAX_DECISIONS);
-    if truncated_decisions > 0 {
-        decision_items.drain(0..truncated_decisions);
-    }
-    let truncated_amendments = pending_amendments
-        .len()
-        .saturating_sub(MAX_PENDING_AMENDMENTS);
-    if truncated_amendments > 0 {
-        pending_amendments.drain(0..truncated_amendments);
-    }
-
-    cursor.last_decision_rowid = new_max_rowid;
-    for key in newly_delivered_keys {
+    cursor.last_decision_rowid = next_last_decision_rowid;
+    for key in closed_amendment_keys
+        .into_iter()
+        .chain(emitted_amendment_keys)
+    {
         cursor.delivered_amendments.insert(key);
     }
 
@@ -248,16 +272,18 @@ pub(crate) fn build_note(
         "decisions": decision_items,
         "pending_amendments": pending_amendments,
     });
-    if truncated_decisions > 0 || truncated_amendments > 0 {
-        payload["truncated"] = json!({
-            "omitted_older_decisions": truncated_decisions,
-            "omitted_older_amendments": truncated_amendments,
+    if remaining_decisions > 0 || remaining_amendments > 0 {
+        payload["pagination"] = json!({
+            "has_more": true,
+            "remaining_decisions": remaining_decisions,
+            "remaining_pending_amendments": remaining_amendments,
         });
     }
 
     let intro = "以下是自上一轮以来用户在审核页做出的逐项决定与直接修改（`mathscape.review_delta`）。\
 用户直接修改的内容具有权威性，不要把用户已拒绝的条目原样重提，也不要静默覆盖或改回用户修改过的字段；\
-如确需推翻用户修改，必须先通过 `user.ask` 说明理由并征询确认（按 D18，服务端亦会对覆盖用户修改发出 `warn: overrides_user_amendment`）：";
+如确需推翻用户修改，必须先通过 `user.ask` 说明理由并征询确认（按 D18，服务端亦会对覆盖用户修改发出 `warn: overrides_user_amendment`）。\
+若 `pagination.has_more` 为 `true`，剩余更晚的记录会在后续轮次按顺序继续送达：";
     let note = ContextNote {
         key: REVIEW_DELTA_KEY.to_owned(),
         text: format!(
@@ -266,4 +292,209 @@ pub(crate) fn build_note(
         ),
     };
     Some((note, cursor))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mathscape_store_sqlite::{ChangeSetSelectionRef, ProposedChangeRecord};
+
+    fn parse_note_payload(note: &ContextNote) -> Value {
+        let idx = note.text.find('{').expect("json payload in review_delta");
+        serde_json::from_str(&note.text[idx..]).expect("valid json payload")
+    }
+
+    #[test]
+    fn paginates_decisions_and_pending_amendments_without_dropping_any_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("mathscape.sqlite3");
+        let state_dir = dir.path().join("state");
+        let mut store = SqliteArtifactStore::prepare(&db).unwrap();
+        let inv = "sandbox:r4-paginate";
+
+        // Seed 20 discarded decisions (> MAX_DECISIONS = 16).
+        for i in 1..=20 {
+            let cs_id = format!("mathscape:change-set/dec-{i:02}");
+            let fp = format!("fp-dec-{i:02}");
+            let ts = format!("2026-12-20T00:00:{i:02}Z");
+            store
+                .insert_proposed_change(
+                    &ProposedChangeRecord {
+                        change_set_id: cs_id.clone(),
+                        version: 1,
+                        investigation_id: inv.into(),
+                        round_id: "r1".into(),
+                        generation: "g1".into(),
+                        request_id: format!("req-dec-{i:02}"),
+                        request_fingerprint: format!("rfp-dec-{i:02}"),
+                        proposal: json!({"rationale": format!("dec {i:02}")}),
+                        result: json!({"status": "staged", "proposal_fingerprint": fp}),
+                        state: "staged".into(),
+                        base_commit: None,
+                        created_at: ts.clone(),
+                        proposed_by: "agent:codex".into(),
+                    },
+                    None,
+                    &[],
+                )
+                .unwrap();
+            store
+                .discard_change_sets(
+                    inv,
+                    &[ChangeSetSelectionRef {
+                        change_set_id: cs_id,
+                        version: 1,
+                        proposal_fingerprint: fp,
+                    }],
+                    false,
+                    "mathscape-desktop-user",
+                    Some(&format!("reason-{i:02}")),
+                    &ts,
+                )
+                .unwrap();
+        }
+
+        // Seed 15 staged user:amend versions (> MAX_PENDING_AMENDMENTS = 12).
+        for i in 1..=15 {
+            let cs_id = format!("mathscape:change-set/am-{i:02}");
+            let ts_v1 = format!("2026-12-20T00:00:{:02}Z", 20 + i);
+            let ts = format!("2026-12-20T00:01:{i:02}Z");
+            store
+                .insert_proposed_change(
+                    &ProposedChangeRecord {
+                        change_set_id: cs_id.clone(),
+                        version: 1,
+                        investigation_id: inv.into(),
+                        round_id: "r1".into(),
+                        generation: "g1".into(),
+                        request_id: format!("req-am-v1-{i:02}"),
+                        request_fingerprint: format!("rfp-am-v1-{i:02}"),
+                        proposal: json!({"rationale": format!("am {i:02}")}),
+                        result: json!({
+                            "status": "staged",
+                            "proposal_fingerprint": format!("fp-am-v1-{i:02}"),
+                        }),
+                        state: "staged".into(),
+                        base_commit: None,
+                        created_at: ts_v1,
+                        proposed_by: "agent:codex".into(),
+                    },
+                    None,
+                    &[],
+                )
+                .unwrap();
+            store
+                .insert_proposed_change(
+                    &ProposedChangeRecord {
+                        change_set_id: cs_id.clone(),
+                        version: 2,
+                        investigation_id: inv.into(),
+                        round_id: "r1".into(),
+                        generation: "g1".into(),
+                        request_id: format!("req-am-{i:02}"),
+                        request_fingerprint: format!("rfp-am-{i:02}"),
+                        proposal: json!({"rationale": format!("am {i:02}")}),
+                        result: json!({
+                            "status": "staged",
+                            "proposal_fingerprint": format!("fp-am-{i:02}"),
+                            "amendment": {
+                                "amendedBy": USER_AMEND_ACTOR,
+                                "fromVersion": 1,
+                                "localRef": format!("u{i:02}"),
+                                "objectId": format!("mathscape:source-unit/am-{i:02}"),
+                                "kind": "source_unit",
+                                "op": "create",
+                                "identityChanged": false,
+                                "reason": format!("edit-{i:02}"),
+                                "diffs": [{"field": "display_title", "isIdentity": false, "before": "old", "after": format!("new-{i:02}")}],
+                                "amendedAt": ts,
+                            }
+                        }),
+                        state: "staged".into(),
+                        base_commit: None,
+                        created_at: ts,
+                        proposed_by: USER_AMEND_ACTOR.into(),
+                    },
+                    Some(1),
+                    &[],
+                )
+                .unwrap();
+        }
+
+        // Page 1: delivers first 16 decisions (01..=16) and first 12 pending amendments (01..=12).
+        let (note1, cursor1) =
+            build_note(&store, inv, &state_dir, "d1").expect("page 1 must exist");
+        let p1 = parse_note_payload(&note1);
+        let d1: Vec<&str> = p1["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["change_set_id"].as_str().unwrap())
+            .collect();
+        let a1: Vec<&str> = p1["pending_amendments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["change_set_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(d1.len(), MAX_DECISIONS);
+        assert_eq!(d1.first().copied(), Some("mathscape:change-set/dec-01"));
+        assert_eq!(d1.last().copied(), Some("mathscape:change-set/dec-16"));
+        assert_eq!(a1.len(), MAX_PENDING_AMENDMENTS);
+        assert_eq!(a1.first().copied(), Some("mathscape:change-set/am-01"));
+        assert_eq!(a1.last().copied(), Some("mathscape:change-set/am-12"));
+        assert_eq!(p1["pagination"]["has_more"], json!(true));
+        assert_eq!(p1["pagination"]["remaining_decisions"], json!(4));
+        assert_eq!(p1["pagination"]["remaining_pending_amendments"], json!(3));
+        assert!(
+            cursor1
+                .delivered_amendments
+                .contains("mathscape:change-set/am-12@2")
+        );
+        assert!(
+            !cursor1
+                .delivered_amendments
+                .contains("mathscape:change-set/am-13@2")
+        );
+        save_cursor(&state_dir, "d1", &cursor1);
+
+        // Page 2: delivers remaining 4 decisions (17..=20) and 3 pending amendments (13..=15).
+        let (note2, cursor2) =
+            build_note(&store, inv, &state_dir, "d1").expect("page 2 must exist");
+        let p2 = parse_note_payload(&note2);
+        let d2: Vec<&str> = p2["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["change_set_id"].as_str().unwrap())
+            .collect();
+        let a2: Vec<&str> = p2["pending_amendments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["change_set_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            d2,
+            vec![
+                "mathscape:change-set/dec-17",
+                "mathscape:change-set/dec-18",
+                "mathscape:change-set/dec-19",
+                "mathscape:change-set/dec-20",
+            ]
+        );
+        assert_eq!(
+            a2,
+            vec![
+                "mathscape:change-set/am-13",
+                "mathscape:change-set/am-14",
+                "mathscape:change-set/am-15",
+            ]
+        );
+        assert!(p2.get("pagination").is_none());
+        save_cursor(&state_dir, "d1", &cursor2);
+
+        // Page 3: completely caught up, zero spam.
+        assert!(build_note(&store, inv, &state_dir, "d1").is_none());
+    }
 }
