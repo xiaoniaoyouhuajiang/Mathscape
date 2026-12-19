@@ -49,7 +49,7 @@ pub use outline::{
     MAX_DIAGNOSTIC_MESSAGE_CHARS, MAX_OUTLINE_DIAGNOSTICS, MAX_OUTLINE_ENTRIES,
     MAX_OUTLINE_ENTRIES_BYTES, MAX_OUTLINE_TITLE_CHARS,
 };
-pub use propose::MAX_LIST_CHANGE_SETS;
+pub use propose::{MAX_LIST_CHANGE_SETS, ValidatedAmendment, validate_proposal_amendment};
 pub use read::MAX_READ_BYTES;
 
 pub const WORKSPACE_SEARCH: &str = "workspace.search";
