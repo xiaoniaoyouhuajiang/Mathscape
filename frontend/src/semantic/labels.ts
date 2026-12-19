@@ -81,6 +81,7 @@ export const SEMANTIC_REVIEW_CODES = new Set([
   "book_local_numbering", "branch_conclusion_without_formula", "target_expr_not_math",
   "single_instance_method_pattern", "duplicate_proof_context", "inferred_assumption",
   "proof_transition_cycle", "unverified_witness", "non_proof_evidence", "numeric_float_receipt",
+  "overrides_user_amendment",
 ]);
 
 export const SEMANTIC_PROPOSAL_KINDS = new Set([
@@ -271,4 +272,33 @@ export function formatAlignmentSource(
     return ds ? `${resolveTitle(ds)}#sym/${sid}` : `#sym/${sid}`;
   }
   return resolveTitle(null);
+}
+
+/** Pure presentation model for accepted map object ownership badges (R4). */
+export function ownershipBadgeDisplay(ownership: {
+  decisionMode: string;
+  version: number;
+  decidedAt: string;
+  amendedFields?: string[];
+}): { variant: "confirmed" | "amended" | "batch"; label: string; title: string } {
+  const fields = ownership.amendedFields ?? [];
+  let variant: "confirmed" | "amended" | "batch";
+  let label: string;
+  if (ownership.decisionMode === "accepted_with_amendment") {
+    variant = "amended";
+    label = fields.length > 0
+      ? t("ownership.amendedFields", { fields: fields.slice(0, 3).join(", ") + (fields.length > 3 ? "…" : "") })
+      : t("ownership.amended");
+  } else if (ownership.decisionMode === "batch_accepted") {
+    variant = "batch";
+    label = t("ownership.batch");
+  } else {
+    variant = "confirmed";
+    label = t("ownership.confirmed");
+  }
+  return {
+    variant,
+    label,
+    title: t("ownership.tooltip", { version: ownership.version, at: ownership.decidedAt }),
+  };
 }

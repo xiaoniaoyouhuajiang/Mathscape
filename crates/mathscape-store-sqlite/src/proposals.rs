@@ -10,10 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mathscape_domain::{
     ActorRef, CommitReceipt, ImpactPlan, ImpactPlanStatus, MapEditPayload, MapEditSnapshot,
-    MapPatch, Timestamp, UserChangeRequest,
+    MapPatch, ObjectOwnership, Timestamp, UserChangeRequest,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{SqliteArtifactStore, SqliteStoreError};
 
@@ -104,7 +104,47 @@ pub struct ChangeSetAcceptance {
     pub actor: ActorRef,
     pub time: Timestamp,
     pub batch_id: Option<String>,
+    /// True when accepted through the batch / leaving dialog without opening
+    /// each proposal individually (R4 ownership provenance).
+    pub is_batch: bool,
     pub decided_at: String,
+}
+
+/// Transactional input for saving a validated user-amended `v + 1` version
+/// (`proposed_by = "user:amend"`) of an active `staged` proposal (R4 / Slice 5).
+#[derive(Clone, Debug)]
+pub struct AmendChangeSetRequest {
+    pub investigation_id: String,
+    pub selection: ChangeSetSelectionRef,
+    pub successor: ProposedChangeRecord,
+    pub dependencies: Vec<ChangeSetDependency>,
+    /// Stable ID of the amended item (used to decide which downstream dependents
+    /// turn `blocked` when `identity_changed` is true).
+    pub amended_object_id: String,
+    pub identity_changed: bool,
+    pub amended_at: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AmendChangeSetOutcome {
+    pub version: i64,
+    pub proposal_fingerprint: String,
+    /// Downstream pending proposals kept `staged` and retargeted onto `v + 1`.
+    pub retargeted_dependents: Vec<(String, i64)>,
+    /// Downstream pending proposals turned `blocked` due to an identity-field change.
+    pub blocked_dependents: Vec<(String, i64)>,
+}
+
+/// Summary of user-amended fields on an already-accepted map object, used by
+/// `propose_changes` to emit the D18 soft warning `overrides_user_amendment`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedUserAmendment {
+    pub object_id: String,
+    pub kind: String,
+    pub change_set_id: String,
+    pub version: i64,
+    pub decided_at: String,
+    pub amended_fields: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -620,9 +660,33 @@ impl SqliteArtifactStore {
             ],
         )?;
         let receipt_value = serde_json::to_value(&receipt)?;
+        let is_batch = acceptance.is_batch || acceptance.batch_id.is_some();
         for record in records {
+            let (decision_mode, object_provenance, accepted_amendments) =
+                build_acceptance_provenance(&record, None, &receipt, is_batch);
+            let mut decision_receipt = receipt_value.clone();
+            if let Some(obj) = decision_receipt.as_object_mut() {
+                obj.insert("decision_mode".into(), json!(decision_mode));
+                obj.insert(
+                    "object_provenance".into(),
+                    Value::Object(object_provenance.clone()),
+                );
+                if !accepted_amendments.is_empty() {
+                    obj.insert(
+                        "user_amendments".into(),
+                        Value::Object(accepted_amendments.clone()),
+                    );
+                }
+            }
             let decision = json!({
                 "kind": "accepted",
+                "decision_mode": decision_mode,
+                "object_provenance": object_provenance,
+                "user_amendments": if accepted_amendments.is_empty() {
+                    Value::Null
+                } else {
+                    Value::Object(accepted_amendments)
+                },
                 "decided_by": acceptance.actor.as_str(),
                 "plan_fingerprint": acceptance.expected_plan,
                 "commit_id": receipt.commit_id,
@@ -644,7 +708,7 @@ impl SqliteArtifactStore {
                     decided_by: acceptance.actor.as_str().to_owned(),
                     plan_fingerprint: Some(acceptance.expected_plan.clone()),
                     commit_id: Some(receipt.commit_id.clone()),
-                    receipt: Some(receipt_value.clone()),
+                    receipt: Some(decision_receipt),
                     batch_id: acceptance.batch_id.clone(),
                     reason: None,
                     decided_at: acceptance.decided_at.clone(),
@@ -837,23 +901,47 @@ impl SqliteArtifactStore {
             .as_ref()
             .map(|s| s.record.version);
         let partial = split_to_version.is_some();
+        let accepted_id_set: BTreeSet<String> =
+            acceptance.accepted_object_ids.iter().cloned().collect();
+        let (decision_mode, object_provenance, accepted_amendments) =
+            build_acceptance_provenance(&record, Some(&accepted_id_set), &receipt, false);
 
         let mut decision_receipt = receipt_value.clone();
-        if partial && let Some(obj) = decision_receipt.as_object_mut() {
-            obj.insert("partial".into(), json!(true));
+        if let Some(obj) = decision_receipt.as_object_mut() {
+            obj.insert("decision_mode".into(), json!(decision_mode));
+            obj.insert(
+                "object_provenance".into(),
+                Value::Object(object_provenance.clone()),
+            );
             obj.insert("accepted_refs".into(), json!(acceptance.accepted_refs));
             obj.insert(
                 "accepted_object_ids".into(),
                 json!(acceptance.accepted_object_ids),
             );
-            if let Some(successor) = &acceptance.split_successor {
-                obj.insert("remaining_refs".into(), json!(successor.remaining_refs));
-                obj.insert("split_to_version".into(), json!(successor.record.version));
+            if !accepted_amendments.is_empty() {
+                obj.insert(
+                    "user_amendments".into(),
+                    Value::Object(accepted_amendments.clone()),
+                );
+            }
+            if partial {
+                obj.insert("partial".into(), json!(true));
+                if let Some(successor) = &acceptance.split_successor {
+                    obj.insert("remaining_refs".into(), json!(successor.remaining_refs));
+                    obj.insert("split_to_version".into(), json!(successor.record.version));
+                }
             }
         }
 
         let decision = json!({
             "kind": "accepted",
+            "decision_mode": decision_mode,
+            "object_provenance": object_provenance,
+            "user_amendments": if accepted_amendments.is_empty() {
+                Value::Null
+            } else {
+                Value::Object(accepted_amendments)
+            },
             "partial": partial,
             "accepted_refs": acceptance.accepted_refs,
             "split_to_version": split_to_version,
@@ -974,6 +1062,7 @@ impl SqliteArtifactStore {
         result["status"] = json!("discarded");
         result["decision"] = json!({
             "kind": "discarded",
+            "decision_mode": "rejected",
             "partial": true,
             "rejected_refs": rejection.rejected_refs,
             "split_to_version": successor.record.version,
@@ -993,6 +1082,7 @@ impl SqliteArtifactStore {
                 plan_fingerprint: None,
                 commit_id: None,
                 receipt: Some(json!({
+                    "decision_mode": "rejected",
                     "partial": true,
                     "rejected_refs": rejection.rejected_refs,
                     "rejected_object_ids": rejection.rejected_object_ids,
@@ -1032,6 +1122,463 @@ impl SqliteArtifactStore {
             blocked_dependents,
         })
     }
+
+    /// Saves a validated user-amended `v + 1` version (`proposed_by = "user:amend"`)
+    /// of an active `staged` proposal within one `BEGIN IMMEDIATE` transaction (R4).
+    ///
+    /// * Whitelist edits (`!identity_changed`) retarget all pending downstream
+    ///   dependents cleanly onto `v + 1` while keeping them `staged`.
+    /// * Identity-field edits on an unaccepted `create` item (`identity_changed`)
+    ///   turn downstream dependents referencing `amended_object_id` (and their
+    ///   transitive dependents) `blocked`, while retargeting untouched dependents.
+    pub fn amend_change_set_version(
+        &mut self,
+        req: &AmendChangeSetRequest,
+    ) -> Result<AmendChangeSetOutcome, SqliteStoreError> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let record = active_record(&tx, &req.investigation_id, &req.selection)?;
+        if record.state != "staged" {
+            return Err(conflict(format!(
+                "proposal_not_staged: {}@{} 当前为 {}，不能直接修改",
+                record.change_set_id, record.version, record.state
+            )));
+        }
+        if req.successor.change_set_id != record.change_set_id
+            || req.successor.version != record.version + 1
+            || req.successor.investigation_id != record.investigation_id
+            || req.successor.state != "staged"
+        {
+            return Err(SqliteStoreError::InvalidSchema(
+                "user amendment successor must be the active staged next version",
+            ));
+        }
+
+        tx.execute(
+            "UPDATE proposed_change_set_versions
+             SET state = 'superseded'
+             WHERE change_set_id = ?1 AND version = ?2",
+            params![record.change_set_id, record.version],
+        )?;
+        insert_split_successor(&tx, &req.successor, &req.dependencies, &req.amended_at)?;
+        crate::inquiries::record_proposal_serves(
+            &tx,
+            &req.successor.change_set_id,
+            &req.successor.investigation_id,
+            &req.successor.proposal,
+            &req.successor.proposed_by,
+            &req.amended_at,
+        )?;
+
+        let mut retargeted_dependents = Vec::new();
+        let mut affected_dependents = Vec::<ProposedChangeRecord>::new();
+        for (dependent, referenced_ids) in pending_dependent_edges(
+            &tx,
+            &req.investigation_id,
+            &record.change_set_id,
+            record.version,
+        )? {
+            let touches_amended = req.identity_changed
+                && !req.amended_object_id.is_empty()
+                && referenced_ids.iter().any(|id| id == &req.amended_object_id);
+            if touches_amended {
+                affected_dependents.push(dependent);
+            } else {
+                tx.execute(
+                    "DELETE FROM change_set_dependencies
+                     WHERE dependent_change_set_id = ?1 AND dependent_version = ?2
+                       AND depends_on_change_set_id = ?3 AND depends_on_version = ?4",
+                    params![
+                        dependent.change_set_id,
+                        dependent.version,
+                        record.change_set_id,
+                        record.version,
+                    ],
+                )?;
+                tx.execute(
+                    "INSERT INTO change_set_dependencies
+                     (dependent_change_set_id, dependent_version, depends_on_change_set_id,
+                      depends_on_version, investigation_id, referenced_ids_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        dependent.change_set_id,
+                        dependent.version,
+                        record.change_set_id,
+                        req.successor.version,
+                        req.investigation_id,
+                        serde_json::to_string(&referenced_ids)?,
+                    ],
+                )?;
+                sync_result_dependencies(&tx, &req.investigation_id, &dependent)?;
+                retargeted_dependents.push((dependent.change_set_id, dependent.version));
+            }
+        }
+
+        let mut blocked_dependents = Vec::new();
+        if !affected_dependents.is_empty() {
+            let mut direct_keys = Vec::new();
+            let cause_msg = format!(
+                "依赖的 {}@{} 中对象 {} 的身份字段已被用户修改为 v{}；请重新确认或用 supersedes 更新",
+                record.change_set_id, record.version, req.amended_object_id, req.successor.version
+            );
+            for dep in affected_dependents {
+                let key = (dep.change_set_id.clone(), dep.version);
+                let mut result = dep.result.clone();
+                result["status"] = json!("blocked");
+                let item = json!({
+                    "debt_id": format!(
+                        "validation:dependency_identity_amended:{}@{}",
+                        record.change_set_id, record.version
+                    ),
+                    "kind": "validation",
+                    "code": "dependency_identity_amended",
+                    "local_ref": Value::Null,
+                    "target_id": req.amended_object_id,
+                    "message": cause_msg,
+                });
+                match result.get_mut("debts").and_then(Value::as_array_mut) {
+                    Some(debts) => debts.push(item),
+                    None => result["debts"] = json!([item]),
+                }
+                let diagnostic = json!({
+                    "level": "error",
+                    "code": "dependency_identity_amended",
+                    "message": cause_msg,
+                    "local_ref": Value::Null,
+                    "target_id": req.amended_object_id,
+                });
+                match result.get_mut("diagnostics").and_then(Value::as_array_mut) {
+                    Some(items) => items.push(diagnostic),
+                    None => result["diagnostics"] = json!([diagnostic]),
+                }
+                set_state(&tx, &dep, "blocked", &result)?;
+                blocked_dependents.push(key.clone());
+                direct_keys.push(key);
+            }
+            let deeper = block_dependents(
+                &tx,
+                &req.investigation_id,
+                &direct_keys,
+                "dependency_blocked",
+                "依赖的上游提案已因身份字段变更转为 blocked",
+            )?;
+            blocked_dependents.extend(deeper);
+        }
+
+        let proposal_fingerprint = req.successor.proposal_fingerprint().to_owned();
+        let version = req.successor.version;
+        tx.commit()?;
+        Ok(AmendChangeSetOutcome {
+            version,
+            proposal_fingerprint,
+            retargeted_dependents,
+            blocked_dependents,
+        })
+    }
+
+    /// Read-only preview of pending downstream dependents of `(change_set_id, version)`
+    /// along with the referenced object IDs on each edge (used by `preview_amend_change_set_item`).
+    pub fn pending_dependents_for(
+        &self,
+        investigation_id: &str,
+        change_set_id: &str,
+        version: i64,
+    ) -> Result<Vec<(String, i64, Vec<String>)>, SqliteStoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT v.change_set_id, v.version, d.referenced_ids_json
+             FROM change_set_dependencies d
+             JOIN proposed_change_set_versions v
+               ON v.change_set_id = d.dependent_change_set_id AND v.version = d.dependent_version
+             JOIN proposed_change_sets s ON s.change_set_id = v.change_set_id
+             WHERE d.investigation_id = ?1 AND d.depends_on_change_set_id = ?2
+               AND d.depends_on_version = ?3 AND v.version = s.active_version
+               AND v.state IN ('staged', 'blocked')
+             ORDER BY v.created_at, v.change_set_id",
+        )?;
+        let rows =
+            statement.query_map(params![investigation_id, change_set_id, version], |row| {
+                let cs: String = row.get(0)?;
+                let ver: i64 = row.get(1)?;
+                let raw: String = row.get(2)?;
+                let refs: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+                Ok((cs, ver, refs))
+            })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Decisions of `investigation_id` with `rowid > after_rowid`, ordered oldest first
+    /// (used to build incremental `mathscape.review_delta` context notes in R4).
+    pub fn change_set_decisions_since(
+        &self,
+        investigation_id: &str,
+        after_rowid: i64,
+    ) -> Result<Vec<(i64, ChangeSetDecision)>, SqliteStoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT rowid, decision_id, change_set_id, version, investigation_id, kind,
+                    decided_by, plan_fingerprint, commit_id, receipt_json, batch_id,
+                    reason, decided_at
+             FROM change_set_decisions
+             WHERE investigation_id = ?1 AND rowid > ?2
+             ORDER BY rowid ASC",
+        )?;
+        let rows = statement.query_map(params![investigation_id, after_rowid], |row| {
+            let rowid: i64 = row.get(0)?;
+            let receipt: Option<String> = row.get(9)?;
+            Ok((
+                rowid,
+                ChangeSetDecision {
+                    decision_id: row.get(1)?,
+                    change_set_id: row.get(2)?,
+                    version: row.get(3)?,
+                    investigation_id: row.get(4)?,
+                    kind: row.get(5)?,
+                    decided_by: row.get(6)?,
+                    plan_fingerprint: row.get(7)?,
+                    commit_id: row.get(8)?,
+                    receipt: receipt.and_then(|text| serde_json::from_str(&text).ok()),
+                    batch_id: row.get(10)?,
+                    reason: row.get(11)?,
+                    decided_at: row.get(12)?,
+                },
+            ))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Most recent acceptance ownership provenance for an accepted map object (R4).
+    /// Returns `None` if the object was never written through a change-set decision.
+    pub fn map_object_ownership(
+        &self,
+        object_id: &str,
+    ) -> Result<Option<ObjectOwnership>, SqliteStoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT change_set_id, version, decided_by, decided_at, batch_id, receipt_json
+             FROM change_set_decisions
+             WHERE kind = 'accepted'
+             ORDER BY rowid DESC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })?;
+        for row in rows {
+            let (change_set_id, version, decided_by, decided_at, batch_id, receipt_raw) = row?;
+            let Some(receipt) = receipt_raw.and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            else {
+                continue;
+            };
+            if let Some(mode) = receipt
+                .pointer("/object_provenance")
+                .and_then(Value::as_object)
+                .and_then(|map| map.get(object_id))
+                .and_then(Value::as_str)
+            {
+                let amended_fields = receipt
+                    .pointer("/user_amendments")
+                    .and_then(Value::as_object)
+                    .and_then(|map| map.get(object_id))
+                    .and_then(|entry| entry.get("diffs"))
+                    .and_then(Value::as_array)
+                    .map(|diffs| {
+                        diffs
+                            .iter()
+                            .filter_map(|d| {
+                                d.get("field").and_then(Value::as_str).map(str::to_owned)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                return Ok(Some(ObjectOwnership {
+                    decision_mode: mode.to_owned(),
+                    change_set_id,
+                    version,
+                    decided_by,
+                    decided_at,
+                    amended_fields,
+                }));
+            }
+            // Backwards-compatible fallback for decisions recorded before R4.
+            let in_objects = receipt
+                .get("objects")
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|o| o.get("object_id").and_then(Value::as_str) == Some(object_id))
+                });
+            if in_objects {
+                let decision_mode = if batch_id.is_some() {
+                    "batch_accepted"
+                } else {
+                    "accepted_as_proposed"
+                };
+                return Ok(Some(ObjectOwnership {
+                    decision_mode: decision_mode.to_owned(),
+                    change_set_id,
+                    version,
+                    decided_by,
+                    decided_at,
+                    amended_fields: Vec::new(),
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Returns all accepted map objects that carry recorded user amendments across
+    /// accepted decisions (used by `propose_changes` for D18 `overrides_user_amendment`).
+    pub fn user_amended_accepted_objects(
+        &self,
+    ) -> Result<BTreeMap<String, AcceptedUserAmendment>, SqliteStoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT change_set_id, version, decided_at, receipt_json
+             FROM change_set_decisions
+             WHERE kind = 'accepted' AND receipt_json IS NOT NULL
+             ORDER BY rowid ASC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut out = BTreeMap::<String, AcceptedUserAmendment>::new();
+        for row in rows {
+            let (change_set_id, version, decided_at, receipt_raw) = row?;
+            let Ok(receipt) = serde_json::from_str::<Value>(&receipt_raw) else {
+                continue;
+            };
+            let Some(amendments) = receipt.get("user_amendments").and_then(Value::as_object) else {
+                continue;
+            };
+            for (object_id, entry) in amendments {
+                let kind = entry
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let fields: Vec<String> = entry
+                    .get("diffs")
+                    .and_then(Value::as_array)
+                    .map(|diffs| {
+                        diffs
+                            .iter()
+                            .filter_map(|d| {
+                                d.get("field").and_then(Value::as_str).map(str::to_owned)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if fields.is_empty() {
+                    continue;
+                }
+                out.entry(object_id.clone())
+                    .and_modify(|existing| {
+                        existing.change_set_id = change_set_id.clone();
+                        existing.version = version;
+                        existing.decided_at = decided_at.clone();
+                        if existing.kind.is_empty() {
+                            existing.kind = kind.clone();
+                        }
+                        for f in &fields {
+                            if !existing.amended_fields.contains(f) {
+                                existing.amended_fields.push(f.clone());
+                            }
+                        }
+                    })
+                    .or_insert(AcceptedUserAmendment {
+                        object_id: object_id.clone(),
+                        kind,
+                        change_set_id: change_set_id.clone(),
+                        version,
+                        decided_at: decided_at.clone(),
+                        amended_fields: fields,
+                    });
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn build_acceptance_provenance(
+    record: &ProposedChangeRecord,
+    accepted_object_ids: Option<&BTreeSet<String>>,
+    receipt: &CommitReceipt,
+    is_batch: bool,
+) -> (String, Map<String, Value>, Map<String, Value>) {
+    let empty_map = Map::new();
+    let user_amendments = record
+        .result
+        .get("user_amendments")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty_map);
+
+    let committed_ids: BTreeSet<&str> = receipt
+        .objects
+        .iter()
+        .map(|o| o.object_id.as_str())
+        .collect();
+    let mut touched = BTreeSet::<String>::new();
+    if let Some(ids) = accepted_object_ids {
+        touched.extend(ids.iter().cloned());
+    } else {
+        if let Some(staged) = record.result.get("staged_ids").and_then(Value::as_object) {
+            for id in staged.values().filter_map(Value::as_str) {
+                if committed_ids.is_empty() || committed_ids.contains(id) {
+                    touched.insert(id.to_owned());
+                }
+            }
+        }
+        for key in ["proposed_objects", "proposed_relations"] {
+            for item in record
+                .proposal
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(tid) = item.get("target_id").and_then(Value::as_str)
+                    && (committed_ids.is_empty() || committed_ids.contains(tid))
+                {
+                    touched.insert(tid.to_owned());
+                }
+            }
+        }
+    }
+
+    let mut object_provenance = Map::new();
+    let mut accepted_amendments = Map::new();
+    for oid in &touched {
+        if let Some(amend) = user_amendments.get(oid) {
+            object_provenance.insert(oid.clone(), json!("accepted_with_amendment"));
+            accepted_amendments.insert(oid.clone(), amend.clone());
+        } else if is_batch {
+            object_provenance.insert(oid.clone(), json!("batch_accepted"));
+        } else {
+            object_provenance.insert(oid.clone(), json!("accepted_as_proposed"));
+        }
+    }
+    let decision_mode = if !accepted_amendments.is_empty() {
+        "accepted_with_amendment"
+    } else if is_batch {
+        "batch_accepted"
+    } else {
+        "accepted_as_proposed"
+    };
+    (
+        decision_mode.to_owned(),
+        object_provenance,
+        accepted_amendments,
+    )
 }
 
 fn active_record(
@@ -1151,10 +1698,37 @@ fn discard_record(
     reason: Option<&str>,
     decided_at: &str,
 ) -> Result<(), SqliteStoreError> {
+    let mut rejected_refs = Vec::<String>::new();
+    let mut rejected_object_ids = BTreeSet::<String>::new();
+    let staged_ids = record.result.get("staged_ids").and_then(Value::as_object);
+    for key in ["proposed_objects", "proposed_relations"] {
+        for item in record
+            .proposal
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if item.get("kind").and_then(Value::as_str) == Some("source_span") {
+                continue;
+            }
+            if let Some(local_ref) = item.get("local_ref").and_then(Value::as_str) {
+                rejected_refs.push(local_ref.to_owned());
+                if let Some(id) = item.get("target_id").and_then(Value::as_str).or_else(|| {
+                    staged_ids
+                        .and_then(|m| m.get(local_ref))
+                        .and_then(Value::as_str)
+                }) {
+                    rejected_object_ids.insert(id.to_owned());
+                }
+            }
+        }
+    }
     let mut result = record.result.clone();
     result["status"] = json!("discarded");
     result["decision"] = json!({
         "kind": "discarded",
+        "decision_mode": "rejected",
         "decided_by": decided_by,
         "reason": reason,
     });
@@ -1170,7 +1744,12 @@ fn discard_record(
             decided_by: decided_by.to_owned(),
             plan_fingerprint: None,
             commit_id: None,
-            receipt: None,
+            receipt: Some(json!({
+                "decision_mode": "rejected",
+                "partial": false,
+                "rejected_refs": rejected_refs,
+                "rejected_object_ids": rejected_object_ids,
+            })),
             batch_id: None,
             reason: reason.map(str::to_owned),
             decided_at: decided_at.to_owned(),

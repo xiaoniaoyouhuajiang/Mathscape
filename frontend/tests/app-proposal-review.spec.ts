@@ -207,7 +207,7 @@ test.describe("Phase2 proposal review workspace", () => {
 
     // Seamlessly transitions to system:split v2 with 3 remaining items (u2, e1, a1).
     await expect(workspace.locator(".review-meta")).toContainText("v2");
-    await expect(workspace.locator(".review-meta")).toContainText("system:split");
+    await expect(workspace.locator(".review-meta")).toContainText("系统拆分");
     await expect(list.locator(".review-atom-count")).toHaveText("逐条审核 · 已选 1 / 3 项");
     await expect(list.locator('input.review-atom-checkbox[data-atom-ref="u2"]')).toBeChecked();
     await expect(list.locator('input.review-atom-checkbox[data-atom-ref="e1"]')).not.toBeChecked();
@@ -251,5 +251,40 @@ test.describe("Phase2 proposal review workspace", () => {
     await expect(check).not.toBeChecked();
     await expect(dialog).toContainText("含语义/警告项（默认未选）");
     await dialog.getByRole("button", { name: "取消切换" }).click();
+  });
+
+  test("R4 Slice 5: direct staged item amendment creates user:amend v2 with badge and D18 warning banner", async ({ page }) => {
+    await page.addInitScript(() => {
+      sessionStorage.setItem("harness.fineGrained", "1");
+      sessionStorage.setItem("harness.overrideWarning", "1");
+    });
+    await openReview(page);
+    const workspace = page.locator(".review-workspace");
+    const list = workspace.locator(".review-list");
+
+    const unitCard = list.locator(".review-proposal-unit").first();
+    await unitCard.getByRole("button", { name: "修改", exact: true }).click();
+    const modal = page.locator(".review-amend-dialog");
+    await expect(modal).toBeVisible();
+
+    const titleInput = modal.locator(".review-amend-field input.review-amend-input").first();
+    await titleInput.fill("引理 C（用户修订）");
+    await modal.locator(".review-amend-reason input").fill("改得更清晰");
+    await modal.getByRole("button", { name: "校验并预览影响" }).click();
+    await expect(modal.locator(".review-amend-status.is-ok")).toContainText("校验通过");
+    await expect(modal.locator(".review-amend-diffs")).toContainText("display_title");
+
+    await modal.getByRole("button", { name: "保存为新版本" }).click();
+    await expect(modal).toHaveCount(0);
+
+    await expect(workspace.locator(".review-meta")).toContainText("v2");
+    await expect(workspace.locator(".review-meta")).toContainText("由你修改");
+    await expect(list.locator(".review-user-amended-tag").first()).toHaveText("由你修改");
+    await expect(list.locator(".review-override-banner")).toContainText("overrides_user_amendment");
+    const amendCalls = await page.evaluate(() =>
+      window.appHarness.proposalReview.calls.filter(c => c.command === "amend_item").map(c => c.args),
+    );
+    expect(amendCalls).toHaveLength(1);
+    expect(amendCalls[0].reason).toBe("改得更清晰");
   });
 });

@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区或沙箱中回答数学问题、阅读材料、按需引导举例、实验或自由画图，并在用户要求时提议构建可回溯的数学地图。
 metadata:
-  version: "0.10.15"
+  version: "0.10.16"
   tool_schema_version: "mathscape-mcp/33"
 ---
 
-# Mathscape 数学探索与地图构建 skill v0.10.15
+# Mathscape 数学探索与地图构建 skill v0.10.16
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -365,7 +365,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
                "map_label": "特例：乙的第 n 条 ＝ 共享的第 n+1 条" } }
 ```
 
-语义与表示层的阻塞码：`kind_not_supported`、`forbidden_system_kind`、`operation_not_supported`、`invalid_arg`、`invalid_relation`、`same_as_forbidden`、`invalid_reference_kind`、`missing_required_field`、`forbidden_trust_claim`、`forbidden_alignment_status`、`forbidden_debt_status`、`forbidden_baseline_status`、`forbidden_server_field`、`forbidden_candidate_status`、`identity_field_edit`、`revision_conflict`、`inactive_or_invalid_reference`、`invalid_guard_ref`、`duplicate_guard_id`、`duplicate_branch_id`、`invalid_branch_ref`、`duplicate_local_symbol`、`context_cycle`、`duplicate_assumption_id`、`assumption_out_of_scope`、`expression_out_of_scope`、`empty_open_goals`、`empty_input_states`、`empty_output_states`、`scope_cycle`、`duplicate_local_symbol_id`、`referenced_local_symbol`、`inconsistent_local_reference`、`duplicate_local_reference_id`、`cross_source_reference`、`forbidden_evidence_kind`、`missing_verified_receipt`、`invalid_receipt_ref`、`invalid_enum_value`、`contradictory_bidirectionality`、`self_cyclic_inference`、`cross_representation_inference`、`inference_expansion_cycle`、`same_representation_transport`、`missing_reverse_map`、`unidirectional_transport_reversal`、`unexpandable_macro`、`macro_cycle`，以及 4.1 的引用与依赖码。`relation_detail_missing`、`overlap_scope_missing`、`certificate_debt_suggested`、`dialect_scope_mismatch`、`duplicate_alignment`、`duplicate_representation_binding`、`branch_coverage_unspecified`、`theory_name_too_specific`、`label_lang_missing`、`possible_duplicate_name`、`duplicate_mathlib_decl`、`book_local_numbering`、`branch_conclusion_without_formula`、`target_expr_not_math`、`single_instance_method_pattern`、`duplicate_proof_context`、`proof_transition_cycle`（warn）和 `uncontextualized`、`inferred_convention`、`inferred_assumption`、`unverified_witness`、`non_proof_evidence`、`numeric_float_receipt`、`mathlib_baseline_unchecked`、`multi_target_change_set`、`theory_aliases_missing`、`section_anchor_not_heading`、`serves_unspecified`（info）是给用户看的审核项，不阻塞；用户可能在对话里引用它们（「反馈给 agent」），那时读回提案再用 `supersedes` 修订。
+语义与表示层的阻塞码：`kind_not_supported`、`forbidden_system_kind`、`operation_not_supported`、`invalid_arg`、`invalid_relation`、`same_as_forbidden`、`invalid_reference_kind`、`missing_required_field`、`forbidden_trust_claim`、`forbidden_alignment_status`、`forbidden_debt_status`、`forbidden_baseline_status`、`forbidden_server_field`、`forbidden_candidate_status`、`identity_field_edit`、`revision_conflict`、`inactive_or_invalid_reference`、`invalid_guard_ref`、`duplicate_guard_id`、`duplicate_branch_id`、`invalid_branch_ref`、`duplicate_local_symbol`、`context_cycle`、`duplicate_assumption_id`、`assumption_out_of_scope`、`expression_out_of_scope`、`empty_open_goals`、`empty_input_states`、`empty_output_states`、`scope_cycle`、`duplicate_local_symbol_id`、`referenced_local_symbol`、`inconsistent_local_reference`、`duplicate_local_reference_id`、`cross_source_reference`、`forbidden_evidence_kind`、`missing_verified_receipt`、`invalid_receipt_ref`、`invalid_enum_value`、`contradictory_bidirectionality`、`self_cyclic_inference`、`cross_representation_inference`、`inference_expansion_cycle`、`same_representation_transport`、`missing_reverse_map`、`unidirectional_transport_reversal`、`unexpandable_macro`、`macro_cycle`，以及 4.1 的引用与依赖码。`relation_detail_missing`、`overlap_scope_missing`、`certificate_debt_suggested`、`dialect_scope_mismatch`、`duplicate_alignment`、`duplicate_representation_binding`、`branch_coverage_unspecified`、`theory_name_too_specific`、`label_lang_missing`、`possible_duplicate_name`、`duplicate_mathlib_decl`、`book_local_numbering`、`branch_conclusion_without_formula`、`target_expr_not_math`、`single_instance_method_pattern`、`duplicate_proof_context`、`proof_transition_cycle`、`overrides_user_amendment`（warn）和 `uncontextualized`、`inferred_convention`、`inferred_assumption`、`unverified_witness`、`non_proof_evidence`、`numeric_float_receipt`、`mathlib_baseline_unchecked`、`multi_target_change_set`、`theory_aliases_missing`、`section_anchor_not_heading`、`serves_unspecified`（info）是给用户看的审核项，不阻塞；用户可能在对话里引用它们（「反馈给 agent」），那时读回提案再用 `supersedes` 修订。
 
 ### 4.3 建图动机判别、三层升格准则与 `user.ask` 追问规范（`mathscape-mcp/21`）
 
@@ -402,7 +402,8 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 1. **指代或章节歧义**：如原文只写“由定理 4 / 前述方法”，而全书存在多个同名编号候选（如第一章母函数定理 vs 后面章节计数定理）；
 2. **升格粒度选择**：用户说“整理这道题”，既可只连书内 `applies_method`，也可升格为独立 `problem_schema`——给出 2–3 个清晰互斥选项请用户拍板；
 3. **超范围清理确认**：核查邻域时发现用户未点名的相邻旧对象或旧关系也连错了，拟顺手退役或改写前先请用户确认范围；
-4. **缺页或手稿符号难辨**：`material.read` 配合 `pdf.page_image` / `ink.page_image` 仍无法看清关键上下标，或需要用户附上某份手稿演算快照（包括用户选择画给你看且确需收图，此时传 `ink_requested: true`，可省略 `options`；已有可读片段别再索要）。
+4. **缺页或手稿符号难辨**：`material.read` 配合 `pdf.page_image` / `ink.page_image` 仍无法看清关键上下标，或需要用户附上某份手稿演算快照（包括用户选择画给你看且确需收图，此时传 `ink_requested: true`，可省略 `options`；已有可读片段别再索要）；
+5. **拟推翻用户直接修改（D18）**：`<mathscape_turn_context>` 中的 `[mathscape.review_delta]` 会结构化列出上一轮之后用户的逐项接受、拒绝（含理由）及**直接修改**的前后字段差异。用户直接修改过的内容具有权威性——不要重复提议用户已拒绝的条目，也不要静默改回用户手改的字段；如你认为确有数学错误需要覆盖或回退（服务端亦会发出 `warn: overrides_user_amendment`），**必须先用 `user.ask` 说明理由并征询用户确认**。
 
 ```json
 {

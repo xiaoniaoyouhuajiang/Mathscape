@@ -722,3 +722,15 @@ P2 §4.2.3 锁定“任意 `retire` ❌ Agent 不可提议退役”。用户 202
   - **表示核白名单收紧**：`RepresentationCore` 的 `carrier` 与 `binders` 移出 `edit` 白名单（`RepresentationCoreChanges` 与 `EDITABLE` 同步移除，修改报 `identity_field_edit`）。
   - **12 类系统签发对象显式拒绝**：`source_work`、`source_edition`、`source_artifact`、`ingestion_request`、`ingestion_result`、`conversion_run`、`document_index`、`region_candidate`、`map_build_unit`、`boundary_issue`、`parse_issue`、`quality_report` 经 `propose_changes` 写入统一报 `forbidden_system_kind`。
   - **图谱与检索**：新增 3 类节点（`transport`、`macro` 主画布与 `heuristic`/`semantic_only` 可见；`inference` 归入 `proof_local` 折叠层）与 13 种边（`has_premise`、`concludes`、`in_representation`、`expands_to`、`invokes_macro`、`witnessed_by`、`has_inference`、`transports_from`、`transports_to`、`uses_transport`、`implements_method`、`implemented_by_macro`、`defined_by_declaration`）；`workspace.search` 新增 `transport` 与 `macro`（含调查暂存叠加，并索引 `Macro.trigger_cues`）。
+
+---
+
+## S19. R4 扩展：用户直接修改暂存条目、所有权留痕、D18 警告与 `review_delta` [2026-12-20 实现]
+
+依据 [inquiry-anchored-learning-map-v0.1.md](proposals/inquiry-anchored-learning-map-v0.1.md) §6.3（切片 5）与 §8（D18），在不新增 SQLite 迁移且保持 `mathscape-mcp/33` 兼容的前提下，开放用户在审核页直接修订暂存条目并形成完整的所有权与回传闭环（`mathscape-worknet` Skill 升至 `0.10.16`）：
+
+- **用户直接修改暂存条目（`proposed_by = "user:amend"`）**：Desktop 命令 `preview_amend_change_set_item` / `amend_change_set_item` 复用 `propose_changes` 同一套编译、依赖与纯规划校验器，校验通过后以用户署名生成同一 `change_set_id` 的 `v + 1`，在 `result.amendment` 记录单次字段 diff（含理由），并在 `result.user_amendments[object_id]` 跨多次修订及 `system:split` 累积保留用户改动（校验失败时不替换当前 `staged` 版本）。
+  - **白名单 vs 身份字段分流**：仅修改 S4.3 / 来源层编辑白名单字段时，下游未决依赖自动重指到 `v + 1` 并保持 `staged`；修改身份字段仅限尚未接受的 `create` 条目（`edit` 条目改身份字段与修改 `retire` 条目均被拒绝），且会把引用该对象 ID 的下游待审提案转为 `blocked`（`dependency_identity_amended`，传递下游 `dependency_blocked`），仅引用同提案其他未改对象的下游保持 `staged`。
+- **四类决策所有权留痕**：接受/拒绝决定在 `change_set_decisions.receipt_json` 与 `result.decision` 中记录 `decision_mode` 与逐对象 `object_provenance`，区分 `accepted_as_proposed`（由你确认）、`accepted_with_amendment`（由你修改）、`batch_accepted`（批量接受，未逐项打开）与 `rejected`（拒绝，含理由）。地图对象详情（`SemanticObjectDetail.ownership` 与 `EditContext.ownership`）回读最新接受归属；接受与修改仍不提升 `Trust`。
+- **D18 软警告（`warn: overrides_user_amendment`）**：Agent 经 `propose_changes` 提交提案时，若通过 `supersedes` 覆盖/移除暂存版本中用户改过的字段，或对已入图且带用户修订记录的对象发起触及用户修改字段的 `edit` / `retire`，服务端发出非阻塞软警告 `warn: overrides_user_amendment`（并按 D19 使该条目默认不勾选）。
+- **结构化决定回传（`mathscape.review_delta`）**：Desktop 在会话 `state_dir` 按线程维护增量水位，下一轮非倾听对话自动在 `<mathscape_turn_context>` 注入 `mathscape.review_delta`，按时间先后分页列出自上一轮以来用户的逐项接受/拒绝（含理由）与直接修改前后差异（每轮上限 16 条决定 / 12 条待审修改，游标仅推进到本轮实际送达项，并在轮次成功完成后才落盘，确保启动/执行失败与超限分页均不丢记录）；无新决定时不注入。Skill 规定用户修改具有权威性，Agent 推翻前必须先用 `user.ask` 征询。

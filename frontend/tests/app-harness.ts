@@ -1898,6 +1898,110 @@ extraCommands.set("reject_change_set_items", (args) => {
   };
   return { changeSetId: item.changeSetId, version: oldVersion, rejectedRefs: rejected, splitVersion: nextVersion, discardedDependents: [], blockedDependents: [] };
 });
+extraCommands.set("preview_amend_change_set_item", (args) => {
+  proposalReview.calls.push({ command: "preview_amend_item", args });
+  const item = ensureFineGrained();
+  const localRef = String(args.localRef ?? "");
+  const edited = (args.editedItem as Record<string, unknown>) ?? {};
+  const oldProposal = item.proposal as Record<string, unknown>;
+  const existing = ((oldProposal.proposed_objects as Array<Record<string, unknown>>) ?? [])
+    .find(o => String(o.local_ref) === localRef);
+  const oldPayload = (existing?.payload as Record<string, unknown>) ?? {};
+  const newPayload = (edited.payload as Record<string, unknown>) ?? {};
+  const diffs: Array<{ field: string; isIdentity: boolean; before: unknown; after: unknown }> = [];
+  for (const key of new Set([...Object.keys(oldPayload), ...Object.keys(newPayload)])) {
+    if (JSON.stringify(oldPayload[key]) !== JSON.stringify(newPayload[key])) {
+      diffs.push({ field: key, isIdentity: key === "kind" || key === "declaration", before: oldPayload[key] ?? null, after: newPayload[key] ?? null });
+    }
+  }
+  const identityChanged = diffs.some(d => d.isIdentity);
+  const objectId = ((item.result as Record<string, unknown>).staged_ids as Record<string, string> | undefined)?.[localRef] ?? `mathscape:staged/${localRef}`;
+  return {
+    status: "staged",
+    localRef,
+    objectId,
+    kind: String(edited.kind ?? existing?.kind ?? "source_unit"),
+    op: String(edited.op ?? existing?.op ?? "create"),
+    identityChanged,
+    diffs,
+    diagnostics: [],
+    retargetedDependents: [],
+    blockedDependents: [],
+  };
+});
+extraCommands.set("amend_change_set_item", (args) => {
+  proposalReview.calls.push({ command: "amend_item", args });
+  const item = ensureFineGrained();
+  const localRef = String(args.localRef ?? "");
+  const edited = (args.editedItem as Record<string, unknown>) ?? {};
+  const reason = typeof args.reason === "string" ? args.reason : null;
+  const oldVersion = Number(item.version);
+  const nextVersion = oldVersion + 1;
+  const oldProposal = item.proposal as Record<string, unknown>;
+  const oldObjects = (oldProposal.proposed_objects as Array<Record<string, unknown>>) ?? [];
+  const existing = oldObjects.find(o => String(o.local_ref) === localRef);
+  const oldPayload = (existing?.payload as Record<string, unknown>) ?? {};
+  const newPayload = (edited.payload as Record<string, unknown>) ?? {};
+  const diffs: Array<{ field: string; isIdentity: boolean; before: unknown; after: unknown }> = [];
+  for (const key of new Set([...Object.keys(oldPayload), ...Object.keys(newPayload)])) {
+    if (JSON.stringify(oldPayload[key]) !== JSON.stringify(newPayload[key])) {
+      diffs.push({ field: key, isIdentity: key === "kind" || key === "declaration", before: oldPayload[key] ?? null, after: newPayload[key] ?? null });
+    }
+  }
+  const identityChanged = diffs.some(d => d.isIdentity);
+  const oldResult = item.result as Record<string, unknown>;
+  const objectId = (oldResult.staged_ids as Record<string, string> | undefined)?.[localRef] ?? `mathscape:staged/${localRef}`;
+  const summary = {
+    amendedBy: "user:amend",
+    fromVersion: oldVersion,
+    localRef,
+    objectId,
+    kind: String(edited.kind ?? existing?.kind ?? "source_unit"),
+    op: String(edited.op ?? existing?.op ?? "create"),
+    identityChanged,
+    reason,
+    diffs,
+    amendedAt: "2026-12-20T00:00:00Z",
+  };
+  const nextObjects = oldObjects.map(o => (String(o.local_ref) === localRef ? structuredClone(edited) : o));
+  const prevAmendments = (oldResult.user_amendments as Record<string, unknown> | undefined) ?? {};
+  const history = [
+    {
+      version: oldVersion, state: "superseded", createdAt: "2026-11-10T09:00:00+08:00",
+      proposedBy: item.proposedBy, diagnostics: [], proposal: structuredClone(item.proposal),
+    },
+    ...((item.history as Array<Record<string, unknown>>) ?? []),
+  ];
+  const extraDiags = sessionStorage.getItem("harness.overrideWarning") === "1"
+    ? [{ level: "warn", code: "overrides_user_amendment", local_ref: localRef, message: "覆盖了你之前修改的字段" }]
+    : [];
+  fineGrainedState = {
+    ...item,
+    version: nextVersion,
+    proposedBy: "user:amend",
+    proposalFingerprint: `fp-fg-v${nextVersion}`,
+    proposal: { ...oldProposal, proposed_objects: nextObjects },
+    result: {
+      ...oldResult,
+      amendment: summary,
+      user_amendments: { ...prevAmendments, [objectId]: summary },
+      diagnostics: [...((oldResult.diagnostics as Array<Record<string, unknown>>) ?? []), ...extraDiags],
+    },
+    history,
+  };
+  return {
+    changeSetId: item.changeSetId,
+    version: nextVersion,
+    proposalFingerprint: `fp-fg-v${nextVersion}`,
+    localRef,
+    objectId,
+    identityChanged,
+    diffs,
+    diagnostics: extraDiags,
+    retargetedDependents: [],
+    blockedDependents: [],
+  };
+});
 
 await import("../src/main");
 

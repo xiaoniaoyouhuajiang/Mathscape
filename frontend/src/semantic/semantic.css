@@ -213,3 +213,10 @@
 .semantic-claim-evidence { display: grid; gap: 8px; }
 .semantic-claim-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; align-items: start; padding-top: 8px; border-top: 1px solid var(--ms-control-border); }
 .semantic-claim-text, .semantic-claim-source { display: grid; gap: 4px; min-width: 0; }
+
+/* Accepted map object ownership provenance badge (R4) */
+.ownership-badge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.ownership-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 9px; font-size: 11px; line-height: 1.35; border: 1px solid var(--ms-control-border); background: var(--ms-panel-raised); color: var(--ms-text-secondary); }
+.ownership-badge.is-confirmed { border-color: var(--ms-success-border); background: var(--ms-success-bg); color: var(--ms-success); }
+.ownership-badge.is-amended { border-color: color-mix(in srgb, var(--ms-accent) 55%, var(--ms-control-border)); background: var(--ms-selected); color: var(--ms-accent); font-weight: 600; }
+.ownership-badge.is-batch { border-style: dashed; color: var(--ms-text-secondary); }

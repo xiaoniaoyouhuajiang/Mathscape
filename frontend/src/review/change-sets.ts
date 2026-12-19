@@ -23,8 +23,8 @@ import type { AnchoredMarkdown } from "../reader/selection";
 import {
   debtLabel, defaultSelection, dependencyGroups, deselect, discardPreview, impactSummary, isLowRiskChangeSet, keyOf,
   proposalDebts, proposalDiscoveryOutcome, proposalOverview, proposalReviewProjection, select, selectionOf, selectionRefs, stateLabel, titleOf,
-  type BatchPlan, type ChangeSetQueue, type ChangeSetSelection, type ImpactPreview, type ItemAcceptReceipt, type ItemPlan,
-  type ItemRejectReceipt, type PendingChangeSet, type ProposalDecision, type ProposalWorkspaceController,
+  type AmendItemPreview, type AmendItemReceipt, type BatchPlan, type ChangeSetQueue, type ChangeSetSelection, type ImpactPreview,
+  type ItemAcceptReceipt, type ItemPlan, type ItemRejectReceipt, type PendingChangeSet, type ProposalDecision, type ProposalWorkspaceController,
 } from "./proposal-model";
 import { renderDiscardConfirm, type DiscardChoice } from "./proposal-discard";
 import { findProposalTargetForDomainObject } from "./map-review-sync";
@@ -70,7 +70,11 @@ function listQueue(investigationId: string): Promise<ChangeSetQueue> {
 }
 
 /** Plans `selections` against the current head and accepts them in one commit. */
-async function acceptSelections(investigationId: string, selections: ChangeSetSelection[]): Promise<BatchPlan> {
+async function acceptSelections(
+  investigationId: string,
+  selections: ChangeSetSelection[],
+  batchMode?: boolean,
+): Promise<BatchPlan> {
   const plan = await invoke<BatchPlan>("plan_change_set_batch", { investigationId, selections });
   if (plan.impact.status !== "ready") throw new Error(impactSummary(plan.impact));
   await invoke("accept_change_set_batch", {
@@ -78,6 +82,7 @@ async function acceptSelections(investigationId: string, selections: ChangeSetSe
     selections: plan.selections,
     baseCommit: plan.baseCommit,
     batchPlanFingerprint: plan.batchPlanFingerprint,
+    ...(batchMode !== undefined ? { batchMode } : {}),
   });
   eventBus.emit("source-map-changed", { reason: "change-set-accepted" });
   return plan;
@@ -199,7 +204,7 @@ class ProposalWorkspaceSession implements ProposalWorkspaceController {
   }
 
   async accept(item: PendingChangeSet): Promise<ProposalDecision> {
-    const plan = await acceptSelections(this.investigationId, [selectionOf(item)]);
+    const plan = await acceptSelections(this.investigationId, [selectionOf(item)], false);
     return this.after(plan.selections.length > 1 ? `已在一次提交中接受 ${plan.selections.length} 个提案` : "已接受提案");
   }
 
@@ -228,6 +233,46 @@ class ProposalWorkspaceSession implements ProposalWorkspaceController {
       : t("review.items.acceptedAll", { count: receipt.acceptedRefs.length });
     const nextKey = receipt.splitVersion !== null ? `${item.changeSetId}@${receipt.splitVersion}` : undefined;
     return this.after(text, nextKey);
+  }
+
+  previewAmendItem(
+    item: PendingChangeSet,
+    localRef: string,
+    editedItem: Record<string, unknown>,
+  ): Promise<AmendItemPreview> {
+    return invoke<AmendItemPreview>("preview_amend_change_set_item", {
+      investigationId: this.investigationId,
+      selection: selectionOf(item),
+      localRef,
+      editedItem,
+    });
+  }
+
+  async amendItem(
+    item: PendingChangeSet,
+    localRef: string,
+    editedItem: Record<string, unknown>,
+    reason: string | null,
+  ): Promise<ProposalDecision> {
+    const receipt = await invoke<AmendItemReceipt>("amend_change_set_item", {
+      investigationId: this.investigationId,
+      selection: selectionOf(item),
+      localRef,
+      editedItem,
+      reason,
+    });
+    eventBus.emit("source-map-changed", { reason: "change-set-amended" });
+    const text = receipt.blockedDependents.length > 0
+      ? t("review.amend.savedBlocked", {
+          version: receipt.version,
+          count: receipt.diffs.length,
+          blocked: receipt.blockedDependents.length,
+        })
+      : t("review.amend.saved", {
+          version: receipt.version,
+          count: receipt.diffs.length,
+        });
+    return this.after(text, `${item.changeSetId}@${receipt.version}`);
   }
 
   async discard(item: PendingChangeSet, cascade: boolean): Promise<ProposalDecision> {
@@ -460,7 +505,7 @@ class BatchReview {
     this.busy = true;
     this.feedback.textContent = "正在按当前地图重新规划…";
     try {
-      const plan = await acceptSelections(this.investigationId, selections);
+      const plan = await acceptSelections(this.investigationId, selections, true);
       this.toast(`已在一次提交中接受 ${plan.selections.length} 个提案`, "success");
       this.feedback.textContent = "";
     } catch (error) {
