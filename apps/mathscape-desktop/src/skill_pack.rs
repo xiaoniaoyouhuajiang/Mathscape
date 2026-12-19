@@ -117,8 +117,8 @@ impl SkillPack {
     pub fn first_turn_note(&self) -> String {
         let dir = self.dir.display();
         format!(
-            "Before building anything, read {dir}/SKILL.md and follow it; it points to the references you need (start with references/reader-primer.md and references/runtime-capabilities.md, whose sandbox section describes this session). \
-Read large references such as references/rdtx_try.md only in the parts you need."
+            "本对话先读 {dir}/SKILL.md §1，每轮按当前任务分流，普通问答也适用。先解决用户的问题，勿例行出题或建图。找教材按 §2 导航。\
+需要工具时查 references/runtime-capabilities.md，建图前按 §1.3 读 references/reader-primer.md 和写入规则。其他参考按需读。"
         )
     }
 
@@ -133,7 +133,7 @@ Read large references such as references/rdtx_try.md only in the parts you need.
         let tools = self.tool_schema_version.as_deref().unwrap_or("unknown");
         let dir = self.dir.display();
         format!(
-            "工具/skill 已更新到 {name} {version}（tool_schema_version {tools}，sha256 {hash}；本对话上一轮用的是 {prev} / {prev_tools}）。请重读 {dir}/SKILL.md 与 references/runtime-capabilities.md 中变化的部分；之前轮次里关于工具的结论以新版本为准。",
+            "工具/skill 已更新到 {name} {version}（tool_schema_version {tools}，sha256 {hash}；本对话上一轮用的是 {prev} / {prev_tools}）。请先重读 {dir}/SKILL.md §1（普通问答也适用），再按任务读相关章节与 references/runtime-capabilities.md 中变化的部分；之前轮次里关于工具的结论以新版本为准。",
             name = self.name,
             hash = self.short_hash(),
             prev = previous_version.unwrap_or("未知版本"),
@@ -215,14 +215,37 @@ mod tests {
         let prefix = pack.instructions();
         assert!(prefix.contains(pack.short_hash()));
         assert!(prefix.contains(&pack.dir.display().to_string()));
-        assert!(!prefix.contains("Before building anything"));
+        assert!(!prefix.contains("SKILL.md"));
         let first = pack.first_turn_note();
-        assert!(first.contains("SKILL.md"));
+        assert!(first.contains("SKILL.md §1"));
         assert!(first.contains("runtime-capabilities.md"));
         let update = pack.update_note(Some("0.6.4"), Some("mathscape-mcp/16"));
         assert!(update.starts_with("工具/skill 已更新到"));
         assert!(update.contains("0.6.4"));
         assert!(update.contains(pack.version.as_deref().unwrap()));
+    }
+
+    #[test]
+    fn first_turn_routes_to_packaged_exploration_guides() {
+        let pack = repo_pack();
+        let skill = fs::read_to_string(pack.dir.join("SKILL.md")).unwrap();
+        let entry = skill
+            .split_once("\n## 1. ")
+            .unwrap()
+            .1
+            .split_once("\n## 2. ")
+            .unwrap()
+            .0;
+        for guide in [
+            "references/guided-exploration.md",
+            "references/problem-design-guide.md",
+            "references/pdf-navigation-guide.md",
+            "references/ink-alignment-postures.md",
+        ] {
+            assert!(entry.contains(guide), "missing entry point for {guide}");
+            let contents = fs::read_to_string(pack.dir.join(guide)).unwrap();
+            assert!(!contents.trim().is_empty(), "empty guide: {guide}");
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Agent–用户协作与扩图行动纲领（预案草案 v0.1）
 
-状态：**工作假设与预案（2026-12-15，2026-12-17 补充首发流程）**。[Slice G](inquiry-curation-v0.2.md) 与[切片 4](inquiry-anchored-learning-map-v0.1.md) 已合入。[§6](#preview-flow) 用于首发走查。§1–5 保留提出假设时的背景，暂不写入 `SKILL.md` 硬规则。
+状态：**工作假设与预案（2026-12-15，2026-12-17 补充首发流程）**。[Slice G](inquiry-curation-v0.2.md) 与[切片 4](inquiry-anchored-learning-map-v0.1.md) 已合入。[§6](#preview-flow) 用于首发走查。§1–5 保留提出假设时的背景，暂不写入 `SKILL.md` 硬规则。2026-12-18 起，§6 第 3 行（读者觉得两步有关、纠正误解、再遇同一结构）和第三拍的“认知里程碑轻询问”由[扩图流程 v0.2](expansion-flow-v0.2.md)取代，其余各行仍有效。
 
 ---
 

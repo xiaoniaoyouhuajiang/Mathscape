@@ -356,6 +356,12 @@ export class ChipComposer {
     this.element.focus();
   }
 
+  focusEnd(): void {
+    this.focus();
+    this.setCaret(this.value.length);
+    this.element.scrollTop = this.element.scrollHeight;
+  }
+
   /** The landscape or tool context changed: re-resolve every id. */
   refresh(): void {
     this.chipify(false);

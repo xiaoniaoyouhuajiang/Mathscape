@@ -2,6 +2,10 @@
 
 skill 不能假设文档里写出的工具已经存在。每次启动一个工作 round，都先查看本轮实际挂载的 mathscape 工具（MCP 协议层的 `tools/list` 由 harness 调用，不是 Agent 可调用的工具），再把能力分成下面三类。
 
+## 普通问答和共建
+
+跟随 SKILL.md §1。先做用户正在问的事。需要引导时读 [六种场景与自由手稿](guided-exploration.md)，主动要求例题或确需实验时读 [例题设计与自验](problem-design-guide.md)。「可以怎么问」只在发送前编辑草稿。收到的仍是普通用户消息，引文仅用于定位。短学习路线可以在对话中给出，目前没有保存路线或把小π回复摘到手稿的工具。提问、试算或提交手稿不会自动生成地图提案或用户演绎回执。探索阶段的「只留档」目前只在对话里保留，不承诺独立草稿卡或跨会话提醒。
+
 ## 已实现的只读能力
 
 通常包括：
@@ -107,7 +111,7 @@ artifact.stage          implemented_round_bound
 在 Mathscape 桌面端的沙箱对话中，本轮的实际情况是：
 
 - **挂载的 mathscape 工具**：`workspace.search`、`material.read`、`material.grep`、`pdf.outline`、`graph.get`、`graph.neighborhood`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`propose_changes`、`get_change_set`、`material.locate`、`list_change_sets`、`user.ask`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`、`inquiry.list`、`curation.request`、`sketch.propose`、`sketch.get`。提案工具只写当前沙箱副本的 staged/blocked 记录；接受和丢弃仍由 Desktop 审核命令完成。
-- **向用户追问确认**：遇到章节指代歧义、升格粒度选择、超范围清理或手稿字迹不清时，调用非阻塞追问工具并在收到 end_turn 后立即结束本轮；用户的选项、补充说明与手稿快照引用会在下一轮上下文的回答块中返回（详见 SKILL.md §4.3）。
+- **向用户追问确认**：遇到章节指代歧义、升格粒度选择、超范围清理、手稿字迹不清或需要用户附上手稿快照时，调用非阻塞追问工具并在收到 end_turn 后立即结束本轮；用户的选项、补充说明与手稿快照引用会在下一轮上下文的回答块中返回（详见 SKILL.md §4.3）。
 - **对话连续性**：同一沙箱会话的各轮延续同一条 Codex 线程，之前轮次的工具调用与结果都保留在上下文中。每个非首轮开头会有一段「自上轮以来工作区变化」摘要（用户可能在两轮之间接受、丢弃提案或改动地图）；与旧结果冲突时以摘要和本轮新调用的工具结果为准。若出现「上下文已降级」，说明线程无法恢复，此前只剩文字转录；出现「工具/skill 已更新」时，按提示重读变化的部分。
 - **汇报提案数量**：以 `propose_changes` / `get_change_set` 返回的 `staged_ids` 为准（按 id 前缀分单元、关系、证据、共享对象、表示核、对齐线、表示绑定、账、约定卡计数），不要凭记忆估算（见 SKILL.md §4.1「汇报数量」）。
 - **找回之前的提案**：旧提案的 id 和状态可能已变，修订旧提案前先调用只读的提案列表工具（见 SKILL.md §4.1「修订」），它只列本沙箱会话的提案，并给出可直接用于修订的对象。
@@ -118,4 +122,3 @@ artifact.stage          implemented_round_bound
 - **交互数学场景**：当「逐列叠加 / 矩阵分解 / 子空间投影与参数穿过超平面」本身是学习目标时，先用 `sage.probe` 算准精确符号元素与 3D 基点并拿到 `receipt_id`，再调用 `scene.propose` 生成 `matrix_stepper`、`vector_space_3d` 或双栏 `composite` 场景（详见 `references/math-scene-guide.md`）。场景永远是 `illustration` / `numeric_check` / `sourced_figure`，绝不是形式证明。
 - **受控沙箱交互图解**：当用户卡在工程架构、双路数据流或二分图 ↔ 矩阵列 ↔ 残差流等空间同构且 `scene.propose` 原语不适用时，调用 `sketch.propose` 生成轻量交互图解（详见 `references/sketch-explainer-guide.md`，复用宿主 Sketch Kit 主题与离线 KaTeX，≤ 48 KiB，零外链/零网络，固定 `illustration`）。不要用它替代本应由 `scene.propose` 承接的数学核心场景。
 - **本 skill**：只读，不要尝试修改；需要改动时在回复中提出。
-
