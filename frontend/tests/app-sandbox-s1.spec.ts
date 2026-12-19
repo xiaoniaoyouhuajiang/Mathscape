@@ -489,6 +489,7 @@ test.describe("S1 sandbox shell", () => {
     await dock.locator(".sandbox-dock-input").fill("紧集在哪？");
     await dock.getByRole("button", { name: "发送" }).click();
     await expect(effortSelect).toBeDisabled();
+    await expect(dock.locator(".sandbox-starters")).toBeHidden();
     await expect(modelSelect).toBeDisabled();
     await expect(dock.locator(".sandbox-line.role-agent")).toHaveText(/定理 3\.2/);
     await expect(effortSelect).toBeEnabled();
@@ -1565,6 +1566,7 @@ test.describe("S1 sandbox shell", () => {
 
     const card = dock.locator(".sandbox-question-card");
     await expect(card).toBeVisible();
+    await expect(dock.locator(".sandbox-starters")).toBeHidden();
     await expect(card.locator(".sandbox-question-badge")).toHaveText("待你确认");
     await expect(card.locator(".sandbox-question-body")).toContainText("定理 4");
 
@@ -1603,6 +1605,7 @@ test.describe("S1 sandbox shell", () => {
     await expect(card).toBeVisible();
     await card.getByRole("button", { name: "跳过" }).click();
     await expect(card).toHaveCount(0);
+    await expect(dock.locator(".sandbox-starters")).toBeVisible();
     const dismissCalls = await page.evaluate(() =>
       window.appHarness.sandboxCalls.filter((c) => c.command === "dismiss_question").map((c) => c.args),
     );

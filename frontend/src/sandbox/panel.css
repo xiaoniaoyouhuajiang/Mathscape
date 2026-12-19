@@ -1239,10 +1239,70 @@ button.sandbox-cite:focus-visible {
 }
 
 .sandbox-dock-composer {
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 7px;
+}
+
+.sandbox-starters-panel {
+  position: absolute;
+  z-index: 5;
+  inset: auto 0 calc(100% + 7px);
+  max-height: min(340px, var(--log-height, 48vh));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  background: var(--ms-panel-raised);
+  border: 1px solid var(--ms-control-border);
+  border-radius: 14px;
+  box-shadow: 0 6px 22px rgb(0 0 0 / 18%);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.sandbox-starters-panel p,
+.sandbox-starters-panel blockquote {
+  margin: 4px 10px 6px;
+  color: var(--ms-text-muted);
+}
+
+.sandbox-starters-panel blockquote {
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--ms-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sandbox-starters-panel button {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ms-text-secondary);
+  cursor: pointer;
+  text-align: start;
+  font: inherit;
+  padding: 7px 10px;
+}
+
+.sandbox-starters-panel strong {
+  display: block;
+  font-size: 13px;
+  color: var(--ms-text);
+}
+
+.sandbox-starters-panel button:hover,
+.sandbox-starters-panel button:focus-visible {
+  background: var(--ms-selected);
+}
+
+.sandbox-starters-panel button:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: -2px;
 }
 
 /* Phase2 `user.ask` pending clarification question card. */

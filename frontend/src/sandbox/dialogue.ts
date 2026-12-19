@@ -61,6 +61,7 @@ import {
   type CiteResolver,
   type CiteTarget,
 } from "./cite";
+import { QuestionStarters, starterDraft } from "./question-starters";
 import { ChipComposer } from "./composer";
 import { mentionTargets } from "./composer-chips";
 import { createPiMascotSvg } from "./pi-mascot";
@@ -358,6 +359,7 @@ export class SandboxDialogueDock {
   private readonly effortRow: HTMLElement;
   private readonly effortSelect: HTMLSelectElement;
   private readonly log: HTMLElement;
+  private readonly starters: QuestionStarters;
   private readonly input: ChipComposer;
   private readonly sendButton: HTMLButtonElement;
   private readonly cancelButton: HTMLButtonElement;
@@ -633,6 +635,17 @@ export class SandboxDialogueDock {
     this.cancelButton.onclick = () => void this.cancel();
     this.sendButton = el("button", "sandbox-btn sandbox-btn-primary", "发送");
     this.sendButton.type = "submit";
+    this.starters = new QuestionStarters(this.log, (excerpt, prompt) => {
+      const draft = starterDraft(this.input.value, excerpt, prompt);
+      if (draft.length > COMPOSER_MAX_LENGTH) {
+        this.toast(t("sandbox.starters.tooLong", { limit: COMPOSER_MAX_LENGTH }), "error");
+        this.input.focus();
+        return;
+      }
+      this.input.value = draft;
+      this.input.focusEnd();
+    });
+    actions.append(this.starters.element);
     actions.append(el("span", "sandbox-actions-spacer"), this.cancelButton, this.sendButton);
     this.questionDeck = el("div", "sandbox-question-deck");
     this.questionDeck.hidden = true;
@@ -785,6 +798,7 @@ export class SandboxDialogueDock {
     this.floatHandle.hidden = true;
     this.root.hidden = false;
     this.root.classList.remove("is-collapsed");
+    this.syncControls();
     this.applyGeometry();
     const current = this.input.value.trimEnd();
     this.input.value = current ? `${current}\n\n${text}` : text;
@@ -810,6 +824,7 @@ export class SandboxDialogueDock {
     this.root.hidden = false;
     this.root.classList.remove("is-collapsed");
     if (this.sessionId !== sessionId) {
+      this.starters.close();
       closePiLab();
       for (const timer of this.parseWatch.values()) clearTimeout(timer);
       this.parseWatch.clear();
@@ -865,6 +880,7 @@ export class SandboxDialogueDock {
   }
 
   private collapseToFloat(): void {
+    this.starters.close();
     this.root.hidden = true;
     this.floatHandle.hidden = false;
     this.applyGeometry();
@@ -1520,6 +1536,7 @@ export class SandboxDialogueDock {
         this.pendingQuestions = update.pending_questions ?? [];
         this.inkSnapshots = update.ink_snapshots ?? [];
         this.renderQuestionDeck();
+        this.syncControls();
         break;
       case "round_started":
         void this.showExternalRound(update.round_id, update.thread_id);
@@ -1724,6 +1741,7 @@ export class SandboxDialogueDock {
     } else if (this.inquiries.isOpen) {
       this.inquiries.collapse(false);
     }
+    if (tab !== "dialogue") this.starters.close();
     this.body.hidden = tab !== "dialogue";
     this.inquiries.panel.hidden = tab !== "inquiries";
     this.curation.element.hidden = tab !== "curation";
@@ -2434,6 +2452,7 @@ export class SandboxDialogueDock {
     this.floatHandle.classList.toggle("is-busy", running || this.sending);
     this.floatHandle.classList.toggle("has-question", this.pendingQuestions.length > 0);
     this.sendButton.disabled = running || this.sending || this.switchingThread || readonly || !this.sessionId;
+    this.starters.setAvailable(!this.sendButton.disabled && this.questionDeck.hidden && !this.root.hidden);
     this.sendButton.textContent = running ? "进行中…" : "发送";
     this.cancelButton.hidden = !running;
     this.readonlyNote.hidden = !readonly;
