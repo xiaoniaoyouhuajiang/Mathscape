@@ -211,7 +211,11 @@ export class TutorialPlayer {
     this.nextButton = el("button", "tutorial-next", "下一步 ›");
     for (const button of [this.prevButton, this.playButton, this.nextButton]) button.type = "button";
     this.prevButton.addEventListener("click", () => this.go(this.index - 1));
-    this.nextButton.addEventListener("click", () => (this.index >= this.shots.length - 1 ? this.close() : this.go(this.index + 1)));
+    this.nextButton.addEventListener("click", () => {
+      if (!this.shots.length) return;
+      if (this.index >= this.shots.length - 1) this.close();
+      else this.go(this.index + 1);
+    });
     this.playButton.addEventListener("click", () => this.setPlaying(!this.playing));
     hud.append(this.prevButton, this.playButton, this.nextButton);
     this.root.append(header, stage, this.caption, hud);
@@ -256,6 +260,14 @@ export class TutorialPlayer {
     this.root.focus();
     let projection = this.projections.get(episode) ?? null;
     if (!projection) {
+      this.setPlaying(false);
+      this.projection = null;
+      this.shots = [];
+      this.index = -1;
+      this.prevButton.disabled = true;
+      this.playButton.disabled = true;
+      this.nextButton.disabled = true;
+      this.card.removeAttribute("data-shot");
       this.caption.textContent = "正在载入教程…";
       try {
         const loader = episode === "ep1" && this.deps.load
@@ -500,6 +512,8 @@ export class TutorialPlayer {
     this.applyMap(index);
     this.renderShot(shot);
     this.prevButton.disabled = index === 0;
+    this.playButton.disabled = false;
+    this.nextButton.disabled = false;
     this.nextButton.textContent = index === this.shots.length - 1 ? "结束 ›" : "下一步 ›";
     this.schedule();
   }

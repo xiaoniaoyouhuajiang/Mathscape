@@ -409,6 +409,7 @@ test.describe("tutorial episode 2 (branches & representations)", () => {
     });
     await dialog.locator('.tutorial-episode-btn[data-episode="ep2"]').click();
     await expect.poll(() => requested).toBe(true);
+    await expect(page.getByRole("dialog", { name: EP2_TITLE }).locator(".tutorial-next")).toBeDisabled();
     await page.getByRole("dialog", { name: EP2_TITLE }).locator('.tutorial-episode-btn[data-episode="ep1"]').click();
     const ep1 = page.getByRole("dialog", { name: TITLE });
     await expect(ep1.locator(".tutorial-counter")).toContainText("第 1 / 13 镜");
@@ -603,6 +604,7 @@ test.describe("tutorial episode 2 (branches & representations)", () => {
 
     const dialog = page.getByRole("dialog", { name: EP2_TITLE });
     await expect(dialog).toBeVisible();
+    await expect(dialog.locator(".tutorial-counter")).toContainText("第 1 / 10 镜");
     // Advance to shot 7 ("branch-align") where alignment edges are labeled and binding edges can be hovered.
     for (let i = 0; i < 6; i++) await dialog.locator(".tutorial-next").click();
     await expect(dialog.locator(".tutorial-card")).toHaveAttribute("data-shot", "branch-align");
@@ -653,6 +655,8 @@ test.describe("tutorial episode 2 (branches & representations)", () => {
     // Switch to Episode 1 inside Parchment and verify its edge pills as well.
     await dialog.locator('.tutorial-episode-btn[data-episode="ep1"]').click();
     const ep1Dialog = page.getByRole("dialog", { name: TITLE });
+    await expect(ep1Dialog.locator(".tutorial-counter")).toContainText("第 1 / 13 镜");
+    await expect(ep1Dialog.locator(".tutorial-card")).toHaveAttribute("data-shot", "intro");
     for (let i = 0; i < 6; i++) await ep1Dialog.locator(".tutorial-next").click();
     await expect(ep1Dialog.locator(".tutorial-card")).toHaveAttribute("data-shot", "cassini");
 
