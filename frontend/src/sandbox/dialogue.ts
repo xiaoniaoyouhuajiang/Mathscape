@@ -112,7 +112,6 @@ import {
 import { createSandboxSideAskController } from "./side-ask-client";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
 import { INQUIRY_FOCUS_EVENT, InquiryDock } from "../inquiry/inline";
-import { offerCard } from "../inquiry/route-panel";
 import { routeOffer } from "../inquiry/study-route";
 import { CurationDeck, type CurationTabSummary } from "../curation/deck";
 import { createCuration, type CurationScope } from "../curation/api";
@@ -2531,8 +2530,9 @@ function messageBody(role: TranscriptRole, text: string, resolve: CiteResolver |
   if (role === "system") return el("div", "sandbox-line-text", text);
   const body = el("div", "sandbox-line-text markdown-body");
   const suggestion = role === "agent" ? routeOffer(text) : null;
-  body.innerHTML = renderBubbleHtml(suggestion?.prose ?? text, resolve);
-  if (suggestion) body.append(offerCard(suggestion.offer, () => dock.previewRoute(suggestion.offer)));
+  const card = suggestion && dock.routeSuggestion(suggestion.offer);
+  body.innerHTML = renderBubbleHtml(suggestion && card ? suggestion.prose : text, resolve);
+  if (card) body.append(card);
   return body;
 }
 

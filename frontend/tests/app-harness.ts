@@ -1596,7 +1596,13 @@ extraCommands.set("save_study_route", args => {
   route.revision++;
   routes.set(key, route);
 });
-extraCommands.set("open_study_reading", () => { throw new Error("unavailable"); });
+const routeReadings = new Map<string, ArrayBuffer>();
+extraCommands.set("open_study_reading", args => {
+  const id = (args.pin as { artifact_id: string }).artifact_id;
+  const bytes = routeReadings.get(id);
+  if (!bytes) throw new Error("unavailable");
+  return bytes.slice(0);
+});
 extraCommands.set("list_inquiries", () => {
   const snapshot = structuredClone(inquiryBoard);
   for (const inquiry of snapshot.inquiries as Array<Record<string, unknown>>) {
@@ -1938,6 +1944,7 @@ const appHarness = {
   importedMarkdown, dropFiles, webSnapshot,
   sandboxCalls,
   inquiryBoard,
+  routeReadings,
   advanceRouteRevision() {
     const route = [...routes.values()][0];
     route.revision++;

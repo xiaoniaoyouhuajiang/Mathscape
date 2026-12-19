@@ -100,3 +100,17 @@ fn retries_bind_the_request_to_its_payload_and_aliases_are_rejected() {
     assert!(db.save_study_route("other", &route).is_err());
     assert_eq!(db.study_routes(&route.inquiry_id).unwrap().len(), 1);
 }
+
+#[test]
+fn optional_guidance_roundtrips_alongside_old_steps() {
+    let mut db = Store::open_in_memory().unwrap();
+    let mut route = seed(&mut db);
+    let original = serde_json::to_value(&route).unwrap();
+    assert!(original["steps"][0].get("criterion").is_none());
+    route.steps[0].criterion = Some("Two components".into());
+    route.steps[0].minutes = Some(5);
+    route.steps[0].readings[1].gap_reason = Some("Unregistered".into());
+    db.save_study_route("guidance", &route).unwrap();
+    route.revision = 1;
+    assert_eq!(db.study_routes(&route.inquiry_id).unwrap(), vec![route]);
+}

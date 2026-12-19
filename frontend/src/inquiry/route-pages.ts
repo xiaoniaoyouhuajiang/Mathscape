@@ -9,6 +9,7 @@ export async function showPages(body: HTMLElement, bytes: Uint8Array, first: num
   try {
     const pdf = await task.promise;
     if (last > pdf.numPages) throw new Error();
+    if (!live()) return;
     // Keep at most one page rendered. Release the worker on collapse or dock refresh.
     let n = first;
     let settled!: () => void;

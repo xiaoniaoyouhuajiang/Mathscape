@@ -44,7 +44,7 @@ import {
   statusLabel, subInquiryProgress, understoodReceipts,
   type ReceiptGroup,
 } from "./model";
-import { RoutePanel } from "./route-panel";
+import { offerCard, RoutePanel } from "./route-panel";
 import { newRoute, type RouteOffer } from "./study-route";
 import "./inline.css";
 
@@ -193,10 +193,19 @@ export class InquiryDock {
   private refreshPending = false;
   private routes: RoutePanel | null = null;
 
-  previewRoute(offer: RouteOffer): void {
+  routeSuggestion(offer: RouteOffer): HTMLElement | null {
+    if (!this.investigationId) return null;
+    const id = this.investigationId;
+    return offerCard(offer, id, index => {
+      if (this.investigationId === id) this.previewRoute(offer, index);
+    });
+  }
+
+  private previewRoute(offer: RouteOffer, index: number): void {
     if (!this.routes) return;
     this.setOpen(true);
-    this.routes.begin(newRoute(this.focused ?? "", offer), true);
+    const route = newRoute(this.focused ?? "", offer);
+    this.routes.begin(route, true, route.steps[index]?.id);
     if (!this.board) void this.reload();
   }
   /** Rendered focus-capsule signature; skips DOM replacement when unchanged so clicks aren't swallowed mid-refresh. */

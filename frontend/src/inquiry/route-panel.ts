@@ -1,10 +1,11 @@
 import { errorMessage, safeInvoke } from "../core/ipc";
 import { t } from "../i18n";
+import { renderBubbleHtml, renderInlineHtml } from "../sandbox/bubble";
 import type { InquiryView } from "./api";
 import { questionText } from "./model";
 import {
   changeStep, newRoute, newStep, validPin,
-  type ReadingPin, type RouteOffer, type StudyReading, type StudyRoute, type StudyStep,
+  type ReadingPin, type RouteOffer, type SuggestedStep, type StudyReading, type StudyRoute, type StudyStep,
 } from "./study-route";
 import "./route-panel.css";
 
@@ -35,24 +36,148 @@ function pinText(pin: ReadingPin) {
   return `${range} · ${pin.artifact_id} · ${pin.content_hash}`;
 }
 
-export function offerCard(offer: RouteOffer, open: () => void) {
-  const card = node("section", "", "study-route route-offer");
-  card.append(node("strong", `${t("route.offer")} · ${offer.goal}`));
-  const list = node("ol");
-  for (const step of offer.steps) {
-    const item = node("li", step.action);
-    for (const r of step.readings) {
-      const label = node("small", r.pin ? r.label : `${t("route.gap")} · ${r.label}`);
-      if (r.pin) label.title = pinText(r.pin);
-      item.append(label);
-    }
-    list.append(item);
+function rich(value: string, inline = false) {
+  const el = node(inline ? "span" : "div", "", "route-prose markdown-body");
+  const template = document.createElement("template");
+  template.innerHTML = inline ? renderInlineHtml(value) : renderBubbleHtml(value);
+  // A route preview must not fetch external media or navigate away from a draft.
+  for (const img of template.content.querySelectorAll("img")) img.replaceWith(img.alt);
+  el.append(template.content);
+  return el;
+}
+
+function location(pin: ReadingPin) {
+  if (pin.kind === "source") return t("route.source");
+  if (pin.kind === "markdown") return t("route.md");
+  return pin.first === pin.last ? t("route.pdfPage", { page: pin.first })
+    : t("route.pdfRange", { first: pin.first, last: pin.last });
+}
+
+/** One transient reader, independent of the draft DOM. Discard late reads on close. */
+async function openReading(anchor: HTMLButtonElement, reading: StudyReading, investigationId: string) {
+  if (!validPin(reading.pin)) return;
+  const pin = structuredClone(reading.pin);
+  const dialog = node("dialog", "", "study-route route-reader");
+  dialog.setAttribute("aria-label", t("route.reader"));
+  const header = node("header");
+  const title = node("strong");
+  title.append(rich(reading.label, true));
+  const close = button(t("route.close"), () => dialog.close());
+  header.append(title, close);
+  const tech = node("details");
+  tech.append(node("summary", t("route.technical")), node("small", pinText(pin)));
+  const body = node("article", t("route.pending"));
+  dialog.append(header, node("small", location(pin)), tech, body);
+  document.body.append(dialog);
+  const live = () => dialog.open && anchor.isConnected;
+  const observer = new MutationObserver(() => {
+    if (!anchor.isConnected || anchor.closest("[hidden], [inert]")) dialog.close();
+  });
+  observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "inert"] });
+  dialog.onclose = () => {
+    observer.disconnect();
+    dialog.remove();
+    if (anchor.isConnected) anchor.focus({ preventScroll: true });
+  };
+  const route = anchor.closest(".study-route")?.getBoundingClientRect() ?? anchor.getBoundingClientRect();
+  const left = route.left;
+  const right = window.innerWidth - route.right;
+  dialog.classList.toggle("reader-left", left > right);
+  dialog.style.setProperty("--reader-available", `${Math.max(360, Math.max(left, right) - 32)}px`);
+  dialog.addEventListener("keydown", event => { if (event.key === "Escape") event.stopPropagation(); });
+  dialog.showModal();
+  try {
+    const buffer = await safeInvoke<ArrayBuffer>("open_study_reading", { investigationId, pin });
+    if (!live()) return;
+    const view = new DataView(buffer);
+    if (view.getUint8(0) === 0) {
+      body.replaceChildren(rich(new TextDecoder().decode(new Uint8Array(buffer, 1))));
+    } else if (view.getUint8(0) === 1) {
+      const { showPages } = await import("./route-pages");
+      if (live()) await showPages(body, new Uint8Array(buffer, 9), view.getUint32(1, true), view.getUint32(5, true), live);
+    } else throw new Error();
+  } catch {
+    if (live()) body.textContent = t("route.unavailable");
   }
-  card.append(list, button(t("route.preview"), open));
+}
+
+function readingRow(reading: StudyReading, investigationId: string) {
+  const box = node("div", "", "route-material");
+  if (!reading.pin) {
+    box.classList.add("is-gap");
+    box.append(node("strong", t("route.gap")), rich(reading.label, true),
+      node("small", reading.gap_reason || t("route.gapHint")));
+  } else {
+    const open = button(t("route.read"), () => void openReading(open, reading, investigationId), !validPin(reading.pin));
+    const caption = node("div");
+    caption.append(rich(reading.label, true), node("small", location(reading.pin)));
+    box.append(caption, open);
+  }
+  return box;
+}
+
+function stepTitle(step: SuggestedStep, index: number, marker?: string) {
+  const summary = node("summary", "", "route-step-title");
+  const label = node("span", "", "route-short");
+  label.append(rich(step.action || t("route.action"), true));
+  const gaps = step.readings.filter(r => !r.pin).length;
+  const linked = step.readings.length - gaps;
+  const meta = [marker, step.minutes && t("route.time", { n: step.minutes }),
+    linked && t("route.count", { count: linked }), gaps && t("route.need", { count: gaps })];
+  summary.append(node("span", t("route.step", { number: index + 1 }), "route-index"), label,
+    node("small", meta.filter(Boolean).join(" · ")));
+  return summary;
+}
+
+function stepContent(step: SuggestedStep, investigationId: string, attempt?: string) {
+  const body = node("div", "", "route-content");
+  if (step.criterion) body.append(node("small", t("route.criteria")), rich(step.criterion));
+  if (attempt) body.append(node("small", t("route.attempt")), rich(attempt));
+  for (const r of step.readings) body.append(readingRow(r, investigationId));
+  return body;
+}
+
+/** Native grouped details for keyboard navigation, with a fallback for older WebKit. */
+function accordion<T extends SuggestedStep>(steps: T[], current: number, render: (step: T, i: number) => HTMLElement,
+    marker: (step: T, i: number) => string | undefined, onSelect?: (step: T) => void) {
+  const list = node("div", "", "route-steps");
+  const group = crypto.randomUUID();
+  steps.forEach((step, i) => {
+    const row = node("details", "", "route-step");
+    row.setAttribute("name", group);
+    const state = marker(step, i);
+    if (state === t("route.next")) row.setAttribute("aria-current", "step");
+    const title = stepTitle(step, i, state);
+    row.append(title);
+    const expand = () => {
+      if (row.childElementCount === 1) row.append(render(step, i));
+    };
+    if (i === current) { expand(); row.open = true; }
+    row.ontoggle = () => {
+      if (!row.isConnected) return;
+      if (!row.open) { row.querySelector(":scope > .route-content")?.remove(); return; }
+      for (const other of list.querySelectorAll<HTMLDetailsElement>(":scope > details")) {
+        if (other !== row) other.open = false;
+      }
+      expand();
+      onSelect?.(step);
+    };
+    list.append(row);
+  });
+  return list;
+}
+
+export function offerCard(offer: RouteOffer, investigationId: string, open: (index: number) => void) {
+  const card = node("section", "", "study-route route-offer");
+  let selected = 0;
+  const heading = node("div", "", "route-actions");
+  heading.append(node("strong", t("route.offer")), button(t("route.preview"), () => open(selected)));
+  card.append(heading, rich(offer.goal), accordion(offer.steps, 0, step => stepContent(step, investigationId),
+    (_, i) => i === 0 ? t("route.firstAction") : undefined, step => selected = offer.steps.indexOf(step)));
   return card;
 }
 
-function readingFields(reading: StudyReading, remove: () => void) {
+function readingFields(reading: StudyReading, remove: () => void, changed: () => void) {
   const row = node("div", "", "route-reading");
   const select = node("select");
   select.setAttribute("aria-label", t("route.pin"));
@@ -63,7 +188,10 @@ function readingFields(reading: StudyReading, remove: () => void) {
   function render() {
     const pin = reading.pin;
     pins.replaceChildren();
-    if (!pin) return;
+    if (!pin) {
+      pins.append(field(t("route.why"), reading.gap_reason ?? "", v => reading.gap_reason = v.trim() || undefined));
+      return;
+    }
     if (pin.kind === "source") {
       pins.append(field(t("route.object"), pin.object_id, v => pin.object_id = v),
         field(t("route.rev"), pin.revision, v => pin.revision = v),
@@ -94,41 +222,14 @@ function readingFields(reading: StudyReading, remove: () => void) {
       case "pdf": reading.pin = { kind: "pdf", ...base, first: 1, last: 1 }; break;
       default: reading.pin = null;
     }
+    if (reading.pin) delete reading.gap_reason;
     render();
+    changed();
   };
   render();
   row.append(field(t("route.label"), reading.label, v => reading.label = v), select, pins,
     button(t("route.removeReading"), remove));
-  return row;
-}
-
-function readingRow(reading: StudyReading, investigationId: string) {
-  if (!reading.pin) return node("small", `${t("route.gap")} · ${reading.label}`);
-  const pin = reading.pin;
-  const row = node("details", "", "route-reading");
-  row.append(node("summary", `${reading.label} · ${t("route.read")}`), node("small", pinText(pin)));
-  const body = node("div");
-  row.append(body);
-  let generation = 0;
-  row.ontoggle = async () => {
-    const current = ++generation;
-    body.replaceChildren();
-    if (!row.open) return;
-    body.textContent = t("route.pending");
-    try {
-      const buffer = await safeInvoke<ArrayBuffer>("open_study_reading", { investigationId, pin });
-      if (current !== generation || !row.isConnected) return;
-      const view = new DataView(buffer);
-      if (view.getUint8(0) === 0) body.textContent = new TextDecoder().decode(new Uint8Array(buffer, 1));
-      else if (view.getUint8(0) === 1) {
-        const { showPages } = await import("./route-pages");
-        await showPages(body, new Uint8Array(buffer, 9), view.getUint32(1, true), view.getUint32(5, true),
-          () => current === generation && row.isConnected);
-      } else throw new Error();
-    } catch {
-      if (current === generation) body.textContent = t("route.unavailable");
-    }
-  };
+  row.addEventListener("input", changed);
   return row;
 }
 
@@ -137,6 +238,9 @@ export class RoutePanel {
   private draft: StudyRoute | null = null;
   private pending: { requestId: string; payload: string } | null = null;
   private selectable = false;
+  private editing = false;
+  private selected = "";
+  private readonly lastStep = new Map<string, string>();
   private busy = false;
   private conflict = false;
   private message = "";
@@ -147,7 +251,7 @@ export class RoutePanel {
 
   constructor(private investigationId: string, private redraw: (id?: string) => void) {}
 
-  begin(route: StudyRoute, selectable = false) {
+  begin(route: StudyRoute, selectable = false, selected?: string) {
     if (this.draft) {
       this.editor.scrollIntoView({ block: "nearest" });
       this.message = t("route.busy");
@@ -156,6 +260,8 @@ export class RoutePanel {
     }
     this.draft = structuredClone(route);
     this.selectable = selectable;
+    this.editing = !selectable;
+    this.selected = selected ?? route.resume_step_id ?? route.steps[0].id;
     this.paint();
     this.redraw();
     this.editor.scrollIntoView({ block: "start" });
@@ -171,7 +277,8 @@ export class RoutePanel {
   chooseNewOwner(id: string): boolean {
     if (!this.draft || !this.selectable || this.busy || this.draft.inquiry_id) return false;
     this.draft.inquiry_id = id;
-    this.updateOwners();
+    this.message = "";
+    this.paint();
     this.editor.scrollIntoView({ block: "start" });
     return true;
   }
@@ -185,9 +292,10 @@ export class RoutePanel {
   }
 
   private editStep(route: StudyRoute, step: StudyStep, index: number) {
-    const box = node("fieldset", "", "route-step");
-    box.append(node("legend", t("route.step", { number: index + 1 })),
-      field(t("route.action"), step.action, v => step.action = v, true),
+    const box = node("div", "", "route-content");
+    box.append(field(t("route.action"), step.action, v => step.action = v, true),
+      field(t("route.criteria"), step.criterion ?? "", v => step.criterion = v.trim() || undefined),
+      field(t("route.minutes"), step.minutes == null ? "" : String(step.minutes), v => step.minutes = v.trim() ? Number(v) : undefined),
       field(t("route.attempt"), step.last_attempt, v => step.last_attempt = v, true));
     const actions = node("div", "", "route-actions");
     const resume = button(t("route.next"), () => {
@@ -199,6 +307,7 @@ export class RoutePanel {
     const change = (action: Parameters<typeof changeStep>[2]) => {
       const hadResume = !!route.resume_step_id;
       changeStep(route, step.id, action);
+      if (action === "remove") this.selected = route.steps[Math.min(index, route.steps.length - 1)].id;
       if (hadResume && !route.resume_step_id) this.message = t("route.reselect");
       this.paint();
     };
@@ -207,13 +316,20 @@ export class RoutePanel {
       button(step.skipped ? t("route.restore") : t("route.skip"), () => change("skip")),
       button(t("route.remove"), () => change("remove"), route.steps.length === 1));
     box.append(actions);
+    const updateTitle = () => {
+      const title = box.parentElement?.querySelector(":scope > summary");
+      if (title) title.replaceChildren(...stepTitle(step, index, this.marker(route, step)).childNodes);
+    };
+    box.addEventListener("input", updateTitle);
     for (const [i, reading] of step.readings.entries()) {
-      const details = node("details");
-      const summary = node("summary", reading.label || t("route.label"));
+      const preview = node("div");
+      const update = () => { preview.replaceChildren(readingRow(reading, this.investigationId)); updateTitle(); };
+      update();
+      const details = node("details", "", "route-link-fields");
       details.open = !reading.label;
-      details.append(summary, readingFields(reading, () => { step.readings.splice(i, 1); this.paint(); }));
-      details.oninput = () => summary.textContent = reading.label || t("route.label");
-      box.append(details);
+      details.append(node("summary", t("route.technical")), readingFields(reading,
+        () => { step.readings.splice(i, 1); this.paint(); }, update));
+      box.append(preview, details);
     }
     box.append(button(t("route.addReading"), () => {
       step.readings.push({ label: "", pin: null });
@@ -222,24 +338,50 @@ export class RoutePanel {
     return box;
   }
 
+  private marker(route: StudyRoute, step: StudyStep) {
+    if (step.skipped) return t("route.skipped");
+    if (route.resume_step_id === step.id) return t("route.next");
+    return route.revision === 0 && !route.resume_step_id && route.steps.find(s => !s.skipped) === step
+      ? t("route.firstAction") : undefined;
+  }
+
+  private steps(route: StudyRoute, editing: boolean, id: string, select: (step: StudyStep) => void) {
+    const current = Math.max(0, route.steps.findIndex(s => s.id === id));
+    return accordion(route.steps, current, (step, i) => editing ? this.editStep(route, step, i)
+      : stepContent(step, this.investigationId, step.last_attempt), step => this.marker(route, step), select);
+  }
+
   private paint() {
     const route = this.draft;
     if (!route) return;
     const form = node("fieldset");
     form.disabled = this.busy;
     this.updateOwners();
-    this.owners.onchange = () => route.inquiry_id = this.owners.value;
+    this.owners.onchange = () => {
+      route.inquiry_id = this.owners.value;
+      if (route.inquiry_id && this.message === t("route.invalid")) {
+        this.message = "";
+        this.paint();
+      }
+    };
     const owner = node("label", t("route.owner"));
     owner.append(this.owners);
-    form.append(node("strong", t("route.title")), owner, field(t("route.goal"), route.goal, v => route.goal = v, true));
-    route.steps.forEach((step, index) => form.append(this.editStep(route, step, index)));
-    form.append(button(t("route.add"), () => { route.steps.push(newStep()); this.paint(); }, route.steps.length >= 64));
     const actions = node("div", "", "route-actions route-save");
-    const status = node("div", this.conflict ? t("route.conflict") : this.message);
+    const status = node("div", this.message || (this.conflict ? t("route.conflict") : ""));
     status.setAttribute("role", "status");
     actions.append(status, button(this.conflict ? t("route.copy") : t("route.save"), () => void this.save()),
+      button(this.editing ? t("route.back") : t("route.edit"), () => { this.editing = !this.editing; this.paint(); }),
       button(t("route.cancel"), () => this.finish()));
-    form.append(actions);
+    form.append(node("strong", this.editing ? t("route.edit") : t("route.summary")), actions,
+      this.editing ? field(t("route.goal"), route.goal, v => route.goal = v, true) : rich(route.goal), owner,
+      this.steps(route, this.editing, this.selected, step => { if (this.draft === route) this.selected = step.id; }));
+    if (this.editing) form.append(button(t("route.add"), () => {
+      const step = newStep();
+      route.steps.push(step);
+      this.selected = step.id;
+      this.paint();
+      this.editor.querySelector<HTMLTextAreaElement>(".route-step[open] textarea")?.focus();
+    }, route.steps.length >= 64));
     this.editor.replaceChildren(form);
   }
 
@@ -247,16 +389,23 @@ export class RoutePanel {
     this.draft = this.pending = null;
     this.busy = this.conflict = false;
     this.message = "";
-    if (saved) this.expanded.add(saved.id);
+    if (saved) {
+      this.expanded.add(saved.id);
+      this.lastStep.set(saved.id, saved.resume_step_id ?? this.selected);
+    }
     this.redraw(saved?.inquiry_id);
   }
 
   private async save() {
     let route = this.draft;
     if (this.busy || !route) return;
-    if (!this.questions.some(q => q.inquiry_id === route?.inquiry_id) || !route.goal.trim()
-        || route.steps.some(s => !s.action.trim() || s.readings.some(r => !r.label.trim() || (r.pin && !validPin(r.pin))))) {
+    const invalid = route.steps.find(s => !s.action.trim() || (s.minutes !== undefined &&
+      (!Number.isInteger(s.minutes) || s.minutes < 1 || s.minutes > 1440)) ||
+      s.readings.some(r => !r.label.trim() || (r.pin && !validPin(r.pin))));
+    if (!this.questions.some(q => q.inquiry_id === route?.inquiry_id) || !route.goal.trim() || invalid) {
+      if (invalid) this.selected = invalid.id;
       this.message = t("route.invalid");
+      if (invalid || !route.goal.trim()) this.editing = true;
       this.paint();
       return;
     }
@@ -266,6 +415,7 @@ export class RoutePanel {
       copy.revision = 0;
       for (const step of copy.steps) {
         const id = crypto.randomUUID();
+        if (this.selected === step.id) this.selected = id;
         if (copy.resume_step_id === step.id) copy.resume_step_id = id;
         step.id = id;
       }
@@ -283,6 +433,7 @@ export class RoutePanel {
       this.busy = false;
       this.message = errorMessage(error);
       this.conflict = this.message.includes("study_route_conflict");
+      if (this.conflict) this.message = t("route.conflict");
       this.paint();
     }
   }
@@ -304,20 +455,15 @@ export class RoutePanel {
             if (card.open) this.expanded.add(route.id); else this.expanded.delete(route.id);
           };
           const next = route.steps.find(s => s.id === route.resume_step_id);
-          const summary = node("summary", route.goal);
-          summary.append(node("small", next ? `${t("route.next")} · ${next.action}` : t("route.pick")));
+          const summary = node("summary");
+          summary.append(rich(route.goal, true));
+          const resume = node("small", next ? `${t("route.next")} · ` : t("route.pick"));
+          if (next) resume.append(rich(next.action, true));
+          summary.append(resume);
           if (next?.last_attempt) summary.append(node("small", `${t("route.attempt")} · ${next.last_attempt}`));
-          card.append(summary, button(t("route.edit"), () => this.begin(route)));
-          const steps = node("ol");
-          for (const step of route.steps) {
-            const item = node("li", step.action);
-            if (step === next) item.setAttribute("aria-current", "step");
-            if (step.skipped) item.append(node("small", t("route.skipped")));
-            if (step.last_attempt) item.append(node("small", `${t("route.attempt")} · ${step.last_attempt}`));
-            for (const reading of step.readings) item.append(readingRow(reading, this.investigationId));
-            steps.append(item);
-          }
-          card.append(steps);
+          const current = () => this.lastStep.get(route.id) ?? route.resume_step_id ?? route.steps[0].id;
+          card.append(summary, button(t("route.edit"), () => this.begin(route, false, current())),
+            this.steps(route, false, current(), step => this.lastStep.set(route.id, step.id)));
           list.append(card);
         }
       }).catch(error => list.textContent = errorMessage(error));

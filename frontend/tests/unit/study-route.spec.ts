@@ -39,3 +39,12 @@ describe("learner route", () => {
     expect(validPin({ ...base, kind: "pdf", first: 1, last: 1 })).toBe(true);
   });
 });
+
+it("keeps optional completion criteria, estimates and explicit gap reasons out of legacy offers", () => {
+  const current = { goal: "Projection", steps: [{ action: "Draw", criterion: "Two perpendicular components", minutes: 8,
+    readings: [{ label: "Exercise", pin: null, gap_reason: "Unregistered" }] }] };
+  expect(routeOffer(block(current))?.offer).toEqual(current);
+  expect(routeOffer(block(offer))?.offer).toEqual(offer);
+  current.steps[0].minutes = -2;
+  expect(routeOffer(block(current))).toBeNull();
+});

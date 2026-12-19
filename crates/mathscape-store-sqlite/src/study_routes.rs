@@ -34,6 +34,8 @@ pub enum ReadingPin {
 #[serde(deny_unknown_fields)]
 pub struct StudyReading {
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_reason: Option<String>,
     /// None means an explicit gap, not a search query or a live alias.
     pub pin: Option<ReadingPin>,
 }
@@ -43,6 +45,11 @@ pub struct StudyReading {
 pub struct StudyStep {
     pub id: String,
     pub action: String,
+    // Omit absent metadata to preserve the canonical payload of pre-extension retries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criterion: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u16>,
     pub readings: Vec<StudyReading>,
     pub last_attempt: String,
     pub skipped: bool,
@@ -123,6 +130,7 @@ impl StudyRoute {
             if !present(&step.id)
                 || !ids.insert(&step.id)
                 || step.action.trim().is_empty()
+                || step.minutes.is_some_and(|m| !(1..=1440).contains(&m))
                 || step.readings.len() > 64
                 || step.readings.iter().any(|r| {
                     r.label.trim().is_empty() || r.pin.as_ref().is_some_and(|p| !p.is_valid())

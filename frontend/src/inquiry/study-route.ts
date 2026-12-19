@@ -4,8 +4,8 @@ export type ReadingPin =
   | { kind: "source"; object_id: string; revision: string; span_revision?: string }
   | { kind: "markdown"; artifact_id: string; content_hash: string; start: number; end: number }
   | { kind: "pdf"; artifact_id: string; content_hash: string; first: number; last: number };
-export interface StudyReading { label: string; pin: ReadingPin | null }
-export interface SuggestedStep { action: string; readings: StudyReading[] }
+export interface StudyReading { label: string; pin: ReadingPin | null; gap_reason?: string }
+export interface SuggestedStep { action: string; readings: StudyReading[]; criterion?: string; minutes?: number }
 export interface RouteOffer { goal: string; steps: SuggestedStep[] }
 export interface StudyStep extends SuggestedStep { id: string; last_attempt: string; skipped: boolean }
 export interface StudyRoute {
@@ -42,11 +42,18 @@ export function validPin(pin: unknown): pin is ReadingPin {
   return fields(pin, [...keys, "start", "end"]) && pin.kind === "markdown" && physical(pin.artifact_id, pin.content_hash)
     && integer(pin.start) && integer(pin.end) && pin.start >= 0 && pin.start < pin.end;
 }
+function shape(x: unknown, required: string[], optional: string[]): x is Record<string, unknown> {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return false;
+  return fields(x, [...required, ...optional.filter(key => Object.hasOwn(x, key))]);
+}
 function reading(x: unknown): x is StudyReading {
-  return fields(x, ["label", "pin"]) && text(x.label) && (x.pin === null || validPin(x.pin));
+  return shape(x, ["label", "pin"], ["gap_reason"]) && text(x.label)
+    && (x.pin === null ? x.gap_reason === undefined || text(x.gap_reason) : validPin(x.pin) && x.gap_reason === undefined);
 }
 function step(x: unknown): x is SuggestedStep {
-  return fields(x, ["action", "readings"]) && text(x.action) && Array.isArray(x.readings)
+  return shape(x, ["action", "readings"], ["criterion", "minutes"]) && text(x.action) && Array.isArray(x.readings)
+    && (x.criterion === undefined || text(x.criterion))
+    && (x.minutes === undefined || (integer(x.minutes) && x.minutes > 0 && x.minutes <= 1440))
     && x.readings.length > 0 && x.readings.length <= 64 && x.readings.every(reading);
 }
 export function routeOffer(message: string): { prose: string; offer: RouteOffer } | null {
