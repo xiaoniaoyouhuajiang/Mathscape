@@ -28,6 +28,9 @@ use sha2::{Digest, Sha256};
 /// Author marker recorded on versions created by deterministic system splits (D16).
 pub const SYSTEM_SPLIT_ACTOR: &str = "system:split";
 
+/// Author marker recorded on versions created by direct user amendments in review (R4 / Slice 5).
+pub const USER_AMEND_ACTOR: &str = "user:amend";
+
 /// Semantic / representation proposal item kinds (always require explicit review per D19).
 const SEMANTIC_KINDS: [&str; 16] = [
     "semantic_entity",
@@ -145,6 +148,53 @@ pub enum ReviewAtomError {
     MissingCompiledOperations,
     #[error("invalid_split: {0}")]
     InvalidSplit(String),
+    #[error("invalid_amendment: {0}")]
+    InvalidAmendment(String),
+    #[error("no_changes: 未检测到任何字段改动")]
+    NoChanges,
+}
+
+/// One field-level before/after delta produced when a user directly amends a staged item (R4).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AmendedFieldDiff {
+    /// Dot-separated field path relative to `payload` (for `create`), `changes` (for `edit`),
+    /// or the relation entry (for `source_relation` `create`).
+    pub field: String,
+    /// `true` when this field is NOT in the S4.3 / source-layer edit whitelist (i.e. an
+    /// identity field on an unaccepted `create` item, which turns downstream dependents `blocked`).
+    pub is_identity: bool,
+    pub before: Value,
+    pub after: Value,
+}
+
+/// Result of classifying a user's direct edit to one staged item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AmendmentClassification {
+    pub local_ref: String,
+    pub slot: String,
+    pub kind: String,
+    pub op: String,
+    pub identity_changed: bool,
+    pub diffs: Vec<AmendedFieldDiff>,
+}
+
+/// Auditable amendment metadata stored in `result["amendment"]` and accumulated in
+/// `result["user_amendments"][object_id]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemAmendmentSummary {
+    pub amended_by: String,
+    pub from_version: i64,
+    pub local_ref: String,
+    pub object_id: String,
+    pub kind: String,
+    pub op: String,
+    pub identity_changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub diffs: Vec<AmendedFieldDiff>,
+    pub amended_at: String,
 }
 
 /// Derives all [`ReviewAtom`]s of a proposal version deterministically.
@@ -840,6 +890,20 @@ fn build_split_version(
             }),
         );
         obj.remove("decision");
+        obj.remove("amendment");
+        if let Some(existing_amendments) = result.get("user_amendments").and_then(Value::as_object)
+        {
+            let filtered: Map<String, Value> = existing_amendments
+                .iter()
+                .filter(|(oid, _)| remaining_object_ids.contains(oid.as_str()))
+                .map(|(oid, val)| (oid.clone(), val.clone()))
+                .collect();
+            if filtered.is_empty() {
+                obj.remove("user_amendments");
+            } else {
+                obj.insert("user_amendments".into(), Value::Object(filtered));
+            }
+        }
     }
 
     Ok(SplitVersionSpec {
@@ -858,6 +922,576 @@ fn build_split_version(
 
 fn is_semantic(kind: &str) -> bool {
     SEMANTIC_KINDS.contains(&kind)
+}
+
+/// S4.3 / source-layer editable field whitelist per proposal item `kind`.
+/// Any field outside this whitelist is treated as an identity field.
+pub fn editable_whitelist_for_kind(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "source_unit" => &[
+            "display_title",
+            "parent",
+            "completeness",
+            "local_references",
+        ],
+        "source_relation" => &["relation", "source", "target", "evidence_spans"],
+        "semantic_entity" => &[
+            "preferred_labels",
+            "aliases",
+            "plain_label",
+            "home_theory",
+            "conventions",
+            "mathlib_baseline",
+            "description",
+            "uses_entities",
+            "exclusions",
+            "outline_steps",
+            "transition_refs",
+            "terminal_state_refs",
+            "method_patterns_used",
+            "formal_evidence_refs",
+            "inference_refs",
+            "skeleton_steps",
+            "instance_refs",
+            "trigger_cues",
+            "uses_representations",
+            "macro_refs",
+        ],
+        "alignment" => &[
+            "relation",
+            "source_context",
+            "target_context",
+            "target_branches",
+            "target_guards",
+            "theory_adapter",
+            "parameter_map",
+            "term_index_map",
+            "required_assumptions",
+            "lost_information",
+            "evidence_spans",
+            "evidence_refs",
+            "status",
+            "map_label",
+            "plain_note",
+        ],
+        "debt" => &[
+            "status",
+            "paid_by",
+            "obligation",
+            "failure_note",
+            "payoff_hint",
+        ],
+        "dialect_scope" => &["label", "conventions", "local_symbols"],
+        "representation_core" => &[
+            "home_theory",
+            "preferred_labels",
+            "aliases",
+            "plain_label",
+            "represented_object",
+            "operations",
+            "invariants_and_domain",
+            "conventions",
+            "mathlib_baseline",
+            "uses_entities",
+            "default_profile",
+            "description",
+        ],
+        "representation_binding" => &[
+            "symbol_map",
+            "theory_adapter",
+            "operational_profile",
+            "index_and_domain_adaptations",
+            "lost_information",
+            "evidence_spans",
+            "evidence_refs",
+            "status",
+            "map_label",
+            "plain_note",
+        ],
+        "proof_transition" => &[
+            "operator_label",
+            "used_assumptions",
+            "instantiations",
+            "used_entities",
+            "discharges_assumptions",
+            "source_unit",
+            "evidence_refs",
+            "transport_ref",
+            "plain_note",
+        ],
+        "expression_candidate" => &[
+            "candidate_status",
+            "parsed_ast_artifact",
+            "source_spans",
+            "symbol_refs",
+            "plain_note",
+        ],
+        "evidence" => &["summary", "supports", "caveats"],
+        "operational_profile" => &[
+            "label",
+            "audience_kind",
+            "preferred_operators",
+            "cost_notes",
+            "task_context",
+            "description",
+        ],
+        "theory_adapter" => &[
+            "label",
+            "symbol_map",
+            "assumption_map",
+            "required_guards",
+            "inverse_guards",
+            "preserved_properties",
+            "lost_information",
+            "exceptions",
+            "evidence_refs",
+            "plain_note",
+        ],
+        "inference" => &[
+            "level",
+            "operator_label",
+            "macro_ref",
+            "witness_transition",
+            "expands_to",
+            "evidence_refs",
+            "plain_note",
+        ],
+        "transport" => &[
+            "label",
+            "forward_map",
+            "reverse_map",
+            "source_schema",
+            "target_schema",
+            "preconditions",
+            "preserved_invariants",
+            "lost_information",
+            "exclusions",
+            "rebuild_evidence_refs",
+            "reverse_evidence_refs",
+            "witness_transitions",
+            "plain_note",
+        ],
+        "macro" => &[
+            "label",
+            "declaration",
+            "method_pattern",
+            "expansion_refs",
+            "trust_boundary_note",
+            "trigger_cues",
+            "scope",
+            "value_notes",
+            "evidence_refs",
+        ],
+        // `proof_context` and `proof_state` are immutable after creation (empty edit whitelist).
+        _ => &[],
+    }
+}
+
+/// Maps a field path recorded on a `create` payload (such as `"declaration.exclusions"`
+/// or `"proof.outline_steps"`) to the flat field name used in `edit.changes` (`"exclusions"`,
+/// `"outline_steps"`), so D18 override checks match across `create` and `edit`.
+pub fn normalize_edit_field_name<'a>(kind: &str, field: &'a str) -> &'a str {
+    if kind == "semantic_entity"
+        && let Some((prefix, rest)) = field.split_once('.')
+        && matches!(
+            prefix,
+            "declaration" | "problem_schema" | "proof" | "method_pattern"
+        )
+    {
+        return rest;
+    }
+    field
+}
+
+fn is_field_whitelisted(kind: &str, field: &str, is_edit: bool) -> bool {
+    let whitelist = editable_whitelist_for_kind(kind);
+    if is_edit {
+        return whitelist.contains(&field);
+    }
+    if kind == "semantic_entity" {
+        if let Some((prefix, rest)) = field.split_once('.') {
+            return match prefix {
+                "declaration" | "problem_schema" => matches!(rest, "uses_entities" | "exclusions"),
+                "proof" => matches!(
+                    rest,
+                    "outline_steps"
+                        | "transition_refs"
+                        | "terminal_state_refs"
+                        | "method_patterns_used"
+                        | "formal_evidence_refs"
+                        | "inference_refs"
+                ),
+                "method_pattern" => matches!(
+                    rest,
+                    "skeleton_steps"
+                        | "instance_refs"
+                        | "trigger_cues"
+                        | "uses_representations"
+                        | "macro_refs"
+                ),
+                _ => false,
+            };
+        }
+        return matches!(
+            field,
+            "preferred_labels"
+                | "aliases"
+                | "plain_label"
+                | "home_theory"
+                | "conventions"
+                | "mathlib_baseline"
+                | "description"
+        );
+    }
+    whitelist.contains(&field)
+}
+
+fn json_eq_semantic(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Array(la), Value::Array(lb)) if la.is_empty() && lb.is_empty() => true,
+        _ => canonical_json(a) == canonical_json(b),
+    }
+}
+
+fn diff_json_object(
+    kind: &str,
+    prefix: &str,
+    old_map: &Map<String, Value>,
+    new_map: &Map<String, Value>,
+    descend_nested_bodies: bool,
+    is_edit: bool,
+    out: &mut Vec<AmendedFieldDiff>,
+) {
+    let mut keys = BTreeSet::<&str>::new();
+    for k in old_map.keys() {
+        keys.insert(k.as_str());
+    }
+    for k in new_map.keys() {
+        keys.insert(k.as_str());
+    }
+    for key in keys {
+        let old_val = old_map.get(key).unwrap_or(&Value::Null);
+        let new_val = new_map.get(key).unwrap_or(&Value::Null);
+        // Treat omitted optional null/empty-array fields identically when both absent/null.
+        if json_eq_semantic(old_val, new_val) {
+            continue;
+        }
+        let field_path = if prefix.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{prefix}.{key}")
+        };
+        if descend_nested_bodies
+            && kind == "semantic_entity"
+            && prefix.is_empty()
+            && matches!(
+                key,
+                "declaration"
+                    | "problem_schema"
+                    | "mathematical_object"
+                    | "proof"
+                    | "method_pattern"
+            )
+            && let (Some(om), Some(nm)) = (old_val.as_object(), new_val.as_object())
+        {
+            diff_json_object(kind, key, om, nm, false, is_edit, out);
+            continue;
+        }
+        out.push(AmendedFieldDiff {
+            is_identity: !is_field_whitelisted(kind, &field_path, is_edit),
+            field: field_path,
+            before: old_val.clone(),
+            after: new_val.clone(),
+        });
+    }
+}
+
+/// Validates and classifies a user's direct edit to a single staged proposal item (R4).
+///
+/// * Enforces immutable envelope fields (`local_ref`, `kind`, `op`, and for `edit`: `target_id`,
+///   `expected_revision`).
+/// * Refuses amending `retire` items or `source_span` items.
+/// * On `op == "edit"`, rejects any field outside the S4.3 / source-layer whitelist
+///   (identity-field changes are strictly limited to unaccepted `create` items).
+/// * On `op == "create"`, computes field-level diffs and sets `identity_changed` whenever
+///   any modified field lies outside the edit whitelist.
+pub fn classify_item_amendment(
+    slot: &str,
+    old_item: &Value,
+    new_item: &Value,
+) -> Result<AmendmentClassification, ReviewAtomError> {
+    if !matches!(slot, "object" | "relation") {
+        return Err(ReviewAtomError::InvalidAmendment(format!(
+            "未知槽位：{slot}"
+        )));
+    }
+    let old_obj = old_item
+        .as_object()
+        .ok_or_else(|| ReviewAtomError::InvalidAmendment("原条目不是 JSON 对象".into()))?;
+    let new_obj = new_item
+        .as_object()
+        .ok_or_else(|| ReviewAtomError::InvalidAmendment("修改后的条目不是 JSON 对象".into()))?;
+
+    let local_ref = old_obj
+        .get("local_ref")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let new_ref = new_obj
+        .get("local_ref")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if local_ref.is_empty() || new_ref != local_ref {
+        return Err(ReviewAtomError::InvalidAmendment(
+            "不能修改条目的 local_ref".into(),
+        ));
+    }
+
+    let kind = old_obj
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or(if slot == "relation" {
+            "source_relation"
+        } else {
+            ""
+        })
+        .to_owned();
+    let new_kind = new_obj
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or(if slot == "relation" {
+            "source_relation"
+        } else {
+            ""
+        });
+    if kind.is_empty() || new_kind != kind {
+        return Err(ReviewAtomError::InvalidAmendment(
+            "不能修改条目的 kind".into(),
+        ));
+    }
+    if kind == "source_span" {
+        return Err(ReviewAtomError::InvalidAmendment(
+            "原文片段（source_span）不可单独修改".into(),
+        ));
+    }
+
+    let op = old_obj
+        .get("op")
+        .and_then(Value::as_str)
+        .unwrap_or("create")
+        .to_owned();
+    let new_op = new_obj
+        .get("op")
+        .and_then(Value::as_str)
+        .unwrap_or("create");
+    if new_op != op {
+        return Err(ReviewAtomError::InvalidAmendment(
+            "不能修改条目的操作类型 op".into(),
+        ));
+    }
+    if op == "retire" {
+        return Err(ReviewAtomError::InvalidAmendment(
+            "退役（retire）条目不支持修改；如不同意退役请直接拒绝该条目".into(),
+        ));
+    }
+    if !matches!(op.as_str(), "create" | "edit") {
+        return Err(ReviewAtomError::InvalidAmendment(format!(
+            "不支持修改操作类型：{op}"
+        )));
+    }
+
+    let mut diffs = Vec::new();
+    if op == "edit" {
+        if old_obj.get("target_id") != new_obj.get("target_id")
+            || old_obj.get("expected_revision") != new_obj.get("expected_revision")
+        {
+            return Err(ReviewAtomError::InvalidAmendment(
+                "不能修改 edit 条目的 target_id 或 expected_revision".into(),
+            ));
+        }
+        let empty = Map::new();
+        let old_changes = old_obj
+            .get("changes")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let new_changes = new_obj
+            .get("changes")
+            .and_then(Value::as_object)
+            .ok_or_else(|| {
+                ReviewAtomError::InvalidAmendment("edit 条目的 changes 必须是 JSON 对象".into())
+            })?;
+        diff_json_object(&kind, "", old_changes, new_changes, false, true, &mut diffs);
+        let illegal_identity: Vec<&str> = diffs
+            .iter()
+            .filter(|d| d.is_identity)
+            .map(|d| d.field.as_str())
+            .collect();
+        if !illegal_identity.is_empty() {
+            return Err(ReviewAtomError::InvalidAmendment(format!(
+                "已入图对象的 edit 条目不能修改身份字段：{}（身份变更仅限尚未接受的 create 条目）",
+                illegal_identity.join("、")
+            )));
+        }
+    } else if slot == "relation" {
+        let mut old_rel = Map::new();
+        let mut new_rel = Map::new();
+        for key in ["relation", "source", "target", "evidence_spans"] {
+            if let Some(v) = old_obj.get(key) {
+                old_rel.insert(key.into(), v.clone());
+            }
+            if let Some(v) = new_obj.get(key) {
+                new_rel.insert(key.into(), v.clone());
+            }
+        }
+        diff_json_object(&kind, "", &old_rel, &new_rel, false, false, &mut diffs);
+    } else {
+        let empty = Map::new();
+        let old_payload = old_obj
+            .get("payload")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let new_payload = new_obj
+            .get("payload")
+            .and_then(Value::as_object)
+            .ok_or_else(|| {
+                ReviewAtomError::InvalidAmendment("create 条目的 payload 必须是 JSON 对象".into())
+            })?;
+        diff_json_object(&kind, "", old_payload, new_payload, true, false, &mut diffs);
+    }
+
+    if diffs.is_empty() {
+        return Err(ReviewAtomError::NoChanges);
+    }
+
+    let identity_changed = diffs.iter().any(|d| d.is_identity);
+    Ok(AmendmentClassification {
+        local_ref,
+        slot: slot.to_owned(),
+        kind,
+        op,
+        identity_changed,
+        diffs,
+    })
+}
+
+/// Replaces one item inside `proposal` with `edited_item`, attaching `supersedes` and
+/// a deterministic `user:amend:...` `request_id` ready for the shared `propose_changes`
+/// validator. Returns `(next_proposal, classification)`.
+pub fn apply_item_amendment_to_proposal(
+    change_set_id: &str,
+    old_version: i64,
+    old_proposal: &Value,
+    old_fingerprint: &str,
+    local_ref: &str,
+    edited_item: &Value,
+) -> Result<(Value, AmendmentClassification), ReviewAtomError> {
+    let mut next = old_proposal.clone();
+    let root = next
+        .as_object_mut()
+        .ok_or_else(|| ReviewAtomError::InvalidAmendment("proposal_json 不是 JSON 对象".into()))?;
+
+    let mut found: Option<(&'static str, usize, Value)> = None;
+    if let Some(objects) = root.get("proposed_objects").and_then(Value::as_array)
+        && let Some((idx, item)) = objects
+            .iter()
+            .enumerate()
+            .find(|(_, o)| o.get("local_ref").and_then(Value::as_str) == Some(local_ref))
+    {
+        found = Some(("object", idx, item.clone()));
+    }
+    if found.is_none()
+        && let Some(relations) = root.get("proposed_relations").and_then(Value::as_array)
+        && let Some((idx, item)) = relations
+            .iter()
+            .enumerate()
+            .find(|(_, r)| r.get("local_ref").and_then(Value::as_str) == Some(local_ref))
+    {
+        found = Some(("relation", idx, item.clone()));
+    }
+    let Some((slot, idx, old_item)) = found else {
+        return Err(ReviewAtomError::UnknownAtom(local_ref.to_owned()));
+    };
+
+    let classification = classify_item_amendment(slot, &old_item, edited_item)?;
+    let array_key = if slot == "object" {
+        "proposed_objects"
+    } else {
+        "proposed_relations"
+    };
+    if let Some(items) = root.get_mut(array_key).and_then(Value::as_array_mut) {
+        items[idx] = edited_item.clone();
+    }
+
+    root.insert(
+        "supersedes".into(),
+        json!({
+            "change_set_id": change_set_id,
+            "version": old_version,
+            "proposal_fingerprint": old_fingerprint,
+        }),
+    );
+
+    let proposal_fingerprint = compute_proposal_fingerprint(&next);
+    let cs_short = &sha256_hex(change_set_id.as_bytes())[..16];
+    let fp_short = proposal_fingerprint
+        .strip_prefix("sha256:")
+        .unwrap_or(&proposal_fingerprint);
+    let fp_short = &fp_short[..fp_short.len().min(16)];
+    let new_version = old_version + 1;
+    let request_id = format!("user:amend:{cs_short}:v{new_version}:{fp_short}");
+    if let Some(root) = next.as_object_mut() {
+        root.insert("request_id".into(), Value::String(request_id));
+    }
+
+    Ok((next, classification))
+}
+
+/// Merges a new user amendment into the accumulated `user_amendments` map carried forward
+/// across `user:amend` and `system:split` versions. When the same field of the same object
+/// is amended multiple times, preserves the original `before` value from the Agent proposal.
+pub fn merge_user_amendments(
+    previous_result: &Value,
+    amendment: &ItemAmendmentSummary,
+) -> Map<String, Value> {
+    let mut map = previous_result
+        .get("user_amendments")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+
+    let merged = if let Some(prev_val) = map.get(&amendment.object_id)
+        && let Ok(mut prev) = serde_json::from_value::<ItemAmendmentSummary>(prev_val.clone())
+    {
+        prev.from_version = amendment.from_version;
+        prev.amended_by = amendment.amended_by.clone();
+        prev.amended_at = amendment.amended_at.clone();
+        prev.identity_changed |= amendment.identity_changed;
+        if amendment.reason.is_some() {
+            prev.reason = amendment.reason.clone();
+        }
+        for diff in &amendment.diffs {
+            if let Some(existing) = prev.diffs.iter_mut().find(|d| d.field == diff.field) {
+                existing.after = diff.after.clone();
+                existing.is_identity |= diff.is_identity;
+            } else {
+                prev.diffs.push(diff.clone());
+            }
+        }
+        // Drop fields whose net value returned to the original Agent proposal.
+        prev.diffs
+            .retain(|d| !json_eq_semantic(&d.before, &d.after));
+        prev
+    } else {
+        amendment.clone()
+    };
+
+    if merged.diffs.is_empty() {
+        map.remove(&amendment.object_id);
+    } else if let Ok(val) = serde_json::to_value(&merged) {
+        map.insert(amendment.object_id.clone(), val);
+    }
+    map
 }
 
 fn is_low_risk(kind: &str, op: &str, warning_codes: &[String]) -> bool {
@@ -1667,5 +2301,169 @@ mod tests {
         .unwrap();
         assert_eq!(reject.rejected_refs, vec!["u1", "u2", "e1", "a1", "r1"]);
         assert!(reject.remainder.is_none());
+    }
+
+    #[test]
+    fn classify_item_amendment_distinguishes_whitelist_and_identity_fields() {
+        // 1. SemanticEntity create: plain_label + declaration.exclusions are whitelist;
+        //    declaration.statement is identity.
+        let old_decl = json!({
+            "local_ref": "e.1",
+            "kind": "semantic_entity",
+            "op": "create",
+            "payload": {
+                "semantic_kind": "declaration",
+                "plain_label": "几何级数",
+                "declaration": {
+                    "declaration_kind": "theorem",
+                    "statement": { "text": "$\\sum x^n = 1/(1-x)$" },
+                    "exclusions": []
+                }
+            }
+        });
+        let mut wl_decl = old_decl.clone();
+        wl_decl["payload"]["plain_label"] = json!("收敛几何级数");
+        wl_decl["payload"]["declaration"]["exclusions"] =
+            json!([{ "case": { "text": "$x=1$" }, "kind": "diverges", "reason": "发散" }]);
+        let wl = classify_item_amendment("object", &old_decl, &wl_decl).unwrap();
+        assert!(!wl.identity_changed);
+        assert_eq!(wl.diffs.len(), 2);
+        assert!(wl.diffs.iter().all(|d| !d.is_identity));
+
+        let mut id_decl = old_decl.clone();
+        id_decl["payload"]["declaration"]["statement"] =
+            json!({ "text": "$\\sum_{n\\ge 0} x^n = 1/(1-x)$ for $|x|<1$" });
+        let id = classify_item_amendment("object", &old_decl, &id_decl).unwrap();
+        assert!(id.identity_changed);
+        assert_eq!(id.diffs[0].field, "declaration.statement");
+        assert!(id.diffs[0].is_identity);
+
+        // 2. RepresentationCore create: carrier is identity (tightened in E4), plain_label is whitelist.
+        let old_rep = json!({
+            "local_ref": "r.1",
+            "kind": "representation_core",
+            "op": "create",
+            "payload": { "carrier": { "text": "$\\mathbb{Q}[[x]]$" }, "plain_label": "形式幂级数" }
+        });
+        let mut id_rep = old_rep.clone();
+        id_rep["payload"]["carrier"] = json!({ "text": "$\\mathbb{C}[[x]]$" });
+        assert!(
+            classify_item_amendment("object", &old_rep, &id_rep)
+                .unwrap()
+                .identity_changed
+        );
+
+        // 3. ProofContext create: all payload fields are identity (empty edit whitelist).
+        let old_ctx = json!({
+            "local_ref": "c.1",
+            "kind": "proof_context",
+            "op": "create",
+            "payload": { "dialect_scope": "ds.1", "branch_label": "a=0" }
+        });
+        let mut id_ctx = old_ctx.clone();
+        id_ctx["payload"]["branch_label"] = json!("a=0, b=0");
+        assert!(
+            classify_item_amendment("object", &old_ctx, &id_ctx)
+                .unwrap()
+                .identity_changed
+        );
+
+        // 4. op == "edit" rejects identity fields; op == "retire" is never amendable.
+        let old_edit = json!({
+            "local_ref": "e.edit",
+            "kind": "representation_core",
+            "op": "edit",
+            "target_id": "mathscape:representation-core/111",
+            "expected_revision": "r1",
+            "changes": { "plain_label": { "action": "set", "value": "旧名" } }
+        });
+        let mut bad_edit = old_edit.clone();
+        bad_edit["changes"]["carrier"] = json!({ "text": "$\\mathbb{R}$" });
+        assert!(matches!(
+            classify_item_amendment("object", &old_edit, &bad_edit),
+            Err(ReviewAtomError::InvalidAmendment(_))
+        ));
+        let old_proof_edit = json!({
+            "local_ref": "p.edit",
+            "kind": "semantic_entity",
+            "op": "edit",
+            "target_id": "mathscape:semantic-entity/222",
+            "expected_revision": "r1",
+            "changes": { "outline_steps": [] }
+        });
+        let mut ok_proof_edit = old_proof_edit.clone();
+        ok_proof_edit["changes"]["outline_steps"] = json!([{ "text": "归纳步骤" }]);
+        let proof_cls = classify_item_amendment("object", &old_proof_edit, &ok_proof_edit).unwrap();
+        assert!(!proof_cls.identity_changed);
+        assert_eq!(proof_cls.diffs[0].field, "outline_steps");
+        let retire = json!({
+            "local_ref": "r.ret",
+            "kind": "alignment",
+            "op": "retire",
+            "target_id": "mathscape:alignment/111",
+            "expected_revision": "r1"
+        });
+        assert!(matches!(
+            classify_item_amendment("object", &retire, &retire),
+            Err(ReviewAtomError::InvalidAmendment(_))
+        ));
+    }
+
+    #[test]
+    fn user_amendments_merge_and_survive_system_split() {
+        let (proposal, mut result, ops) = mixed_fixture();
+        let a1_id = result["staged_ids"]["a1"].as_str().unwrap().to_owned();
+        let first = ItemAmendmentSummary {
+            amended_by: "mathscape-desktop-user".into(),
+            from_version: 1,
+            local_ref: "a1".into(),
+            object_id: a1_id.clone(),
+            kind: "alignment".into(),
+            op: "create".into(),
+            identity_changed: false,
+            reason: Some("改关系".into()),
+            diffs: vec![AmendedFieldDiff {
+                field: "relation".into(),
+                is_identity: false,
+                before: json!("expresses"),
+                after: json!("specializes"),
+            }],
+            amended_at: "t1".into(),
+        };
+        result["user_amendments"] = Value::Object(merge_user_amendments(&result, &first));
+        let second = ItemAmendmentSummary {
+            from_version: 2,
+            diffs: vec![AmendedFieldDiff {
+                field: "relation".into(),
+                is_identity: false,
+                before: json!("specializes"),
+                after: json!("analogous_to"),
+            }],
+            ..first
+        };
+        result["user_amendments"] = Value::Object(merge_user_amendments(&result, &second));
+        // Accumulated diff preserves original Agent `before` ("expresses") -> latest `after` ("analogous_to").
+        assert_eq!(
+            result["user_amendments"][&a1_id]["diffs"][0]["before"],
+            "expresses"
+        );
+        assert_eq!(
+            result["user_amendments"][&a1_id]["diffs"][0]["after"],
+            "analogous_to"
+        );
+
+        // Accepting only u1 leaves a1 in v2 (`system:split`) AND preserves its user_amendments entry.
+        let plan = plan_partial_accept(
+            "mathscape:change-set/demo",
+            2,
+            &proposal,
+            &result,
+            &ops,
+            &[],
+            &["u1".into()],
+        )
+        .unwrap();
+        let rem = plan.remainder.unwrap();
+        assert!(rem.result["user_amendments"].get(&a1_id).is_some());
     }
 }
