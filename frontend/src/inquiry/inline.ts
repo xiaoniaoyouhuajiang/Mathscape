@@ -44,6 +44,8 @@ import {
   statusLabel, subInquiryProgress, understoodReceipts,
   type ReceiptGroup,
 } from "./model";
+import { RoutePanel } from "./route-panel";
+import { newRoute, type RouteOffer } from "./study-route";
 import "./inline.css";
 
 type Toast = (message: string, kind: "success" | "error") => void;
@@ -189,6 +191,14 @@ export class InquiryDock {
   private newText = "";
   /** The map changed while the user was typing here; reload once they stop. */
   private refreshPending = false;
+  private routes: RoutePanel | null = null;
+
+  previewRoute(offer: RouteOffer): void {
+    if (!this.routes) return;
+    this.setOpen(true);
+    this.routes.begin(newRoute(this.focused ?? "", offer), true);
+    if (!this.board) void this.reload();
+  }
   /** Rendered focus-capsule signature; skips DOM replacement when unchanged so clicks aren't swallowed mid-refresh. */
   private capsuleKey: string | null = null;
 
@@ -327,6 +337,7 @@ export class InquiryDock {
 
   /** Re-reads the board (a listening round may have added feedback). */
   refresh(): void {
+    if (this.isEditing()) { this.refreshPending = true; return; }
     if (this.investigationId && this.board) void this.reload();
   }
 
@@ -334,6 +345,13 @@ export class InquiryDock {
   setInvestigation(investigationId: string | null): void {
     if (investigationId === this.investigationId) return;
     this.investigationId = investigationId;
+    const panel: RoutePanel | null = investigationId ? new RoutePanel(investigationId, id => {
+      if (this.routes !== panel) return;
+      if (id) this.expandedId = id;
+      this.render();
+      if (id) this.inner.querySelector(".route-list")?.scrollIntoView({ block: "nearest" });
+    }) : null;
+    this.routes = panel;
     this.board = null;
     this.draft = null;
     this.curationDraft = null;
@@ -529,6 +547,8 @@ export class InquiryDock {
     const content = el("div", "inquiry-inline-content");
     content.append(this.newForm());
     if (board) {
+      const editor = this.routes?.form(board.inquiries);
+      if (editor) content.append(editor);
       content.append(this.questionList(board));
       if (board.explorations.length > 0) content.append(this.explorationList(board));
     }
@@ -557,6 +577,7 @@ export class InquiryDock {
       if (!ok || !created) return;
       text.value = "";
       this.newText = "";
+      if (this.routes?.chooseNewOwner(created)) return;
       this.collapse(true);
       this.setFocus(created, true);
     };
@@ -734,6 +755,7 @@ export class InquiryDock {
     if (materials) details.append(materials);
     const experiments = this.experimentsSection(inquiry);
     if (experiments) details.append(experiments);
+    if (this.routes) details.append(this.routes.section(inquiry));
     details.append(this.receiptSection(inquiry), this.resolveSection(inquiry));
     return details;
   }

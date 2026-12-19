@@ -17,6 +17,8 @@ mod ink_recovery;
 mod ink_snapshot_label;
 mod inquiries;
 mod inquiry_receipts;
+mod study_routes;
+pub use study_routes::{ReadingPin, StudyReading, StudyRoute, StudyStep};
 mod map_edit;
 mod markdown_errata;
 mod markdown_patch;
@@ -166,7 +168,8 @@ const INQUIRY_SLICE_G_MIGRATION: &str =
     include_str!("../../../migrations/0034_inquiry_slice_g.sql");
 const RECEIPT_OBJECT_COVERS_MIGRATION: &str =
     include_str!("../../../migrations/0035_receipt_object_covers.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 35;
+const STUDY_ROUTES_MIGRATION: &str = include_str!("../../../migrations/0036_study_routes.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 36;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -500,6 +503,7 @@ impl SqliteArtifactStore {
         material_provenance::validate_schema(&connection)?;
         inquiries::validate_schema(&connection)?;
         inquiry_receipts::validate_schema(&connection)?;
+        study_routes::validate_schema(&connection)?;
         curation::validate_schema(&connection)?;
         Ok(Self { connection })
     }
@@ -1628,6 +1632,20 @@ impl SqliteArtifactStore {
                 connection.pragma_update(None, "user_version", 35)?;
             }
         }
+        if version < 36 {
+            let applied: Option<String> = connection
+                .query_row(
+                    "SELECT name FROM schema_migrations WHERE version = 36",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if applied.is_none() {
+                connection.execute_batch(STUDY_ROUTES_MIGRATION)?;
+            } else {
+                connection.pragma_update(None, "user_version", 36)?;
+            }
+        }
         validate_registration_schema(&connection)?;
         connection.prepare("SELECT request_id, request_json, plan_fingerprint, commit_id, receipt_json FROM map_change_requests LIMIT 0")?;
         connection.prepare("SELECT commit_id, object_id, previous_revision, current_revision, action, reason FROM map_edit_operations LIMIT 0")?;
@@ -1650,6 +1668,7 @@ impl SqliteArtifactStore {
         material_provenance::validate_schema(&connection)?;
         inquiries::validate_schema(&connection)?;
         inquiry_receipts::validate_schema(&connection)?;
+        study_routes::validate_schema(&connection)?;
         curation::validate_schema(&connection)?;
         Ok(Self { connection })
     }

@@ -1578,6 +1578,25 @@ extraCommands.set("freeze_mounted_files", (args) => {
   }
   return { inquiryId, frozen, indexShelfPath: "shelf/inq-demo/INDEX.md" };
 });
+// Model independent desktop windows against the same synthetic investigation.
+type TestRoute = import("../src/inquiry/study-route").StudyRoute;
+const routes = new Map<string, TestRoute>();
+const writes = new Map<string, string>();
+extraCommands.set("list_study_routes", args => structuredClone([...routes.entries()]
+  .filter(([key, route]) => key.startsWith(`${args.investigationId}/`) && route.inquiry_id === args.inquiryId)
+  .map(([, route]) => route)));
+extraCommands.set("save_study_route", args => {
+  const route = structuredClone(args.route as TestRoute);
+  const key = `${args.investigationId}/${route.id}`;
+  const write = `${args.investigationId}/${args.requestId}`;
+  const payload = JSON.stringify(route);
+  if (writes.get(write) === payload) return;
+  if (writes.has(write) || (routes.get(key)?.revision ?? 0) !== route.revision) throw new Error("study_route_conflict");
+  writes.set(write, payload);
+  route.revision++;
+  routes.set(key, route);
+});
+extraCommands.set("open_study_reading", () => { throw new Error("unavailable"); });
 extraCommands.set("list_inquiries", () => {
   const snapshot = structuredClone(inquiryBoard);
   for (const inquiry of snapshot.inquiries as Array<Record<string, unknown>>) {
@@ -1919,6 +1938,11 @@ const appHarness = {
   importedMarkdown, dropFiles, webSnapshot,
   sandboxCalls,
   inquiryBoard,
+  advanceRouteRevision() {
+    const route = [...routes.values()][0];
+    route.revision++;
+    route.goal = "另一窗口的目标";
+  },
   /** What the review page announces after accepting a change set. */
   mapChanged: () => eventBus.emit("source-map-changed", { reason: "change-set-accepted" }),
   harnessBackends,

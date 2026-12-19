@@ -112,6 +112,8 @@ import {
 import { createSandboxSideAskController } from "./side-ask-client";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
 import { INQUIRY_FOCUS_EVENT, InquiryDock } from "../inquiry/inline";
+import { offerCard } from "../inquiry/route-panel";
+import { routeOffer } from "../inquiry/study-route";
 import { CurationDeck, type CurationTabSummary } from "../curation/deck";
 import { createCuration, type CurationScope } from "../curation/api";
 import { WORKSPACE_DIALOGUE_ID, dialogueInvestigationId } from "./chrome";
@@ -2164,7 +2166,7 @@ export class SandboxDialogueDock {
         if (!row.process) {
           const item = el("li", `sandbox-line role-${entry.role}`);
           if (entry.round_id) item.dataset.roundId = entry.round_id;
-          item.append(el("span", "sandbox-line-role", ROLE_LABEL[entry.role] ?? entry.role), messageBody(entry.role, entry.text, resolve));
+          item.append(el("span", "sandbox-line-role", ROLE_LABEL[entry.role] ?? entry.role), messageBody(entry.role, entry.text, resolve, this.inquiries));
           if (entry.role === "user" && canKeepAsReceipt(entry.text) && this.inquiries.canSaveMessage()) {
             const keep = el("button", "sandbox-line-action", t("inquiry.receipt.fromMessage"));
             keep.type = "button";
@@ -2200,7 +2202,7 @@ export class SandboxDialogueDock {
     if (sceneDeck) item.append(sceneDeck);
     const sketchDeck = this.renderSketchDeck(process);
     if (sketchDeck) item.append(sketchDeck);
-    if (text !== null) item.append(messageBody(role, text, resolve));
+    if (text !== null) item.append(messageBody(role, text, resolve, this.inquiries));
     else if (pending) item.append(el("div", "sandbox-line-pending", pending));
     return item;
   }
@@ -2525,10 +2527,12 @@ export function threadView<E extends { round_id?: string }>(
 
 /** User/agent text as Markdown + KaTeX with cite chips; system lines and
  * process summaries stay plain text. */
-function messageBody(role: TranscriptRole, text: string, resolve: CiteResolver | undefined): HTMLElement {
+function messageBody(role: TranscriptRole, text: string, resolve: CiteResolver | undefined, dock: InquiryDock): HTMLElement {
   if (role === "system") return el("div", "sandbox-line-text", text);
   const body = el("div", "sandbox-line-text markdown-body");
-  body.innerHTML = renderBubbleHtml(text, resolve);
+  const suggestion = role === "agent" ? routeOffer(text) : null;
+  body.innerHTML = renderBubbleHtml(suggestion?.prose ?? text, resolve);
+  if (suggestion) body.append(offerCard(suggestion.offer, () => dock.previewRoute(suggestion.offer)));
   return body;
 }
 

@@ -1,0 +1,43 @@
+.study-route {
+  min-width: 0;
+  margin-block: 10px;
+  padding: 10px;
+  border: 1px solid var(--ms-border);
+  border-radius: 10px;
+  background: var(--ms-panel);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.55;
+  font-size: 13px;
+}
+.study-route :is(summary, button, select) { cursor: pointer; }
+.study-route :is(button, input, textarea, select) {
+  box-sizing: border-box;
+  border-radius: 6px;
+  border: 1px solid var(--ms-border);
+  padding: 5px 8px;
+  color: inherit;
+  background: var(--ms-panel);
+  max-width: 100%;
+  font: inherit;
+}
+.study-route button { margin: 3px; }
+.study-route button:disabled { opacity: .45; cursor: default; }
+.study-route button:hover:not(:disabled), .study-route [aria-pressed=true], .route-save button:first-of-type {
+  background: color-mix(in srgb, currentColor 12%, var(--ms-panel));
+  border-color: currentColor;
+}
+.study-route :is(input, textarea, select) { display: block; width: 100%; margin-block: 3px; }
+.study-route textarea { resize: vertical; min-height: 3.5em; }
+.study-route fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.study-route .route-step, .study-route .route-saved { margin-block: 12px; padding-top: 6px; border-top: 1px solid var(--ms-border); }
+.study-route :is(small, label) { display: block; color: var(--ms-text-secondary); margin-block: 4px; font-size: 12px; }
+.study-route ol { padding-inline-start: 22px; margin-block: 8px; }
+.study-route li { padding: 4px; }
+.study-route [aria-current=step] { border-inline-start: 3px solid currentColor; padding-inline-start: 8px; }
+.route-actions { display: flex; flex-wrap: wrap; gap: 2px; }
+.route-save { position: sticky; bottom: 0; background: var(--ms-panel); padding: 5px 0; }
+.route-save [role=status] { flex-basis: 100%; }
+.route-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.route-reading { padding: 6px; }
+.route-reading canvas { display: block; width: 100%; }
