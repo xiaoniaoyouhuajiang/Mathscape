@@ -113,6 +113,8 @@ pub fn object_detail_with_scope(
             replaces_revision: staged.replaces_revision.clone(),
             accepted_payload,
         });
+    } else {
+        detail.ownership = store.map_object_ownership(object_id).ok().flatten();
     }
     Ok(detail)
 }

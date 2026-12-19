@@ -1636,6 +1636,7 @@ impl SandboxDialogueState {
                 // else the session's focused question.
                 let mut focus = stored_focus;
 
+                let is_receipt_listen = matches!(normalized, Submission::ReceiptListen { .. });
                 let (thread, user_text) = match normalized {
                     Submission::PiInkTurn { request } => {
                         // Validate and render first, so a rejected
@@ -1810,6 +1811,22 @@ impl SandboxDialogueState {
                         None,
                     )
                     .map_err(|e| e.to_string())?;
+                let state_dir = home
+                    .ensure_harness_state_dir(&session_id, backend.as_str())
+                    .map_err(|e| e.to_string())?;
+                let review_delta_cursor = if !is_receipt_listen
+                    && let Some(store_ref) = store.as_ref()
+                    && let Some((note, next_cursor)) = crate::review_delta::build_note(
+                        store_ref,
+                        &investigation_id,
+                        &state_dir,
+                        &thread,
+                    ) {
+                    extra_notes.push(note);
+                    Some(next_cursor)
+                } else {
+                    None
+                };
                 let (pending_questions, ink_snapshots) = collect_session_questions_and_ink(
                     store.as_ref(),
                     &session_id,
@@ -1817,6 +1834,9 @@ impl SandboxDialogueState {
                     &thread,
                 );
                 drop(store);
+                if let Some(cursor) = review_delta_cursor.as_ref() {
+                    crate::review_delta::save_cursor(&state_dir, &thread, cursor);
+                }
 
                 home.record_backend(&session_id, backend.as_str(), &tools)
                     .map_err(|e| e.to_string())?;
@@ -1842,9 +1862,6 @@ impl SandboxDialogueState {
                     &mounted_roots,
                     Some(&focus_file),
                 );
-                let state_dir = home
-                    .ensure_harness_state_dir(&session_id, backend.as_str())
-                    .map_err(|e| e.to_string())?;
                 let before = load_digest(&state_dir, &thread);
                 let now = digest_workspace(&workspace, &investigation_id)
                     .map_err(|error| eprintln!("mathscape: workspace digest failed: {error}"))
