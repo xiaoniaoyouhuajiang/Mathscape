@@ -387,7 +387,12 @@ const SOURCE_REF_KEYS = new Set([
 
 function collectDollarNewStrings(value: unknown, out: Set<string>): void {
   if (typeof value === "string") {
-    if (value.startsWith("$new:") && value.length > 5) out.add(value.slice(5));
+    if (value.startsWith("$new:") && value.length > 5) {
+      const rest = value.slice(5);
+      const hash = rest.indexOf("#");
+      const local = hash >= 0 ? rest.slice(0, hash) : rest;
+      if (local.length > 0) out.add(local);
+    }
     return;
   }
   if (Array.isArray(value)) {

@@ -1,10 +1,10 @@
 # EMIR 核心对象经 `propose_changes` 入图
 
-**E · 设计草案（E0 核心裁决已于 2026-12-17 拍板，按 E1 → E5 串行落地）**　[首发路线](../roadmap.md) · [任务](../backlog.md) · [现行语义写契约](../semantic-write-contract.md) · [数据模型](../data-model.md) · [审核与拆分决定](inquiry-anchored-learning-map-v0.1.md)
+**E · E0 裁决与 E1–E5 全链实跑验收已闭环（2026-12-20）**　[首发路线](../roadmap.md) · [任务](../backlog.md) · [现行语义写契约](../semantic-write-contract.md) · [数据模型](../data-model.md) · [审核与拆分决定](inquiry-anchored-learning-map-v0.1.md)
 
-> **核对基线**：`main@a26053e` / `chore/parallel-dev@c484f4d`，MCP 工具协议 `mathscape-mcp/29`，SQLite `map_objects` 表无 `entity_kind` 枚举约束（[0005_source_map.sql](../../migrations/0005_source_map.sql)）。  
-> **范围承诺**：首发要求 **EMIR 全部核心节点都能经 `propose_changes` 提议、审核、接受、重开与追溯**。负责人已于 2026-12-17 确认 `E-D1 ~ E-D4` 全按推荐方案执行并纳入 3 个轻量可选结构钩子（`E-H1 ~ E-H3`）；**以下未实现批次（E1–E4）在对应代码合入且通过 E5 实跑前均不计为已覆盖**，JSON 样例仍为候选/目标契约（具体字段以各批次合入后的 [semantic-write-contract.md](../semantic-write-contract.md) 为准）。  
-> **阅读提示**：如只需查看已拍板决策，请看 **§0** 与 **§4（`T` 独立 vs 派生对照）**；其余章节供 E1–E5 实现与验收逐项核销。
+> **核对基线**：E0 裁决基于 `main@a26053e`（`mathscape-mcp/29`）；E1–E4（PR #125 / #127 / #129 / #133）与 R3/R4（PR #130 / #136 / #137）合入后，E5 在 `main@fe1eda9`（`mathscape-mcp/33`，SQLite migration `0035`，零新迁移）完成 32/32 `EntityKind` 全矩阵实跑核销（见 **§7**）。  
+> **范围承诺**：首发要求 **EMIR 全部核心节点都能经 `propose_changes` 提议、审核、接受、重开与追溯**。E0 裁决 `E-D1 ~ E-D4` 与 3 个可选结构钩子（`E-H1 ~ E-H3`）已全部经 E1–E4 落地并通过 E5 实跑验收；§3–§5 保留为原始设计裁决与样例记录，现行生产写契约以 [semantic-write-contract.md](../semantic-write-contract.md) 为准。  
+> **阅读提示**：核心拍板见 **§0** 与 **§4（`T` 独立 vs 派生对照）**；32 类实跑验收结论与代码证据直达 **§7**。
 
 ---
 
@@ -31,9 +31,9 @@
 
 | 编号 | 挂载位置（归属批次） | 可选字段 | 语义边界（纯结构/检索，非教学脚本） | 状态 |
 | --- | --- | --- | --- | --- |
-| **E-H1** | `Evidence(counterexample)`、`Alignment`（E3） | `broken_guards` / `target_guards: ["<guard_id>", ...]` | 与现有 `Alignment.target_branches` 对称，允许把反例或对齐精确指到目标对象内的单条 `guard_id`（而非只指到整条 `Transport` / `Declaration`）；规划期校验存在且不重复 | `已采纳（待 E3 实现）` |
-| **E-H2** | `SemanticEntity(method_pattern)`（E1）、`Macro`（E4） | `trigger_cues: StructuredText[]` | 记录面向检索与识别的障碍/触发特征（如“需将离散和转成移位消项”“两函数值域区间求交”），仅作条件化检索线索，**不替代** `applicability_guards` 与 `input_contract` | `已采纳（待 E1/E4 实现）` |
-| **E-H3** | `ProofTransition`（E2）、`RepresentationBinding.symbol_map[]`（E3） | `instantiations: [{ binder, value_expr, note }]`；`symbol_id: string` | 分别记录单步变量代入/实例化（`binder` → 表达式）与符号映射对 `DialectScope.local_symbols[].symbol_id` 的稳定键关联，便于精确寻址与局部 diff | `已采纳（待 E2/E3 实现）` |
+| **E-H1** | `Evidence(counterexample)`、`Alignment`（E3） | `broken_guards` / `target_guards: ["<guard_id>", ...]` | 与现有 `Alignment.target_branches` 对称，允许把反例或对齐精确指到目标对象内的单条 `guard_id`（而非只指到整条 `Transport` / `Declaration`）；规划期校验存在且不重复 | `已实现·E5 已核销` |
+| **E-H2** | `SemanticEntity(method_pattern)`（E1）、`Macro`（E4） | `trigger_cues: StructuredText[]` | 记录面向检索与识别的障碍/触发特征（如“需将离散和转成移位消项”“两函数值域区间求交”），仅作条件化检索线索，**不替代** `applicability_guards` 与 `input_contract` | `已实现·E5 已核销` |
+| **E-H3** | `ProofTransition`（E2）、`RepresentationBinding.symbol_map[]`（E3） | `instantiations: [{ binder, value_expr, note }]`；`symbol_id: string` | 分别记录单步变量代入/实例化（`binder` → 表达式）与符号映射对 `DialectScope.local_symbols[].symbol_id` 的稳定键关联，便于精确寻址与局部 diff | `已实现·E5 已核销` |
 
 > **与 C2 的提案层衔接备忘**：[participatory-subgraph-v0.1.md](participatory-subgraph-v0.1.md) §3 要求的“草稿修订 → 提案条目 → 已接受对象”对应关系，属于 **`propose_changes` 顶层元数据**（未来在 C2/R4 阶段新增与 `serves` 并列的可选 `origin_ref`），**不写入** EMIR 实体载荷。
 
@@ -1549,17 +1549,71 @@
 
 ### 6.2 串行落地顺序
 
-1. **E1**（已拍板）：`mathematical_object`、`proof`（`outline_only` 态）、`method_pattern`（含双实例升格、`trigger_cues` 与 `ExclusionSpec`）。触点最小，优先验证共享实体全链。
-2. **E2**（已拍板 `E-D2`）：`proof_context`（含 `LocalAssumption` 与 `effective_context_hash`）、`proof_state`、`proof_transition`（含兄弟分支假设拦截与 `instantiations`）、`expression_candidate` + `Debt.attached_to` 扩展到证明局部 + `proof` 挂接 `root_state`/`transition_refs`。
-3. **E3**（已拍板 `E-D3`）：`DialectScope.parent_scope`（判环）与 `local_symbols[].symbol_id`、`source_unit.local_references`、`evidence`（接入 `sage_receipt` / `lean_receipt` 签发校验与 `broken_guards`）、`operational_profile`、`theory_adapter`、`Alignment` 源端扩展与 `adapter`/`target_guards`/`evidence_refs`、`RepresentationBinding.symbol_map[].symbol_id`。
-4. **E4**（已拍板 `E-D1` / `E-D4`）：`inference`、`transport`（方案 A）、`macro`（含防环、`trigger_cues` 与 `ExtensionEvent` 派生）、`Debt` 全端点与 `FailureMode` 扩展、`method_pattern.macro_refs`、以及 `RepresentationCore` 编辑白名单审查。
-5. **E5**（待 E1–E4 与 R3/R4）：逐类核销本矩阵并输出实跑验收记录。
+1. **E1**（已合入 PR #125）：`mathematical_object`、`proof`（`outline_only` 态）、`method_pattern`（含双实例升格、`trigger_cues` 与 `ExclusionSpec`）。
+2. **E2**（已合入 PR #127）：`proof_context`（含 `LocalAssumption` 与 `effective_context_hash`）、`proof_state`、`proof_transition`（含兄弟分支假设拦截与 `instantiations`）、`expression_candidate` + `Debt.attached_to` 扩展到证明局部 + `proof` 挂接 `root_state`/`transition_refs`。
+3. **E3**（已合入 PR #129）：`DialectScope.parent_scope`（判环）与 `local_symbols[].symbol_id`、`source_unit.local_references`、`evidence`（接入 `sage_receipt` / `lean_receipt` 签发校验与 `broken_guards`）、`operational_profile`、`theory_adapter`、`Alignment` 源端扩展与 `adapter`/`target_guards`/`evidence_refs`、`RepresentationBinding.symbol_map[].symbol_id`。
+4. **E4**（已合入 PR #133）：`inference`、`transport`（方案 A）、`macro`（含防环、`trigger_cues` 与 `ExtensionEvent` 派生）、`Debt` 全端点与 `FailureMode` 扩展、`method_pattern.macro_refs`、以及 `RepresentationCore` 编辑白名单收紧（`carrier`/`binders` 归入身份字段）。
+5. **E5**（已完成，见 **§7**）：修复 E1–E4 × R4 两处跨层交互缺陷，落地 32/32 `EntityKind` 全量端到端验证矩阵（§4 往返路线、§5 分支隔离、12 类系统签发阻断、治理与旧库兼容）并完成全量回归。
 
 ### 6.3 E5 验收测试矩阵
 
-- **旧数据回归**：重放 [Fibonacci 双教材](../../fixtures/emir/fibonacci-two-books/)（6 个 change set、53 对象，涵盖 `theory/concept/declaration/problem_schema` 与 `alignment/debt`）和 [母函数双教材](../../fixtures/emir/generating-functions-two-books/)（6 个 change set、35 对象，涵盖 `representation_core/binding`），核对旧载荷、跨书编号、表示绑定与既有 `beyond_current_contract` 注释状态。入口见 [Desktop 测试](../../apps/mathscape-desktop/src/change_sets.rs)。
-- **新路线（§4）**：以 $a_0=1,\ a_{n+1}=2a_n$ 实跑数列、形式级数、递推到 $(1-2x)A=1$ 的推导、系数回程、收敛条件与 `x=1` 例外；断言拒绝 `t.fps_to_eval_x1` 后仍保留形式推导；补充第二个递推实例后验证 `method_pattern` 从 `candidate_single_instance` 升格为 `promoted_multi_instance`。
-- **分支（§5）**：以 $ax=b$ 的 $a=0$ 与 $a \neq 0$ 路线实跑局部上下文、状态、表达式与多前提 `Inference`；断言兄弟分支偷用 `a_ne_0` 被 `assumption_out_of_scope` 阻断、缺证书与结构非法分开呈现。
-- **一致性与治理**：同一请求幂等重放、并发旧修订冲突、跨提案依赖、部分拒绝、系统拆分后再编辑、旧库打开、重启后 `workspace.search` / `graph.get` / 邻域回链、以及 R3 对象级回执与透镜一致。
+- **旧数据回归**：重放 [Fibonacci 双教材](../../fixtures/emir/fibonacci-two-books/)（6 个 change set、53 对象，涵盖 `theory/concept/declaration/problem_schema` 与 `alignment/debt`）和 [母函数双教材](../../fixtures/emir/generating-functions-two-books/)（6 个 change set、35 对象，涵盖 `representation_core/binding`），核对旧载荷、跨书编号、表示绑定与既有 `beyond_current_contract` 注释状态。入口见 [change_sets.rs](../../apps/mathscape-desktop/src/change_sets.rs)（`emir_fixture_accepts_and_learning_view_marks_seen_material`、`stage2_generating_functions_fixture_accepts_projects_and_guards_retire`）。
+- **新路线（§4）**：以 $a_0=1,\ a_{n+1}=2a_n$ 实跑数列、形式级数、递推到 $(1-2x)A=1$ 的推导、系数回程、收敛条件与 `x=1` 例外；断言 R4 直接编辑 `t.seq_to_fps` 后拒绝 `t.fps_to_eval_x1`（级联其 `debt` 与 Sage 支撑反例）仍保留形式推导；补充第二个独立实例后验证 `method_pattern` 从 `candidate_single_instance` 升格为 `promoted_multi_instance`，以及 R3 对象级回执与透镜一致。入口见 [e5_matrix_tests.rs](../../apps/mathscape-desktop/src/e5_matrix_tests.rs)（`e5_pow2_roundtrip_transport_method_promotion_partial_reject_r3_r4_and_reopen`）。
+- **分支（§5）**：以 $ax=b$ 的 $a=0$ 与 $a \neq 0$ 路线实跑局部上下文、状态、表达式与多前提 `Inference`；断言兄弟分支偷用 `a_ne_0` 被 `assumption_out_of_scope` 阻断、缺条件挂账与缺证书（`trust.proof = none`、`certification_status = candidate`）及结构非法三者分开呈现，且 `heuristic` 折叠证明局部、`proof_local` 展开。入口见 [e5_matrix_tests.rs](../../apps/mathscape-desktop/src/e5_matrix_tests.rs)（`e5_ax_eq_b_branching_proof_isolation_and_certificate_separation`）。
+- **一致性、系统边界与治理**：12 类系统签发 `EntityKind` 逐一触发 `forbidden_system_kind`、`LocalReference` 未解析不投影 `cites`、同一 `request_id` 幂等重放与篡改冲突、旧 `base_commit` 并发 OCC 冲突、跨 `$new:<ref>#sym/...` 片段引用的部分接受拆分与 R4 再编辑、D18 `overrides_user_amendment` 软告警、以及旧库 pre-R4 决策与 `NULL` 回执兼容打开。入口见 [e5_matrix_tests.rs](../../apps/mathscape-desktop/src/e5_matrix_tests.rs)（`e5_all_12_system_kinds_rejected_and_local_references_verified`、`e5_governance_idempotency_occ_split_amend_d18_and_legacy_open`）。
 
-> **协作边界**：E 只定义正式数学对象及写读链。共建草图由 C 管，提案决定/回执/透镜由 R3/R4 管。E1 中依赖证明状态的部分等 E2，共享方法引用展开路线的部分等 E4，避免半成品被算入覆盖。本文件由 E 线维护，[首发路线](../roadmap.md) 与 [任务](../backlog.md) 的状态汇总由路线图维护者更新。
+---
+
+## 7. E5 实跑验收与 32 类覆盖核销记录（2026-12-20）
+
+### 7.1 E5 跨层审计发现并修复的 2 处真实缺陷
+
+在将 E1–E4 领域对象与 R4 暂存直接编辑 / 部分拆分联调时，E5 审计定位并修复了两处仅在跨层交互时暴露的真实缺陷（均已补齐单测与集成测试）：
+
+1. **E1 共享子类嵌套白名单与 D18 字段名归一化遗漏**（[review_atoms.rs](../../crates/mathscape-orchestrator/src/review_atoms.rs)）：此前用户在审核页直接修订暂存中的 `semantic_entity(mathematical_object / proof / method_pattern)` 嵌套字段（如 `mathematical_object.uses_entities`、`mathematical_object.exclusions`、`proof.uses_entities`、`method_pattern.exclusions`、`method_pattern.uses_entities`）时，会被误判为修改身份字段，且 `normalize_edit_field_name` 未剥离 `mathematical_object.` 前缀导致 D18 `overrides_user_amendment` 对不齐。现已补齐白名单与归一化映射。
+2. **E3 片段引用（`$new:<ref>#sym/...`、`#asm/...`、`#ref/...`）的依赖追踪与拆分改写遗漏**（[review_atoms.rs](../../crates/mathscape-orchestrator/src/review_atoms.rs)、[proposal-model.ts](../../frontend/src/review/proposal-model.ts)）：此前部分接受/拒绝拆分提案时，形如 `"$new:ds.1#sym/sym_a"` 的片段引用未被识别为对 `ds.1` 的依赖，且系统拆分后无法改写为 `"<stable_id>#sym/sym_a"`，同时跨提案已接受对象的 `<stable_id>#sym/...` 依赖也未剥离片段后缀。现已前后端对称修复并验证通过（`e5_fragment_refs_track_dependencies_rewrite_on_split_and_classify_e1_subclasses`、`e5_governance_idempotency_occ_split_amend_d18_and_legacy_open`、以及 [review-proposals.spec.ts](../../frontend/tests/unit/review-proposals.spec.ts)）。
+
+### 7.2 32 类 `EntityKind` 全量实跑核销表（32 / 32 无遗漏）
+
+所有读回断言均在**重新打开 fresh `McpWorkspace` / `DesktopService` / `SqliteArtifactStore`** 之后执行，满足 §1 第 1–4 条全部判定标准：
+
+| 分类 | `EntityKind`（共 32） | 写入边界 | 正向 / 修订 / 派生 / 读回验证 | 反向 / 隔离验证 | 实跑证据 |
+| --- | --- | --- | --- | --- | --- |
+| **基线 9 类** | `SourceSpan` | 独立条目（只创建） | MD 原文范围校验、作为 `source_unit` / `evidence` / `dialect_scope` 证据 | 跨旧夹具回归 | `e5_all_12_system_kinds_...`、`e5_pow2_...`、`emir_fixture_...` |
+| | `SourceSemanticUnit` | 独立条目 + 内嵌 `LocalReference`（`#ref/<id>`） | `create`、`resolved` 与 `unresolved` 引用、重启 `graph.neighborhood` | `unresolved` 带目标触发 `inconsistent_local_reference`；未解析不投影 `cites` | `e5_all_12_system_kinds_...` |
+| | `SourceUnitRelation` | 独立条目（`proposed_relations`） | `cites` 关系创建与 `structural` 邻域读回 | 与未解析 `LocalReference` 严格隔离 | `e5_all_12_system_kinds_...`、`emir_fixture_...` |
+| | `SemanticEntity` | 独立条目（覆盖全部 7 种 `SemanticKind`：`theory`, `concept`, `declaration`, `problem_schema`, `mathematical_object`, `proof`, `method_pattern`） | `proof` 全三态（`outline_only` → `transition_partial`，带 `root_state` 为 `transition_closed` 且 `trust.proof = none`）；`method_pattern` 单实例告警 → 双实例 `promoted_multi_instance`；`workspace.search(semantic_kind=mathematical_object)` | 单实例 `single_instance_method_pattern`；非法 `instance_refs` 触发 `invalid_reference_kind` | `e5_pow2_...`、`emir_fixture_...` |
+| | `DialectScope` | 独立条目（含 `parent_scope` 继承） | 父子作用域链 `ds.ch1` → `ds.note`、部分接受拆分 | 自环 `parent_scope` 触发 `scope_cycle` | `e5_pow2_...`、`e5_governance_...` |
+| | `Alignment` | 独立条目（含 `LocalSymbolRef` 源端、`target_guards`、`theory_adapter`、`evidence_refs`） | 局部符号对齐到 `declaration` 守卫（E-H1） | 旧夹具跨书对齐与退化守卫回归 | `e5_pow2_...`、`emir_fixture_...` |
+| | `Debt` | 独立条目（`attached_to` 扩展到 `Transport` / `ProofTransition`；`FailureMode` 含 `transport`/`branch`） | 挂到 `t.fps_to_eval_x1`（随 D17 拒收级联清理）与 `tr.naive_div`（`proof_local` 展开可见） | D17 级联阻断孤儿账目 | `e5_pow2_...`、`e5_ax_eq_b_...` |
+| | `RepresentationCore` | 独立条目（含 `default_profile`） | `R_seq` / `R_fps` / `R_eval` / `R_real` / `R_other` 建图与邻域投影 | 尝试 `edit` `carrier` 触发 `identity_field_edit` | `e5_pow2_...`、`stage2_generating_functions_...` |
+| | `RepresentationBinding` | 独立条目（含 E-H3 `symbol_id`、`theory_adapter`、`operational_profile`、`evidence_refs`） | 绑定方言到表示核及画像/适配器 | 退役守卫与空映射校验 | `e5_pow2_...`、`e5_ax_eq_b_...`、`stage2_generating_functions_...` |
+| **E2 4 类** | `ProofContext` | 独立条目（不可变）+ 内嵌 `LocalAssumption`（`#asm/<id>`） | `ctx.root` → `ctx.zero` / `ctx.nonzero` 有效假设 `effective_assumptions` 独立物化 | `edit` 触发 `operation_not_supported`；自环触发 `context_cycle` | `e5_ax_eq_b_...` |
+| | `ProofState` | 独立条目（不可变） | `open` / `closed` 状态创建、连接证明 DAG、`trust.proof = none` | `edit` 触发 `operation_not_supported` | `e5_pow2_...`、`e5_ax_eq_b_...` |
+| | `ProofTransition` | 独立条目（含 E-H3 `instantiations`、`transport_ref`） | `case_split` 1→2、`apply` 带 `used_assumptions` 与 `instantiations`、`transport_step` 正逆向 | 兄弟分支偷用 `a_ne_0` 触发 `assumption_out_of_scope` | `e5_pow2_...`、`e5_ax_eq_b_...` |
+| | `ExpressionCandidate` | 独立条目（含 `#sym/` 片段引用） | 拆分后自动改写 `<ds_id>#sym/sym_a`、R4 直接编辑与 D18 告警 | 写 `trust` 触发 `forbidden_trust_claim`；写 `typechecked` 触发 `forbidden_candidate_status` | `e5_pow2_...`、`e5_ax_eq_b_...`、`e5_governance_...` |
+| **E3 4 类** | `LocalSymbol` | 可定位内嵌字段（`DialectScope.local_symbols[]`，键 `<scope>#sym/<symbol_id>`） | 被 `Alignment`、`RepresentationBinding`（E-H3）、`TheoryAdapter` 与 `ExpressionCandidate` 精确引用并在拆分时保真改写 | 跨片段依赖完整性校验 | `e5_pow2_...`、`e5_governance_...` |
+| | `TheoryAdapter` | 独立条目 | `ds.ch1` → `e.th.comb` 适配器复用 | 带 `lost_information` 宣称 `bidirectional` 且无 `inverse_guards` 触发 `contradictory_bidirectionality` | `e5_pow2_...` |
+| | `Evidence` | 独立条目（桥接引用，系统签发回执） | `source_quote` 与绑定真实落盘 `SageProbeReceipt` 的 `counterexample`（含 E-H1 `broken_guards`） | `human_review` 触发 `forbidden_evidence_kind`；无回执 `computation` 触发 `missing_verified_receipt`；不存在守卫触发 `invalid_guard_ref` | `e5_pow2_...` |
+| | `OperationalProfile` | 独立条目 | `L1` / `learner_intro` 挂载到 `RepresentationCore` 与 `RepresentationBinding` | 见 E3 单测非法枚举与类型拦截 | `e5_pow2_...` |
+| **E4 3 类** | `Inference` | 独立条目（AND 超边） | 多前提 `AND`、`direction_semantics`（`premises_to_goal` / `goal_to_premises`）、`certification_status = candidate`、`trust.proof = none`、`proof_local` 展开 / `heuristic` 折叠 | 自环触发 `self_cyclic_inference`；跨表示触发 `cross_representation_inference` | `e5_pow2_...`、`e5_ax_eq_b_...` |
+| | `Transport` | 独立条目（方案 A） | `equivalence` 双程运输（R4 `user:amend` + Desktop ownership 徽章 + R3 对象级回执与透镜）与 `goal_reduction` 单程运输（D17 拒收级联清理 `Debt`/`Evidence` 且保留形式推导） | 自运输 + 等价缺逆映射触发 `same_representation_transport` + `missing_reverse_map` | `e5_pow2_...` |
+| | `Macro` | 独立条目 + 可追溯派生 `ExtensionEvent` | `expansion_refs`、E-H2 `trigger_cues` 命中 `workspace.search`、重启读回 `reuse_sites` 与 `extension_event.derivation = "map_object_revision"` | 空 `expansion_refs` 触发 `unexpandable_macro` | `e5_pow2_...` |
+| **系统签发 12 类** | `SourceWork`, `SourceEdition`, `SourceArtifact`, `IngestionRequest`, `IngestionResult`, `ConversionRun`, `DocumentIndex`, `RegionCandidate`, `MapBuildUnit`, `BoundaryIssue`, `ParseIssue`, `QualityReport` | 只读系统签发（禁止 `propose_changes` 伪造） | 系统摄取/索引/诊断链路只读引用 | 逐一调用 `propose_changes` 全部返回 `blocked` + `error: forbidden_system_kind` | `e5_all_12_system_kinds_...` |
+
+### 7.3 既有夹具 `beyond_current_contract` 审计与刻意保留边界
+
+- **旧夹具审计**：
+  - [fixtures/emir/fibonacci-two-books/objects.json](../../fixtures/emir/fibonacci-two-books/objects.json) 末尾 4 条早期 `beyond_current_contract` 记录（最初写于 §S4 之前，涉及 `semantic_entity` / `alignment` / `debt` / `dialect_scope`、`plain_label`/`plain_note`/`map_label` 与自动依赖推导）在当前 S4–S18 写契约下已**全部闭环支持**，且 [emir_fixture_accepts_and_learning_view_marks_seen_material](../../apps/mathscape-desktop/src/change_sets.rs) 回归全绿；
+  - [fixtures/emir/generating-functions-two-books/](../../fixtures/emir/generating-functions-two-books/) 无任何 `beyond_current_contract` 残留，[stage2_generating_functions_fixture_accepts_projects_and_guards_retire](../../apps/mathscape-desktop/src/change_sets.rs) 回归全绿。
+- **按最小兼容原则刻意保留关闭的 2 项来源层细项**（非缺口，按 §0 决定记档）：
+  - `DiscoveryUnitKind` 维持 12 种（未暴露 `SourceUnitKind::ProofStep`），因为证明细步现已由 E2 的 `ProofState` + `ProofTransition` 完整结构化承载，避免在来源层与证明局部层形成双轨冗余；
+  - `DiscoveryRelationKind` 维持 6 种（未暴露 `states` / `poses`），因为来源陈述与共享声明的映射已由 `Alignment` 承载、`has_part` 由 `parent` 派生。
+
+### 7.4 协议与数据库兼容性核验
+
+- **零新迁移**：数据库维持既有最新迁移 `0035`，未新增任何 SQLite schema 变更；
+- **MCP 契约冻结不变**：`TOOL_SCHEMA_VERSION` 维持 `"mathscape-mcp/33"`，`tool_table_fingerprint_is_pinned` 与 `help_lists_every_mcp_tool` 保持全绿；
+- **旧库向前兼容**：含 pre-R4 历史 `change_set_decisions`（缺 `object_provenance`/`decision_mode` 或 `receipt_json = NULL`）的工作区重新打开后，`map_object_ownership` 正确回退到 `accepted_as_proposed` / `None`，`review_delta::build_note` 不报错。
+
+> **协作边界**：E 只定义正式数学对象及写读链。共建草图由 C 管，提案决定/回执/透镜由 R3/R4 管。本文件由 E 线维护，[首发路线](../roadmap.md) 与 [任务](../backlog.md) 的状态汇总由路线图维护者更新。

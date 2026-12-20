@@ -1095,7 +1095,7 @@ pub fn normalize_edit_field_name<'a>(kind: &str, field: &'a str) -> &'a str {
         && let Some((prefix, rest)) = field.split_once('.')
         && matches!(
             prefix,
-            "declaration" | "problem_schema" | "proof" | "method_pattern"
+            "declaration" | "problem_schema" | "mathematical_object" | "proof" | "method_pattern"
         )
     {
         return rest;
@@ -1111,12 +1111,15 @@ fn is_field_whitelisted(kind: &str, field: &str, is_edit: bool) -> bool {
     if kind == "semantic_entity" {
         if let Some((prefix, rest)) = field.split_once('.') {
             return match prefix {
-                "declaration" | "problem_schema" => matches!(rest, "uses_entities" | "exclusions"),
+                "declaration" | "problem_schema" | "mathematical_object" => {
+                    matches!(rest, "uses_entities" | "exclusions")
+                }
                 "proof" => matches!(
                     rest,
                     "outline_steps"
                         | "transition_refs"
                         | "terminal_state_refs"
+                        | "uses_entities"
                         | "method_patterns_used"
                         | "formal_evidence_refs"
                         | "inference_refs"
@@ -1127,7 +1130,9 @@ fn is_field_whitelisted(kind: &str, field: &str, is_edit: bool) -> bool {
                         | "instance_refs"
                         | "trigger_cues"
                         | "uses_representations"
+                        | "exclusions"
                         | "macro_refs"
+                        | "uses_entities"
                 ),
                 _ => false,
             };
@@ -1588,10 +1593,11 @@ fn collect_item_local_refs(
 fn collect_dollar_new_refs(value: &Value, out: &mut BTreeSet<String>) {
     match value {
         Value::String(text) => {
-            if let Some(local) = text.strip_prefix("$new:")
-                && !local.is_empty()
-            {
-                out.insert(local.to_owned());
+            if let Some(rest) = text.strip_prefix("$new:") {
+                let local = rest.split_once('#').map_or(rest, |(l, _)| l);
+                if !local.is_empty() {
+                    out.insert(local.to_owned());
+                }
             }
         }
         Value::Array(items) => {
@@ -1680,10 +1686,17 @@ fn rewrite_item_refs(item: &mut Value, semantic: bool, map: &BTreeMap<String, St
 fn rewrite_dollar_new_refs(value: &mut Value, map: &BTreeMap<String, String>) {
     match value {
         Value::String(text) => {
-            if let Some(local) = text.strip_prefix("$new:")
-                && let Some(stable) = map.get(local)
-            {
-                *text = stable.clone();
+            if let Some(rest) = text.strip_prefix("$new:") {
+                let (local, frag) = match rest.split_once('#') {
+                    Some((l, f)) => (l, Some(f)),
+                    None => (rest, None),
+                };
+                if let Some(stable) = map.get(local) {
+                    *text = match frag {
+                        Some(f) => format!("{stable}#{f}"),
+                        None => stable.clone(),
+                    };
+                }
             }
         }
         Value::Array(items) => {
@@ -1855,7 +1868,8 @@ fn collect_mathscape_ids(value: &Value, out: &mut BTreeSet<String>) {
                 && !text.starts_with("mathscape:artifact/")
                 && !text.starts_with("mathscape:change-set/") =>
         {
-            out.insert(text.clone());
+            let base = text.split_once('#').map_or(text.as_str(), |(id, _)| id);
+            out.insert(base.to_owned());
         }
         Value::Array(items) => {
             for item in items {
@@ -2465,5 +2479,101 @@ mod tests {
         .unwrap();
         let rem = plan.remainder.unwrap();
         assert!(rem.result["user_amendments"].get(&a1_id).is_some());
+    }
+
+    #[test]
+    fn e5_fragment_refs_track_dependencies_rewrite_on_split_and_classify_e1_subclasses() {
+        // 1. Fragment refs (`$new:ds1#sym/x`) are tracked as intra-version dependencies on `ds1`
+        //    and rewritten to `<stable_id>#sym/x` when `ds1` is partially accepted.
+        let ds_id = "mathscape:dialect-scope/1111111111111111111111111111111111111111111111111111111111111111";
+        let ex_id = "mathscape:expression-candidate/2222222222222222222222222222222222222222222222222222222222222222";
+        let ext_scope_id = "mathscape:dialect-scope/3333333333333333333333333333333333333333333333333333333333333333";
+        let proposal = json!({
+            "request_id": "req-frag",
+            "rationale": "fragment ref split",
+            "proposed_objects": [
+                {
+                    "local_ref": "ds1",
+                    "kind": "dialect_scope",
+                    "op": "create",
+                    "payload": { "label": "scope", "anchor_unit": "mathscape:source-unit/u0", "applies_to": "anchor_subtree", "conventions": [], "local_symbols": [] }
+                },
+                {
+                    "local_ref": "ex1",
+                    "kind": "expression_candidate",
+                    "op": "create",
+                    "payload": {
+                        "surface_latex": "x + y",
+                        "dialect_scope": "$new:ds1",
+                        "symbol_refs": ["$new:ds1#sym/x", format!("{ext_scope_id}#sym/y")],
+                        "candidate_status": "disambiguated"
+                    }
+                }
+            ]
+        });
+        let result = json!({
+            "status": "staged",
+            "staged_ids": { "ds1": ds_id, "ex1": ex_id },
+            "diagnostics": []
+        });
+        let atoms = derive_review_atoms(&proposal, &result);
+        let ex_atom = atoms.iter().find(|a| a.local_ref == "ex1").unwrap();
+        assert_eq!(ex_atom.depends_on, vec!["ds1"]);
+
+        let ops = vec![
+            UserChangeOperation::RetireObject {
+                object_id: ds_id.into(),
+                expected_revision: "rev-ds".into(),
+            },
+            UserChangeOperation::RetireObject {
+                object_id: ex_id.into(),
+                expected_revision: "rev-ex".into(),
+            },
+        ];
+        let plan = plan_partial_accept(
+            "mathscape:change-set/frag",
+            1,
+            &proposal,
+            &result,
+            &ops,
+            &[(
+                "mathscape:change-set/ext".into(),
+                1,
+                vec![ext_scope_id.into()],
+            )],
+            &["ds1".into()],
+        )
+        .unwrap();
+        let rem = plan.remainder.expect("ex1 must split to v2");
+        let sym_refs = rem.proposal["proposed_objects"][0]["payload"]["symbol_refs"]
+            .as_array()
+            .unwrap();
+        assert_eq!(sym_refs[0], json!(format!("{ds_id}#sym/x")));
+        assert_eq!(rem.retained_dependencies.len(), 1);
+        assert_eq!(rem.retained_dependencies[0].2, vec![ext_scope_id]);
+
+        // 2. E1 mathematical_object / proof / method_pattern nested whitelist fields normalize & classify accurately.
+        let old_mo = json!({
+            "local_ref": "mo.1",
+            "kind": "semantic_entity",
+            "op": "create",
+            "payload": {
+                "semantic_kind": "mathematical_object",
+                "mathematical_object": {
+                    "canonical_type": { "text": "$\\mathbb{N}\\to\\mathbb{Q}$" },
+                    "uses_entities": [],
+                    "exclusions": []
+                }
+            }
+        });
+        let mut new_mo = old_mo.clone();
+        new_mo["payload"]["mathematical_object"]["uses_entities"] =
+            json!(["mathscape:semantic-entity/aaaa"]);
+        let mo_cls = classify_item_amendment("object", &old_mo, &new_mo).unwrap();
+        assert!(!mo_cls.identity_changed);
+        assert_eq!(
+            normalize_edit_field_name("semantic_entity", &mo_cls.diffs[0].field),
+            "uses_entities"
+        );
     }
 }
