@@ -7,7 +7,12 @@ export type ReadingPin =
 export interface StudyReading { label: string; pin: ReadingPin | null; gap_reason?: string }
 export interface SuggestedStep { action: string; readings: StudyReading[]; criterion?: string; minutes?: number }
 export interface RouteOffer { goal: string; steps: SuggestedStep[] }
-export interface StudyStep extends SuggestedStep { id: string; last_attempt: string; skipped: boolean }
+export interface StudyStep extends SuggestedStep {
+  id: string;
+  last_attempt: string;
+  skipped: boolean;
+  completed: boolean;
+}
 export interface StudyRoute {
   id: string;
   inquiry_id: string;
@@ -15,6 +20,20 @@ export interface StudyRoute {
   goal: string;
   steps: StudyStep[];
   resume_step_id: string | null;
+}
+
+export type RouteStatus = "active" | "paused" | "completed";
+
+export function routeProgress(route: StudyRoute) {
+  const completed = route.steps.filter(step => step.completed).length;
+  const skipped = route.steps.filter(step => step.skipped).length;
+  return { completed, skipped, done: completed + skipped, total: route.steps.length };
+}
+
+export function routeStatus(route: StudyRoute): RouteStatus {
+  const progress = routeProgress(route);
+  if (progress.completed === progress.total) return "completed";
+  return route.resume_step_id ? "active" : "paused";
 }
 
 function fields(value: unknown, keys: string[]): value is Record<string, unknown> {
@@ -67,7 +86,7 @@ export function routeOffer(message: string): { prose: string; offer: RouteOffer 
   } catch { return null; }
 }
 export function newStep(step: SuggestedStep = { action: "", readings: [] }): StudyStep {
-  return { ...structuredClone(step), id: crypto.randomUUID(), last_attempt: "", skipped: false };
+  return { ...structuredClone(step), id: crypto.randomUUID(), last_attempt: "", skipped: false, completed: false };
 }
 export function newRoute(inquiryId: string, offer: RouteOffer): StudyRoute {
   return { id: crypto.randomUUID(), revision: 0, inquiry_id: inquiryId, goal: offer.goal,
@@ -83,6 +102,20 @@ export function changeStep(route: StudyRoute, id: string, action: "skip" | "remo
     return;
   }
   if (action === "remove") route.steps.splice(index, 1);
-  else current.skipped = !current.skipped;
+  else {
+    current.skipped = !current.skipped;
+    if (current.skipped) current.completed = false;
+  }
   if (route.resume_step_id === id) route.resume_step_id = null;
+}
+
+export function toggleStepCompleted(route: StudyRoute, id: string): void {
+  const step = route.steps.find(item => item.id === id);
+  if (!step || step.skipped) return;
+  step.completed = !step.completed;
+  if (step.completed && route.resume_step_id === id) {
+    route.resume_step_id = route.steps.find(item => !item.skipped && !item.completed)?.id ?? null;
+  } else if (!step.completed && !route.resume_step_id) {
+    route.resume_step_id = id;
+  }
 }

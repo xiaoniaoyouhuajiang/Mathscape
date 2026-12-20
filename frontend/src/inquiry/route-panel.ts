@@ -5,6 +5,7 @@ import type { InquiryView } from "./api";
 import { questionText } from "./model";
 import {
   changeStep, newRoute, newStep, validPin,
+  routeProgress, routeStatus, toggleStepCompleted,
   type ReadingPin, type RouteOffer, type SuggestedStep, type StudyReading, type StudyRoute, type StudyStep,
 } from "./study-route";
 import "./route-panel.css";
@@ -126,23 +127,27 @@ function readingRow(reading: StudyReading, investigationId: string, step: Sugges
   return box;
 }
 
-function stepTitle(step: SuggestedStep, index: number, marker?: string) {
+function stepTitle(step: SuggestedStep & { completed?: boolean }, index: number, marker?: string) {
   const summary = node("summary", "", "route-step-title");
   const label = node("span", "", "route-short");
   label.append(rich(step.action || t("route.action"), true));
   const gaps = step.readings.filter(r => !r.pin).length;
   const linked = step.readings.length - gaps;
-  const meta = [marker, step.minutes && t("route.time", { n: step.minutes }),
+  const state = step.completed ? t("route.completed") : marker;
+  const meta = [state, step.minutes && t("route.time", { n: step.minutes }),
     linked && t("route.count", { count: linked }), gaps && t("route.need", { count: gaps })];
   summary.append(node("span", t("route.step", { number: index + 1 }), "route-index"), label,
     node("small", meta.filter(Boolean).join(" · ")));
   return summary;
 }
 
-function stepContent(step: SuggestedStep, investigationId: string, attempt?: string) {
+function stepContent(step: SuggestedStep & { completed?: boolean }, investigationId: string, attempt?: string, onComplete?: () => void) {
   const body = node("div", "", "route-content");
   if (step.criterion) body.append(node("small", t("route.criteria")), rich(step.criterion));
   if (attempt) body.append(node("small", t("route.attempt")), rich(attempt));
+  if (onComplete) {
+    body.append(button(step.completed ? t("route.reopen") : t("route.complete"), onComplete));
+  }
   for (const r of step.readings) body.append(readingRow(r, investigationId, step));
   return body;
 }
@@ -273,7 +278,7 @@ export class RoutePanel {
     this.editing = !selectable;
     this.selected = selected ?? route.resume_step_id ?? route.steps[0].id;
     this.paint();
-    this.redraw();
+    this.redraw(route.inquiry_id || undefined);
     this.editor.scrollIntoView({ block: "start" });
   }
 
@@ -312,7 +317,7 @@ export class RoutePanel {
       route.resume_step_id = step.id;
       this.message = "";
       this.paint();
-    }, step.skipped);
+    }, step.skipped || step.completed);
     resume.setAttribute("aria-pressed", String(route.resume_step_id === step.id));
     const change = (action: Parameters<typeof changeStep>[2]) => {
       const hadResume = !!route.resume_step_id;
@@ -321,7 +326,10 @@ export class RoutePanel {
       if (hadResume && !route.resume_step_id) this.message = t("route.reselect");
       this.paint();
     };
-    actions.append(resume, button(t("route.up"), () => change("up"), !index),
+    actions.append(resume, button(step.completed ? t("route.reopen") : t("route.complete"), () => {
+      toggleStepCompleted(route, step.id);
+      this.paint();
+    }, step.skipped), button(t("route.up"), () => change("up"), !index),
       button(t("route.down"), () => change("down"), index === route.steps.length - 1),
       button(step.skipped ? t("route.restore") : t("route.skip"), () => change("skip")),
       button(t("route.remove"), () => change("remove"), route.steps.length === 1));
@@ -349,6 +357,7 @@ export class RoutePanel {
   }
 
   private marker(route: StudyRoute, step: StudyStep) {
+    if (step.completed) return t("route.completed");
     if (step.skipped) return t("route.skipped");
     if (route.resume_step_id === step.id) return t("route.next");
     return route.revision === 0 && !route.resume_step_id && route.steps.find(s => !s.skipped) === step
@@ -358,7 +367,8 @@ export class RoutePanel {
   private steps(route: StudyRoute, editing: boolean, id: string, select: (step: StudyStep) => void) {
     const current = Math.max(0, route.steps.findIndex(s => s.id === id));
     return accordion(route.steps, current, (step, i) => editing ? this.editStep(route, step, i)
-      : stepContent(step, this.investigationId, step.last_attempt), step => this.marker(route, step), select);
+      : stepContent(step, this.investigationId, step.last_attempt, () => void this.toggleSavedStep(route, step)),
+    step => this.marker(route, step), select);
   }
 
   private paint() {
@@ -406,6 +416,39 @@ export class RoutePanel {
     this.redraw(saved?.inquiry_id);
   }
 
+  private routeStatusLabel(route: StudyRoute) {
+    switch (routeStatus(route)) {
+      case "completed": return t("route.status.completed");
+      case "paused": return t("route.status.paused");
+      default: return t("route.status.active");
+    }
+  }
+
+  private routeMeta(route: StudyRoute) {
+    const progress = routeProgress(route);
+    const parts = [t("route.progress", { done: progress.done, total: progress.total }), this.routeStatusLabel(route)];
+    if (progress.completed) parts.push(t("route.completedProgress", { count: progress.completed }));
+    if (progress.skipped) parts.push(t("route.skippedProgress", { count: progress.skipped }));
+    return parts.join(" · ");
+  }
+
+  private async toggleSavedStep(route: StudyRoute, step: StudyStep) {
+    const next = structuredClone(route);
+    toggleStepCompleted(next, step.id);
+    try {
+      await safeInvoke<void>("save_study_route", {
+        investigationId: this.investigationId,
+        route: next,
+        requestId: crypto.randomUUID(),
+      });
+      this.redraw(route.inquiry_id);
+    } catch (error) {
+      this.begin(route, false, step.id);
+      this.message = errorMessage(error);
+      this.paint();
+    }
+  }
+
   private async save() {
     let route = this.draft;
     if (this.busy || !route) return;
@@ -448,6 +491,40 @@ export class RoutePanel {
     }
   }
 
+  overview(questions: InquiryView[]) {
+    const area = node("details", "", "study-route route-overview");
+    const summary = node("summary", t("route.overview"));
+    const list = node("div", "", "route-overview-list");
+    area.append(summary, list);
+    void Promise.all(questions.map(async question => ({
+      question,
+      routes: await safeInvoke<StudyRoute[]>("list_study_routes", {
+        investigationId: this.investigationId,
+        inquiryId: question.inquiry_id,
+      }),
+    }))).then(groups => {
+      const entries = groups.flatMap(group => group.routes.map(route => ({ route, question: group.question })));
+      summary.textContent = t("route.overviewCount", { count: entries.length });
+      list.replaceChildren();
+      if (!entries.length) {
+        list.append(node("p", t("route.overviewEmpty")));
+        return;
+      }
+      for (const { route, question } of entries) {
+        const card = node("article", "", "route-overview-card");
+        const heading = node("div", "", "route-overview-card-heading");
+        heading.append(rich(route.goal, true), node("small", questionText(question)));
+        const next = route.steps.find(step => step.id === route.resume_step_id);
+        const meta = node("small", this.routeMeta(route));
+        if (next) meta.append(` · ${t("route.next")} · `, rich(next.action, true));
+        const open = button(t("route.open"), () => this.begin(route, false, route.resume_step_id ?? route.steps[0].id));
+        card.append(heading, meta, open);
+        list.append(card);
+      }
+    }).catch(error => list.textContent = errorMessage(error));
+    return area;
+  }
+
   section(question: InquiryView) {
     const area = node("section", "", "study-route route-list");
     const inquiryId = question.inquiry_id;
@@ -467,6 +544,7 @@ export class RoutePanel {
           const next = route.steps.find(s => s.id === route.resume_step_id);
           const summary = node("summary");
           summary.append(rich(route.goal, true));
+          summary.append(node("small", this.routeMeta(route)));
           const resume = node("small", next ? `${t("route.next")} · ` : t("route.pick"));
           if (next) resume.append(rich(next.action, true));
           summary.append(resume);

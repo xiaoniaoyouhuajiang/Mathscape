@@ -46,6 +46,10 @@ test("explicit suggestion without focus, owner selection, reorder, skip and unav
   await expect(card).toHaveCount(1);
   await expect(card.locator(".route-step").last()).toHaveAttribute("open", "");
   await expect(card.locator(".route-step").last()).toContainText("算到内积");
+  await card.locator(".route-step").first().locator("summary").click();
+  await card.getByRole("button", { name: "标记完成" }).click();
+  await expect(dock.locator(".route-saved")).toContainText("已处理 1/3 步");
+  await card.locator(".route-step").last().locator("summary").click();
   await card.getByRole("button", { name: "查看材料" }).click();
   await expect(page.getByRole("dialog")).toContainText("位置失效");
   await page.getByRole("button", { name: "关闭阅读" }).click();
@@ -181,6 +185,13 @@ test("direct save from overview and compact question detail on reopen", async ({
   await preview.getByRole("button", { name: "保存路线" }).click();
   const saved = dock.locator(".route-saved");
   await expect(saved).toHaveCount(1);
+  const overview = dock.locator(".route-overview");
+  await expect(overview).toContainText("学习路线（1）");
+  await overview.locator(":scope > summary").click();
+  await expect(overview).toContainText("解释方向干预");
+  await overview.getByRole("button", { name: "打开路线" }).click();
+  await expect(dock.locator(".route-editor")).toBeVisible();
+  await dock.getByText("取消", { exact: true }).click();
   await saved.locator(":scope > summary").click();
   await expect(saved.locator(".route-steps")).toBeHidden();
   await expect(saved.locator(":scope > summary")).toContainText("解释方向干预");

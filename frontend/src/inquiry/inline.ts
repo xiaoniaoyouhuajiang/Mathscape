@@ -558,6 +558,7 @@ export class InquiryDock {
     if (board) {
       const editor = this.routes?.form(board.inquiries);
       if (editor) content.append(editor);
+      if (this.routes) content.append(this.routes.overview(board.inquiries));
       content.append(this.questionList(board));
       if (board.explorations.length > 0) content.append(this.explorationList(board));
     }

@@ -53,6 +53,8 @@ pub struct StudyStep {
     pub readings: Vec<StudyReading>,
     pub last_attempt: String,
     pub skipped: bool,
+    #[serde(default)]
+    pub completed: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -142,7 +144,7 @@ impl StudyRoute {
         if self
             .resume_step_id
             .as_ref()
-            .is_some_and(|id| !self.steps.iter().any(|s| &s.id == id && !s.skipped))
+            .is_some_and(|id| !self.steps.iter().any(|s| &s.id == id && !s.skipped && !s.completed))
         {
             return Err(invariant("invalid study route resume step"));
         }
