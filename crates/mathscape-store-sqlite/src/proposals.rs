@@ -1346,6 +1346,24 @@ impl SqliteArtifactStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Highest `rowid` in `change_set_decisions` for `investigation_id`, or `0`
+    /// when no decisions exist yet (used to seed a newly created dialogue
+    /// thread's `mathscape.review_delta` baseline so it skips already-archived
+    /// historical decisions).
+    pub fn latest_change_set_decision_rowid(
+        &self,
+        investigation_id: &str,
+    ) -> Result<i64, SqliteStoreError> {
+        let rowid: i64 = self.connection.query_row(
+            "SELECT COALESCE(MAX(rowid), 0)
+             FROM change_set_decisions
+             WHERE investigation_id = ?1",
+            params![investigation_id],
+            |row| row.get(0),
+        )?;
+        Ok(rowid)
+    }
+
     /// Most recent acceptance ownership provenance for an accepted map object (R4).
     /// Returns `None` if the object was never written through a change-set decision.
     pub fn map_object_ownership(
