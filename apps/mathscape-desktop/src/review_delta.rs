@@ -29,8 +29,8 @@ pub(crate) struct ReviewDeltaCursor {
     pub delivered_amendments: BTreeSet<String>,
 }
 
-fn cursor_path(state_dir: &Path, thread_id: &str) -> PathBuf {
-    let safe: String = thread_id
+fn sanitize_thread_id(thread_id: &str) -> String {
+    thread_id
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
@@ -39,20 +39,29 @@ fn cursor_path(state_dir: &Path, thread_id: &str) -> PathBuf {
                 '_'
             }
         })
-        .collect();
-    state_dir.join(format!("review-delta-{safe}.json"))
+        .collect()
 }
 
-pub(crate) fn load_cursor(state_dir: &Path, thread_id: &str) -> ReviewDeltaCursor {
-    let path = cursor_path(state_dir, thread_id);
+fn cursor_path(state_dir: &Path, thread_id: &str) -> PathBuf {
+    state_dir.join(format!(
+        "review-delta-{}.json",
+        sanitize_thread_id(thread_id)
+    ))
+}
+
+fn baseline_path(session_dir: &Path, thread_id: &str) -> PathBuf {
+    session_dir
+        .join("review-delta-baselines")
+        .join(format!("{}.json", sanitize_thread_id(thread_id)))
+}
+
+fn read_cursor_file(path: &Path) -> Option<ReviewDeltaCursor> {
     fs::read_to_string(path)
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
 }
 
-pub(crate) fn save_cursor(state_dir: &Path, thread_id: &str, cursor: &ReviewDeltaCursor) {
-    let path = cursor_path(state_dir, thread_id);
+fn write_cursor_file(path: &Path, cursor: &ReviewDeltaCursor) {
     if let Some(parent) = path.parent()
         && let Err(error) = fs::create_dir_all(parent)
     {
@@ -60,13 +69,60 @@ pub(crate) fn save_cursor(state_dir: &Path, thread_id: &str, cursor: &ReviewDelt
         return;
     }
     if let Ok(bytes) = serde_json::to_vec_pretty(cursor)
-        && let Err(error) = fs::write(&path, bytes)
+        && let Err(error) = fs::write(path, bytes)
     {
         eprintln!(
             "mathscape: failed to save review_delta cursor {}: {error}",
             path.display()
         );
     }
+}
+
+pub(crate) fn load_cursor(
+    state_dir: &Path,
+    session_dir: Option<&Path>,
+    thread_id: &str,
+) -> ReviewDeltaCursor {
+    if let Some(cursor) = read_cursor_file(&cursor_path(state_dir, thread_id)) {
+        return cursor;
+    }
+    if let Some(sdir) = session_dir
+        && let Some(baseline) = read_cursor_file(&baseline_path(sdir, thread_id))
+    {
+        return baseline;
+    }
+    ReviewDeltaCursor::default()
+}
+
+pub(crate) fn save_cursor(state_dir: &Path, thread_id: &str, cursor: &ReviewDeltaCursor) {
+    write_cursor_file(&cursor_path(state_dir, thread_id), cursor);
+}
+
+/// Records the starting decision watermark for a freshly opened dialogue thread
+/// (`「新对话」` / `PiInkTurn { new_thread: true }`).
+///
+/// Historical archived decisions up to the thread's creation point are skipped
+/// (they are already reflected in the accepted map head), while:
+/// - any still-pending (`staged` / `blocked`) `user:amend` items remain visible
+///   (`delivered_amendments` starts empty), and
+/// - any new review decisions made *after* opening this thread will be delivered.
+///
+/// Stored at session scope (`session_dir/review-delta-baselines/<thread>.json`)
+/// so it applies regardless of which backend (Codex / OpenCode) runs Turn 1.
+pub(crate) fn record_new_thread_baseline(
+    store: &SqliteArtifactStore,
+    investigation_id: &str,
+    session_dir: &Path,
+    thread_id: &str,
+) {
+    let last_decision_rowid = store
+        .latest_change_set_decision_rowid(investigation_id)
+        .unwrap_or(0);
+    let baseline = ReviewDeltaCursor {
+        last_decision_rowid,
+        delivered_amendments: BTreeSet::new(),
+    };
+    write_cursor_file(&baseline_path(session_dir, thread_id), &baseline);
 }
 
 fn truncate_value(value: &Value) -> Value {
@@ -118,13 +174,26 @@ fn compact_diffs(diffs: &Value) -> Vec<Value> {
 ///
 /// Does not write the updated cursor; callers persist `next_cursor` only after
 /// the turn actually succeeds so failed startup / failed turns never lose deltas.
+#[cfg(test)]
 pub(crate) fn build_note(
     store: &SqliteArtifactStore,
     investigation_id: &str,
     state_dir: &Path,
     thread_id: &str,
 ) -> Option<(ContextNote, ReviewDeltaCursor)> {
-    let mut cursor = load_cursor(state_dir, thread_id);
+    build_note_with_baseline(store, investigation_id, state_dir, None, thread_id)
+}
+
+/// Same as [`build_note`], also consulting any session-scoped new-thread
+/// baseline recorded by [`record_new_thread_baseline`] before Turn 1.
+pub(crate) fn build_note_with_baseline(
+    store: &SqliteArtifactStore,
+    investigation_id: &str,
+    state_dir: &Path,
+    session_dir: Option<&Path>,
+    thread_id: &str,
+) -> Option<(ContextNote, ReviewDeltaCursor)> {
+    let mut cursor = load_cursor(state_dir, session_dir, thread_id);
 
     let decisions = store
         .change_set_decisions_since(investigation_id, cursor.last_decision_rowid)
@@ -496,5 +565,168 @@ mod tests {
 
         // Page 3: completely caught up, zero spam.
         assert!(build_note(&store, inv, &state_dir, "d1").is_none());
+    }
+
+    #[test]
+    fn new_thread_baseline_skips_archived_decisions_but_keeps_live_amendments_and_future_decisions()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("mathscape.sqlite3");
+        let session_dir = dir.path().join("session");
+        let codex_state = session_dir.join("harness/codex");
+        let opencode_state = session_dir.join("harness/opencode");
+        let mut store = SqliteArtifactStore::prepare(&db).unwrap();
+        let inv = "sandbox:r4-new-thread-baseline";
+
+        // 1. Seed an archived decision made before the new thread opens.
+        store
+            .insert_proposed_change(
+                &ProposedChangeRecord {
+                    change_set_id: "mathscape:change-set/old-dec".into(),
+                    version: 1,
+                    investigation_id: inv.into(),
+                    round_id: "r1".into(),
+                    generation: "g1".into(),
+                    request_id: "req-old-dec".into(),
+                    request_fingerprint: "rfp-old-dec".into(),
+                    proposal: json!({"rationale": "old"}),
+                    result: json!({"status": "staged", "proposal_fingerprint": "fp-old-dec"}),
+                    state: "staged".into(),
+                    base_commit: None,
+                    created_at: "2026-12-20T00:00:01Z".into(),
+                    proposed_by: "agent:codex".into(),
+                },
+                None,
+                &[],
+            )
+            .unwrap();
+        store
+            .discard_change_sets(
+                inv,
+                &[ChangeSetSelectionRef {
+                    change_set_id: "mathscape:change-set/old-dec".into(),
+                    version: 1,
+                    proposal_fingerprint: "fp-old-dec".into(),
+                }],
+                false,
+                "mathscape-desktop-user",
+                Some("两周前的旧决定"),
+                "2026-12-20T00:00:02Z",
+            )
+            .unwrap();
+
+        // 2. Seed a still-pending staged user:amend item.
+        store
+            .insert_proposed_change(
+                &ProposedChangeRecord {
+                    change_set_id: "mathscape:change-set/live-am".into(),
+                    version: 1,
+                    investigation_id: inv.into(),
+                    round_id: "r1".into(),
+                    generation: "g1".into(),
+                    request_id: "req-live-v1".into(),
+                    request_fingerprint: "rfp-live-v1".into(),
+                    proposal: json!({"rationale": "live"}),
+                    result: json!({"status": "staged", "proposal_fingerprint": "fp-live-v1"}),
+                    state: "staged".into(),
+                    base_commit: None,
+                    created_at: "2026-12-20T00:00:03Z".into(),
+                    proposed_by: "agent:codex".into(),
+                },
+                None,
+                &[],
+            )
+            .unwrap();
+        store
+            .insert_proposed_change(
+                &ProposedChangeRecord {
+                    change_set_id: "mathscape:change-set/live-am".into(),
+                    version: 2,
+                    investigation_id: inv.into(),
+                    round_id: "r1".into(),
+                    generation: "g1".into(),
+                    request_id: "req-live-v2".into(),
+                    request_fingerprint: "rfp-live-v2".into(),
+                    proposal: json!({"rationale": "live"}),
+                    result: json!({
+                        "status": "staged",
+                        "proposal_fingerprint": "fp-live-v2",
+                        "amendment": {
+                            "amendedBy": USER_AMEND_ACTOR,
+                            "fromVersion": 1,
+                            "localRef": "u1",
+                            "objectId": "mathscape:source-unit/live-1",
+                            "kind": "source_unit",
+                            "op": "create",
+                            "identityChanged": false,
+                            "reason": "当前仍在待审的修改",
+                            "diffs": [{"field": "display_title", "isIdentity": false, "before": "old", "after": "live-new"}],
+                            "amendedAt": "2026-12-20T00:00:04Z",
+                        }
+                    }),
+                    state: "staged".into(),
+                    base_commit: None,
+                    created_at: "2026-12-20T00:00:04Z".into(),
+                    proposed_by: USER_AMEND_ACTOR.into(),
+                },
+                Some(1),
+                &[],
+            )
+            .unwrap();
+
+        // 3. Open fresh thread d2 and record its creation-time baseline.
+        record_new_thread_baseline(&store, inv, &session_dir, "d2");
+
+        // Even on a different backend (opencode), d2 skips the archived old decision
+        // yet still surfaces the live pending user amendment!
+        let (note1, cursor1) =
+            build_note_with_baseline(&store, inv, &opencode_state, Some(&session_dir), "d2")
+                .expect("live pending amendment must still be delivered");
+        let p1 = parse_note_payload(&note1);
+        assert_eq!(p1["decisions"].as_array().unwrap().len(), 0);
+        assert_eq!(p1["pending_amendments"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            p1["pending_amendments"][0]["reason"],
+            json!("当前仍在待审的修改")
+        );
+        save_cursor(&opencode_state, "d2", &cursor1);
+        assert!(
+            build_note_with_baseline(&store, inv, &opencode_state, Some(&session_dir), "d2")
+                .is_none()
+        );
+
+        // 4. A new decision made AFTER d2 opened IS delivered on d2's next turn.
+        store
+            .discard_change_sets(
+                inv,
+                &[ChangeSetSelectionRef {
+                    change_set_id: "mathscape:change-set/live-am".into(),
+                    version: 2,
+                    proposal_fingerprint: "fp-live-v2".into(),
+                }],
+                false,
+                "mathscape-desktop-user",
+                Some("新对话后做出的决定"),
+                "2026-12-20T00:00:05Z",
+            )
+            .unwrap();
+        let (note2, cursor2) =
+            build_note_with_baseline(&store, inv, &opencode_state, Some(&session_dir), "d2")
+                .expect("future decision after d2 opened must be delivered");
+        let p2 = parse_note_payload(&note2);
+        assert_eq!(p2["decisions"].as_array().unwrap().len(), 1);
+        assert_eq!(p2["decisions"][0]["reason"], json!("新对话后做出的决定"));
+        save_cursor(&opencode_state, "d2", &cursor2);
+        assert!(
+            build_note_with_baseline(&store, inv, &opencode_state, Some(&session_dir), "d2")
+                .is_none()
+        );
+
+        // Meanwhile d1 (no baseline file) still sees every unseen decision.
+        let (d1_note, _) =
+            build_note_with_baseline(&store, inv, &codex_state, Some(&session_dir), "d1")
+                .expect("existing thread d1 still sees unseen decisions");
+        let d1_p = parse_note_payload(&d1_note);
+        assert_eq!(d1_p["decisions"].as_array().unwrap().len(), 2);
     }
 }

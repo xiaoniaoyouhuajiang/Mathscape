@@ -1651,9 +1651,20 @@ impl SandboxDialogueState {
                             &request,
                         )?;
                         if frozen.new_thread {
+                            let before_thread = threads.active_thread_id.clone();
                             threads = home
                                 .start_dialogue_thread(&session_id)
                                 .map_err(|e| e.to_string())?;
+                            if threads.active_thread_id != before_thread
+                                && let Some(store_ref) = store.as_ref()
+                            {
+                                crate::review_delta::record_new_thread_baseline(
+                                    store_ref,
+                                    &investigation_id,
+                                    &home.session_dir(&session_id),
+                                    &threads.active_thread_id,
+                                );
+                            }
                         }
                         extra_notes.push(frozen.note);
                         images = frozen.images;
@@ -1817,14 +1828,18 @@ impl SandboxDialogueState {
                 let state_dir = home
                     .ensure_harness_state_dir(&session_id, backend.as_str())
                     .map_err(|e| e.to_string())?;
+                let session_dir = home.session_dir(&session_id);
                 let review_delta_cursor = if !is_receipt_listen
                     && let Some(store_ref) = store.as_ref()
-                    && let Some((note, next_cursor)) = crate::review_delta::build_note(
-                        store_ref,
-                        &investigation_id,
-                        &state_dir,
-                        &thread,
-                    ) {
+                    && let Some((note, next_cursor)) =
+                        crate::review_delta::build_note_with_baseline(
+                            store_ref,
+                            &investigation_id,
+                            &state_dir,
+                            Some(&session_dir),
+                            &thread,
+                        )
+                {
                     extra_notes.push(note);
                     Some(next_cursor)
                 } else {
@@ -2429,7 +2444,28 @@ impl SandboxDialogueState {
             active.insert(session_id.clone(), None);
         }
         let sid = session_id.clone();
-        let opened = with_home(home, move |home| home.start_dialogue_thread(&sid)).await;
+        let opened = with_home(home, move |home| {
+            let before_thread = home
+                .dialogue_threads(&sid)
+                .ok()
+                .map(|threads| threads.active_thread_id);
+            let threads = home.start_dialogue_thread(&sid)?;
+            if before_thread.as_deref() != Some(threads.active_thread_id.as_str()) {
+                let workspace = home.session_workspace(&sid);
+                let investigation_id =
+                    mathscape_mcp::investigation::dialogue_investigation_id(&sid);
+                if let Ok(Some(store)) = open_or_upgrade_session_store(&workspace) {
+                    crate::review_delta::record_new_thread_baseline(
+                        &store,
+                        &investigation_id,
+                        &home.session_dir(&sid),
+                        &threads.active_thread_id,
+                    );
+                }
+            }
+            Ok(threads)
+        })
+        .await;
         self.release(&session_id, None);
         opened?;
         self.dialogue(home, session_id).await
@@ -5392,5 +5428,183 @@ mod tests {
             "duplicate review_delta injected on clean turn: {t3_wire}"
         );
         healthy.close_all();
+    }
+
+    #[test]
+    fn new_thread_skips_archived_review_decisions_but_delivers_live_amendments_and_new_decisions() {
+        use mathscape_orchestrator::review_atoms::USER_AMEND_ACTOR;
+        use mathscape_store_sqlite::{
+            ChangeSetSelectionRef, ProposedChangeRecord, SqliteArtifactStore,
+        };
+
+        let fx = fixture("review-delta-new-thread");
+        let state = dialogue(&fx, &["app-server"]);
+        let _ = send_and_wait(&state, &fx, "d1 第一轮");
+
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let inv = mathscape_mcp::investigation::dialogue_investigation_id(&fx.session_id);
+        let mut store = SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
+
+        // 1. Archive an older review decision while on d1.
+        store
+            .insert_proposed_change(
+                &ProposedChangeRecord {
+                    change_set_id: "mathscape:change-set/old-d1".into(),
+                    version: 1,
+                    investigation_id: inv.clone(),
+                    round_id: "r-old".into(),
+                    generation: "g-old".into(),
+                    request_id: "req-old-d1".into(),
+                    request_fingerprint: "rfp-old-d1".into(),
+                    proposal: json!({"rationale": "old d1"}),
+                    result: json!({"status": "staged", "proposal_fingerprint": "fp-old-d1"}),
+                    state: "staged".into(),
+                    base_commit: None,
+                    created_at: "2026-12-20T00:00:01Z".into(),
+                    proposed_by: "agent:codex".into(),
+                },
+                None,
+                &[],
+            )
+            .unwrap();
+        store
+            .discard_change_sets(
+                &inv,
+                &[ChangeSetSelectionRef {
+                    change_set_id: "mathscape:change-set/old-d1".into(),
+                    version: 1,
+                    proposal_fingerprint: "fp-old-d1".into(),
+                }],
+                false,
+                "mathscape-desktop-user",
+                Some("旧历史决定-不应回放"),
+                "2026-12-20T00:00:02Z",
+            )
+            .unwrap();
+
+        // 2. Keep a live pending user:amend item staged.
+        store
+            .insert_proposed_change(
+                &ProposedChangeRecord {
+                    change_set_id: "mathscape:change-set/live-d2".into(),
+                    version: 1,
+                    investigation_id: inv.clone(),
+                    round_id: "r-old".into(),
+                    generation: "g-old".into(),
+                    request_id: "req-live-d2-v1".into(),
+                    request_fingerprint: "rfp-live-d2-v1".into(),
+                    proposal: json!({"rationale": "live"}),
+                    result: json!({"status": "staged", "proposal_fingerprint": "fp-live-d2-v1"}),
+                    state: "staged".into(),
+                    base_commit: None,
+                    created_at: "2026-12-20T00:00:03Z".into(),
+                    proposed_by: "agent:codex".into(),
+                },
+                None,
+                &[],
+            )
+            .unwrap();
+        store
+            .insert_proposed_change(
+                &ProposedChangeRecord {
+                    change_set_id: "mathscape:change-set/live-d2".into(),
+                    version: 2,
+                    investigation_id: inv.clone(),
+                    round_id: "r-old".into(),
+                    generation: "g-old".into(),
+                    request_id: "req-live-d2-v2".into(),
+                    request_fingerprint: "rfp-live-d2-v2".into(),
+                    proposal: json!({"rationale": "live"}),
+                    result: json!({
+                        "status": "staged",
+                        "proposal_fingerprint": "fp-live-d2-v2",
+                        "amendment": {
+                            "amendedBy": USER_AMEND_ACTOR,
+                            "fromVersion": 1,
+                            "localRef": "u1",
+                            "objectId": "mathscape:source-unit/live-d2",
+                            "kind": "source_unit",
+                            "op": "create",
+                            "identityChanged": false,
+                            "reason": "悬而未决的用户修改",
+                            "diffs": [{"field": "display_title", "isIdentity": false, "before": "old", "after": "new"}],
+                            "amendedAt": "2026-12-20T00:00:04Z",
+                        }
+                    }),
+                    state: "staged".into(),
+                    base_commit: None,
+                    created_at: "2026-12-20T00:00:04Z".into(),
+                    proposed_by: USER_AMEND_ACTOR.into(),
+                },
+                Some(1),
+                &[],
+            )
+            .unwrap();
+
+        // 3. User clicks 「新对话」 -> opens d2.
+        let opened =
+            tauri::async_runtime::block_on(state.new_thread(&fx.home, fx.session_id.clone()))
+                .unwrap();
+        assert_eq!(opened.active_thread_id, "d2");
+
+        // 4. d2 Turn 1: skips archived decision from d1, still delivers the live pending amendment!
+        let _ = send_and_wait(&state, &fx, "d2 第一轮");
+        let turns_t1 = logged(&fx, "codex-home", "turn/start");
+        let d2_t1 = turns_t1.last().expect("d2 turn 1").to_string();
+        assert!(d2_t1.contains("mathscape.review_delta"), "{d2_t1}");
+        assert!(d2_t1.contains("悬而未决的用户修改"), "{d2_t1}");
+        assert!(
+            !d2_t1.contains("旧历史决定-不应回放"),
+            "fresh thread d2 must skip archived decisions from before it opened: {d2_t1}"
+        );
+
+        // 5. d2 Turn 2: no new decisions -> zero review_delta spam.
+        let _ = send_and_wait(&state, &fx, "d2 第二轮");
+        let d2_t2 = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .unwrap()
+            .to_string();
+        assert!(!d2_t2.contains("mathscape.review_delta"), "{d2_t2}");
+
+        // 6. New review decision made AFTER d2 opened -> delivered on d2 Turn 3.
+        store
+            .discard_change_sets(
+                &inv,
+                &[ChangeSetSelectionRef {
+                    change_set_id: "mathscape:change-set/live-d2".into(),
+                    version: 2,
+                    proposal_fingerprint: "fp-live-d2-v2".into(),
+                }],
+                false,
+                "mathscape-desktop-user",
+                Some("新对话后的决定"),
+                "2026-12-20T00:00:05Z",
+            )
+            .unwrap();
+        let _ = send_and_wait(&state, &fx, "d2 第三轮");
+        let d2_t3 = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .unwrap()
+            .to_string();
+        assert!(d2_t3.contains("mathscape.review_delta"), "{d2_t3}");
+        assert!(d2_t3.contains("新对话后的决定"), "{d2_t3}");
+        assert!(!d2_t3.contains("旧历史决定-不应回放"), "{d2_t3}");
+
+        // 7. Switching back to existing thread d1 delivers both unseen decisions made since d1's Turn 1.
+        tauri::async_runtime::block_on(state.activate_thread(
+            &fx.home,
+            fx.session_id.clone(),
+            "d1".into(),
+        ))
+        .unwrap();
+        let _ = send_and_wait(&state, &fx, "回到 d1");
+        let d1_t2 = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .unwrap()
+            .to_string();
+        assert!(d1_t2.contains("旧历史决定-不应回放"), "{d1_t2}");
+        assert!(d1_t2.contains("新对话后的决定"), "{d1_t2}");
+
+        state.close_all();
     }
 }
