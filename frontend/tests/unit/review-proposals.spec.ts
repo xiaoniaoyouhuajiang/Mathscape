@@ -416,5 +416,20 @@ describe("Slice 4 fine-grained review atoms & D16/D17/D19 rules", () => {
     expect(isLowRiskChangeSet(sem)).toBe(false);
     expect([...defaultSelection([low, sem, depOnSem])]).toEqual(["LOW@1"]);
   });
+
+  it("tracks fragment $new:<ref>#sym/<sid> dependencies symmetrically with backend review_atoms", () => {
+    const frag = item("FRAG");
+    frag.proposal.proposed_objects = [
+      { local_ref: "ds1", kind: "dialect_scope", op: "create", payload: { label: "S" } },
+      {
+        local_ref: "ex1",
+        kind: "expression_candidate",
+        op: "create",
+        payload: { surface_latex: "x", symbol_refs: ["$new:ds1#sym/x"] },
+      },
+    ];
+    const atoms = reviewAtomsOf(frag);
+    expect(atoms.find(a => a.localRef === "ex1")?.dependsOn).toEqual(["ds1"]);
+  });
 });
 
