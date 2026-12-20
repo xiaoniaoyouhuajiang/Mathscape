@@ -34,6 +34,7 @@ mod pi_turn;
 mod receipt_listen;
 mod registration;
 mod resident_log;
+mod review_delta;
 mod sandbox;
 mod sandbox_continuity;
 mod sandbox_dialogue;
@@ -1278,6 +1279,8 @@ pub fn run() {
             change_sets::plan_change_set_items,
             change_sets::accept_change_set_items,
             change_sets::reject_change_set_items,
+            change_sets::preview_amend_change_set_item,
+            change_sets::amend_change_set_item,
             inquiries::list_inquiries,
             inquiries::open_study_reading,
             inquiries::list_study_routes,

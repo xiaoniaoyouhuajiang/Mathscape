@@ -9,7 +9,7 @@
 import { textElement } from "../core/dom";
 import { t } from "../i18n";
 import { commitMapChange, generateRequestId, getEditContext, planMapChange } from "../map-edit/api";
-import type { UserChangeOperation } from "../map-edit/types";
+import type { ObjectOwnership, UserChangeOperation } from "../map-edit/types";
 import { markdownRenderer } from "../reader/markdown";
 import type { SemanticObjectDetail } from "./api";
 import { feedbackButton } from "./feedback";
@@ -26,6 +26,7 @@ import {
   failureModeLabel,
   formatAlignmentSource,
   lostDirectionLabel,
+  ownershipBadgeDisplay,
   PROOF_LOCAL_PROPOSAL_KINDS,
   proofLocalPlainLabel,
   relationLabel,
@@ -148,6 +149,15 @@ function actionButton(label: string, handler: () => void, className = "parse-but
   return button;
 }
 
+/** 地图对象的归属标记（由你确认 / 由你修改 / 批量接受）；不提升可信度。 */
+export function renderOwnershipBadge(ownership: ObjectOwnership): HTMLElement {
+  const view = ownershipBadgeDisplay(ownership);
+  const badge = textElement("span", `ownership-badge is-${view.variant}`, view.label);
+  badge.dataset.ownershipMode = ownership.decisionMode;
+  badge.title = view.title;
+  return badge;
+}
+
 /** 渲染一个语义对象。返回的元素直接放进 Inspector。 */
 export function renderSemanticDetail(detail: SemanticObjectDetail, deps: SemanticDetailDeps): HTMLElement {
   const root = textElement("section", `semantic-detail kind-${detail.kind}`, "");
@@ -155,6 +165,11 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
   const p = detail.payload;
   const retired = detail.lifecycle !== "active";
   const isStaged = Boolean(detail.staged);
+  if (!isStaged && detail.ownership) {
+    const rowEl = textElement("div", "ownership-badge-row", "");
+    rowEl.append(renderOwnershipBadge(detail.ownership));
+    root.append(rowEl);
+  }
   const resolveTitle = (id: string | null) => title(detail, id);
   const feedback = (name: string, extra: string | null = null) =>
     feedbackButton(

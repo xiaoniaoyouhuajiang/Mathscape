@@ -639,6 +639,9 @@ pub struct SemanticObjectDetail {
     /// 若该对象来自当前调查的未审批提案，附带暂存归属与已接受旧版本。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub staged: Option<StagedSemanticMeta>,
+    /// 已接受对象的所有权与确认方式（由你确认 / 由你修改 / 批量接受，R4）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<mathscape_domain::ObjectOwnership>,
 }
 
 pub fn semantic_object_detail(
@@ -720,6 +723,7 @@ pub fn semantic_object_detail(
         effective_assumptions,
         reuse_sites,
         staged: None,
+        ownership: None,
     })
 }
 

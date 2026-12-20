@@ -296,7 +296,6 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
     normalize_relation_retires(&mut args);
     let round = required_round(workspace)?;
     validate_basic_args(&args)?;
-    let proposal_fingerprint = proposal_fingerprint(&args)?;
     let request_fingerprint = request_fingerprint(&args)?;
     let mut store = workspace.store()?;
     let investigation_id = bind_investigation(workspace, &mut store, &round)?;
@@ -322,14 +321,104 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
         .with_details(json!({ "reason": "idempotency_conflict" })));
     }
 
+    let evaluated = evaluate_proposal(
+        workspace,
+        &store,
+        &investigation_id,
+        &round,
+        agent_actor(workspace),
+        agent_actor(workspace),
+        args,
+        true,
+    )?;
+    store
+        .insert_proposed_change(
+            &evaluated.record,
+            evaluated.supersedes_version,
+            &evaluated.dependencies,
+        )
+        .map_err(|error| match error {
+            SqliteStoreError::ChangeSetConflict(message) => {
+                ToolError::new(ToolErrorCode::InvalidArg, message)
+                    .with_details(json!({ "reason": "supersede_conflict" }))
+            }
+            other => internal(other),
+        })?;
+    Ok(evaluated.record.result)
+}
+
+/// Output of running the shared `propose_changes` compilation & validation pipeline
+/// on a user-amended staged proposal (R4 / Slice 5) without persisting it.
+pub struct ValidatedAmendment {
+    pub record: ProposedChangeRecord,
+    pub dependencies: Vec<ChangeSetDependency>,
+    pub blocked: bool,
+    pub diagnostics: Vec<Value>,
+}
+
+/// Runs the exact `propose_changes` precheck, dependency resolution, span check,
+/// evidence receipt verification, and pure map planner on a user-amended proposal
+/// candidate (`proposed_by = "user:amend"`). Read-only: callers persist via
+/// `SqliteArtifactStore::amend_change_set_version` only when `!blocked`.
+pub fn validate_proposal_amendment(
+    workspace_root: &std::path::Path,
+    investigation_id: &str,
+    round_id: &str,
+    actor_name: &str,
+    proposal_value: Value,
+) -> Result<ValidatedAmendment, ToolError> {
+    let workspace = McpWorkspace::open(workspace_root).map_err(internal)?;
+    let store = workspace.store()?;
+    let mut args: ProposeArgs = super::parse_args(proposal_value)?;
+    normalize_relation_retires(&mut args);
+    validate_basic_args(&args)?;
+    let evaluated = evaluate_proposal(
+        &workspace,
+        &store,
+        investigation_id,
+        round_id,
+        actor_name,
+        mathscape_orchestrator::review_atoms::USER_AMEND_ACTOR,
+        args,
+        false,
+    )?;
+    Ok(ValidatedAmendment {
+        blocked: evaluated.blocked,
+        diagnostics: evaluated.diagnostics,
+        record: evaluated.record,
+        dependencies: evaluated.dependencies,
+    })
+}
+
+struct EvaluatedProposal {
+    record: ProposedChangeRecord,
+    supersedes_version: Option<i64>,
+    dependencies: Vec<ChangeSetDependency>,
+    blocked: bool,
+    diagnostics: Vec<Value>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_proposal(
+    workspace: &McpWorkspace,
+    store: &SqliteArtifactStore,
+    investigation_id: &str,
+    round: &str,
+    planner_actor: &str,
+    proposed_by: &str,
+    args: ProposeArgs,
+    check_user_overrides: bool,
+) -> Result<EvaluatedProposal, ToolError> {
+    let proposal_fingerprint = proposal_fingerprint(&args)?;
+    let request_fingerprint = request_fingerprint(&args)?;
     let (change_set_id, version, supersedes_version) =
-        resolve_version(&store, &investigation_id, &args)?;
+        resolve_version(store, investigation_id, &args)?;
     let ids = allocate_ids(&change_set_id, &args)?;
-    let actor = ActorRef::parse(agent_actor(workspace)).map_err(internal)?;
+    let actor = ActorRef::parse(planner_actor).map_err(internal)?;
     let snapshot = store.map_edit_snapshot().map_err(internal)?;
     let base_commit = snapshot.base_commit.clone();
     let versions = store
-        .list_change_set_versions(&investigation_id)
+        .list_change_set_versions(investigation_id)
         .map_err(internal)?;
 
     let mut diagnostics = validate_refs(&args.existing_refs);
@@ -345,7 +434,7 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
     let (dependencies, dependency_diagnostics) = resolve_staged_dependencies(
         &versions,
         &snapshot,
-        &investigation_id,
+        investigation_id,
         &change_set_id,
         version,
         &args,
@@ -353,11 +442,16 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
     );
     diagnostics.extend(dependency_diagnostics);
     let (span_drafts, span_diagnostics) =
-        materialize_span_drafts(workspace, &store, &snapshot, &args, &ids);
+        materialize_span_drafts(workspace, store, &snapshot, &args, &ids);
     diagnostics.extend(span_diagnostics);
     diagnostics.extend(verify_evidence_receipts(workspace, &args));
     diagnostics.extend(section_anchor_diagnostics(&args));
-    diagnostics.extend(serves_diagnostics(&args, &store)?);
+    diagnostics.extend(serves_diagnostics(&args, store)?);
+    if check_user_overrides {
+        diagnostics.extend(user_amendment_override_diagnostics(
+            store, &versions, &args, &ids,
+        )?);
+    }
 
     let operations = if !has_errors(&diagnostics) {
         match compile_operations(&args, &ids, &span_drafts) {
@@ -397,7 +491,7 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
             }
             Ok(closure) => {
                 let request = UserChangeRequest {
-                    request_id: request_id_for_planner(&round, &args.request_id),
+                    request_id: request_id_for_planner(round, &args.request_id),
                     base_commit: base_commit.clone(),
                     reason: args.rationale.clone(),
                     operations: combined_operations(closure, &operations),
@@ -468,6 +562,7 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
     } else {
         ToolStatus::Staged
     };
+    let diagnostic_values = diagnostics.iter().map(diagnostic_value).collect::<Vec<_>>();
     let result = json!({
         "status": status,
         "investigation_id": investigation_id,
@@ -478,7 +573,7 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
         "base_commit": base_commit,
         "staged_ids": if blocked { Value::Null } else { json!(ids) },
         "debts": debts,
-        "diagnostics": diagnostics.iter().map(diagnostic_value).collect::<Vec<_>>(),
+        "diagnostics": diagnostic_values,
         "compiled_operations": compiled_operations,
         "supersedes": args.supersedes.as_ref().map(|s| json!({
             "change_set_id": s.change_set_id,
@@ -493,28 +588,244 @@ pub(super) fn propose(workspace: &McpWorkspace, arguments: Value) -> Result<Valu
     let record = ProposedChangeRecord {
         change_set_id,
         version,
-        investigation_id: investigation_id.clone(),
-        round_id: round.clone(),
-        generation: round,
+        investigation_id: investigation_id.to_owned(),
+        round_id: round.to_owned(),
+        generation: round.to_owned(),
         request_id: args.request_id.clone(),
         request_fingerprint,
         proposal: serde_json::to_value(&args).map_err(internal)?,
-        result: result.clone(),
+        result,
         state: if blocked { "blocked" } else { "staged" }.to_owned(),
         base_commit,
         created_at: Utc::now().to_rfc3339(),
-        proposed_by: agent_actor(workspace).to_owned(),
+        proposed_by: proposed_by.to_owned(),
     };
-    store
-        .insert_proposed_change(&record, supersedes_version, &dependencies)
-        .map_err(|error| match error {
-            SqliteStoreError::ChangeSetConflict(message) => {
-                ToolError::new(ToolErrorCode::InvalidArg, message)
-                    .with_details(json!({ "reason": "supersede_conflict" }))
+    Ok(EvaluatedProposal {
+        record,
+        supersedes_version,
+        dependencies,
+        blocked,
+        diagnostics: diagnostic_values,
+    })
+}
+
+/// D18 soft warning (`warn: overrides_user_amendment`): flags Agent proposals that
+/// overwrite, revert, or drop fields previously amended directly by the user —
+/// both when superseding a staged user-amended version and when editing/retiring
+/// an already-accepted object carrying user amendments.
+fn user_amendment_override_diagnostics(
+    store: &SqliteArtifactStore,
+    versions: &[PendingChangeSet],
+    args: &ProposeArgs,
+    ids: &BTreeMap<String, String>,
+) -> Result<Vec<Diagnostic>, ToolError> {
+    let mut out = Vec::new();
+    let mut warned_pairs = BTreeSet::<(Option<String>, String)>::new();
+
+    // Path A: superseding a staged change set that carries accumulated `user_amendments`.
+    if let Some(sup) = &args.supersedes
+        && let Some(prev) = versions.iter().find(|v| {
+            v.record.change_set_id == sup.change_set_id && v.record.version == sup.version
+        })
+        && let Some(user_amendments) = prev
+            .record
+            .result
+            .get("user_amendments")
+            .and_then(Value::as_object)
+    {
+        for (object_id, amend) in user_amendments {
+            let prev_ref = amend.get("local_ref").and_then(Value::as_str).unwrap_or("");
+            let diffs = amend
+                .get("diffs")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            if diffs.is_empty() {
+                continue;
             }
-            other => internal(other),
-        })?;
-    Ok(result)
+            let matched_obj = args.proposed_objects.iter().find(|o| {
+                o.local_ref == prev_ref
+                    || ids.get(&o.local_ref).map(String::as_str) == Some(object_id.as_str())
+                    || o.target_id.as_deref() == Some(object_id.as_str())
+            });
+            let matched_rel = if matched_obj.is_none() {
+                args.proposed_relations.iter().find(|r| {
+                    r.local_ref == prev_ref
+                        || ids.get(&r.local_ref).map(String::as_str) == Some(object_id.as_str())
+                        || r.target_id.as_deref() == Some(object_id.as_str())
+                })
+            } else {
+                None
+            };
+            if matched_obj.is_none() && matched_rel.is_none() {
+                if warned_pairs.insert((None, object_id.clone())) {
+                    out.push(Diagnostic {
+                        level: Level::Warn,
+                        code: "overrides_user_amendment".into(),
+                        message: format!(
+                            "替换版本移除了用户此前手动修改过的条目 {prev_ref}（{object_id}）；按 D18 推翻用户修改前须先通过 user.ask 说明理由并征询确认"
+                        ),
+                        local_ref: None,
+                        target_id: Some(object_id.clone()),
+                    });
+                }
+                continue;
+            }
+            let (item_local_ref, item_val) = if let Some(o) = matched_obj {
+                (
+                    o.local_ref.clone(),
+                    serde_json::to_value(o).unwrap_or(Value::Null),
+                )
+            } else {
+                let r = matched_rel.unwrap();
+                (
+                    r.local_ref.clone(),
+                    serde_json::to_value(r).unwrap_or(Value::Null),
+                )
+            };
+            let mut overridden = Vec::<String>::new();
+            for diff in diffs {
+                let Some(field) = diff.get("field").and_then(Value::as_str) else {
+                    continue;
+                };
+                let user_after = diff.get("after").unwrap_or(&Value::Null);
+                let new_val = extract_item_field(&item_val, matched_rel.is_some(), field);
+                if canonical_json(&new_val) != canonical_json(user_after) {
+                    overridden.push(field.to_owned());
+                }
+            }
+            if !overridden.is_empty()
+                && warned_pairs.insert((Some(item_local_ref.clone()), object_id.clone()))
+            {
+                out.push(Diagnostic {
+                    level: Level::Warn,
+                    code: "overrides_user_amendment".into(),
+                    message: format!(
+                        "替换版本覆盖了用户在 {prev_ref} 上手动修改过的字段（{}）；按 D18 推翻用户修改前须先通过 user.ask 说明理由并征询确认",
+                        overridden.join("、")
+                    ),
+                    local_ref: Some(item_local_ref),
+                    target_id: Some(object_id.clone()),
+                });
+            }
+        }
+    }
+
+    // Path B: editing or retiring an already-accepted object that carries user amendments.
+    let accepted = store.user_amended_accepted_objects().map_err(internal)?;
+    if !accepted.is_empty() {
+        for obj in &args.proposed_objects {
+            if !matches!(obj.op.as_str(), "edit" | "retire") {
+                continue;
+            }
+            let Some(tid) = obj.target_id.as_deref() else {
+                continue;
+            };
+            let Some(rec) = accepted.get(tid) else {
+                continue;
+            };
+            check_accepted_override(
+                &obj.local_ref,
+                &obj.op,
+                obj.changes.as_ref(),
+                rec,
+                &mut warned_pairs,
+                &mut out,
+            );
+        }
+        for rel in &args.proposed_relations {
+            if !matches!(rel.op.as_str(), "edit" | "retire") {
+                continue;
+            }
+            let Some(tid) = rel.target_id.as_deref() else {
+                continue;
+            };
+            let Some(rec) = accepted.get(tid) else {
+                continue;
+            };
+            check_accepted_override(
+                &rel.local_ref,
+                &rel.op,
+                rel.changes.as_ref(),
+                rec,
+                &mut warned_pairs,
+                &mut out,
+            );
+        }
+    }
+
+    Ok(out)
+}
+
+fn check_accepted_override(
+    local_ref: &str,
+    op: &str,
+    changes: Option<&Value>,
+    rec: &mathscape_store_sqlite::AcceptedUserAmendment,
+    warned: &mut BTreeSet<(Option<String>, String)>,
+    out: &mut Vec<Diagnostic>,
+) {
+    if op == "retire" {
+        if warned.insert((Some(local_ref.to_owned()), rec.object_id.clone())) {
+            out.push(Diagnostic {
+                level: Level::Warn,
+                code: "overrides_user_amendment".into(),
+                message: format!(
+                    "拟退役的对象 {} 包含用户此前手动修改的字段（{}）；按 D18 推翻用户修改前须先通过 user.ask 说明理由并征询确认",
+                    rec.object_id,
+                    rec.amended_fields.join("、")
+                ),
+                local_ref: Some(local_ref.to_owned()),
+                target_id: Some(rec.object_id.clone()),
+            });
+        }
+        return;
+    }
+    let Some(map) = changes.and_then(Value::as_object) else {
+        return;
+    };
+    let mut overlapped = Vec::<String>::new();
+    for field in &rec.amended_fields {
+        let normalized =
+            mathscape_orchestrator::review_atoms::normalize_edit_field_name(&rec.kind, field);
+        if map.contains_key(normalized) || map.contains_key(field) {
+            overlapped.push(field.clone());
+        }
+    }
+    if !overlapped.is_empty() && warned.insert((Some(local_ref.to_owned()), rec.object_id.clone()))
+    {
+        out.push(Diagnostic {
+            level: Level::Warn,
+            code: "overrides_user_amendment".into(),
+            message: format!(
+                "本次编辑触及用户此前手动修改并接受的字段（{}）；按 D18 推翻用户修改前须先通过 user.ask 说明理由并征询确认",
+                overlapped.join("、")
+            ),
+            local_ref: Some(local_ref.to_owned()),
+            target_id: Some(rec.object_id.clone()),
+        });
+    }
+}
+
+fn extract_item_field(item: &Value, is_relation: bool, field: &str) -> Value {
+    let op = item.get("op").and_then(Value::as_str).unwrap_or("create");
+    let container = if op == "edit" {
+        item.get("changes")
+    } else if is_relation {
+        Some(item)
+    } else {
+        item.get("payload")
+    };
+    let Some(mut cur) = container else {
+        return Value::Null;
+    };
+    for seg in field.split('.') {
+        match cur.get(seg) {
+            Some(next) => cur = next,
+            None => return Value::Null,
+        }
+    }
+    cur.clone()
 }
 
 /// Resolves the round's investigation and records the binding.

@@ -82,7 +82,9 @@ pub async fn get_map_object_edit_context(
         let snapshot = store
             .map_edit_snapshot()
             .map_err(|error| error.to_string())?;
-        get_edit_context(&snapshot, &object_id)
+        let mut ctx = get_edit_context(&snapshot, &object_id)?;
+        ctx.ownership = store.map_object_ownership(&object_id).ok().flatten();
+        Ok(ctx)
     })
     .await
     .map_err(|error| format!("edit context worker failed: {error}"))?

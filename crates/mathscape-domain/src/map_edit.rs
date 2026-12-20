@@ -555,6 +555,21 @@ pub struct EditableField {
     pub value: Value,
     pub constraints: Vec<String>,
 }
+/// Acceptance / ownership provenance of an accepted map object (R4 / §6.3).
+/// Records *who* confirmed or amended the object; never raises `Trust`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectOwnership {
+    /// `"accepted_as_proposed"` | `"accepted_with_amendment"` | `"batch_accepted"`
+    pub decision_mode: String,
+    pub change_set_id: String,
+    pub version: i64,
+    pub decided_by: String,
+    pub decided_at: String,
+    /// Fields amended by the user before acceptance (non-empty for `"accepted_with_amendment"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub amended_fields: Vec<String>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct EditContext {
     pub version: String,
@@ -568,6 +583,8 @@ pub struct EditContext {
     pub related_relations: Vec<EditOption>,
     pub evidence_spans: Vec<EditOption>,
     pub can_retire: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<ObjectOwnership>,
 }
 
 /// Backend-only snapshot shared by storage and the pure planner.
