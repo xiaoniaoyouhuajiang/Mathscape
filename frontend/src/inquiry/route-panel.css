@@ -61,8 +61,24 @@
 .route-step[open] > .route-step-title .route-short { white-space: normal; overflow: visible; }
 .route-step:not([open]) > .route-step-title .route-short .route-prose { white-space: nowrap; }
 .route-step[open] > .route-content:empty { display: none; }
-.route-prose.markdown-body { min-width: 0; color: inherit; font: inherit; white-space: normal; }
-.route-prose.markdown-body p { margin: .3em 0; }
+.route-prose {
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  white-space: normal;
+}
+.route-prose p { margin: .3em 0; }
+.route-prose ul, .route-prose ol { margin: .3em 0; padding-inline-start: 1.4em; }
+.route-prose pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.route-prose .katex-display { overflow-x: auto; overflow-y: hidden; }
 .route-content { padding: 0 4px 10px 10px; border-inline-start: 2px solid var(--ms-border); }
 .route-material { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 0; }
 .route-material button { flex: none; }

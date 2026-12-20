@@ -37,7 +37,9 @@ function pinText(pin: ReadingPin) {
 }
 
 function rich(value: string, inline = false) {
-  const el = node(inline ? "span" : "div", "", "route-prose markdown-body");
+  // `markdown-body` is the reader's paper surface. Reusing it here makes
+  // every inline route label inherit the paper padding, background and shadow.
+  const el = node(inline ? "span" : "div", "", "route-prose");
   const template = document.createElement("template");
   template.innerHTML = inline ? renderInlineHtml(value) : renderBubbleHtml(value);
   // A route preview must not fetch external media or navigate away from a draft.
