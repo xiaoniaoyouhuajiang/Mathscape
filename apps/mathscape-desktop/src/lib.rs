@@ -7,6 +7,8 @@ mod content;
 mod curation_import;
 mod discovery;
 mod discovery_view;
+#[cfg(test)]
+mod e5_matrix_tests;
 mod external_link;
 mod ink;
 mod ink_lan;
