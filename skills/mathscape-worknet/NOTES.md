@@ -88,3 +88,10 @@
 - 对齐 `mathscape-mcp/28` 与 [提案一 §9](../../docs/proposals/sage-probe-and-interactive-scene-v0.1.md)：
   - 新增 `sketch.propose` 与 `sketch.get` 及 `references/sketch-explainer-guide.md`，用于在零权限断网沙箱中桥接开放域工程架构、数据流与空间同构（内置 Sketch Kit 主题、信号流动/脉冲动效、不坍缩水平柱条、代码行联动高亮、`window.ms.stepper` 可播放时间轴与离线 KaTeX 桥接，≤ 48 KiB，固定 `illustration` + 必填 `caveats`），与 `sage.probe`、`scene.propose` 构成三层互补分工；
   - 修订 `references/ink-alignment-postures.md`：在 `stuck_diagnose` 中区分纯数学证明卡壳与 `unblock` 工程/代码映射卡壳（允许给出带 shape 注释的最小骨架代码与数值对照），并在手稿对齐纪律中显式接通 `sage.probe` / `sketch.propose` / `scene.propose` 的触发时机。
+
+## 仓库版变更（v0.10.17）
+
+- 对齐 E1–E5 全量验收闭环（`mathscape-mcp/33`，工具表不变）：
+  - 清理 `SKILL.md`、`references/runtime-capabilities.md` 与 `references/creation-rules.md` 中过时的 `mathscape-mcp/21` 标注及 `emir.upsert_proof_*` / `rdtx.upsert_*` / `rdtx.attach_edge_evidence` / `rdtx.record_failure`「假定工具 / 不可用」残留，明确 19 类可写对象均已由 `propose_changes` 原生支持，12 类系统对象与 `TrustRecord` 继续锁定为只读/服务端专属；
+  - 同步更新 `SKILL.md` §2 与 `runtime-capabilities.md` 中的 `workspace.search`（`transport`/`macro`/`shelf`/`semantic_kind`）、`graph.get` 读时派生字段及 `graph.neighborhood` `preset: "proof_local"`，并补齐 §4.1 全部 19 类 `staged_ids` 计数前缀；
+  - 在 `SKILL.md` §4.3 / §4.4 与 `references/creation-rules.md` 补充「EMIR 新对象按需选型与三模式克制准则」及场景速查表（先写轻量 `proof(outline_only)`、双程与单向求值 `transport` 拆分、`sage.probe` → `evidence(counterexample)` 精确 `broken_guards` 闭环、按 `unblock`/`mastery`/`perspective` 控制展开深度），防止能力齐全后出现炫技式过度建图。

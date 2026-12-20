@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区或沙箱中回答数学问题、阅读材料、按需引导举例、实验或自由画图，并在用户要求时提议构建可回溯的数学地图。
 metadata:
-  version: "0.10.16"
+  version: "0.10.17"
   tool_schema_version: "mathscape-mcp/33"
 ---
 
-# Mathscape 数学探索与地图构建 skill v0.10.16
+# Mathscape 数学探索与地图构建 skill v0.10.17
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -72,9 +72,9 @@ D 不是跨表示的万能边，T 不是改名，X 不能隐藏需要证明的�
 默认的读法是：
 
 ```text
-workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["representation_core"]，以及 scope: "investigation" 查本会话暂存）
-  → graph.get（支持来源节点、共享对象、表示核、对齐线、表示绑定、一笔账、约定卡）
-  → graph.neighborhood（默认即启用 preset: "heuristic" 跨书启发邻域：0 步长附着文件溯源/约定卡/挂账，1 步长走书内证明与跨书语义桥 aligns/binds_representation/uses_entity/of_concept/paid_by，并在非种子 Theory 书架与外部材料封面上自动止步防爆炸；推荐 depth: 2 触发跨书联想；若仅看单书结构可传 preset: "structural"，仅看抽象语义网可传 preset: "semantic_only"）
+workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["representation_core"] / ["transport"] / ["macro"] / ["shelf"]，可选 semantic_kind 过滤七种共享子类，以及 scope: "investigation" 查本会话暂存）
+  → graph.get（支持来源节点与全部 16 类语义/证明局部/证据适配/R-D-T-X 对象，在 semantic 返回结构化内容，并附带读时 effective_assumptions / direction_semantics / reuse_sites / extension_event）
+  → graph.neighborhood（默认即启用 preset: "heuristic" 跨书启发邻域：0 步长附着文件溯源/约定卡/挂账，1 步长走书内证明与跨书语义/表示/运输/宏桥，并在非种子 Theory 书架与外部材料封面上自动止步防爆炸，且默认折叠证明局部细节；推荐 depth: 2 触发跨书联想；若仅看单书结构传 preset: "structural"，仅看共享语义/表示/运输/宏网传 preset: "semantic_only"，需展开分支证明上下文/状态/过渡/推理/表达式与局部挂账时传 preset: "proof_local"）
   → pdf.outline / pdf.page_image（在 PDF 教材里找还没定位的内容时先导航，见下方「PDF 教材导航」）
   → material.read / material.grep
   → ink.page_image 或 pdf.page_image（需要看版式或手稿时）
@@ -83,9 +83,9 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
   → scene.propose / scene.get（需要声明式交互矩阵步进、轻 3D 子空间投影或双栏复合场景时；见 references/math-scene-guide.md）
 ```
 
-命中只告诉你“有这个对象”，原文正文必须通过 `content_ref` 回链读取；共享对象、对齐线、账和约定卡的结构化内容直接由 `graph.get` 的 `semantic` 字段给出。没有可靠 locator 时不能猜字节范围，也不能把模型摘要写进图节点来代替正文。
+命中只告诉你“有这个对象”，原文正文必须通过 `content_ref` 回链读取；语义层、证明局部层与 R/D/T/X 对象的结构化内容直接由 `graph.get` 的 `semantic` 字段给出。没有可靠 locator 时不能猜字节范围，也不能把模型摘要写进图节点来代替正文。
 
-探索某条定理或共享对象的跨教材对应与引理依赖时，直接使用默认 `preset: "heuristic"`（`depth: 1` 或 `depth: 2`）；需要精确指定底层关系时才显式传 `edge_types`。
+探索某条定理或共享对象的跨教材对应与引理依赖时，直接使用默认 `preset: "heuristic"`（`depth: 1` 或 `depth: 2`）；查看某条证明或推理的分支假设与逐步过渡时使用 `preset: "proof_local"`；需要精确指定底层关系时才显式传 `edge_types`。
 
 **PDF 教材导航**　需要在已登记的 PDF 教材中寻找尚未定位的内容时，先区分导航与精读，按需阅读 `references/pdf-navigation-guide.md`。
 
@@ -179,9 +179,9 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 `artifact.stage` 是受 round 约束的文件暂存能力。它可以保存对象卡、工作网草案、Lean 文件和检查报告，但不会登记正式 Artifact、地图节点或关系。
 
-`propose_changes`、`get_change_set`、`list_change_sets` 和 `user.ask` 只有在本轮工具列表中实际出现时才能调用。共享对象（含内聚多分支 `guards`/`branches`/`exclusions`）、约定卡（含局部符号表 `local_symbols`）、表示核（`representation_core`）、表示绑定（`representation_binding`）、对齐线和一笔账直接用 `propose_changes` 提（§4.2）；其余证明网层的 `emir.upsert_proof_*`、`rdtx.upsert_*`、`rdtx.record_failure` 等目前属于契约草案，未来也只能作为 `propose_changes` 的薄封装，不能另开一条绕过用户接受的写路径。
+`propose_changes`、`get_change_set`、`list_change_sets` 和 `user.ask` 只有在本轮工具列表中实际出现时才能调用。自 `mathscape-mcp/33` 起，EMIR 全部 **19 类可写对象**——来源层（3 类）、语义与表示层（6 类，含 `semantic_entity` 全部 7 种 `semantic_kind` 与可寻址内嵌 `local_symbols`/`local_references`）、证明局部层（`proof_context` 含 `local_assumptions`、`proof_state`、`proof_transition`、`expression_candidate`）、证据/画像/适配器层（`evidence`、`operational_profile`、`theory_adapter`）与 R/D/T/X 演绎层（`inference`、`transport`、`macro`）——均已通过 `propose_changes` 原生支持（§4.2），不再需要早期草案中的 `emir.upsert_*` / `rdtx.upsert_*` 假定工具。12 类系统签发对象禁止写入（`forbidden_system_kind`），`TrustRecord` 与正式证书只由服务端或用户签发（`forbidden_trust_claim` / `forbidden_server_field`）。
 
-### 4.1 `propose_changes` 怎么写（`mathscape-mcp/21`）
+### 4.1 `propose_changes` 怎么写（`mathscape-mcp/33`）
 
 只在本轮工具列表里有 `propose_changes` 时使用。它只产生 `staged` 或 `blocked` 的提案，从不改正式地图；`staged` 的对象会以「未审批」样式出现在用户地图上，用户之后在 Desktop 审核。接受只表示写入地图，不代表数学上已验证，也不会提升 Trust。
 
@@ -249,7 +249,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 **修订**：同一个沙箱对话通常延续同一条 Codex 线程，之前轮次的工具结果仍在你的上下文里；但线程可能在换机器、长时间闲置或版本升级后被恢复甚至降级为转录重建（届时会有「上下文已降级」提示），而且早先的结果可能已过时。所以不要凭记忆里的旧提案 id 或状态行事。**重提或修改之前的提案前，先调用 `list_change_sets`**（只列本调查 = 本沙箱会话的提案，新的在前；`pending_only: true` 只看 staged/blocked）。按 `title`、`request_id` 和 `active.blocking_codes` 找到要改的那份，把它的 `supersedes` 对象原样放进 `propose_changes`，重新提交**整份**提案；需要看旧内容时再用 `get_change_set` 读回。这样得到的是同一个 change set 的下一个版本（v2、v3…），旧版本被折叠；不带 `supersedes` 就会新建一个独立提案，旧的 blocked 版本还留在用户的审核队列里。`supersedes` 为 null 表示该提案已被接受或丢弃，不能再修订，需要的话新建提案。同名 `local_ref` 得到同一个 id。被替换的提案上，依赖它的其他提案会转为 `blocked`（`dependency_superseded`，更深一层是 `dependency_blocked`），不会自动改指新版本，需要你读回后重新提交。
 
-**汇报数量以返回结果为准**：告诉用户「提了多少单元 / 关系 / 证据」时，只按本次 `propose_changes` 的返回（或 `get_change_set` 读回）计数，不要凭记忆或按你打算写的条目估算。`staged` 时数 `staged_ids` 的值：前缀 `mathscape:source-unit/` 是单元、`mathscape:source-relation/` 是关系、`mathscape:source-span/` 是证据，`mathscape:semantic-entity/` 是共享对象、`mathscape:representation-core/` 是表示核、`mathscape:alignment/` 是对齐线、`mathscape:representation-binding/` 是表示绑定、`mathscape:debt/` 是一笔账、`mathscape:dialect-scope/` 是约定卡（`compiled_operations` 的条数应与之相同，可用来核对）；同时说明 `change_set_id` 与 `version`。`blocked` 时没有 `staged_ids`，只能说「提交了 N 条、全部未暂存」，并列出阻塞码。只说本次提案的数字；与地图里已有对象或其他提案的关系要单独说明，不要加进总数。审核界面按快照分组显示，一份提案可能跨多个快照，用户看到的总数以整份提案为准。
+**汇报数量以返回结果为准**：告诉用户「提了多少对象 / 关系 / 证据」时，只按本次 `propose_changes` 的返回（或 `get_change_set` 读回）计数，不要凭记忆或按你打算写的条目估算。`staged` 时数 `staged_ids` 的值：来源层前缀 `mathscape:source-unit/`（单元）、`mathscape:source-relation/`（关系）、`mathscape:source-span/`（原文证据）；语义与表示层 `mathscape:semantic-entity/`（共享对象）、`mathscape:representation-core/`（表示核）、`mathscape:alignment/`（对齐线）、`mathscape:representation-binding/`（表示绑定）、`mathscape:debt/`（账）、`mathscape:dialect-scope/`（约定卡）；证明局部层 `mathscape:proof-context/`（证明上下文）、`mathscape:proof-state/`（证明状态）、`mathscape:proof-transition/`（证明过渡）、`mathscape:expression-candidate/`（表达式候选）；证据与适配层 `mathscape:evidence/`（结构化证据）、`mathscape:operational-profile/`（运行特性）、`mathscape:theory-adapter/`（理论适配器）；演绎层 `mathscape:inference/`（推理 D）、`mathscape:transport/`（跨表示运输 T）、`mathscape:macro/`（可展开宏 X）（`compiled_operations` 的条数应与之相同，可用来核对）；同时说明 `change_set_id` 与 `version`。`blocked` 时没有 `staged_ids`，只能说「提交了 N 条、全部未暂存」，并列出阻塞码。只说本次提案的数字；与地图里已有对象或其他提案的关系要单独说明，不要加进总数。审核界面按快照分组显示，一份提案可能跨多个快照，用户看到的总数以整份提案为准。
 
 **常见诊断码**（`blocked` 时整份提案保留，改好后用 `supersedes` 重提）：
 
@@ -274,7 +274,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 `span_already_exists`（info）、`page_granularity_available`（info：这个 inline 范围能落到唯一一页，改用 `page` 才会存页码）、`span_granularity_ignored`（warn）和 `head_integrity`（warn）不阻塞提案。`head_integrity` 表示工作区里**已有**、且本提案没有碰到的对象本身有问题（`target_id` 是该对象）：它与本提案无关，不要为此修改或重提提案，在交接时告诉用户即可。只有本提案及其依赖的提案新增或修改的对象出错，才会让提案 blocked。诊断里 `local_ref` 指本提案的条目，`target_id` 指地图对象 id。
 
-### 4.2 语义层与表示层：共享对象、多分支守卫、约定卡符号表、表示核与表示绑定（`mathscape-mcp/21`）
+### 4.2 语义层、证明局部层、证据适配层与 R/D/T/X 演绎层（`mathscape-mcp/33`）
 
 契约见 `docs/semantic-write-contract.md`。语义层与表示层对象和来源对象一样只进暂存，用户接受后才写入地图；**接受不提升任何可信度**。所有语义与表示对象一律写在 `proposed_objects` 里，引用本次新建项写 `$new:<local_ref>`（不接受裸 `local_ref`），引用已有或其他暂存提案的对象写稳定 id。
 
@@ -367,33 +367,34 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 语义与表示层的阻塞码：`kind_not_supported`、`forbidden_system_kind`、`operation_not_supported`、`invalid_arg`、`invalid_relation`、`same_as_forbidden`、`invalid_reference_kind`、`missing_required_field`、`forbidden_trust_claim`、`forbidden_alignment_status`、`forbidden_debt_status`、`forbidden_baseline_status`、`forbidden_server_field`、`forbidden_candidate_status`、`identity_field_edit`、`revision_conflict`、`inactive_or_invalid_reference`、`invalid_guard_ref`、`duplicate_guard_id`、`duplicate_branch_id`、`invalid_branch_ref`、`duplicate_local_symbol`、`context_cycle`、`duplicate_assumption_id`、`assumption_out_of_scope`、`expression_out_of_scope`、`empty_open_goals`、`empty_input_states`、`empty_output_states`、`scope_cycle`、`duplicate_local_symbol_id`、`referenced_local_symbol`、`inconsistent_local_reference`、`duplicate_local_reference_id`、`cross_source_reference`、`forbidden_evidence_kind`、`missing_verified_receipt`、`invalid_receipt_ref`、`invalid_enum_value`、`contradictory_bidirectionality`、`self_cyclic_inference`、`cross_representation_inference`、`inference_expansion_cycle`、`same_representation_transport`、`missing_reverse_map`、`unidirectional_transport_reversal`、`unexpandable_macro`、`macro_cycle`，以及 4.1 的引用与依赖码。`relation_detail_missing`、`overlap_scope_missing`、`certificate_debt_suggested`、`dialect_scope_mismatch`、`duplicate_alignment`、`duplicate_representation_binding`、`branch_coverage_unspecified`、`theory_name_too_specific`、`label_lang_missing`、`possible_duplicate_name`、`duplicate_mathlib_decl`、`book_local_numbering`、`branch_conclusion_without_formula`、`target_expr_not_math`、`single_instance_method_pattern`、`duplicate_proof_context`、`proof_transition_cycle`、`overrides_user_amendment`（warn）和 `uncontextualized`、`inferred_convention`、`inferred_assumption`、`unverified_witness`、`non_proof_evidence`、`numeric_float_receipt`、`mathlib_baseline_unchecked`、`multi_target_change_set`、`theory_aliases_missing`、`section_anchor_not_heading`、`serves_unspecified`（info）是给用户看的审核项，不阻塞；用户可能在对话里引用它们（「反馈给 agent」），那时读回提案再用 `supersedes` 修订。
 
-### 4.3 建图动机判别、三层升格准则与 `user.ask` 追问规范（`mathscape-mcp/21`）
+### 4.3 建图动机判别、三层升格、新对象按需选型与 `user.ask` 追问规范（`mathscape-mcp/33`）
 
-只有用户明确要求入图后，才按下面三层判别树确定**为什么建、建在哪一层**，杜绝“为单道练习硬造共享实体”与“跨章节瞎猜硬连关系”两类污染：
+只有用户明确要求入图后，才按下面三层判别树确定**为什么建、建在哪一层**，杜绝“为单道练习硬造共享实体”“为展示能力一次塞满 19 种对象”与“跨章节瞎猜硬连关系”三类污染：
 
 1. **第一层：留在来源层（`source_unit` + `source_relation`）**
-   - 当只是登记单本书内的章节、定义、定理、证明、例题或单道常规习题，或者某道题只是直接引用/应用本书某个已明确的定理或方法单元（`cites` / `applies_method` / `solves` / `proves`），且没有跨书对照或通用题型复用需求时，**只建来源单元与来源关系**。
+   - 当只是登记单本书内的章节、定义、定理、证明、例题或单道常规习题，或者某道题只是直接引用/应用本书某个已明确的定理或方法单元（`cites` / `applies_method` / `solves` / `proves`），且没有跨书对照或通用题型复用需求时，**只建来源单元与来源关系**；书内未闭环交叉引用（如“参看第 4 章”）留在 `source_unit.local_references`（`unresolved`），不要硬连成 `cites`。
    - **禁止**为每一道普通练习单独造一个一次性的 `problem_schema` 或 `declaration` 充数。
-2. **第二层：升格到语义与表示层（`semantic_entity` / `representation_core` + `alignment` / `representation_binding`）**
-   - 满足以下明确建图动机之一时才升格（建前必须先 `workspace.search` 查已有 `theory`、`semantic_entity` 与 `representation_core`，能复用绝不重造）：
-     - **跨书 / 跨手稿对齐**：两份材料（或教材与手写演算）表达同一概念、定理或恒等式，需要对齐记号约定、下标起点、退化分支覆盖（`target_branches`）或参数对应；
-     - **表示载体建模（`representation_core` + `representation_binding`）**：定理或解法真正发生了承载空间切换（如离散数列 $\leftrightarrow$ 形式幂级数、真分式 $\leftrightarrow$ 部分分式和、离散组合和 $\leftrightarrow$ $[0,1]$ 多项式定积分），需要把局部方言符号绑定到可复用表示核上；若只是同一表示内的代数变形或数学归纳，不另建第二个表示核；
-     - **可复用题型提炼（`problem_schema`）**：至少能覆盖两道及以上具体题目，或用户明确要求把一类反复出现的解题套路抽成方法骨架；
-     - **形式化基线或精确契约锚定（`concept` / `declaration`）**：需要挂接 mathlib 声明、拆清互斥守卫与退化/排除边界（`guards` / `branches` / `exclusions`），或作为多条对齐线与挂账的公共锚点。
+2. **第二层：按需升格到语义、表示、证明局部与 R/D/T/X 层（建前必查重，先轻后重）**
+   - 满足以下明确动机之一时才升格，且**只选用当前问题真正需要的那几类对象**（建前必须先 `workspace.search` 查已有 `theory`、`semantic_entity`、`representation_core`、`transport`、`macro`，能复用绝不重造；详细样例见 `references/creation-rules.md`）：
+     - **跨书 / 跨手稿对齐（`semantic_entity` / `alignment` / `theory_adapter`）**：两份材料表达同一对象，需要对齐记号、下标、退化分支（`target_branches`）或单条守卫（`target_guards`）；多条对齐共享同一套符号与假设翻译时再抽可复用 `theory_adapter`（有 `lost_information` 且无 `inverse_guards` 禁标 `bidirectional`）。
+     - **表示建模与跨表示运输（`representation_core` / `representation_binding` / `operational_profile` / `transport`）**：真正发生承载空间切换（如数列 $\leftrightarrow$ 形式幂级数 $\leftrightarrow$ 实数点态求值）时建 `representation_core` 与 `representation_binding`；仅换粒度或受众不克隆表示核，改挂 `operational_profile`；需要显式记录跨表示转换与回程边界时建 `transport`——双向无损标 `equivalence`（必填 `reverse_map`），有收敛域等限制的单独拆成单向 `goal_reduction` + `preconditions` + `exclusions`，让用户可以只拒绝边界越界的那条运输而保留纯形式推导。
+     - **证明与方法分层沉淀（`proof` / `method_pattern` / `macro` / 证明局部层 / `inference`）**：常规共享证明**先写轻量的 `semantic_entity(proof)`（`outline_steps` → `outline_only`）**，**不要默认展开证明树**；只有当需要严格隔离分支临时假设（如 $a=0$ vs $a\ne 0$）、记录单步代入（`instantiations`）或把 `debt`/反例精确挂到某一步时，才下钻建 `proof_context`、`proof_state`、`proof_transition`、`expression_candidate` 与 `inference`。提炼跨题套路用 `method_pattern`（填 `applicability_guards` 与 `trigger_cues`，第 2 个独立实例出现后由服务端自动升格）；只有重复片段遮住主链且能给出 `expansion_refs` 完整展开时才建 `macro`。
+     - **计算与反例证据闭环（`sage.probe` / `lean.check` → `evidence`）**：发现某一步或某条运输在具体取值下失效（如形式幂级数在 $x=1$ 代值发散）时，先用 `sage.probe` 取得真实 `sage_receipt`，再建 `evidence(counterexample)` 绑定该回执、注明精确 `refutation_scope`（如 `transport_direction`）与 `broken_guards`（E-H1），绝不把局部反例扩大成否定整条命题。
+     - **形式化基线或精确契约锚定（`concept` / `declaration` / `mathematical_object` / `problem_schema`）**：需要挂接 mathlib 声明、拆清互斥守卫与退化/排除边界（`guards` / `branches` / `exclusions`），或独立锚定跨多表示共享的数学个体（`mathematical_object`）与跨题型骨架（`problem_schema`）时建立。
 3. **第三层：挂账或停下追问（`debt` / `user.ask`）**
-   - 原文省略了隐含前提或剥离了收敛域、但数学指向清晰无歧义 → 正常建边并挂 `debt` 记录所缺假设；
+   - 原文省略了隐含前提或剥离了收敛域、但数学指向清晰无歧义 → 正常建边并挂 `debt`（可精确挂在 `transport` / `proof_transition` / `alignment` / `representation_binding` 上，配对应 `failure_mode`：`theorem | statement | route | step | branch | transport`）；
    - 原文**指代不明或范围存疑** → **宁停勿猜**，先查上下文邻域，仍不能唯一确定时立即调用 `user.ask` 请用户确认。
 
 **`propose_changes.rationale` 首句动机标签（必填）**：
 
 每次提交提案时，`rationale` 第一句必须以下列标签之一开头，简明交代立意：
-- `【来源锚定】`：登记原文片段、书内单元与书内结构关系；
-- `【跨书对齐】`：连接不同材料/手稿中的同一数学对象并注明参数、分支或记号映射；
-- `【表示建模】`：建立或复用 `representation_core`、补充 `dialect_scope.local_symbols` 并建立 `representation_binding`；
-- `【题型提炼】`：提炼跨题复用的 `problem_schema` 并将具体题目对齐上去；
-- `【概念/定理升格】`：建立共享 `concept` / `declaration` / `theory`（含内聚多分支与排除项）或补充 mathlib 基线；
-- `【纠错重连】`：退役错误书内关系、错误对齐、错题型或错账，并重连到正确目标；
-- `【补账/销账】`：补充隐含假设 `debt` 或提交 `claimed_paid` 偿还证据。
+- `【来源锚定】`：登记原文片段、书内单元（含 `local_references`）与书内结构关系；
+- `【跨书对齐】`：连接不同材料/手稿/局部符号中的同一数学对象并注明参数、分支、守卫、`theory_adapter` 或 `evidence`；
+- `【表示建模】`：建立或复用 `representation_core`、`operational_profile`、补充 `dialect_scope.local_symbols`，并建立 `representation_binding`、`theory_adapter` 或跨表示运输 `transport`；
+- `【题型提炼】`：提炼跨题复用的 `problem_schema`、`method_pattern` 或可展开宏 `macro` 并对齐具体实例；
+- `【概念/定理升格】`：建立共享 `concept` / `declaration` / `theory` / `mathematical_object` / `proof`（含内聚多分支与排除项，及按需下钻的证明局部四元组与 `inference`）或补充 mathlib 基线；
+- `【纠错重连】`：退役错误书内关系、错误对齐、错题型、错运输或错账，并重连到正确目标；
+- `【补账/销账】`：补充隐含假设 `debt`、挂接反例/计算 `evidence` 或提交 `claimed_paid` 偿还证据。
 
 **`user.ask` 四类高价值触发场景与非阻塞回合纪律**：
 
@@ -427,11 +428,11 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 2. **写 `serves`**：`propose_changes` 的 `serves` 写本提案服务的 `inquiry_id` 列表；确实只是探索（例如试工具、用户没有对应问题）时写 `"exploration"`，它会留下探索记录，用户之后可以挂到问题上。不写 `serves` 也会记为探索，并给 `info: serves_unspecified`。写了不存在的问题 id 会 `unknown_inquiry`（blocked）；问题已被用户放弃会 `warn: inquiry_dropped`。
 3. **聚焦问题**：用户在输入框上方聚焦了问题时，每一轮（普通消息、`user.ask` 回答、手稿提交）的 `<mathscape_turn_context>` 都带 `[mathscape.inquiry_focus]`（问题 id、原话、精确问法、主模式、状态）；本轮的回答和提案都应服务它。
 4. **用户的问题不在列表里**：用 `user.ask` 请用户把问题用自己的话记到「我的问题」里，或确认本次按探索处理；不要把对话里的一句话自行当成问题 id。
-5. **主模式决定扩图深度**（数学理解权重最高）：
-   - `mastery`（系统掌握）：沿教材结构登记来源层，只在跨题复用时升格题型；习题与 Debt 作为核对项。
-   - `unblock`（卡壳解锁）：只建通往卡点的最短闭包——精确说法的前提、guards / exclusions 与假设 Debt；其余前置不铺开，在交接里列出「暂未展开」。
-   - `perspective`（视角拓展）：只建两端表示核、它们之间的桥（表示绑定 / 对齐）和桥上丢失的信息。
-   不要为了展示能力去建与问题无关的表示核、约定卡或分支（反例：为「试试 guards」而给定理 8 造出非齐次伪分支）。
+5. **主模式决定扩图深度与 EMIR 展开层级**（数学理解权重最高，避免“炫技式扩图”）：
+   - `mastery`（系统掌握）：沿教材结构登记来源层，优先用轻量 `proof(outline_only)` 与 `method_pattern`（跨题再升格）；仅当用户在具体分支/推导步骤卡住或提交手稿推演时，才按需展开 `proof_context`/`proof_state`/`proof_transition` 与 `inference`；习题与 `debt` 作为核对项。
+   - `unblock`（卡壳解锁）：只建通往卡点的最短闭包——核心声明的前提/`guards`/`exclusions`、1 条关键 `transport` 或精准定位的 `debt` / 反例 `evidence`；**不主动展开整棵证明局部树**，其余前置在交接里列出「暂未展开」。
+   - `perspective`（视角拓展）：重点建两端 `representation_core`、桥接它们的 `representation_binding` / `alignment` / `theory_adapter` / `transport`、桥上丢失的信息（`lost_information`）以及按粒度区分的 `operational_profile`。
+   不要为了展示能力去建与问题无关的表示核、证明树、约定卡或分支（反例：为「试试 guards」而给定理 8 造出非齐次伪分支，或小卡壳一口气塞进十几个证明状态节点）。
 6. **交接时说清回答了什么**：回复里用一句话说明本提案推进了哪个问题的哪一部分、还缺什么；理解是否达成由用户自己判断。
 
 ### 4.5 演绎回执与倾听（`mathscape-mcp/26`）
@@ -457,13 +458,13 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 4. **不搬运、不写图**：不要把读到的内容抄进回复当作来源。取材轮次里不发提案。最后两三句话说明找了哪里、挑了什么、还缺什么。
 5. **取材区与资料导览**：取材结束后，清单里的材料由 Desktop 按语义相对路径放进工作区 `shelf/` 并生成 `INDEX.md`。之后每轮 `<mathscape_turn_context>` 带 `[mathscape.shelf]`，优先列出当前聚焦问题的导览路径 `index_path`、前提校准与文件列表。**回答问题前先读对应问题的 `INDEX.md`**，再按需用原生只读文件工具（`read` / `grep` / `glob` / `list`，在后端允许时配合只读 shell）精读具体文件，路径相对工作区根目录。取材区的文件**不是来源层材料**：不上地图，也不能作为提案证据引用；需要锚定证据时，请用户在取材卡片或问题资料区把那一项「登记为来源材料」（`registered_as` 非空即已登记，可用 `material.read` 读取并引用）。
 
-如果某阶段所需能力不可用，输出应包含：
+如果某阶段所需能力在本轮未挂载（例如只读回合未挂载 `propose_changes` 或环境未配置 `lean.check`），输出应包含：
 
 ```text
-stage: S2
+stage: S4
 status: blocked
 reason: capability_unavailable
-deferred_capability: emir.upsert_proof_context
+deferred_capability: propose_changes
 staged_artifact: mathscape:staged-artifact/…（如已暂存）
 ```
 
@@ -531,4 +532,4 @@ Agent 不得：
 
 本轮 `<mathscape_turn_context>` 里出现 `[mathscape.ink_alignment]` 时，用户是从手稿圈选片段发来的：先读 `references/ink-alignment-postures.md`，按其中该姿态的纪律回应。
 
-当前 skill 的详细创建规则见 `references/creation-rules.md`，I1–I7 检查动作见 `references/checks-i1-i7.md`。它们是工作规则，不表示语义工具已经实现。
+当前 skill 的详细创建规则与场景选型速查见 `references/creation-rules.md`，I1–I7 检查动作见 `references/checks-i1-i7.md`。它们是工作规则，本轮实际可调用工具一律以挂载列表与 `references/runtime-capabilities.md` 为准。
