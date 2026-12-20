@@ -496,32 +496,37 @@ export class RoutePanel {
     const summary = node("summary", t("route.overview"));
     const list = node("div", "", "route-overview-list");
     area.append(summary, list);
-    void Promise.all(questions.map(async question => ({
-      question,
-      routes: await safeInvoke<StudyRoute[]>("list_study_routes", {
-        investigationId: this.investigationId,
-        inquiryId: question.inquiry_id,
-      }),
-    }))).then(groups => {
-      const entries = groups.flatMap(group => group.routes.map(route => ({ route, question: group.question })));
-      summary.textContent = t("route.overviewCount", { count: entries.length });
-      list.replaceChildren();
-      if (!entries.length) {
-        list.append(node("p", t("route.overviewEmpty")));
-        return;
-      }
-      for (const { route, question } of entries) {
-        const card = node("article", "", "route-overview-card");
-        const heading = node("div", "", "route-overview-card-heading");
-        heading.append(rich(route.goal, true), node("small", questionText(question)));
-        const next = route.steps.find(step => step.id === route.resume_step_id);
-        const meta = node("small", this.routeMeta(route));
-        if (next) meta.append(` · ${t("route.next")} · `, rich(next.action, true));
-        const open = button(t("route.open"), () => this.begin(route, false, route.resume_step_id ?? route.steps[0].id));
-        card.append(heading, meta, open);
-        list.append(card);
-      }
-    }).catch(error => list.textContent = errorMessage(error));
+    let loaded = false;
+    area.ontoggle = () => {
+      if (!area.open || loaded) return;
+      loaded = true;
+      void Promise.all(questions.map(async question => ({
+        question,
+        routes: await safeInvoke<StudyRoute[]>("list_study_routes", {
+          investigationId: this.investigationId,
+          inquiryId: question.inquiry_id,
+        }),
+      }))).then(groups => {
+        const entries = groups.flatMap(group => group.routes.map(route => ({ route, question: group.question })));
+        summary.textContent = t("route.overviewCount", { count: entries.length });
+        list.replaceChildren();
+        if (!entries.length) {
+          list.append(node("p", t("route.overviewEmpty")));
+          return;
+        }
+        for (const { route, question } of entries) {
+          const card = node("article", "", "route-overview-card");
+          const heading = node("div", "", "route-overview-card-heading");
+          heading.append(rich(route.goal, true), node("small", questionText(question)));
+          const next = route.steps.find(step => step.id === route.resume_step_id);
+          const meta = node("small", this.routeMeta(route));
+          if (next) meta.append(` · ${t("route.next")} · `, rich(next.action, true));
+          const open = button(t("route.open"), () => this.begin(route, false, route.resume_step_id ?? route.steps[0].id));
+          card.append(heading, meta, open);
+          list.append(card);
+        }
+      }).catch(error => list.textContent = errorMessage(error));
+    };
     return area;
   }
 

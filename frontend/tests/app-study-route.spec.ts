@@ -186,8 +186,8 @@ test("direct save from overview and compact question detail on reopen", async ({
   const saved = dock.locator(".route-saved");
   await expect(saved).toHaveCount(1);
   const overview = dock.locator(".route-overview");
-  await expect(overview).toContainText("学习路线（1）");
   await overview.locator(":scope > summary").click();
+  await expect(overview).toContainText("学习路线（1）");
   await expect(overview).toContainText("解释方向干预");
   await overview.getByRole("button", { name: "打开路线" }).click();
   await expect(dock.locator(".route-editor")).toBeVisible();

@@ -141,11 +141,12 @@ impl StudyRoute {
                 return Err(invariant("invalid study step or reading"));
             }
         }
-        if self
-            .resume_step_id
-            .as_ref()
-            .is_some_and(|id| !self.steps.iter().any(|s| &s.id == id && !s.skipped && !s.completed))
-        {
+        if self.resume_step_id.as_ref().is_some_and(|id| {
+            !self
+                .steps
+                .iter()
+                .any(|s| &s.id == id && !s.skipped && !s.completed)
+        }) {
             return Err(invariant("invalid study route resume step"));
         }
         Ok(())
