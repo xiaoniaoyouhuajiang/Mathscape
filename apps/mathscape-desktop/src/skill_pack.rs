@@ -307,4 +307,54 @@ mod tests {
         );
         assert_eq!(first.version.as_deref(), Some("1"));
     }
+
+    #[test]
+    fn skill_aligns_with_e1_to_e5_implemented_kinds_and_clears_stale_hypotheticals() {
+        let pack = repo_pack();
+        let skill = fs::read_to_string(pack.dir.join("SKILL.md")).unwrap();
+        let capabilities =
+            fs::read_to_string(pack.dir.join("references/runtime-capabilities.md")).unwrap();
+        let rules = fs::read_to_string(pack.dir.join("references/creation-rules.md")).unwrap();
+
+        // No stale "hypothetical / unavailable" claims for E1-E4 kinds that are now native in propose_changes.
+        assert!(!rules.contains("【假定】"));
+        assert!(!capabilities.contains("## 语义层假定工具"));
+        assert!(!capabilities.contains("rdtx.upsert_edge        unavailable"));
+        assert!(!skill.contains("deferred_capability: emir.upsert_proof_context"));
+        assert!(!skill.contains("`mathscape-mcp/21`"));
+
+        // All 19 writable kinds + proof_local preset must be documented in SKILL.md and creation-rules.md.
+        for kind in [
+            "source_span",
+            "source_unit",
+            "source_relation",
+            "semantic_entity",
+            "dialect_scope",
+            "alignment",
+            "debt",
+            "representation_core",
+            "representation_binding",
+            "proof_context",
+            "proof_state",
+            "proof_transition",
+            "expression_candidate",
+            "evidence",
+            "operational_profile",
+            "theory_adapter",
+            "inference",
+            "transport",
+            "macro",
+        ] {
+            assert!(
+                skill.contains(&format!("`{kind}`")),
+                "SKILL.md missing writable kind `{kind}`"
+            );
+            assert!(
+                rules.contains(&format!("`{kind}`")),
+                "creation-rules.md missing writable kind `{kind}`"
+            );
+        }
+        assert!(skill.contains("`proof_local`") || skill.contains("\"proof_local\""));
+        assert!(capabilities.contains("`proof_local`"));
+    }
 }
