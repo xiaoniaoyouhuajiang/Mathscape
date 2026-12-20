@@ -114,6 +114,7 @@ export const zhCN = {
   "route.why": "待补原因",
   "route.technical": "技术详情",
   "route.reader": "材料阅读",
+  "route.annotation": "小π注释",
   "route.close": "关闭阅读",
   "route.pdfRange": "PDF 第 {first}–{last} 页",
   "route.pdfPage": "PDF 第 {page} 页",

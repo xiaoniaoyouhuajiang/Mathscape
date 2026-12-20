@@ -150,6 +150,7 @@ for (const width of [1280, 540]) {
     await editor.getByLabel("上次尝试").fill("先查方向");
     await editor.getByRole("button", { name: "查看材料" }).click();
     await expect(reader.locator('canvas[aria-label="PDF 2"]')).toBeVisible();
+    await expect(reader.locator(".route-page-annotation")).toContainText("计算投影");
     expect(await reader.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
     await page.keyboard.press("Escape");
     await expect(reader).toHaveCount(0);

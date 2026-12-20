@@ -112,6 +112,7 @@ export const en: Messages = {
   "route.why": "Reason for gap",
   "route.technical": "Technical details",
   "route.reader": "Reading",
+  "route.annotation": "Xiaoπ note",
   "route.close": "Close reader",
   "route.pdfRange": "PDF pp. {first}–{last}",
   "route.pdfPage": "PDF p. {page}",

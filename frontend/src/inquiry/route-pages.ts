@@ -2,10 +2,33 @@ import { getDocument, GlobalWorkerOptions } from "pdfjs-dist/legacy/build/pdf.mj
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import { t } from "../i18n";
 
+export interface PageAnnotation {
+  label: string;
+  context?: string;
+}
+
+function wasmUrl(): string {
+  // PDF.js 6 needs the decoder files at runtime for scanned PDFs using JBIG2
+  // or JPEG2000. Keep this as a directory URL with a trailing slash because
+  // the worker appends the fixed decoder filenames itself.
+  return new URL("/pdf-assets/wasm/", document.baseURI).href;
+}
+
 /** Render only the requested pages of the verified snapshot, never a live alias. */
-export async function showPages(body: HTMLElement, bytes: Uint8Array, first: number, last: number, live: () => boolean) {
+export async function showPages(
+  body: HTMLElement,
+  bytes: Uint8Array,
+  first: number,
+  last: number,
+  live: () => boolean,
+  annotation?: PageAnnotation,
+) {
   GlobalWorkerOptions.workerSrc = workerUrl;
-  const task = getDocument({ data: Uint8Array.from(bytes) });
+  const task = getDocument({
+    data: Uint8Array.from(bytes),
+    wasmUrl: wasmUrl(),
+    useWorkerFetch: true,
+  });
   try {
     const pdf = await task.promise;
     if (last > pdf.numPages) throw new Error();
@@ -41,7 +64,26 @@ export async function showPages(body: HTMLElement, bytes: Uint8Array, first: num
           };
           return button;
         };
-        body.replaceChildren(canvas);
+        const pageHost = document.createElement("div");
+        pageHost.className = "route-pdf-page";
+        pageHost.append(canvas);
+        if (annotation) {
+          const note = document.createElement("aside");
+          note.className = "route-page-annotation";
+          note.setAttribute("role", "note");
+          const title = document.createElement("strong");
+          title.textContent = t("route.annotation");
+          const label = document.createElement("div");
+          label.textContent = annotation.label;
+          note.append(title, label);
+          if (annotation.context) {
+            const context = document.createElement("small");
+            context.textContent = annotation.context;
+            note.append(context);
+          }
+          pageHost.append(note);
+        }
+        body.replaceChildren(pageHost);
         if (last > first) body.append(move(t("route.previous"), -1), ` ${n} `, move(t("route.following"), 1));
       };
       await display();

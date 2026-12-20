@@ -55,8 +55,15 @@ function location(pin: ReadingPin) {
     : t("route.pdfRange", { first: pin.first, last: pin.last });
 }
 
+function annotationFor(step: SuggestedStep, reading: StudyReading) {
+  const context = [step.action, step.criterion ? `${t("route.criteria")} ${step.criterion}` : ""]
+    .filter(Boolean).join("\n");
+  return { label: reading.label, context };
+}
+
 /** One transient reader, independent of the draft DOM. Discard late reads on close. */
-async function openReading(anchor: HTMLButtonElement, reading: StudyReading, investigationId: string) {
+async function openReading(anchor: HTMLButtonElement, reading: StudyReading, investigationId: string,
+    step: SuggestedStep) {
   if (!validPin(reading.pin)) return;
   const pin = structuredClone(reading.pin);
   const dialog = node("dialog", "", "study-route route-reader");
@@ -96,21 +103,22 @@ async function openReading(anchor: HTMLButtonElement, reading: StudyReading, inv
       body.replaceChildren(rich(new TextDecoder().decode(new Uint8Array(buffer, 1))));
     } else if (view.getUint8(0) === 1) {
       const { showPages } = await import("./route-pages");
-      if (live()) await showPages(body, new Uint8Array(buffer, 9), view.getUint32(1, true), view.getUint32(5, true), live);
+      if (live()) await showPages(body, new Uint8Array(buffer, 9), view.getUint32(1, true),
+        view.getUint32(5, true), live, annotationFor(step, reading));
     } else throw new Error();
   } catch {
     if (live()) body.textContent = t("route.unavailable");
   }
 }
 
-function readingRow(reading: StudyReading, investigationId: string) {
+function readingRow(reading: StudyReading, investigationId: string, step: SuggestedStep) {
   const box = node("div", "", "route-material");
   if (!reading.pin) {
     box.classList.add("is-gap");
     box.append(node("strong", t("route.gap")), rich(reading.label, true),
       node("small", reading.gap_reason || t("route.gapHint")));
   } else {
-    const open = button(t("route.read"), () => void openReading(open, reading, investigationId), !validPin(reading.pin));
+    const open = button(t("route.read"), () => void openReading(open, reading, investigationId, step), !validPin(reading.pin));
     const caption = node("div");
     caption.append(rich(reading.label, true), node("small", location(reading.pin)));
     box.append(caption, open);
@@ -135,7 +143,7 @@ function stepContent(step: SuggestedStep, investigationId: string, attempt?: str
   const body = node("div", "", "route-content");
   if (step.criterion) body.append(node("small", t("route.criteria")), rich(step.criterion));
   if (attempt) body.append(node("small", t("route.attempt")), rich(attempt));
-  for (const r of step.readings) body.append(readingRow(r, investigationId));
+  for (const r of step.readings) body.append(readingRow(r, investigationId, step));
   return body;
 }
 
@@ -325,7 +333,7 @@ export class RoutePanel {
     box.addEventListener("input", updateTitle);
     for (const [i, reading] of step.readings.entries()) {
       const preview = node("div");
-      const update = () => { preview.replaceChildren(readingRow(reading, this.investigationId)); updateTitle(); };
+      const update = () => { preview.replaceChildren(readingRow(reading, this.investigationId, step)); updateTitle(); };
       update();
       const details = node("details", "", "route-link-fields");
       details.open = !reading.label;
