@@ -34,7 +34,7 @@ import type { InkReaderFocus } from "../ink/snapshot-reader";
 import { eventBus } from "../core/events";
 import { listInkLinksToTarget, roleLabel, startInkCreateFromTarget } from "../ink/links";
 import { getSemanticObject, recheckMathlibBaselines, recheckSummary, type StudyStatus } from "../semantic/api";
-import { renderSemanticDetail } from "../semantic/detail";
+import { renderOwnershipBadge, renderSemanticDetail } from "../semantic/detail";
 import { SEMANTIC_DOMAIN_KINDS } from "../semantic/labels";
 
 export interface InspectorControllerDelegate {
@@ -569,6 +569,12 @@ export class InspectorController {
         () => this.enterEditMode(editCtx),
         () => this.enterRetireMode(editCtx),
       );
+      host.querySelector(".ownership-badge-row")?.remove();
+      if (editCtx.ownership) {
+        const badgeRow = textElement("div", "ownership-badge-row", "");
+        badgeRow.append(renderOwnershipBadge(editCtx.ownership));
+        host.prepend(badgeRow);
+      }
     } catch (error) {
       const message = errorMessage(error);
       if (message.includes("对象不存在")) return;

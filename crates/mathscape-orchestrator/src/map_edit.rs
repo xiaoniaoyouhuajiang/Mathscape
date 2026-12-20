@@ -1007,6 +1007,7 @@ pub fn get_edit_context(snapshot: &MapEditSnapshot, id: &str) -> Result<EditCont
                 o.kind.as_str(),
                 "SourceSemanticUnit" | "SourceUnitRelation" | "SourceSpan"
             ) || crate::semantic_plan::is_semantic_kind(&o.kind)),
+        ownership: None,
     })
 }
 

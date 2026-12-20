@@ -1,5 +1,6 @@
 /** 语义层 Desktop 命令的类型化包装：对象详情、材料研读概览（学习视图）、本地学习进度侧车与 mathlib 核对。 */
 import { safeInvoke } from "../core/ipc";
+import type { ObjectOwnership } from "../map-edit/types";
 
 export interface StagedSemanticMeta {
   change_set_id: string;
@@ -20,6 +21,7 @@ export interface SemanticObjectDetail {
   effective_assumptions?: Array<Record<string, unknown>> | null;
   reuse_sites?: string[] | null;
   staged?: StagedSemanticMeta | null;
+  ownership?: ObjectOwnership | null;
 }
 
 export type StudyStatus = "unread" | "studying" | "mastered";

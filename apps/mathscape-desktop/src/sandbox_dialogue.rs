@@ -384,6 +384,9 @@ struct Prepared {
     before: Option<WorkspaceDigest>,
     now: Option<WorkspaceDigest>,
     extra_notes: Vec<ContextNote>,
+    /// Next `mathscape.review_delta` watermark to persist only after the turn
+    /// actually completes (so failed startup or failed turns never lose deltas).
+    review_delta_cursor: Option<crate::review_delta::ReviewDeltaCursor>,
     /// PNGs sent as images of this user turn (handwritten submissions).
     images: Vec<PathBuf>,
     pending_questions: Vec<PendingQuestionView>,
@@ -1636,6 +1639,7 @@ impl SandboxDialogueState {
                 // else the session's focused question.
                 let mut focus = stored_focus;
 
+                let is_receipt_listen = matches!(normalized, Submission::ReceiptListen { .. });
                 let (thread, user_text) = match normalized {
                     Submission::PiInkTurn { request } => {
                         // Validate and render first, so a rejected
@@ -1810,6 +1814,22 @@ impl SandboxDialogueState {
                         None,
                     )
                     .map_err(|e| e.to_string())?;
+                let state_dir = home
+                    .ensure_harness_state_dir(&session_id, backend.as_str())
+                    .map_err(|e| e.to_string())?;
+                let review_delta_cursor = if !is_receipt_listen
+                    && let Some(store_ref) = store.as_ref()
+                    && let Some((note, next_cursor)) = crate::review_delta::build_note(
+                        store_ref,
+                        &investigation_id,
+                        &state_dir,
+                        &thread,
+                    ) {
+                    extra_notes.push(note);
+                    Some(next_cursor)
+                } else {
+                    None
+                };
                 let (pending_questions, ink_snapshots) = collect_session_questions_and_ink(
                     store.as_ref(),
                     &session_id,
@@ -1842,9 +1862,6 @@ impl SandboxDialogueState {
                     &mounted_roots,
                     Some(&focus_file),
                 );
-                let state_dir = home
-                    .ensure_harness_state_dir(&session_id, backend.as_str())
-                    .map_err(|e| e.to_string())?;
                 let before = load_digest(&state_dir, &thread);
                 let now = digest_workspace(&workspace, &investigation_id)
                     .map_err(|error| eprintln!("mathscape: workspace digest failed: {error}"))
@@ -1865,6 +1882,7 @@ impl SandboxDialogueState {
                     before,
                     now,
                     extra_notes,
+                    review_delta_cursor,
                     images,
                     pending_questions,
                     ink_snapshots,
@@ -1883,6 +1901,8 @@ impl SandboxDialogueState {
         let prompt_user_text = user_entry.text.clone();
         let thread = prepared.thread.clone();
         let workspace = prepared.workspace.clone();
+        let review_delta_state_dir = prepared.state_dir.clone();
+        let review_delta_cursor = prepared.review_delta_cursor.clone();
         let pending_questions = prepared.pending_questions.clone();
         let ink_snapshots = prepared.ink_snapshots.clone();
         let mut harness_record = prepared.harness_record.clone();
@@ -2004,6 +2024,8 @@ impl SandboxDialogueState {
         let pump_thread = thread.clone();
         let pump_binding = binding;
         let pump_workspace = workspace;
+        let pump_state_dir = review_delta_state_dir;
+        let pump_review_delta_cursor = review_delta_cursor;
         tauri::async_runtime::spawn(async move {
             let (session_id, round) = (pump_session, pump_round);
             let mut recording = true;
@@ -2080,6 +2102,16 @@ impl SandboxDialogueState {
                 }
             }
             if recording {
+                if outcome == "completed"
+                    && let Some(cursor) = pump_review_delta_cursor
+                {
+                    let state_dir = pump_state_dir.clone();
+                    let tid = pump_thread.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        crate::review_delta::save_cursor(&state_dir, &tid, &cursor);
+                    })
+                    .await;
+                }
                 this.persist_thread_state(&home, &session_id, &pump_thread, &pump_binding)
                     .await;
                 let (sid, rid, ws) = (
@@ -5259,5 +5291,106 @@ mod tests {
         assert_eq!(saved.listener_feedback.len(), 1);
         assert_eq!(saved.listener_feedback[0].outcome, "completed");
         state.close_all();
+    }
+
+    #[test]
+    fn review_delta_survives_agent_startup_failure_and_delivers_on_next_completed_turn() {
+        use mathscape_store_sqlite::{
+            ChangeSetSelectionRef, ProposedChangeRecord, SqliteArtifactStore,
+        };
+
+        let fx = fixture("review-delta-retry");
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let inv = mathscape_mcp::investigation::dialogue_investigation_id(&fx.session_id);
+        let mut store = SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
+        store
+            .insert_proposed_change(
+                &ProposedChangeRecord {
+                    change_set_id: "mathscape:change-set/retry-1".into(),
+                    version: 1,
+                    investigation_id: inv.clone(),
+                    round_id: "r-seed".into(),
+                    generation: "g-seed".into(),
+                    request_id: "req-retry-1".into(),
+                    request_fingerprint: "rfp-retry-1".into(),
+                    proposal: json!({"rationale": "seeded proposal"}),
+                    result: json!({"status": "staged", "proposal_fingerprint": "fp-retry-1"}),
+                    state: "staged".into(),
+                    base_commit: None,
+                    created_at: "2026-12-20T00:00:00Z".into(),
+                    proposed_by: "agent:codex".into(),
+                },
+                None,
+                &[],
+            )
+            .unwrap();
+        store
+            .discard_change_sets(
+                &inv,
+                &[ChangeSetSelectionRef {
+                    change_set_id: "mathscape:change-set/retry-1".into(),
+                    version: 1,
+                    proposal_fingerprint: "fp-retry-1".into(),
+                }],
+                false,
+                "mathscape-desktop-user",
+                Some("用户拒绝：推导跳步"),
+                "2026-12-20T00:00:01Z",
+            )
+            .unwrap();
+
+        // Turn 1: Agent startup / auth fails -> cursor must NOT advance.
+        let failing = dialogue(&fx, &["--reject-auth", "app-server"]);
+        let (sink1, updates1) = channel_sink();
+        let sent1 = tauri::async_runtime::block_on(failing.send(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "第一轮（启动失败）".into(),
+            sink1,
+        ));
+        if sent1.is_ok() {
+            wait_for(&updates1, finished);
+        }
+        failing.close_all();
+
+        let (state_dir, active_thread) = {
+            let home = fx.home.lock().unwrap();
+            let dir = home
+                .ensure_harness_state_dir(&fx.session_id, AgentBackend::Codex.as_str())
+                .unwrap();
+            let tid = home
+                .dialogue_threads(&fx.session_id)
+                .unwrap()
+                .active_thread_id;
+            (dir, tid)
+        };
+        assert!(
+            crate::review_delta::build_note(&store, &inv, &state_dir, &active_thread).is_some(),
+            "review_delta must remain undelivered after a failed startup/turn"
+        );
+
+        // Turn 2: Healthy Agent completes -> must receive the pending review_delta.
+        let healthy = dialogue(&fx, &["app-server"]);
+        let _ = send_and_wait(&healthy, &fx, "第二轮（恢复成功）");
+        let turns_after_t2 = logged(&fx, "codex-home", "turn/start");
+        let t2_wire = turns_after_t2.last().expect("turn 2 logged").to_string();
+        assert!(
+            t2_wire.contains("mathscape.review_delta"),
+            "missing review_delta on recovery turn: {t2_wire}"
+        );
+        assert!(
+            t2_wire.contains("用户拒绝：推导跳步"),
+            "missing seeded decision reason on recovery turn: {t2_wire}"
+        );
+
+        // Turn 3: With no new review decisions, review_delta is NOT re-injected.
+        let _ = send_and_wait(&healthy, &fx, "第三轮（无新决定）");
+        let turns_after_t3 = logged(&fx, "codex-home", "turn/start");
+        let t3_wire = turns_after_t3.last().expect("turn 3 logged").to_string();
+        assert!(
+            !t3_wire.contains("mathscape.review_delta"),
+            "duplicate review_delta injected on clean turn: {t3_wire}"
+        );
+        healthy.close_all();
     }
 }

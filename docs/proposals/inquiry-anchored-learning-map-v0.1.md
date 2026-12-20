@@ -206,7 +206,7 @@ Receipt {
 | 2 | Inquiry 侧车表 + Desktop 编辑 + `propose_changes.serves` + 审核页标题 + skill 规则（主模式决定扩图深度）+ 探索记录 | 已实现（2026-12-09，见 §7.1） |
 | 3 | 演绎回执（§4）：Desktop 录入、Agent 倾听反馈（复用 `feynman_align`）、用户自评 | 已实现（2026-12-10，见 §7.2） |
 | 4 | 审核原子 + 条目级接受 / 拒绝 + 系统拆分（§6.3 第 1 项） | 已实现（2026-12-14，见 §7.4） |
-| 5 | 用户修改暂存条目 + `review_delta`（§6.3 第 2、3 项） | 待做 |
+| 5 | 用户修改暂存条目 + `review_delta` + 所有权留痕（§6.3 第 2、3、4 项，R4） | 已实现（2026-12-20，见 §7.5） |
 | 6 | 惰性前沿 + 唤醒探针（`user.ask` 的 `purpose: probe`）+ assumed_known（§5） | 待做 |
 
 ---
@@ -241,6 +241,14 @@ Receipt {
 - 存储事务（`crates/mathscape-store-sqlite/src/proposals.rs`）：新增 `accept_change_set_items` 与 `reject_change_set_items`，在单个 `BEGIN IMMEDIATE` 事务内完成地图补丁写入、原版本 `accepted`/`discarded` 状态与结构化条目决定落盘、插入 `v + 1` 并推进 `active_version`，以及按 D16 R5 例外重指向下游待审提案的 `change_set_dependencies`（指向已接受对象的保留在已接受的 `v`，指向剩余对象的无痛改指 `v + 1` 而不会误标 `blocked`；部分拒绝时，仅依赖幸存对象的下游提案自动改指 `v + 1`，依赖被拒绝对象的下游提案按 `cascade_external` 连带丢弃或转为 `blocked`）。无需新增数据库迁移，`inquiry_links` 因挂在 `change_set_id` 上自动跨拆分保留。
 - Desktop 命令（`apps/mathscape-desktop/src/change_sets.rs`）：队列视图新增 `atoms` 字段（历史版本附带 `proposedBy` / `decision`）；新增 `plan_change_set_items` / `accept_change_set_items` / `reject_change_set_items` 三个 Tauri 命令。所选子集不引用未审批上游提案时可直接接受，引用到未审批上游时显式报 `missing_upstream` 并拒绝静默代用户接受上游提案。
 - 前端审核页与批量审核（`frontend/src/review/`）：`proposal-model.ts` 新增客户端对称派生与闭环选择函数，并按 D19 更新 `BatchReview` 默认勾选策略（含语义层/表示层或警告的提案默认不勾选并标提示）；`workspace.ts` 在总览（来源单元、节点关系、语义层卡片）、单元页与关系页同步提供逐条勾选、依赖联动、「仅选低风险 / 全选 / 清空」、实时子集影响预览与拆分提示，以及 D17 条目级拒绝确认（预览本版本连带拒绝条目、下游受影响提案与可选拒绝理由），部分接受或拒绝后平滑留在拆分出的 `v + 1`。
+
+### 7.5 切片 5 实现记录（2026-12-20，R4）
+
+- 修订分类与拆分继承（`crates/mathscape-orchestrator/src/review_atoms.rs`）：新增 `USER_AMEND_ACTOR = "user:amend"`、`AmendedFieldDiff`、`ItemAmendmentSummary`、`classify_item_amendment`、`apply_item_amendment_to_proposal` 与 `merge_user_amendments`，覆盖全部 18 类可写对象的 S4.3 / 来源层白名单字段与身份字段判定（禁止修改 `retire` 与 `source_span`，`edit` 仅允许白名单字段，仅未接受 `create` 允许修改身份字段）；连续修改保留原始 Agent `before` 值，`build_split_version` 在部分接受/拒绝拆分时保留仍在余项中的 `user_amendments`。
+- 存储与所有权留痕（`crates/mathscape-store-sqlite/src/proposals.rs`，零 SQLite 迁移，保持 schema `0035`）：新增 `amend_change_set_version`，校验通过后落盘 `proposed_by = "user:amend"` 的 `v + 1` 并推进 `active_version`——仅改白名单字段时全部下游待审依赖无痛改指 `v + 1` 并保持 `staged`，改身份字段时仅将引用被改对象 ID 的下游待审提案标为 `blocked`（`dependency_identity_amended`，传递依赖标 `dependency_blocked`），未引用该对象的下游继续跟进 `v + 1`。所有决定路径在 `change_set_decisions.receipt_json` 与 `result["decision"]` 写入四种归属模式（`accepted_as_proposed` / `accepted_with_amendment` / `batch_accepted` / `rejected`）与 `object_provenance`，新增 `map_object_ownership` / `change_set_decisions_since` / `user_amended_accepted_objects` 查询（不提升 `Trust`）。
+- 共享校验器与 D18 软警告（`crates/mathscape-mcp/src/tools/propose.rs`，保持 `mathscape-mcp/33` 工具表与指纹不变）：抽取 `evaluate_proposal` 与公开 `validate_proposal_amendment` 让用户直接修改走完全一致的校验/编译/规划链路；新增 `user_amendment_override_diagnostics`，在 Agent `supersedes` 丢弃/改写用户修改字段，或对已接受且含用户修改的对象提交触及该字段的 `edit` / `retire` 时发出 `warn: overrides_user_amendment`（改无关字段不误报）。
+- Desktop 命令、增量 `review_delta` 与 Skill（`apps/mathscape-desktop/src/{change_sets,review_delta,sandbox_dialogue,semantic,map_edit}.rs`、`skills/mathscape-worknet/SKILL.md` v0.10.16、`docs/semantic-write-contract.md` §S19）：新增 `preview_amend_change_set_item` / `amend_change_set_item` 命令及 `accept_change_set_batch.batch_mode` 区分逐条/单提案确认与批量接受；`review_delta.rs` 在下一轮非倾听对话自动注入 `mathscape.review_delta`（按线程 JSON 水位游标增量去重，无新决定或待审用户修改时零注入）；语义对象与来源对象详情返回 `ownership`；skill 明确 D18 纪律（推翻用户修改前须先 `user.ask`）。
+- 前端审核编辑器与归属徽章（`frontend/src/review/{amend-dialog,workspace,proposal-model,change-sets}.ts`、`frontend/src/semantic/{detail,labels}.ts`、`frontend/src/inspector/inspector-controller.ts`）：暂存条目提供「修改」入口与「常用字段 / 高级 JSON」双模弹窗，支持实时校验预览、字段 diff 与下游影响提示，保存后无缝切换至 `user:amend` 新版本并标「由你修改」；总览突出展示 `overrides_user_amendment` 警告横幅；主地图 Inspector 对已接受的语义对象与来源对象展示「由你确认 / 由你修改（含修改字段）/ 批量接受」归属徽章。
 
 ## 8. 决定记录（用户 2026-12-09 / 2026-12-14）
 

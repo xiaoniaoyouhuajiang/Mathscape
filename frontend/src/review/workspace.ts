@@ -18,10 +18,11 @@ import type { IncidenceGraph } from "../graph/projection";
 import { texToPlain, truncatePlain } from "../graph/tex-plain";
 import {
   debtView, defaultAtomSelection, dependencyGroups, dependentsIndex, deselectAtom, diagnosticLabel, discardPreview,
-  impactSummary, keyOf, proposalDebts, rejectAtomClosure, reviewAtomsOf, selectAtom, stateLabel,
-  targetDiagnosticGroups, titleOf, type ImpactPreview, type ItemPlan, type OverviewRelation, type PendingChangeSet,
-  type ProposalWorkspaceMeta, type ReviewAtomView,
+  formatProposedBy, impactSummary, keyOf, proposalDebts, rawItemForAtom, rejectAtomClosure, reviewAtomsOf, selectAtom,
+  stateLabel, targetDiagnosticGroups, titleOf, userAmendmentForAtom, type ImpactPreview, type ItemPlan,
+  type OverviewRelation, type PendingChangeSet, type ProposalWorkspaceMeta, type ReviewAtomView,
 } from "./proposal-model";
+import { openAmendItemDialog } from "./amend-dialog";
 import { computeProposalMapScope, findProposalTargetForDomainObject } from "./map-review-sync";
 import { renderDiscardConfirm, renderItemRejectConfirm } from "./proposal-discard";
 import { feedbackButton, type FeedbackTarget } from "../semantic/feedback";
@@ -705,7 +706,7 @@ export class DiscoveryReviewWorkspace {
     const facts = proposal ? [
       `提案 ${shortId(proposal.changeSetId)} v${proposal.version}`,
       proposal.state === "staged" ? "未审批" : "阻塞",
-      `提出者 ${proposal.proposedBy}`,
+      `提出者 ${formatProposedBy(proposal.proposedBy)}`,
       ...(proposal.snapshot ? [`快照 ${shortId(proposal.snapshot)}`] : []),
     ] : [
       `流水线：${workflowStatusLabel(outcome.outcome)}`,
@@ -936,6 +937,15 @@ export class DiscoveryReviewWorkspace {
         if (atom) heading.append(this.makeProposalAtomCheckbox(atom, unit.title));
       }
       heading.append(el("strong", "", unit.title));
+      if (this.meta.proposal) {
+        const atom = atomByRef.get(unit.ref);
+        if (atom) {
+          const amendedTag = this.makeProposalUserAmendedTag(this.meta.proposal.item, atom);
+          if (amendedTag) heading.append(amendedTag);
+          const amendBtn = this.makeProposalAmendButton(this.meta.proposal, atom, unit.title);
+          if (amendBtn) heading.append(amendBtn);
+        }
+      }
       const meta = [
         unitKindLabel(unit.kind), completenessLabel(unit.completeness), factStatusLabel(unit.factStatus),
         ...(unit.acceptance ? [acceptanceLabel(unit.acceptance)] : []),
@@ -985,9 +995,17 @@ export class DiscoveryReviewWorkspace {
       item.classList.toggle("is-cross", tags.some(tag => tag.startsWith("跨快照")));
       const label = `${this.title(relation.source)} —${relationLabel(relation.relation)}→ ${this.title(relation.target)}`;
       const atom = proposalSelectable ? atomByRef.get(relation.id) : undefined;
-      if (atom) {
+      const anyAtom = this.meta.proposal ? atomByRef.get(relation.id) : undefined;
+      if (atom || anyAtom) {
         const heading = el("div", "review-item-heading");
-        heading.append(this.makeProposalAtomCheckbox(atom, label), el("strong", "", label));
+        if (atom) heading.append(this.makeProposalAtomCheckbox(atom, label));
+        heading.append(el("strong", "", label));
+        if (this.meta.proposal && anyAtom) {
+          const amendedTag = this.makeProposalUserAmendedTag(this.meta.proposal.item, anyAtom);
+          if (amendedTag) heading.append(amendedTag);
+          const amendBtn = this.makeProposalAmendButton(this.meta.proposal, anyAtom, label);
+          if (amendBtn) heading.append(amendBtn);
+        }
         item.append(heading);
       } else {
         item.append(el("strong", "", label));
@@ -1395,6 +1413,57 @@ export class DiscoveryReviewWorkspace {
     return checkbox;
   }
 
+  private makeProposalUserAmendedTag(item: PendingChangeSet, atom: ReviewAtomView): HTMLElement | null {
+    const summary = userAmendmentForAtom(item, atom);
+    if (!summary) return null;
+    const tag = el("span", "review-user-amended-tag", t("review.amend.userAmendedTag"));
+    const fields = summary.diffs.map(d => d.field).join(", ");
+    if (fields) tag.title = `${t("review.amend.historyTag", { count: summary.diffs.length })}: ${fields}`;
+    return tag;
+  }
+
+  private makeProposalAmendButton(
+    proposal: ProposalWorkspaceMeta,
+    atom: ReviewAtomView,
+    title: string,
+  ): HTMLButtonElement | null {
+    if (
+      proposal.item.state !== "staged"
+      || atom.op === "retire"
+      || atom.kind === "source_span"
+      || !proposal.controller.amendItem
+    ) {
+      return null;
+    }
+    const btn = el("button", "review-atom-amend", t("review.amend.button"));
+    btn.type = "button";
+    btn.title = t("review.amend.buttonTitle");
+    btn.disabled = this.proposalBusy;
+    btn.onclick = event => {
+      event.stopPropagation();
+      if (this.proposalBusy) return;
+      const found = rawItemForAtom(proposal.item, atom.localRef);
+      if (!found) return;
+      const generation = this.generation;
+      openAmendItemDialog({
+        item: proposal.item,
+        slot: found.slot,
+        localRef: atom.localRef,
+        title,
+        rawItem: found.raw,
+        controller: proposal.controller,
+        onSaved: decision => {
+          if (generation !== this.generation) return;
+          void proposal.controller.open(decision.nextKey ?? keyOf(proposal.item)).then(() => {
+            const fb = this.footer.querySelector(".review-action-feedback");
+            if (fb) fb.textContent = decision.message;
+          });
+        },
+      });
+    };
+    return btn;
+  }
+
   private toggleProposalAtom(localRef: string, checked: boolean): void {
     const proposal = this.meta.proposal;
     if (!proposal || this.proposalBusy || proposal.item.state !== "staged") return;
@@ -1423,6 +1492,9 @@ export class DiscoveryReviewWorkspace {
       const ref = checkbox.dataset.atomRef!;
       checkbox.checked = this.proposalSelected.has(ref);
       checkbox.disabled = disabled;
+    });
+    this.list.querySelectorAll<HTMLButtonElement>(".review-atom-amend").forEach(btn => {
+      btn.disabled = disabled;
     });
     const counter = this.list.querySelector<HTMLElement>(".review-atom-count");
     if (counter) {
@@ -1540,6 +1612,10 @@ export class DiscoveryReviewWorkspace {
       this.list.append(el("p", "review-proposal-rationale", texToPlain(item.proposal.rationale).replace(/[{}]/g, "")));
     }
     if (this.stale) this.list.append(el("p", "review-warning", this.stale));
+    const overrideCount = (item.result.diagnostics ?? []).filter(d => d.code === "overrides_user_amendment").length;
+    if (overrideCount > 0) {
+      this.list.append(el("p", "review-override-banner", t("review.amend.overrideBanner", { count: overrideCount })));
+    }
     const unverified = proposal.anchors.filter(anchor => !anchor.verified).length;
     if (unverified) this.list.append(el("p", "review-warning", `${unverified} 处锚点的引文未能在后端与快照核对，按 Agent 引文显示。`));
 
@@ -1553,7 +1629,7 @@ export class DiscoveryReviewWorkspace {
       const cleanCandidateTitle = texToPlain(titleOf(candidate)).replace(/[{}]/g, "");
       row.append(
         el("strong", "", `${cleanCandidateTitle} v${candidate.version}`),
-        el("span", "review-item-meta", `${stateLabel(candidate.state)} · ${candidate.proposedBy} · round ${candidate.roundId}`),
+        el("span", "review-item-meta", `${stateLabel(candidate.state)} · ${formatProposedBy(candidate.proposedBy)} · round ${candidate.roundId}`),
       );
       if (candidate.targetObjectTitle && candidate.proposal.rationale && candidate.proposal.rationale.trim() !== candidate.targetObjectTitle.trim()) {
         row.append(el("span", "review-item-meta", truncatePlain(texToPlain(candidate.proposal.rationale).replace(/[{}]/g, ""), 76)));
@@ -1573,7 +1649,10 @@ export class DiscoveryReviewWorkspace {
           const splitTag = splitTo !== null
             ? ` · ${old.state === "accepted" ? t("review.items.historyPartialAccept", { version: splitTo }) : t("review.items.historyPartialReject", { version: splitTo })}`
             : "";
-          const li = el("li", "", `v${old.version} · ${stateLabel(old.state)}${splitTag} · ${old.createdAt}${codes.length ? ` · ${[...new Set(codes)].join("、")}` : ""}`);
+          const authorTag = old.proposedBy === "user:amend" || old.proposedBy === "system:split"
+            ? ` · ${formatProposedBy(old.proposedBy)}`
+            : "";
+          const li = el("li", "", `v${old.version} · ${stateLabel(old.state)}${authorTag}${splitTag} · ${old.createdAt}${codes.length ? ` · ${[...new Set(codes)].join("、")}` : ""}`);
           const revDiff = computeSupersedesDiff(old.version, old.proposal, candidate, (r) => refTitle(candidate, r));
           if (revDiff && (revDiff.added.length || revDiff.removed.length || revDiff.modified.length)) {
             const sub = el("ul", "review-history-diff");
@@ -1684,8 +1763,13 @@ export class DiscoveryReviewWorkspace {
       const { target, jumpGroup } = this.semanticCardTarget(proposal, card);
       const heading = el("div", "review-item-heading");
       const atom = proposalSelectable ? atomByRef.get(card.localRef) : undefined;
+      const anyAtom = atomByRef.get(card.localRef);
       if (atom) heading.append(this.makeProposalAtomCheckbox(atom, card.title));
       heading.append(el("span", "review-debt-tag", card.noun), el("strong", "", card.title));
+      if (anyAtom) {
+        const amendedTag = this.makeProposalUserAmendedTag(item, anyAtom);
+        if (amendedTag) heading.append(amendedTag);
+      }
       if (atom && !atom.lowRisk) heading.append(el("span", "review-atom-risk-tag is-manual", t("review.items.manualReviewBadge")));
       if (atom && atom.dependsOn.length > 0) {
         heading.append(el("span", "review-relation-tag", t("review.items.dependsBadge", {
@@ -1696,6 +1780,10 @@ export class DiscoveryReviewWorkspace {
       if (card.evidenceRefs.length > 0) {
         heading.append(el("span", `review-relation-tag${jumpGroup !== null ? " is-cross-tag" : ""}`,
           jumpGroup !== null ? `${card.evidenceRefs.length} 处证据 · 到快照 ${jumpGroup + 1}` : `${target.anchors.length} 处证据`));
+      }
+      if (atom) {
+        const amendBtn = this.makeProposalAmendButton(proposal, atom, card.title);
+        if (amendBtn) heading.append(amendBtn);
       }
       article.append(heading);
       for (const line of card.lines) article.append(el("span", "review-item-meta", line));
@@ -1751,11 +1839,15 @@ export class DiscoveryReviewWorkspace {
       const heading = el("div", "review-item-heading");
       if (selectable) heading.append(this.makeProposalAtomCheckbox(atom, title));
       heading.append(el("strong", "", title));
+      const amendedTag = this.makeProposalUserAmendedTag(item, atom);
+      if (amendedTag) heading.append(amendedTag);
       const kind = typeof fields.kind === "string" ? unitKindLabel(fields.kind) : null;
       if (kind) heading.append(el("span", "review-relation-tag", kind));
       if (atom.op !== "create") heading.append(el("span", "review-relation-tag", atom.op === "edit" ? "修改" : atom.op));
       heading.append(el("span", `review-atom-risk-tag ${atom.lowRisk ? "is-low" : "is-manual"}`,
         atom.lowRisk ? t("review.items.lowRiskBadge") : t("review.items.manualReviewBadge")));
+      const amendBtn = this.makeProposalAmendButton(proposal, atom, title);
+      if (amendBtn) heading.append(amendBtn);
       const group = overview.groupOf(atom.localRef);
       if (group !== null && proposal.groupCount > 1 && group !== proposal.groupIndex) {
         heading.append(button(`到快照 ${group + 1}`, () => void proposal.controller.open(keyOf(item), group, `unit:${atom.localRef}`), "review-relation-jump"));
@@ -1804,12 +1896,22 @@ export class DiscoveryReviewWorkspace {
       const end = (endpoint: OverviewRelation["source"]) => el("span", `review-relation-end origin-${endpoint.origin}`, endpoint.title || "（未命名）");
       const line = el("span", "review-relation-line");
       const relLabel = relation.label ?? relationLabel(relation.relation);
+      const relTitle = `${relation.source.title} —${relLabel}→ ${relation.target.title}`;
       const atom = selectable ? atomByRef.get(relation.ref) : undefined;
+      const anyAtom = atomByRef.get(relation.ref);
       if (atom && atom.slot === "relation") {
-        row.append(this.makeProposalAtomCheckbox(atom, `${relation.source.title} —${relLabel}→ ${relation.target.title}`));
+        row.append(this.makeProposalAtomCheckbox(atom, relTitle));
       }
       line.append(end(relation.source), el("span", "review-relation-kind", ` —${relLabel}→ `), end(relation.target));
       row.append(line, ...where(relation).map(tag => el("span", `review-relation-tag${tag.startsWith("跨快照") ? " is-cross-tag" : ""}`, tag)));
+      if (anyAtom && anyAtom.slot === "relation") {
+        const amendedTag = this.makeProposalUserAmendedTag(item, anyAtom);
+        if (amendedTag) row.append(amendedTag);
+      }
+      if (atom && atom.slot === "relation") {
+        const amendBtn = this.makeProposalAmendButton(proposal, atom, relTitle);
+        if (amendBtn) row.append(amendBtn);
+      }
       if (relation.before) {
         const before = el("span", "review-relation-before");
         before.append(t("review.relation.before"), end(relation.before.source), el("span", "review-relation-kind", ` —${relationLabel(relation.before.relation)}→ `), end(relation.before.target));

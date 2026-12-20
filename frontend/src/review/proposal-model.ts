@@ -119,6 +119,52 @@ export interface ItemRejectReceipt {
   blockedDependents: ChangeSetRef[];
 }
 
+export interface AmendedFieldDiff {
+  field: string;
+  isIdentity: boolean;
+  before: unknown;
+  after: unknown;
+}
+
+export interface ItemAmendmentSummary {
+  amendedBy: string;
+  fromVersion: number;
+  localRef: string;
+  objectId: string;
+  kind: string;
+  op: string;
+  identityChanged: boolean;
+  reason?: string | null;
+  diffs: AmendedFieldDiff[];
+  amendedAt: string;
+}
+
+export interface AmendItemPreview {
+  status: "staged" | "blocked" | string;
+  localRef: string;
+  objectId: string;
+  kind: string;
+  op: string;
+  identityChanged: boolean;
+  diffs: AmendedFieldDiff[];
+  diagnostics: ProposalDiagnostic[];
+  retargetedDependents: ChangeSetRef[];
+  blockedDependents: ChangeSetRef[];
+}
+
+export interface AmendItemReceipt {
+  changeSetId: string;
+  version: number;
+  proposalFingerprint: string;
+  localRef: string;
+  objectId: string;
+  identityChanged: boolean;
+  diffs: AmendedFieldDiff[];
+  diagnostics: ProposalDiagnostic[];
+  retargetedDependents: ChangeSetRef[];
+  blockedDependents: ChangeSetRef[];
+}
+
 export interface BaseObjectView {
   kind: string;
   payload: Record<string, unknown>;
@@ -165,6 +211,8 @@ export interface PendingChangeSet {
     debts?: ProposalDebt[];
     diagnostics?: ProposalDiagnostic[];
     staged_ids?: Record<string, string> | null;
+    amendment?: ItemAmendmentSummary | null;
+    user_amendments?: Record<string, ItemAmendmentSummary> | null;
   };
   dependencies: ChangeSetRef[];
   /** Server-resolved Markdown anchors (never rebuilt from the raw payload). */
@@ -761,6 +809,8 @@ const DIAGNOSTIC_LABELS: Record<string, string> = {
 };
 
 export function diagnosticLabel(code: string | undefined): string {
+  if (code === "overrides_user_amendment") return t("review.overrides_user_amendment");
+  if (code === "dependency_identity_amended") return t("review.dependency_identity_amended");
   return (code && DIAGNOSTIC_LABELS[code]) || reviewItemLabel(code) || code || "";
 }
 
@@ -1564,6 +1614,10 @@ export interface ProposalWorkspaceController {
   discard(item: PendingChangeSet, cascade: boolean): Promise<ProposalDecision>;
   /** Rejects a subset (or all) of review atoms, cascading intra-version dependents (D17). */
   rejectItems(item: PendingChangeSet, rejectedRefs: string[], reason: string | null, cascadeExternal: boolean): Promise<ProposalDecision>;
+  /** Dry-run validates a user's direct edit to one staged item via the shared propose validator (R4). */
+  previewAmendItem?(item: PendingChangeSet, localRef: string, editedItem: Record<string, unknown>): Promise<AmendItemPreview>;
+  /** Validates and persists a user-authored v+1 amendment for one staged item (R4). */
+  amendItem?(item: PendingChangeSet, localRef: string, editedItem: Record<string, unknown>, reason: string | null): Promise<ProposalDecision>;
 }
 
 /** `ReviewRunMeta.proposal`: the version, its queue and the snapshot read for it. */
@@ -1593,4 +1647,35 @@ export interface ProposalWorkspaceMeta {
 /** Display label of a version state. */
 export function stateLabel(state: string): string {
   return ({ staged: "未审批", blocked: "阻塞", superseded: "已替换", discarded: "已丢弃", accepted: "已接受" } as Record<string, string>)[state] ?? state;
+}
+
+/** Human-readable author tag distinguishing user amendments, system splits, and Agent proposals (R4). */
+export function formatProposedBy(proposedBy: string | null | undefined): string {
+  if (!proposedBy) return t("review.author.agent");
+  if (proposedBy === "user:amend") return t("review.author.userAmend");
+  if (proposedBy === "system:split") return t("review.author.systemSplit");
+  return proposedBy;
+}
+
+/** Returns the user amendment record for `atom` if the user directly amended it in this change set. */
+export function userAmendmentForAtom(
+  item: PendingChangeSet,
+  atom: Pick<ReviewAtomView, "localRef" | "objectId">,
+): ItemAmendmentSummary | null {
+  const map = item.result.user_amendments;
+  if (!map) return null;
+  if (atom.objectId && map[atom.objectId]) return map[atom.objectId];
+  return Object.values(map).find(entry => entry.localRef === atom.localRef) ?? null;
+}
+
+/** Locates the raw item entry in `proposed_objects` or `proposed_relations` for editing. */
+export function rawItemForAtom(
+  item: PendingChangeSet,
+  localRef: string,
+): { slot: "object" | "relation"; raw: Record<string, unknown> } | null {
+  const obj = (item.proposal.proposed_objects ?? []).find(o => o.local_ref === localRef);
+  if (obj) return { slot: "object", raw: structuredClone(obj) as unknown as Record<string, unknown> };
+  const rel = (item.proposal.proposed_relations ?? []).find(r => r.local_ref === localRef);
+  if (rel) return { slot: "relation", raw: structuredClone(rel) as unknown as Record<string, unknown> };
+  return null;
 }

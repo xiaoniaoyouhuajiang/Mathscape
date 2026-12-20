@@ -26,19 +26,21 @@ use mathscape_mcp::investigation::{
     WORKSPACE_INVESTIGATION_ID, dialogue_investigation_id, record_operations,
     sandbox_investigation_id, staged_change_sets,
 };
+use mathscape_mcp::tools::validate_proposal_amendment;
 use mathscape_orchestrator::change_set_plan::{
     ChangeSetKey, StagedChangeSet, combined_operations, ordered_selection,
     staged_dependency_closure,
 };
 use mathscape_orchestrator::map_edit::plan_map_change_over_head;
 use mathscape_orchestrator::review_atoms::{
-    PartialAcceptPlan, ReviewAtom, SYSTEM_SPLIT_ACTOR, SplitVersionSpec, derive_review_atoms,
+    AmendedFieldDiff, ItemAmendmentSummary, PartialAcceptPlan, ReviewAtom, SYSTEM_SPLIT_ACTOR,
+    SplitVersionSpec, apply_item_amendment_to_proposal, derive_review_atoms, merge_user_amendments,
     plan_partial_accept, plan_partial_reject,
 };
 use mathscape_store_sqlite::{
-    ChangeSetAcceptance, ChangeSetDependency, ChangeSetSelectionRef, PartialAcceptRequest,
-    PartialRejectRequest, PendingChangeSet, ProposedChangeRecord, SplitSuccessor,
-    SqliteArtifactStore,
+    AmendChangeSetRequest, ChangeSetAcceptance, ChangeSetDependency, ChangeSetSelectionRef,
+    PartialAcceptRequest, PartialRejectRequest, PendingChangeSet, ProposedChangeRecord,
+    SplitSuccessor, SqliteArtifactStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1096,12 +1098,34 @@ pub fn preview_impact(
 /// Accepts `selections` as one commit. `base_commit` and
 /// `batch_plan_fingerprint` come from [`plan_batch`]; any change of the head
 /// or of the plan in between is a conflict and nothing is written.
+#[cfg(test)]
 pub fn accept_batch(
     root: &Path,
     investigation_id: &str,
     selections: Vec<ChangeSetSelection>,
     base_commit: Option<String>,
     batch_plan_fingerprint: String,
+) -> Result<BatchReceipt, String> {
+    accept_batch_with_mode(
+        root,
+        investigation_id,
+        selections,
+        base_commit,
+        batch_plan_fingerprint,
+        None,
+    )
+}
+
+/// Same as [`accept_batch`], with explicit `batch_mode` override so a leaving/queue
+/// batch accept of even 1 proposal is recorded as `"batch_accepted"` rather than
+/// `"accepted_as_proposed"` (R4 ownership provenance).
+pub fn accept_batch_with_mode(
+    root: &Path,
+    investigation_id: &str,
+    selections: Vec<ChangeSetSelection>,
+    base_commit: Option<String>,
+    batch_plan_fingerprint: String,
+    batch_mode: Option<bool>,
 ) -> Result<BatchReceipt, String> {
     let mut store = open_store(root)?;
     let versions = store
@@ -1111,6 +1135,7 @@ pub fn accept_batch(
     let sets = staged_change_sets(&versions);
     let (request, order) = batch_request(&sets, &selections, base_commit)?;
     let actor = actor()?;
+    let is_batch = batch_mode.unwrap_or(order.len() > 1);
     let acceptance = ChangeSetAcceptance {
         investigation_id: investigation_id.to_owned(),
         selections: selections
@@ -1121,7 +1146,8 @@ pub fn accept_batch(
         expected_plan: batch_plan_fingerprint.clone(),
         actor: actor.clone(),
         time: now()?,
-        batch_id: (order.len() > 1).then(|| batch_plan_fingerprint.clone()),
+        batch_id: (order.len() > 1 || is_batch).then(|| batch_plan_fingerprint.clone()),
+        is_batch,
         decided_at: decided_at(),
     };
     let receipt = store
@@ -1604,6 +1630,299 @@ pub async fn plan_change_set_batch(
     blocking(move || plan_batch(&root, &investigation_id, selections)).await
 }
 
+/// Dry-run preview of amending one staged review item before persisting `v + 1` (R4).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AmendItemPreview {
+    /// `"staged"` if valid, `"blocked"` if the shared `propose_changes` validator returned errors.
+    pub status: String,
+    pub local_ref: String,
+    pub object_id: String,
+    pub kind: String,
+    pub op: String,
+    pub identity_changed: bool,
+    pub diffs: Vec<AmendedFieldDiff>,
+    pub diagnostics: Vec<Value>,
+    /// Downstream pending proposals that will stay `staged` on `v + 1`.
+    pub retargeted_dependents: Vec<DependencyView>,
+    /// Downstream pending proposals that will turn `blocked` because `identity_changed` touched an ID they reference.
+    pub blocked_dependents: Vec<DependencyView>,
+}
+
+/// Receipt returned after persisting a user-amended `v + 1` (`proposed_by = "user:amend"`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AmendItemReceipt {
+    pub change_set_id: String,
+    pub version: i64,
+    pub proposal_fingerprint: String,
+    pub local_ref: String,
+    pub object_id: String,
+    pub identity_changed: bool,
+    pub diffs: Vec<AmendedFieldDiff>,
+    pub diagnostics: Vec<Value>,
+    pub retargeted_dependents: Vec<DependencyView>,
+    pub blocked_dependents: Vec<DependencyView>,
+}
+
+fn resolve_amended_object_id(
+    record: &ProposedChangeRecord,
+    local_ref: &str,
+    edited: &Value,
+) -> String {
+    edited
+        .get("target_id")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            record
+                .result
+                .get("staged_ids")
+                .and_then(Value::as_object)
+                .and_then(|m| m.get(local_ref))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("")
+        .to_owned()
+}
+
+fn preview_dependent_impact(
+    store: &SqliteArtifactStore,
+    investigation_id: &str,
+    change_set_id: &str,
+    version: i64,
+    amended_object_id: &str,
+    identity_changed: bool,
+) -> Result<(Vec<DependencyView>, Vec<DependencyView>), String> {
+    let edges = store
+        .pending_dependents_for(investigation_id, change_set_id, version)
+        .map_err(|error| error.to_string())?;
+    let mut retargeted = Vec::new();
+    let mut blocked = Vec::new();
+    for (dep_cs, dep_ver, ref_ids) in edges {
+        let touches = identity_changed
+            && !amended_object_id.is_empty()
+            && ref_ids.iter().any(|id| id == amended_object_id);
+        let view = DependencyView {
+            change_set_id: dep_cs,
+            version: dep_ver,
+            referenced_ids: ref_ids,
+        };
+        if touches {
+            blocked.push(view);
+        } else {
+            retargeted.push(view);
+        }
+    }
+    Ok((retargeted, blocked))
+}
+
+/// Validates a user's direct amendment to one staged item via the exact `propose_changes`
+/// validator without writing to SQLite (R4).
+pub fn preview_amend_item(
+    root: &Path,
+    investigation_id: &str,
+    selection: ChangeSetSelection,
+    local_ref: String,
+    edited_item: Value,
+) -> Result<AmendItemPreview, String> {
+    let store = open_store(root)?;
+    let (record, _) = store
+        .proposed_change(investigation_id, &selection.change_set_id, None)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("proposal_not_found: {} 不存在", selection.change_set_id))?;
+    if record.version != selection.version
+        || record.proposal_fingerprint() != selection.proposal_fingerprint
+    {
+        return Err("proposal_stale: 提案版本或指纹已变化，请刷新后再修改".into());
+    }
+    if record.state != "staged" {
+        return Err(format!(
+            "proposal_not_staged: {}@{} 当前为 {}，仅可修改 staged 提案",
+            record.change_set_id, record.version, record.state
+        ));
+    }
+
+    let (next_proposal, cls) = apply_item_amendment_to_proposal(
+        &record.change_set_id,
+        record.version,
+        &record.proposal,
+        record.proposal_fingerprint(),
+        &local_ref,
+        &edited_item,
+    )
+    .map_err(|error| error.to_string())?;
+
+    let validated = validate_proposal_amendment(
+        root,
+        investigation_id,
+        &record.round_id,
+        ACTOR,
+        next_proposal,
+    )
+    .map_err(|error| error.message)?;
+
+    let object_id = resolve_amended_object_id(&record, &local_ref, &edited_item);
+    let (retargeted_dependents, blocked_dependents) = preview_dependent_impact(
+        &store,
+        investigation_id,
+        &record.change_set_id,
+        record.version,
+        &object_id,
+        cls.identity_changed,
+    )?;
+
+    Ok(AmendItemPreview {
+        status: if validated.blocked {
+            "blocked".into()
+        } else {
+            "staged".into()
+        },
+        local_ref: cls.local_ref,
+        object_id,
+        kind: cls.kind,
+        op: cls.op,
+        identity_changed: cls.identity_changed,
+        diffs: cls.diffs,
+        diagnostics: validated.diagnostics,
+        retargeted_dependents,
+        blocked_dependents,
+    })
+}
+
+/// Validates and atomically persists a user-amended `v + 1` (`proposed_by = "user:amend"`)
+/// for one staged item (R4 / Slice 5). Rejects blocked edits without mutating the queue.
+pub fn amend_item(
+    root: &Path,
+    investigation_id: &str,
+    selection: ChangeSetSelection,
+    local_ref: String,
+    edited_item: Value,
+    reason: Option<String>,
+) -> Result<AmendItemReceipt, String> {
+    let mut store = open_store(root)?;
+    let (record, _) = store
+        .proposed_change(investigation_id, &selection.change_set_id, None)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("proposal_not_found: {} 不存在", selection.change_set_id))?;
+    if record.version != selection.version
+        || record.proposal_fingerprint() != selection.proposal_fingerprint
+    {
+        return Err("proposal_stale: 提案版本或指纹已变化，请刷新后再修改".into());
+    }
+    if record.state != "staged" {
+        return Err(format!(
+            "proposal_not_staged: {}@{} 当前为 {}，仅可修改 staged 提案",
+            record.change_set_id, record.version, record.state
+        ));
+    }
+
+    let (next_proposal, cls) = apply_item_amendment_to_proposal(
+        &record.change_set_id,
+        record.version,
+        &record.proposal,
+        record.proposal_fingerprint(),
+        &local_ref,
+        &edited_item,
+    )
+    .map_err(|error| error.to_string())?;
+
+    let mut validated = validate_proposal_amendment(
+        root,
+        investigation_id,
+        &record.round_id,
+        ACTOR,
+        next_proposal,
+    )
+    .map_err(|error| error.message)?;
+
+    if validated.blocked {
+        let messages: Vec<&str> = validated
+            .diagnostics
+            .iter()
+            .filter(|d| d.get("level").and_then(Value::as_str) == Some("error"))
+            .filter_map(|d| d.get("message").and_then(Value::as_str))
+            .collect();
+        return Err(format!(
+            "amendment_blocked: {}",
+            if messages.is_empty() {
+                "校验未通过".to_owned()
+            } else {
+                messages.join("；")
+            }
+        ));
+    }
+
+    let object_id = resolve_amended_object_id(&record, &local_ref, &edited_item);
+    let now_ts = decided_at();
+    let trimmed_reason = reason
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let summary = ItemAmendmentSummary {
+        amended_by: ACTOR.to_owned(),
+        from_version: record.version,
+        local_ref: cls.local_ref.clone(),
+        object_id: object_id.clone(),
+        kind: cls.kind.clone(),
+        op: cls.op.clone(),
+        identity_changed: cls.identity_changed,
+        reason: trimmed_reason,
+        diffs: cls.diffs.clone(),
+        amended_at: now_ts.clone(),
+    };
+    let merged_map = merge_user_amendments(&record.result, &summary);
+    if let Some(obj) = validated.record.result.as_object_mut() {
+        obj.insert(
+            "amendment".into(),
+            serde_json::to_value(&summary).map_err(|error| error.to_string())?,
+        );
+        if !merged_map.is_empty() {
+            obj.insert("user_amendments".into(), Value::Object(merged_map));
+        }
+    }
+
+    let req = AmendChangeSetRequest {
+        investigation_id: investigation_id.to_owned(),
+        selection: selection.store_ref(),
+        successor: validated.record,
+        dependencies: validated.dependencies,
+        amended_object_id: object_id.clone(),
+        identity_changed: cls.identity_changed,
+        amended_at: now_ts,
+    };
+    let outcome = store
+        .amend_change_set_version(&req)
+        .map_err(|error| error.to_string())?;
+
+    Ok(AmendItemReceipt {
+        change_set_id: selection.change_set_id,
+        version: outcome.version,
+        proposal_fingerprint: outcome.proposal_fingerprint,
+        local_ref: cls.local_ref,
+        object_id,
+        identity_changed: cls.identity_changed,
+        diffs: cls.diffs,
+        diagnostics: validated.diagnostics,
+        retargeted_dependents: outcome
+            .retargeted_dependents
+            .into_iter()
+            .map(|(change_set_id, version)| DependencyView {
+                change_set_id,
+                version,
+                referenced_ids: Vec::new(),
+            })
+            .collect(),
+        blocked_dependents: outcome
+            .blocked_dependents
+            .into_iter()
+            .map(|(change_set_id, version)| DependencyView {
+                change_set_id,
+                version,
+                referenced_ids: Vec::new(),
+            })
+            .collect(),
+    })
+}
+
 /// A single accept is a batch of one.
 #[tauri::command]
 pub async fn accept_change_set_batch(
@@ -1611,17 +1930,19 @@ pub async fn accept_change_set_batch(
     selections: Vec<ChangeSetSelection>,
     base_commit: Option<String>,
     batch_plan_fingerprint: String,
+    batch_mode: Option<bool>,
     desktop: State<'_, DesktopState>,
     sandbox: State<'_, SandboxState>,
 ) -> Result<BatchReceipt, String> {
     let root = workspace_for(&desktop, &sandbox, &investigation_id).await?;
     blocking(move || {
-        accept_batch(
+        accept_batch_with_mode(
             &root,
             &investigation_id,
             selections,
             base_commit,
             batch_plan_fingerprint,
+            batch_mode,
         )
     })
     .await
@@ -1695,6 +2016,46 @@ pub async fn reject_change_set_items(
             rejected_refs,
             reason,
             cascade_external,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_amend_change_set_item(
+    investigation_id: String,
+    selection: ChangeSetSelection,
+    local_ref: String,
+    edited_item: Value,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<AmendItemPreview, String> {
+    let root = workspace_for(&desktop, &sandbox, &investigation_id).await?;
+    blocking(move || {
+        preview_amend_item(&root, &investigation_id, selection, local_ref, edited_item)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn amend_change_set_item(
+    investigation_id: String,
+    selection: ChangeSetSelection,
+    local_ref: String,
+    edited_item: Value,
+    reason: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<AmendItemReceipt, String> {
+    let root = workspace_for(&desktop, &sandbox, &investigation_id).await?;
+    blocking(move || {
+        amend_item(
+            &root,
+            &investigation_id,
+            selection,
+            local_ref,
+            edited_item,
+            reason,
         )
     })
     .await
@@ -5527,5 +5888,425 @@ mod tests {
         );
         // Formal equivalence transport remains intact.
         assert_eq!(obj(&snap2, &t_seq_id).lifecycle, "active");
+    }
+
+    #[test]
+    fn r4_user_amendment_dependencies_ownership_d18_warning_and_review_delta() {
+        let fx = fixture();
+        let quote = "第一段内容。";
+        let start = MD.find(quote).unwrap() as u64;
+        let end = start + quote.len() as u64;
+
+        // Proposal A: creates theory, declaration (e.decl), and representation_core (r.fps).
+        let prop_a = propose(
+            &fx,
+            json!({
+                "request_id": "r4-a",
+                "rationale": "【表示建模】建立共享定理与表示核",
+                "target_object": "e.decl",
+                "serves": "exploration",
+                "proposed_objects": [
+                    { "local_ref": "sp.1", "kind": "source_span", "op": "create",
+                      "payload": { "artifact_id": fx.md, "md_byte_range": { "start": start, "end": end }, "granularity": "inline", "quote": quote } },
+                    { "local_ref": "u.1", "kind": "source_unit", "op": "create",
+                      "payload": { "kind": "statement", "display_title": "几何级数", "parent": null, "source_spans": ["$new:sp.1"], "completeness": "complete" } },
+                    { "local_ref": "e.th", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "theory", "preferred_labels": [{ "lang": "zh", "label": "形式幂级数" }, { "lang": "en", "label": "FPS" }], "aliases": ["OGF"] } },
+                    { "local_ref": "e.decl", "kind": "semantic_entity", "op": "create",
+                      "payload": { "semantic_kind": "declaration", "home_theory": "$new:e.th",
+                                   "preferred_labels": [{ "lang": "zh", "label": "几何级数恒等式" }, { "lang": "en", "label": "Geometric series" }],
+                                   "plain_label": "原白话名",
+                                   "declaration": { "declaration_kind": "theorem", "statement": { "text": "$\\sum x^n = 1/(1-x)$" } } } },
+                    { "local_ref": "r.fps", "kind": "representation_core", "op": "create",
+                      "payload": { "home_theory": "$new:e.th",
+                                   "preferred_labels": [{ "lang": "zh", "label": "形式幂级数" }, { "lang": "en", "label": "FPS" }],
+                                   "plain_label": "幂级数核",
+                                   "carrier": { "text": "$\\mathbb{Q}[[x]]$" } } }
+                ]
+            }),
+        );
+        assert_eq!(prop_a["status"], "staged", "{prop_a}");
+        let cs_a = prop_a["change_set_id"].as_str().unwrap().to_owned();
+        let e_decl_id = staged_id(&prop_a, "e.decl");
+        let r_fps_id = staged_id(&prop_a, "r.fps");
+        let u1_id = staged_id(&prop_a, "u.1");
+
+        // Proposal B depends ONLY on e.decl; Proposal C depends ONLY on r.fps.
+        let prop_b = propose(
+            &fx,
+            json!({
+                "request_id": "r4-b",
+                "rationale": "【跨书对齐】引用共享定理",
+                "serves": "exploration",
+                "proposed_objects": [
+                    { "local_ref": "d.b", "kind": "debt", "op": "create",
+                      "payload": { "debt_kind": "assumption_debt", "attached_to": e_decl_id, "status": "open", "obligation": "确认收敛域", "quantifier": "|x|<1", "failure_mode": "theorem" } }
+                ]
+            }),
+        );
+        assert_eq!(prop_b["status"], "staged", "{prop_b}");
+        let cs_b = prop_b["change_set_id"].as_str().unwrap().to_owned();
+
+        let prop_c = propose(
+            &fx,
+            json!({
+                "request_id": "r4-c",
+                "rationale": "【表示建模】挂在表示核上的欠账",
+                "serves": "exploration",
+                "proposed_objects": [
+                    { "local_ref": "d.c", "kind": "debt", "op": "create",
+                      "payload": { "debt_kind": "assumption_debt", "attached_to": r_fps_id, "status": "open", "obligation": "核对环特征", "quantifier": "char=0", "failure_mode": "statement" } }
+                ]
+            }),
+        );
+        assert_eq!(prop_c["status"], "staged", "{prop_c}");
+        let cs_c = prop_c["change_set_id"].as_str().unwrap().to_owned();
+
+        // 1. Whitelist amendment on e.decl (`plain_label`) -> v2 (`user:amend`);
+        //    BOTH B and C stay `staged` and retarget to A@v2!
+        let queue1 = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let view_a1 = queue1
+            .items
+            .iter()
+            .find(|i| i.change_set_id == cs_a)
+            .unwrap();
+        let mut edited_decl = view_a1.proposal["proposed_objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["local_ref"] == "e.decl")
+            .unwrap()
+            .clone();
+        edited_decl["payload"]["plain_label"] = json!("用户改过的白话名");
+
+        let preview_wl = preview_amend_item(
+            &fx.root,
+            INV,
+            ChangeSetSelection {
+                change_set_id: cs_a.clone(),
+                version: 1,
+                proposal_fingerprint: view_a1.proposal_fingerprint.clone(),
+            },
+            "e.decl".into(),
+            edited_decl.clone(),
+        )
+        .unwrap();
+        assert_eq!(preview_wl.status, "staged");
+        assert!(!preview_wl.identity_changed);
+        assert_eq!(preview_wl.retargeted_dependents.len(), 2);
+        assert!(preview_wl.blocked_dependents.is_empty());
+
+        let amend_v2 = amend_item(
+            &fx.root,
+            INV,
+            ChangeSetSelection {
+                change_set_id: cs_a.clone(),
+                version: 1,
+                proposal_fingerprint: view_a1.proposal_fingerprint.clone(),
+            },
+            "e.decl".into(),
+            edited_decl,
+            Some("改用更直观的白话名".into()),
+        )
+        .unwrap();
+        assert_eq!(amend_v2.version, 2);
+        assert!(!amend_v2.identity_changed);
+        assert_eq!(amend_v2.retargeted_dependents.len(), 2);
+        assert!(amend_v2.blocked_dependents.is_empty());
+
+        let queue2 = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let view_a2 = queue2
+            .items
+            .iter()
+            .find(|i| i.change_set_id == cs_a)
+            .unwrap();
+        assert_eq!(view_a2.version, 2);
+        assert_eq!(view_a2.proposed_by, "user:amend");
+        assert_eq!(
+            queue2
+                .items
+                .iter()
+                .find(|i| i.change_set_id == cs_b)
+                .unwrap()
+                .state,
+            "staged"
+        );
+        assert_eq!(
+            queue2
+                .items
+                .iter()
+                .find(|i| i.change_set_id == cs_c)
+                .unwrap()
+                .state,
+            "staged"
+        );
+
+        // 2. Identity-field amendment on r.fps (`carrier`) -> v3 (`user:amend`);
+        //    C (references r.fps) turns `blocked` (`dependency_identity_amended`),
+        //    while B (only references e.decl) stays `staged` on v3!
+        let mut edited_rep = view_a2.proposal["proposed_objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["local_ref"] == "r.fps")
+            .unwrap()
+            .clone();
+        edited_rep["payload"]["carrier"] = json!({ "text": "$\\mathbb{C}[[x]]$" });
+
+        let amend_v3 = amend_item(
+            &fx.root,
+            INV,
+            ChangeSetSelection {
+                change_set_id: cs_a.clone(),
+                version: 2,
+                proposal_fingerprint: view_a2.proposal_fingerprint.clone(),
+            },
+            "r.fps".into(),
+            edited_rep,
+            Some("扩到复系数形式幂级数".into()),
+        )
+        .unwrap();
+        assert_eq!(amend_v3.version, 3);
+        assert!(amend_v3.identity_changed);
+        assert_eq!(amend_v3.blocked_dependents.len(), 1);
+        assert_eq!(amend_v3.blocked_dependents[0].change_set_id, cs_c);
+        assert_eq!(amend_v3.retargeted_dependents.len(), 1);
+        assert_eq!(amend_v3.retargeted_dependents[0].change_set_id, cs_b);
+
+        let queue3 = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let view_c = queue3
+            .items
+            .iter()
+            .find(|i| i.change_set_id == cs_c)
+            .unwrap();
+        assert_eq!(view_c.state, "blocked");
+        assert!(
+            view_c.result["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "dependency_identity_amended")
+        );
+        let view_b = queue3
+            .items
+            .iter()
+            .find(|i| i.change_set_id == cs_b)
+            .unwrap();
+        assert_eq!(view_b.state, "staged");
+        let view_a3 = queue3
+            .items
+            .iter()
+            .find(|i| i.change_set_id == cs_a)
+            .unwrap();
+
+        // 3. Pending amendment shows up in `mathscape.review_delta` before acceptance too.
+        let state_dir = fx.root.join(".r4-state");
+        let store_pre = open_store(&fx.root).unwrap();
+        let (pre_note, pre_cursor) =
+            crate::review_delta::build_note(&store_pre, INV, &state_dir, "d1")
+                .expect("pending amendment delta expected");
+        assert!(
+            pre_note.text.contains("pending_amendments"),
+            "{}",
+            pre_note.text
+        );
+        assert!(
+            pre_note.text.contains("扩到复系数形式幂级数"),
+            "{}",
+            pre_note.text
+        );
+        crate::review_delta::save_cursor(&state_dir, "d1", &pre_cursor);
+        assert!(crate::review_delta::build_note(&store_pre, INV, &state_dir, "d1").is_none());
+        drop(store_pre);
+
+        // Partial accept u.1 + e.decl -> v4 (`system:split`) keeps user-amended r.fps!
+        let plan_part = plan_items(
+            &fx.root,
+            INV,
+            ChangeSetSelection {
+                change_set_id: cs_a.clone(),
+                version: 3,
+                proposal_fingerprint: view_a3.proposal_fingerprint.clone(),
+            },
+            vec!["u.1".into(), "e.decl".into()],
+        )
+        .unwrap();
+        let acc_part = accept_items(
+            &fx.root,
+            INV,
+            ChangeSetSelection {
+                change_set_id: cs_a.clone(),
+                version: 3,
+                proposal_fingerprint: view_a3.proposal_fingerprint.clone(),
+            },
+            vec!["u.1".into(), "e.decl".into()],
+            plan_part.base_commit,
+            plan_part.plan_fingerprint,
+        )
+        .unwrap();
+        assert_eq!(acc_part.split_version, Some(4));
+
+        // Verify ownership provenance:
+        // - u.1 (untouched): accepted_as_proposed
+        // - e.decl (user-amended): accepted_with_amendment with amended_fields = ["plain_label"]
+        let store = open_store(&fx.root).unwrap();
+        let own_u1 = store.map_object_ownership(&u1_id).unwrap().unwrap();
+        assert_eq!(own_u1.decision_mode, "accepted_as_proposed");
+        assert!(own_u1.amended_fields.is_empty());
+        let own_decl = store.map_object_ownership(&e_decl_id).unwrap().unwrap();
+        assert_eq!(own_decl.decision_mode, "accepted_with_amendment");
+        assert_eq!(own_decl.amended_fields, vec!["plain_label"]);
+
+        // Batch accept B with batch_mode = Some(true) -> d.b recorded as batch_accepted!
+        let d_b_id = staged_id(&prop_b, "d.b");
+        let b_sel = ChangeSetSelection {
+            change_set_id: cs_b.clone(),
+            version: view_b.version,
+            proposal_fingerprint: view_b.proposal_fingerprint.clone(),
+        };
+        let b_plan = plan_batch(&fx.root, INV, vec![b_sel.clone()]).unwrap();
+        accept_batch_with_mode(
+            &fx.root,
+            INV,
+            vec![b_sel],
+            b_plan.base_commit,
+            b_plan.batch_plan_fingerprint,
+            Some(true),
+        )
+        .unwrap();
+        let own_db = store.map_object_ownership(&d_b_id).unwrap().unwrap();
+        assert_eq!(own_db.decision_mode, "batch_accepted");
+
+        // Reject C with a reason.
+        discard(
+            &fx.root,
+            INV,
+            vec![ChangeSetSelection {
+                change_set_id: cs_c.clone(),
+                version: view_c.version,
+                proposal_fingerprint: view_c.proposal_fingerprint.clone(),
+            }],
+            false,
+            Some("改了复系数后不再需要这条欠账".into()),
+        )
+        .unwrap();
+
+        // Check v4 (`system:split` remainder holding user-amended r.fps) triggers D18 Path A when Agent supersedes and reverts `carrier`!
+        let queue4 = list_queue(&fx.root, INV, Default::default()).unwrap();
+        let view_a4 = queue4
+            .items
+            .iter()
+            .find(|i| i.change_set_id == cs_a)
+            .unwrap();
+        assert_eq!(view_a4.version, 4);
+        assert_eq!(view_a4.proposed_by, "system:split");
+        let mut sup_v5 = view_a4.proposal.clone();
+        sup_v5["request_id"] = json!("r4-a-agent-reverts-carrier");
+        sup_v5["supersedes"] = json!({
+            "change_set_id": cs_a,
+            "version": 4,
+            "proposal_fingerprint": view_a4.proposal_fingerprint,
+        });
+        for item in sup_v5["proposed_objects"].as_array_mut().unwrap() {
+            if item["local_ref"] == "r.fps" {
+                item["payload"]["carrier"] = json!({ "text": "$\\mathbb{Q}[[x]]$" });
+            }
+        }
+        let res_path_a = propose(&fx, sup_v5);
+        assert_eq!(res_path_a["status"], "staged", "{res_path_a}");
+        assert!(
+            res_path_a["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["level"] == "warn" && d["code"] == "overrides_user_amendment"),
+            "{res_path_a}"
+        );
+
+        // 4. D18 Path B: Agent edits accepted `e.decl`:
+        //    - editing unrelated field `aliases` -> NO `overrides_user_amendment` warning;
+        //    - editing user-amended field `plain_label` -> `warn: overrides_user_amendment`!
+        let head = store.map_edit_snapshot().unwrap();
+        let decl_rev = head
+            .objects
+            .iter()
+            .find(|o| o.object_id == e_decl_id)
+            .unwrap()
+            .revision
+            .clone();
+        let safe_edit = propose(
+            &fx,
+            json!({
+                "request_id": "r4-edit-unrelated",
+                "rationale": "【概念/定理升格】仅补同义词",
+                "serves": "exploration",
+                "proposed_objects": [{
+                    "local_ref": "ed.alias",
+                    "kind": "semantic_entity",
+                    "op": "edit",
+                    "target_id": e_decl_id,
+                    "expected_revision": decl_rev,
+                    "changes": { "aliases": ["geom_series"] }
+                }]
+            }),
+        );
+        assert_eq!(safe_edit["status"], "staged", "{safe_edit}");
+        assert!(
+            !safe_edit["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "overrides_user_amendment"),
+            "{safe_edit}"
+        );
+
+        let override_edit = propose(
+            &fx,
+            json!({
+                "request_id": "r4-edit-override",
+                "rationale": "【概念/定理升格】改回白话名",
+                "serves": "exploration",
+                "proposed_objects": [{
+                    "local_ref": "ed.plain",
+                    "kind": "semantic_entity",
+                    "op": "edit",
+                    "target_id": e_decl_id,
+                    "expected_revision": decl_rev,
+                    "changes": { "plain_label": { "action": "set", "value": "改回旧白话名" } }
+                }]
+            }),
+        );
+        assert_eq!(override_edit["status"], "staged", "{override_edit}");
+        assert!(
+            override_edit["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["level"] == "warn"
+                    && d["code"] == "overrides_user_amendment"
+                    && d["local_ref"] == "ed.plain"),
+            "{override_edit}"
+        );
+
+        // 5. Incremental `mathscape.review_delta`:
+        //    - Next build returns ONLY the newly arrived decisions (with amendment diff + rejection reason);
+        //    - Saving cursor makes immediate next build return None (zero duplicate noise).
+        let (note1, cursor1) =
+            crate::review_delta::build_note(&store, INV, &state_dir, "d1").expect("delta expected");
+        assert_eq!(note1.key, "mathscape.review_delta");
+        assert!(
+            note1.text.contains("accepted_with_amendment"),
+            "{}",
+            note1.text
+        );
+        assert!(note1.text.contains("batch_accepted"), "{}", note1.text);
+        assert!(note1.text.contains("用户改过的白话名"), "{}", note1.text);
+        assert!(
+            note1.text.contains("改了复系数后不再需要这条欠账"),
+            "{}",
+            note1.text
+        );
+        crate::review_delta::save_cursor(&state_dir, "d1", &cursor1);
+        assert!(crate::review_delta::build_note(&store, INV, &state_dir, "d1").is_none());
     }
 }
