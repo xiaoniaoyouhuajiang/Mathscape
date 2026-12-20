@@ -275,7 +275,7 @@ export class InquiryDock {
     });
     this.panel.addEventListener("focusout", () => {
       setTimeout(() => {
-        if (!this.refreshPending || this.isEditing()) return;
+        if (!this.refreshPending || this.hasActivePanelControl()) return;
         this.refreshPending = false;
         void this.reload();
       }, 0);
@@ -286,6 +286,12 @@ export class InquiryDock {
     const active = document.activeElement as HTMLElement | null;
     if (!active || !this.panel.contains(active)) return false;
     return active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable;
+  }
+
+  private hasActivePanelControl(): boolean {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !this.panel.contains(active)) return false;
+    return active === this.panel || active.tagName === "BUTTON" || this.isEditing();
   }
 
   get isOpen(): boolean {
@@ -346,7 +352,7 @@ export class InquiryDock {
 
   /** Re-reads the board (a listening round may have added feedback). */
   refresh(): void {
-    if (this.isEditing()) { this.refreshPending = true; return; }
+    if (this.hasActivePanelControl()) { this.refreshPending = true; return; }
     if (this.investigationId && this.board) void this.reload();
   }
 
@@ -405,7 +411,7 @@ export class InquiryDock {
     if (changed) this.extras.onOpenChange?.(open);
   }
 
-  private async reload(): Promise<void> {
+  private async reload(force = false): Promise<void> {
     const investigation = this.investigationId;
     try {
       const board = await listInquiries(investigation);
@@ -419,6 +425,11 @@ export class InquiryDock {
     if (this.focused && !this.board.inquiries.some(item => item.inquiry_id === this.focused)) this.setFocus(null, false);
     // Keep an open lens in step with new proposals and receipts.
     if (this.lensId) this.setLens(this.board.inquiries.find(item => item.inquiry_id === this.lensId) ?? null, true);
+    if (!force && this.isEditing()) {
+      this.refreshPending = true;
+      this.renderCapsule(false);
+      return;
+    }
     this.render();
     this.renderCapsule(false);
   }
@@ -428,7 +439,7 @@ export class InquiryDock {
     this.busy = true;
     try {
       await work();
-      await this.reload();
+      await this.reload(true);
       return true;
     } catch (error) {
       this.toast(errorMessage(error), "error");
