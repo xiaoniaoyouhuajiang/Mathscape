@@ -45,6 +45,7 @@ import {
   type ReceiptGroup,
 } from "./model";
 import { offerCard, RoutePanel } from "./route-panel";
+import { WorkingClaimPanel } from "./working-claim";
 import { newRoute, type RouteOffer } from "./study-route";
 import "./inline.css";
 
@@ -164,6 +165,8 @@ export class InquiryDock {
   readonly panel = el("section", "inquiry-inline");
   /** Focus capsule; mount it right above the composer input. */
   readonly capsule = el("div", "inquiry-focus-slot");
+  private readonly capsuleInner = el("div", "inquiry-focus-inner");
+  private readonly claimBarSlot = el("div", "working-claim-slot");
   private readonly inner = el("div", "inquiry-inline-inner");
   private investigationId: string | null = null;
   private board: InquiryBoard | null = null;
@@ -193,6 +196,7 @@ export class InquiryDock {
   private refreshPending = false;
   private pendingPress: AbortController | null = null;
   private routes: RoutePanel | null = null;
+  private claims: WorkingClaimPanel | null = null;
 
   routeSuggestion(offer: RouteOffer): HTMLElement | null {
     if (!this.investigationId) return null;
@@ -247,6 +251,7 @@ export class InquiryDock {
     this.panel.tabIndex = -1;
     this.panel.setAttribute("aria-label", t("inquiry.panel.title"));
     this.panel.append(this.inner);
+    this.capsule.append(this.capsuleInner, this.claimBarSlot);
     this.setOpen(false);
     this.toggleButton.setAttribute("aria-controls", this.panel.id);
     this.panel.addEventListener("keydown", event => {
@@ -271,6 +276,7 @@ export class InquiryDock {
       this.refresh();
     });
     this.panel.addEventListener("focusout", () => this.flushAfterInteraction());
+    this.claimBarSlot.addEventListener("focusout", () => this.flushAfterInteraction());
     // WebKit can focus the panel instead of a pressed button. Keep the target
     // alive through click, but don't treat focus on the panel as ongoing input.
     this.panel.addEventListener("pointerdown", event => {
@@ -301,8 +307,9 @@ export class InquiryDock {
   private hasActivePanelControl(): boolean {
     if (this.pendingPress) return true;
     const active = document.activeElement;
-    return active instanceof HTMLElement && this.panel.contains(active) &&
-      (active.matches("textarea, input, select, button") || active.isContentEditable);
+    return active instanceof HTMLElement
+      && (this.panel.contains(active) || this.claimBarSlot.contains(active))
+      && (active.matches("textarea, input, select, button") || active.isContentEditable);
   }
 
   get isOpen(): boolean {
@@ -384,6 +391,24 @@ export class InquiryDock {
       if (id) this.inner.querySelector(".route-list")?.scrollIntoView({ block: "nearest" });
     }) : null;
     this.routes = panel;
+    const claimsPanel: WorkingClaimPanel | null = investigationId ? new WorkingClaimPanel(investigationId, {
+      onChanged: () => {
+        if (this.claims !== claimsPanel) return;
+        this.renderClaimBar();
+        if (this.isOpen) this.render();
+      },
+      onPromote: (prompt, inquiryId) => {
+        this.setFocus(inquiryId, true);
+        this.collapse(false);
+        this.extras.onAskPrompt?.(prompt, inquiryId);
+      },
+      onFocusInquiry: inquiryId => {
+        this.setFocus(inquiryId, true);
+        this.collapse(true);
+      },
+      toast: this.toast,
+    }) : null;
+    this.claims = claimsPanel;
     this.board = null;
     this.draft = null;
     this.curationDraft = null;
@@ -452,6 +477,10 @@ export class InquiryDock {
     if (this.lensId) this.setLens(this.board.inquiries.find(item => item.inquiry_id === this.lensId) ?? null, true);
     this.render();
     this.renderCapsule(false);
+    if (this.claims) {
+      if (this.focused) void this.claims.load(this.focused);
+      if (this.expandedId && this.expandedId !== this.focused) void this.claims.load(this.expandedId);
+    }
   }
 
   private async run(work: () => Promise<unknown>): Promise<boolean> {
@@ -476,6 +505,7 @@ export class InquiryDock {
       else localStorage.removeItem(FOCUS_KEY + this.investigationId);
     }
     this.renderCapsule(pulse);
+    if (inquiryId && this.claims) void this.claims.load(inquiryId);
     if (this.isOpen) this.render();
   }
 
@@ -535,7 +565,8 @@ export class InquiryDock {
     this.capsule.classList.toggle("is-visible", view !== null);
     if (!view) {
       this.capsuleKey = null;
-      this.capsule.replaceChildren();
+      this.capsuleInner.replaceChildren();
+      this.claimBarSlot.replaceChildren();
       return;
     }
     const { parentLabel, label } = focusCapsuleParts(view, this.board?.inquiries ?? []);
@@ -543,40 +574,48 @@ export class InquiryDock {
     const lensOn = this.lensId === view.inquiry_id;
     const eyebrow = t("inquiry.focus.eyebrow");
     const key = JSON.stringify([eyebrow, view.inquiry_id, parentLabel ?? "", shortLabel, view.mode, lensOn]);
-    if (!pulse && this.capsuleKey === key && this.capsule.firstElementChild) return;
-    this.capsuleKey = key;
-    const capsule = el("div", "inquiry-focus-capsule");
-    capsule.setAttribute("role", "group");
-    capsule.setAttribute("aria-label", t("inquiry.focus.label"));
-    const main = button("", "inquiry-focus-main", () => void this.expand());
-    main.title = t("inquiry.focus.switch");
-    main.append(el("span", "inquiry-focus-eyebrow", eyebrow));
-    if (parentLabel) {
+    if (pulse || this.capsuleKey !== key || !this.capsuleInner.firstElementChild) {
+      this.capsuleKey = key;
+      const capsule = el("div", "inquiry-focus-capsule");
+      capsule.setAttribute("role", "group");
+      capsule.setAttribute("aria-label", t("inquiry.focus.label"));
+      const main = button("", "inquiry-focus-main", () => void this.expand());
+      main.title = t("inquiry.focus.switch");
+      main.append(el("span", "inquiry-focus-eyebrow", eyebrow));
+      if (parentLabel) {
+        main.append(
+          el("span", "inquiry-focus-parent", parentLabel),
+          el("span", "inquiry-focus-sep", "/"),
+        );
+      }
       main.append(
-        el("span", "inquiry-focus-parent", parentLabel),
-        el("span", "inquiry-focus-sep", "/"),
+        el("span", "inquiry-focus-text", shortLabel),
+        el("span", `inquiry-mode-chip mode-${view.mode}`, modeLabel(view.mode)),
       );
+      const lens = button(t("inquiry.lens.capsule"), `inquiry-focus-lens${lensOn ? " is-on" : ""}`, () => {
+        const current = this.focusedView();
+        if (current) this.toggleLens(current);
+      });
+      lens.setAttribute("aria-pressed", String(lensOn));
+      lens.title = lensOn ? t("inquiry.lens.hide") : t("inquiry.lens.showTitle");
+      const clear = button("×", "inquiry-focus-clear", () => this.setFocus(null, false));
+      clear.setAttribute("aria-label", t("inquiry.focus.clear"));
+      clear.title = t("inquiry.focus.clear");
+      capsule.append(main, lens, clear);
+      this.capsuleInner.replaceChildren(capsule);
+      if (pulse) {
+        capsule.classList.add("is-pulsing");
+        capsule.addEventListener("animationend", () => capsule.classList.remove("is-pulsing"), { once: true });
+      }
     }
-    main.append(
-      el("span", "inquiry-focus-text", shortLabel),
-      el("span", `inquiry-mode-chip mode-${view.mode}`, modeLabel(view.mode)),
-    );
-    const lens = button(t("inquiry.lens.capsule"), `inquiry-focus-lens${lensOn ? " is-on" : ""}`, () => {
-      const current = this.focusedView();
-      if (current) this.toggleLens(current);
-    });
-    lens.setAttribute("aria-pressed", String(lensOn));
-    lens.title = lensOn ? t("inquiry.lens.hide") : t("inquiry.lens.showTitle");
-    const clear = button("×", "inquiry-focus-clear", () => this.setFocus(null, false));
-    clear.setAttribute("aria-label", t("inquiry.focus.clear"));
-    clear.title = t("inquiry.focus.clear");
-    capsule.append(main, lens, clear);
-    this.capsule.replaceChildren(el("div", "inquiry-focus-inner"));
-    this.capsule.firstElementChild!.append(capsule);
-    if (pulse) {
-      capsule.classList.add("is-pulsing");
-      capsule.addEventListener("animationend", () => capsule.classList.remove("is-pulsing"), { once: true });
-    }
+    this.renderClaimBar();
+  }
+
+  private renderClaimBar(): void {
+    const view = this.focusedView();
+    const bar = this.claims?.focusBar(view) ?? null;
+    if (bar) this.claimBarSlot.replaceChildren(bar);
+    else this.claimBarSlot.replaceChildren();
   }
 
   private render(): void {
@@ -797,6 +836,7 @@ export class InquiryDock {
     const experiments = this.experimentsSection(inquiry);
     if (experiments) details.append(experiments);
     if (this.routes) details.append(this.routes.section(inquiry));
+    if (this.claims) details.append(this.claims.section(inquiry));
     details.append(this.receiptSection(inquiry), this.resolveSection(inquiry));
     return details;
   }

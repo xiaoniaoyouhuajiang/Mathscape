@@ -1603,6 +1603,69 @@ extraCommands.set("open_study_reading", args => {
   if (!bytes) throw new Error("unavailable");
   return bytes.slice(0);
 });
+type TestWorkingClaim = import("../src/inquiry/working-claim").WorkingClaim;
+const workingClaims = new Map<string, TestWorkingClaim>();
+extraCommands.set("list_working_claims", args => structuredClone([...workingClaims.entries()]
+  .filter(([key, claim]) => key.startsWith(`${args.investigationId}/`) && claim.inquiry_id === args.inquiryId)
+  .map(([, claim]) => claim)));
+extraCommands.set("apply_working_claim_action", args => {
+  const inv = String(args.investigationId ?? "");
+  const action = args.action as Record<string, unknown>;
+  const now = new Date().toISOString();
+  if (action.kind === "create") {
+    const inquiryId = String(action.inquiry_id);
+    for (const [k, existing] of workingClaims) {
+      if (k.startsWith(`${inv}/`) && existing.inquiry_id === inquiryId) existing.is_active = false;
+    }
+    const id = `mathscape:working-claim/${Math.random().toString(16).slice(2, 14)}`;
+    const claim: TestWorkingClaim = {
+      claim_id: id,
+      inquiry_id: inquiryId,
+      status: "sketching",
+      is_active: true,
+      user_claim: String(action.user_claim ?? ""),
+      agent_mirror: null,
+      active_probe: null,
+      probe_evidence_ref: null,
+      gap_note: null,
+      ink_ref: (action.ink_ref as TestWorkingClaim["ink_ref"]) ?? null,
+      history: [{ at: now, actor: "user", action: "user_created", summary: "created" }],
+      promoted_change_set_id: null,
+      revision: 1,
+      created_at: now,
+      updated_at: now,
+    };
+    workingClaims.set(`${inv}/${id}`, claim);
+    return structuredClone(claim);
+  }
+  const key = `${inv}/${String(action.claim_id ?? "")}`;
+  const current = workingClaims.get(key);
+  if (!current) throw new Error(`unknown_working_claim: ${String(action.claim_id ?? "")}`);
+  if (action.kind === "correct_mirror") {
+    current.user_claim = String(action.user_claim ?? current.user_claim);
+    current.agent_mirror = null;
+    current.active_probe = null;
+    current.status = "sketching";
+    current.is_active = true;
+  } else if (action.kind === "mark_gap") {
+    current.gap_note = String(action.gap_note ?? "");
+    current.active_probe = null;
+    current.status = "agreed_gap";
+    current.is_active = true;
+  } else if (action.kind === "park") {
+    current.status = "archived";
+    current.is_active = false;
+  } else if (action.kind === "resume") {
+    for (const [k, other] of workingClaims) {
+      if (k.startsWith(`${inv}/`) && other.inquiry_id === current.inquiry_id) other.is_active = false;
+    }
+    current.status = current.active_probe ? "probing" : current.gap_note ? "agreed_gap" : "sketching";
+    current.is_active = true;
+  }
+  current.revision += 1;
+  current.updated_at = now;
+  return structuredClone(current);
+});
 extraCommands.set("list_inquiries", () => {
   const snapshot = structuredClone(inquiryBoard);
   for (const inquiry of snapshot.inquiries as Array<Record<string, unknown>>) {
