@@ -1287,6 +1287,8 @@ pub fn run() {
             inquiries::open_study_reading,
             inquiries::list_study_routes,
             inquiries::save_study_route,
+            inquiries::list_working_claims,
+            inquiries::apply_working_claim_action,
             inquiries::create_inquiry,
             inquiries::update_inquiry,
             inquiries::attach_change_set_to_inquiry,

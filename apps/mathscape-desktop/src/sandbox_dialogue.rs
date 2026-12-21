@@ -917,6 +917,35 @@ fn inquiry_focus_note(
     }
 }
 
+fn working_claim_note(
+    claim: &mathscape_store_sqlite::WorkingClaim,
+    parked_count: usize,
+) -> ContextNote {
+    let recent_history: Vec<_> = claim.history.iter().rev().take(3).rev().cloned().collect();
+    let body = json!({
+        "claim_id": claim.claim_id,
+        "inquiry_id": claim.inquiry_id,
+        "status": claim.status,
+        "revision": claim.revision,
+        "user_claim": claim.user_claim,
+        "agent_mirror": claim.agent_mirror,
+        "active_probe": claim.active_probe,
+        "probe_evidence_ref": claim.probe_evidence_ref,
+        "gap_note": claim.gap_note,
+        "ink_ref": claim.ink_ref,
+        "recent_history": recent_history,
+        "parked_count": parked_count,
+    });
+    let intro = "当前聚焦问题下有一张正在打磨的「共识状态卡」（`mathscape.working_claim`，C1 草稿层，尚未入图）。请顺着用户的最新主张、纠正或问号推进唯一最关键的 1 处检验，用 `claim.upsert` 更新此草稿；达成双向收敛时将状态设为 `converged` 并停下来等用户决定是否点「沉淀进地图」，不要擅自调用 `propose_changes`：";
+    ContextNote {
+        key: "mathscape.working_claim".to_owned(),
+        text: format!(
+            "{intro}\n{}",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        ),
+    }
+}
+
 fn format_answer_context_note(
     record: &PendingQuestionRecord,
     answer: &PendingQuestionAnswer,
@@ -1785,6 +1814,19 @@ impl SandboxDialogueState {
                         .as_deref()
                         .and_then(|pid| store.get_inquiry(pid).ok().flatten());
                     extra_notes.push(inquiry_focus_note(&inquiry, parent.as_ref()));
+                    if !is_receipt_listen
+                        && let Some(claim) = store
+                            .active_working_claim(&inquiry.inquiry_id)
+                            .map_err(|e| e.to_string())?
+                    {
+                        let parked_count = store
+                            .list_working_claims(&inquiry.inquiry_id)
+                            .map_err(|e| e.to_string())?
+                            .into_iter()
+                            .filter(|c| !c.is_active)
+                            .count();
+                        extra_notes.push(working_claim_note(&claim, parked_count));
+                    }
                 }
                 if let Some(note) = store.as_ref().and_then(|store| {
                     curation::shelf_note(store, &investigation_id, focus.as_deref())
@@ -3576,7 +3618,7 @@ mod tests {
         let record = home.session(&fx.session_id).unwrap();
         assert_eq!(record.backend, "codex");
         assert_eq!(record.tool_allowlist, sandbox_tool_allowlist());
-        assert_eq!(record.tool_allowlist.len(), 23);
+        assert_eq!(record.tool_allowlist.len(), 24);
         let export = home.export_session(&fx.session_id, None, None).unwrap();
         assert!(export.export_dir.join(EVENTS_FILE).is_file());
         drop(home);
@@ -4078,6 +4120,84 @@ mod tests {
                 .unwrap()
                 .to_string()
                 .contains("mathscape.inquiry_focus")
+        );
+    }
+
+    #[test]
+    fn focused_active_working_claim_rides_on_turn_context_and_stops_when_parked() {
+        use mathscape_store_sqlite::{
+            InquiryMode, NewInquiry, SqliteArtifactStore, UserWorkingClaimAction,
+        };
+
+        let fx = fixture("working-claim-ctx");
+        let state = dialogue(&fx, &["app-server"]);
+        let _ = send_and_wait(&state, &fx, "热身");
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let mut store = SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
+        let inq_id = "mathscape:inquiry/c1-focus";
+        store
+            .create_inquiry(
+                inq_id,
+                &NewInquiry {
+                    text: "形式幂级数和实数代值何时一致？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Perspective,
+                    parent_id: None,
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "2026-12-21T00:00:00Z",
+            )
+            .unwrap();
+        let claim = store
+            .apply_user_working_claim_action(UserWorkingClaimAction::Create {
+                inquiry_id: inq_id.into(),
+                user_claim: "两边都能在任意实数代值".into(),
+                ink_ref: None,
+            })
+            .unwrap();
+        drop(store);
+
+        let (sink, updates) = channel_sink();
+        tauri::async_runtime::block_on(state.send_focused(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "看看我这个想法对不对".into(),
+            Some(inq_id.into()),
+            sink,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates, finished);
+        let turns = logged(&fx, "codex-home", "turn/start");
+        let last = turns.last().unwrap().to_string();
+        assert!(last.contains("mathscape.working_claim"), "{last}");
+        assert!(last.contains(&claim.claim_id), "{last}");
+        assert!(last.contains("两边都能在任意实数代值"), "{last}");
+
+        // Parking the claim stops injecting `mathscape.working_claim` on subsequent turns.
+        SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
+            .unwrap()
+            .apply_user_working_claim_action(UserWorkingClaimAction::Park {
+                claim_id: claim.claim_id,
+            })
+            .unwrap();
+        let (sink2, updates2) = channel_sink();
+        tauri::async_runtime::block_on(state.send_focused(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "换个角度继续".into(),
+            Some(inq_id.into()),
+            sink2,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates2, finished);
+        let turns2 = logged(&fx, "codex-home", "turn/start");
+        assert!(
+            !turns2
+                .last()
+                .unwrap()
+                .to_string()
+                .contains("mathscape.working_claim")
         );
     }
 
