@@ -95,3 +95,9 @@
   - 清理 `SKILL.md`、`references/runtime-capabilities.md` 与 `references/creation-rules.md` 中过时的 `mathscape-mcp/21` 标注及 `emir.upsert_proof_*` / `rdtx.upsert_*` / `rdtx.attach_edge_evidence` / `rdtx.record_failure`「假定工具 / 不可用」残留，明确 19 类可写对象均已由 `propose_changes` 原生支持，12 类系统对象与 `TrustRecord` 继续锁定为只读/服务端专属；
   - 同步更新 `SKILL.md` §2 与 `runtime-capabilities.md` 中的 `workspace.search`（`transport`/`macro`/`shelf`/`semantic_kind`）、`graph.get` 读时派生字段及 `graph.neighborhood` `preset: "proof_local"`，并补齐 §4.1 全部 19 类 `staged_ids` 计数前缀；
   - 在 `SKILL.md` §4.3 / §4.4 与 `references/creation-rules.md` 补充「EMIR 新对象按需选型与三模式克制准则」及场景速查表（先写轻量 `proof(outline_only)`、双程与单向求值 `transport` 拆分、`sage.probe` → `evidence(counterexample)` 精确 `broken_guards` 闭环、按 `unblock`/`mastery`/`perspective` 控制展开深度），防止能力齐全后出现炫技式过度建图。
+
+## 仓库版变更（v0.10.20）
+
+- 对齐 `mathscape-mcp/34`（C1 手稿优先共识状态卡与轻量 F 同步）：
+  - 新增回合绑定草稿工具 `claim.upsert`（26 个工具；只写独立草稿表 `working_claims`，绝不修改正式地图），支持 `sketching | probing | agreed_gap | converged` 双向收敛与手稿快照锚定；
+  - 同步更新 `references/guided-exploration.md`、`SKILL.md` 与 `references/runtime-capabilities.md`：明确仅在聚焦问题进入搭桥/排雷/证明分支/方法沉淀且用户接话或交出手稿时开卡（模式 1 顺手锚定、倾听轮、取材轮绝不开卡），每轮单焦点 1 处检验，收敛即停等用户点击「沉淀进地图」再编译最小 EMIR 提案。

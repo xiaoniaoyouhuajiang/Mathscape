@@ -4,6 +4,7 @@
 
 mod ask;
 mod canonical;
+mod claim;
 mod curation;
 mod ensure;
 mod errata;
@@ -77,6 +78,7 @@ pub const CURATION_REQUEST: &str = "curation.request";
 pub const INGEST_PROPOSE: &str = "ingest.propose";
 pub const SKETCH_PROPOSE: &str = "sketch.propose";
 pub const SKETCH_GET: &str = "sketch.get";
+pub const CLAIM_UPSERT: &str = "claim.upsert";
 
 /// Version of the `tools/list` table (names, descriptions, input schemas)
 /// that the bundled `mathscape-worknet` skill is written against; the skill
@@ -168,7 +170,11 @@ pub const SKETCH_GET: &str = "sketch.get";
 /// `workspace.search` adds `transport` & `macro` (indexing `trigger_cues`);
 /// `graph.get` / `graph.neighborhood` adds the 3 node kinds, 13 relations,
 /// `direction_semantics`, `reuse_sites`, and derived `extension_event`.
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/33";
+/// `/34`: C1 participatory working claims (`docs/proposals/participatory-subgraph-v0.1.md` §4):
+/// adds round-bound draft-only `claim.upsert` (26 tools) for creating and updating
+/// the single active `WorkingClaim` per inquiry (`sketching | probing | agreed_gap | converged`)
+/// without touching formal `map_objects`.
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/34";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -200,7 +206,7 @@ pub fn tool_table_fingerprint() -> String {
 }
 
 /// Stable `tools/list` order. New tools are appended; existing entries stay put.
-pub const TOOL_NAMES: [&str; 25] = [
+pub const TOOL_NAMES: [&str; 26] = [
     WORKSPACE_SEARCH,
     MATERIAL_READ,
     MATERIAL_GREP,
@@ -226,6 +232,7 @@ pub const TOOL_NAMES: [&str; 25] = [
     INGEST_PROPOSE,
     SKETCH_PROPOSE,
     SKETCH_GET,
+    CLAIM_UPSERT,
 ];
 
 /// MCP `annotations` for the read-only tools.
@@ -270,6 +277,7 @@ fn with_annotations(mut definition: Value) -> Value {
         Some(GET_CHANGE_SET) | Some(LIST_CHANGE_SETS) => propose::get_annotations(),
         Some(USER_ASK) => ask::annotations(),
         Some(CURATION_REQUEST) | Some(INGEST_PROPOSE) => curation::annotations(),
+        Some(CLAIM_UPSERT) => claim::annotations(),
         _ => read_only_annotations(),
     };
     if let Some(object) = definition.as_object_mut() {
@@ -306,6 +314,7 @@ pub fn tool_definitions() -> Vec<Value> {
         curation::propose_definition(),
         sketch::propose_definition(),
         sketch::get_definition(),
+        claim::definition(),
     ]
     .into_iter()
     .map(with_annotations)
@@ -365,6 +374,7 @@ pub fn call(
         INGEST_PROPOSE => structured(curation::propose(workspace, arguments)),
         SKETCH_PROPOSE => structured(sketch::propose(workspace, arguments)),
         SKETCH_GET => structured(sketch::get(workspace, arguments)),
+        CLAIM_UPSERT => structured(claim::call(workspace, arguments)),
         _ => None,
     }
 }
@@ -418,8 +428,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/33",
-        "19ccada1e23cb35d67ba127c99ad42276f60a9189615a671334c83451256f466",
+        "mathscape-mcp/34",
+        "2c00f8df40344bbd8dea091506055e2b1028a03229e059a1db2f1178913b20bf",
     );
 
     #[test]

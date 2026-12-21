@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区或沙箱中回答数学问题、阅读材料、按需引导举例、实验或自由画图，并在用户要求时提议构建可回溯的数学地图。
 metadata:
-  version: "0.10.19"
-  tool_schema_version: "mathscape-mcp/33"
+  version: "0.10.20"
+  tool_schema_version: "mathscape-mcp/34"
 ---
 
-# Mathscape 数学探索与地图构建 skill v0.10.19
+# Mathscape 数学探索与地图构建 skill v0.10.20
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -52,7 +52,7 @@ D 不是跨表示的万能边，T 不是改名，X 不能隐藏需要证明的�
 - **要自己试、要练习或实验**就留一个决定。读 `references/problem-design-guide.md`，先自验。要预测就等他作答后再公开计算，标题、工具卡与收尾都不泄题。明确要直接验算就给结果和适用范围。
 - **主动引导**仅在有具体卡点或新发现、用户能亲手试一步、停下来不打断主线时。按需读 `references/guided-exploration.md`，只挑最早挡路的一处（符号对应、条件边界、回程重建、跨题共性、推理依据、发现新对象）。用大白话点出值得想的关系，接受自由画写。能用原题就不另造题，确需变式也先按例题指南自验。已有未答邀请或正顺利推进就不追问。不要例行列菜单。
 
-普通思考邀请用自然语言，不弹 `user.ask`。用户想交图且确需快照时按 §4.3 用 `ink_requested`；手稿读取见 `references/guided-exploration.md`。明确要求建图或处理审核时直接按 §1.3、§4 办。**只聊、只留档、自己试过、认同解释都不触发 `propose_changes`。** 无持久草稿卡，不承诺记住其他对话的选择。
+普通思考邀请用自然语言，不弹 `user.ask`。用户想交图且确需快照时按 §4.3 用 `ink_requested`；手稿读取与多轮共识卡（`claim.upsert` / `[mathscape.working_claim]`）纪律见 `references/guided-exploration.md`。明确要求建图或点「沉淀进地图」时直接按 §1.3、§4 办。**只聊、只留档、更新共识卡、自己试过、认同解释都不触发 `propose_changes`。**
 
 ### 1.3 用户明确要入图时
 
@@ -179,7 +179,7 @@ workspace.search（可指定 kinds: ["theory"] / ["semantic_entity"] / ["represe
 
 `artifact.stage` 是受 round 约束的文件暂存能力。它可以保存对象卡、工作网草案、Lean 文件和检查报告，但不会登记正式 Artifact、地图节点或关系。
 
-`propose_changes`、`get_change_set`、`list_change_sets` 和 `user.ask` 只有在本轮工具列表中实际出现时才能调用。自 `mathscape-mcp/33` 起，EMIR 全部 **19 类可写对象**——来源层（3 类）、语义与表示层（6 类，含 `semantic_entity` 全部 7 种 `semantic_kind` 与可寻址内嵌 `local_symbols`/`local_references`）、证明局部层（`proof_context` 含 `local_assumptions`、`proof_state`、`proof_transition`、`expression_candidate`）、证据/画像/适配器层（`evidence`、`operational_profile`、`theory_adapter`）与 R/D/T/X 演绎层（`inference`、`transport`、`macro`）——均已通过 `propose_changes` 原生支持（§4.2），不再需要早期草案中的 `emir.upsert_*` / `rdtx.upsert_*` 假定工具。12 类系统签发对象禁止写入（`forbidden_system_kind`），`TrustRecord` 与正式证书只由服务端或用户签发（`forbidden_trust_claim` / `forbidden_server_field`）。
+`propose_changes`、`get_change_set`、`list_change_sets`、`user.ask` 和 `claim.upsert` 只有在本轮工具列表中实际出现时才能调用。其中 `claim.upsert` 仅用于维护当前聚焦问题下唯一一张打磨中的「共识状态卡」（草稿层，绝不写正式地图，见 `references/guided-exploration.md`）。自 `mathscape-mcp/33` 起，EMIR 全部 **19 类可写对象**——来源层（3 类）、语义与表示层（6 类，含 `semantic_entity` 全部 7 种 `semantic_kind` 与可寻址内嵌 `local_symbols`/`local_references`）、证明局部层（`proof_context` 含 `local_assumptions`、`proof_state`、`proof_transition`、`expression_candidate`）、证据/画像/适配器层（`evidence`、`operational_profile`、`theory_adapter`）与 R/D/T/X 演绎层（`inference`、`transport`、`macro`）——均已通过 `propose_changes` 原生支持（§4.2），不再需要早期草案中的 `emir.upsert_*` / `rdtx.upsert_*` 假定工具。12 类系统签发对象禁止写入（`forbidden_system_kind`），`TrustRecord` 与正式证书只由服务端或用户签发（`forbidden_trust_claim` / `forbidden_server_field`）。
 
 ### 4.1 `propose_changes` 怎么写（`mathscape-mcp/33`）
 

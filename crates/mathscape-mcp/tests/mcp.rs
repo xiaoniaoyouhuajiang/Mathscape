@@ -540,7 +540,8 @@ fn tools_list_order_and_text_are_fixed() {
             "curation.request",
             "ingest.propose",
             "sketch.propose",
-            "sketch.get"
+            "sketch.get",
+            "claim.upsert"
         ]
     );
     for tool in tools {
@@ -565,6 +566,7 @@ fn tools_list_order_and_text_are_fixed() {
                 | Some("user.ask")
                 | Some("curation.request")
                 | Some("ingest.propose")
+                | Some("claim.upsert")
         ) {
             assert_eq!(
                 tool["annotations"],

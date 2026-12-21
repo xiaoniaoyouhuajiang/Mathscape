@@ -869,6 +869,38 @@ pub async fn save_study_route(
 }
 
 #[tauri::command]
+pub async fn list_working_claims(
+    inquiry_id: String,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<Vec<mathscape_store_sqlite::WorkingClaim>, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || {
+        open_store(&root)?
+            .list_working_claims(&inquiry_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apply_working_claim_action(
+    action: mathscape_store_sqlite::UserWorkingClaimAction,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<mathscape_store_sqlite::WorkingClaim, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || {
+        open_store(&root)?
+            .apply_user_working_claim_action(action)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn list_inquiries(
     investigation_id: Option<String>,
     desktop: State<'_, DesktopState>,
