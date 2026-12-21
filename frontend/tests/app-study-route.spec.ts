@@ -186,7 +186,17 @@ test("direct save from overview and compact question detail on reopen", async ({
   const saved = dock.locator(".route-saved");
   await expect(saved).toHaveCount(1);
   const overview = dock.locator(".route-overview");
+  // Finishing a draft by clicking the disclosure must not close it again
+  // when the deferred refresh rebuilds the question list.
+  await q.fill("未提交的新问题");
+  await page.evaluate(() => {
+    window.appHarness.inquiryBoard.inquiries[0].text = "投影问题（已更新）";
+    window.appHarness.mapChanged();
+  });
   await overview.locator(":scope > summary").click();
+  await expect(dock.locator(".inquiry-row-text").first()).toContainText("投影问题（已更新）");
+  await expect(q).toHaveValue("未提交的新问题");
+  await expect(overview).toHaveAttribute("open", "");
   await expect(overview).toContainText("学习路线（1）");
   await expect(overview).toContainText("解释方向干预");
   await overview.getByRole("button", { name: "打开路线" }).click();

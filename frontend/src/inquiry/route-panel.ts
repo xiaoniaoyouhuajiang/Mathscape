@@ -263,6 +263,7 @@ export class RoutePanel {
   private owners = node("select");
   private questions: InquiryView[] = [];
   private expanded = new Set<string>();
+  private overviewElement: HTMLDetailsElement | null = null;
 
   constructor(private investigationId: string, private redraw: (id?: string) => void) {}
 
@@ -493,12 +494,16 @@ export class RoutePanel {
 
   overview(questions: InquiryView[]) {
     const area = node("details", "", "study-route route-overview");
+    // A pending board refresh can land before the native toggle event fires.
+    // Read the live state, scoped to this investigation, without eagerly fetching closed routes.
+    area.open = this.overviewElement?.open ?? false;
+    this.overviewElement = area;
     const summary = node("summary", t("route.overview"));
     const list = node("div", "", "route-overview-list");
     area.append(summary, list);
     let loaded = false;
     area.ontoggle = () => {
-      if (!area.open || loaded) return;
+      if (!area.isConnected || !area.open || loaded) return;
       loaded = true;
       void Promise.all(questions.map(async question => ({
         question,

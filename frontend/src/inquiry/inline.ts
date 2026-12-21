@@ -189,8 +189,9 @@ export class InquiryDock {
   private readonly subDraftText = new Map<string, string>();
   /** Unsent text of the new-question box, kept across re-renders. */
   private newText = "";
-  /** The map changed while the user was typing here; reload once they stop. */
+  /** Background updates wait for typing or a pending button click to finish. */
   private refreshPending = false;
+  private pendingPress: AbortController | null = null;
   private routes: RoutePanel | null = null;
 
   routeSuggestion(offer: RouteOffer): HTMLElement | null {
@@ -267,31 +268,41 @@ export class InquiryDock {
     // for a reopen. Never re-render under the user's cursor.
     eventBus.on("source-map-changed", () => {
       if (!this.isOpen && this.lensId === null) return;
-      if (this.isEditing()) {
-        this.refreshPending = true;
-        return;
-      }
-      void this.reload();
+      this.refresh();
     });
-    this.panel.addEventListener("focusout", () => {
-      setTimeout(() => {
-        if (!this.refreshPending || this.hasActivePanelControl()) return;
-        this.refreshPending = false;
-        void this.reload();
-      }, 0);
-    });
+    this.panel.addEventListener("focusout", () => this.flushAfterInteraction());
+    // WebKit can focus the panel instead of a pressed button. Keep the target
+    // alive through click, but don't treat focus on the panel as ongoing input.
+    this.panel.addEventListener("pointerdown", event => {
+      if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element) || !event.target.closest("button, summary")) return;
+      this.pendingPress?.abort();
+      const press = new AbortController();
+      this.pendingPress = press;
+      const finish = (end: Event) => {
+        if (end instanceof PointerEvent && end.pointerId !== event.pointerId) return;
+        press.abort();
+        this.pendingPress = null;
+        this.flushAfterInteraction();
+      };
+      const options = { capture: true, signal: press.signal };
+      window.addEventListener("pointerup", finish, options);
+      window.addEventListener("pointercancel", finish, options);
+      window.addEventListener("blur", finish, { signal: press.signal });
+    }, true);
   }
 
-  private isEditing(): boolean {
-    const active = document.activeElement as HTMLElement | null;
-    if (!active || !this.panel.contains(active)) return false;
-    return active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable;
+  private flushAfterInteraction(): void {
+    if (!this.refreshPending) return;
+    setTimeout(() => {
+      if (this.refreshPending && !this.hasActivePanelControl()) this.refresh();
+    }, 0);
   }
 
   private hasActivePanelControl(): boolean {
-    const active = document.activeElement as HTMLElement | null;
-    if (!active || !this.panel.contains(active)) return false;
-    return active === this.panel || active.tagName === "BUTTON" || this.isEditing();
+    if (this.pendingPress) return true;
+    const active = document.activeElement;
+    return active instanceof HTMLElement && this.panel.contains(active) &&
+      (active.matches("textarea, input, select, button") || active.isContentEditable);
   }
 
   get isOpen(): boolean {
@@ -353,13 +364,19 @@ export class InquiryDock {
   /** Re-reads the board (a listening round may have added feedback). */
   refresh(): void {
     if (this.hasActivePanelControl()) { this.refreshPending = true; return; }
-    if (this.investigationId && this.board) void this.reload();
+    if (this.investigationId && this.board) {
+      this.refreshPending = false;
+      void this.reload();
+    }
   }
 
   /** Binds the dock's sandbox session; restores that session's focus. */
   setInvestigation(investigationId: string | null): void {
     if (investigationId === this.investigationId) return;
     this.investigationId = investigationId;
+    this.refreshPending = false;
+    this.pendingPress?.abort();
+    this.pendingPress = null;
     const panel: RoutePanel | null = investigationId ? new RoutePanel(investigationId, id => {
       if (this.routes !== panel) return;
       if (id) this.expandedId = id;
@@ -422,14 +439,17 @@ export class InquiryDock {
       this.toast(errorMessage(error), "error");
       return;
     }
-    if (this.focused && !this.board.inquiries.some(item => item.inquiry_id === this.focused)) this.setFocus(null, false);
-    // Keep an open lens in step with new proposals and receipts.
-    if (this.lensId) this.setLens(this.board.inquiries.find(item => item.inquiry_id === this.lensId) ?? null, true);
-    if (!force && this.isEditing()) {
+    // The user may have started interacting while listInquiries was in flight.
+    // Both setFocus and setLens can rebuild the panel, so guard them too.
+    if (!force && this.hasActivePanelControl()) {
       this.refreshPending = true;
       this.renderCapsule(false);
       return;
     }
+    this.refreshPending = false;
+    if (this.focused && !this.board.inquiries.some(item => item.inquiry_id === this.focused)) this.setFocus(null, false);
+    // Keep an open lens in step with new proposals and receipts.
+    if (this.lensId) this.setLens(this.board.inquiries.find(item => item.inquiry_id === this.lensId) ?? null, true);
     this.render();
     this.renderCapsule(false);
   }

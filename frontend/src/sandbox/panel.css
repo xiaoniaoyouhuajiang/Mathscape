@@ -884,6 +884,7 @@
 
 body:has(#ink-workspace:not([hidden])) .sandbox-dock-float,
 body:has(#review-workspace:not([hidden])) .sandbox-dock-float,
+body:has(.change-set-review-overlay:not([hidden])) .sandbox-dock-float,
 body:has(.settings-overlay:not([hidden])) .sandbox-dock-float,
 body:has(.tutorial-overlay:not([hidden])) .sandbox-dock-float {
   display: none;
