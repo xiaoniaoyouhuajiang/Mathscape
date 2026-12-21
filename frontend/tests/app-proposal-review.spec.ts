@@ -116,6 +116,7 @@ test.describe("Phase2 proposal review workspace", () => {
     await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "返回母工作区" }).click();
     const dialog = page.locator(".change-set-review-dialog");
     await expect(dialog).toBeVisible();
+    await expect(page.locator(".sandbox-dock-float")).toBeHidden();
     await expect(dialog.locator("h2")).toHaveText("切换沙箱前审核提案");
     const check = dialog.locator(".change-set-review-row:not(.change-set-review-head) input[type=checkbox]");
     await expect(check).toBeVisible();

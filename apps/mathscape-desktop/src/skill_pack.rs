@@ -240,6 +240,7 @@ mod tests {
             "references/guided-exploration.md",
             "references/problem-design-guide.md",
             "references/technique-grounding-guide.md",
+            "references/study-route-guide.md",
             "references/pdf-navigation-guide.md",
             "references/ink-alignment-postures.md",
         ] {

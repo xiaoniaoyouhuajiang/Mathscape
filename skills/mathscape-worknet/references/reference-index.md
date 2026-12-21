@@ -26,6 +26,7 @@
 | `guided-exploration` | 六种引导与自由手稿 | `references/guided-exploration.md` | 普通问答中的引导选择、收图、打磨与提案边界 |
 | `problem-design-guide` | 例题和实验 | `references/problem-design-guide.md` | 何时举例、怎样从可验证的推导构题、预测与验算 |
 | `technique-grounding-guide` | 从一步操作追到教材 | `references/technique-grounding-guide.md` | 找数学依据时读：对齐原式与前提、核实原文、给回链、说明缺口与取材边界 |
+| `study-route-guide` | 学习路线建议卡 | `references/study-route-guide.md` | 用户主动要路线时，给带阅读位置与缺口的可编辑建议 |
 | `pdf-navigation-guide` | PDF 教材导航 | `references/pdf-navigation-guide.md` | 在 PDF 教材里找还没定位的内容时读：先导航后精读、页码换算、印刷目录校准、翻页上限与找不到时的四类原因 |
 | `sketch-explainer-guide` | 受控沙箱交互图解指南 | `references/sketch-explainer-guide.md` | 使用 `sketch.propose` / `sketch.get` 桥接工程结构与空间同构的 Sketch Kit、安全红线与克制边界 |
 | `EMIR-0.2` | 来源—语义—对齐中间表示 | `docs/rdtx/emir-source-semantics-alignment.md` | 定义来源层、语义层、对齐层和成熟度 |
