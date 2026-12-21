@@ -609,6 +609,7 @@ inspectorController = new InspectorController(el.nodeDetail, {
   refreshSnapshot: () => loadSnapshot(),
   canFocus: (node) => graphController.canFocus(node),
   isFocusRoot: (nodeId) => graphController.getFocusRootId() === nodeId,
+  isStudyPostureActive: () => studyHud?.isActive() ?? false,
   getStudyStatus: (unitDomainId) => studyHud?.getUnitStudyStatus(unitDomainId) ?? null,
   onSetStudyStatus: async (unitDomainId, status) => {
     await studyHud?.setUnitStudyStatus(unitDomainId, status);
@@ -887,11 +888,24 @@ eventBus.on("open-source", (detail) => {
       focusExcerpt: detail.focusExcerpt,
       returnTo: detail.returnTo,
       conversionId: detail.conversionId,
+      preferCanonical: detail.preferCanonical,
+      studyContext: detail.studyContext,
       patch: detail.patchRunId
         ? { runId: detail.patchRunId, mode: detail.patchMode ?? "workflow" }
         : undefined,
     });
   })();
+});
+eventBus.on("open-ink-split-from-reader", () => {
+  const readerWasOpen = !inkOpen && !el.readerHost.hidden && reader.hasContent();
+  const anchor = readerWasOpen ? captureReaderScrollAnchor() : null;
+  if (inkOpen) {
+    if (!inkSplit) setInkSplit(true, { anchor });
+    return;
+  }
+  showInkWorkspace({ enterSplitWithReader: readerWasOpen, anchor });
+  inkPaneFocused = true;
+  void inkWorkspace.open();
 });
 eventBus.on("open-shelf-file", (detail) => {
   void (async () => {

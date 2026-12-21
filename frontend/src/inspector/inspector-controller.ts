@@ -48,6 +48,7 @@ export interface InspectorControllerDelegate {
   refreshSnapshot: () => Promise<void>;
   canFocus: (node: IncidenceNode) => boolean;
   isFocusRoot: (nodeId: string) => boolean;
+  isStudyPostureActive?: () => boolean;
   getStudyStatus?: (unitDomainId: string) => StudyStatus | null;
   onSetStudyStatus?: (unitDomainId: string, status: StudyStatus) => Promise<void> | void;
 }
@@ -186,29 +187,33 @@ export class InspectorController {
     ) {
       if (node.domain_kind === "SourceSemanticUnit" && this.delegate.onSetStudyStatus) {
         const curStatus = this.delegate.getStudyStatus?.(node.domain_id) ?? "unread";
-        const bar = textElement("div", "inspector-study-bar", "");
-        bar.append(textElement("span", "field-label", "个人掌握度"));
-        const group = textElement("div", "study-status-segmented", "");
-        for (const [st, lbl] of [
-          ["unread", "未读"],
-          ["studying", "在读"],
-          ["mastered", "已掌握"],
-        ] as Array<[StudyStatus, string]>) {
-          const btn = textElement(
-            "button",
-            `study-status-chip${curStatus === st ? ` is-active is-${st}` : ""}`,
-            lbl,
-          );
-          btn.type = "button";
-          btn.setAttribute("aria-pressed", String(curStatus === st));
-          btn.onclick = async () => {
-            await this.delegate.onSetStudyStatus!(node.domain_id!, st);
-            this.refreshIfUnlocked();
-          };
-          group.append(btn);
+        const isNarrative = node.summary?.trim().toLowerCase() === "narrative";
+        const showMastery = !isNarrative && (Boolean(this.delegate.isStudyPostureActive?.()) || curStatus !== "unread");
+        if (showMastery) {
+          const bar = textElement("div", "inspector-study-bar", "");
+          bar.append(textElement("span", "field-label", "个人掌握度"));
+          const group = textElement("div", "study-status-segmented", "");
+          for (const [st, lbl] of [
+            ["unread", "未读"],
+            ["studying", "在读"],
+            ["mastered", "已掌握"],
+          ] as Array<[StudyStatus, string]>) {
+            const btn = textElement(
+              "button",
+              `study-status-chip${curStatus === st ? ` is-active is-${st}` : ""}`,
+              lbl,
+            );
+            btn.type = "button";
+            btn.setAttribute("aria-pressed", String(curStatus === st));
+            btn.onclick = async () => {
+              await this.delegate.onSetStudyStatus!(node.domain_id!, st);
+              this.refreshIfUnlocked();
+            };
+            group.append(btn);
+          }
+          bar.append(group);
+          sourceSlot.append(bar);
         }
-        bar.append(group);
-        sourceSlot.append(bar);
       }
       void this.renderSourceDetail(node, sourceSlot, actions);
     }
