@@ -81,3 +81,41 @@ test("N2 the map and inspector follow note lifecycle and renames across workspac
   await expect.poll(() => map.notes(page)).toEqual([expect.stringMatching(/=我的证明$/)]);
   await expect(page.getByText("我的证明").first()).toBeVisible();
 });
+
+test("Ink -> Inquiry popover anchors a new question to the note and syncs chips both ways", async ({ page }) => {
+  await page.goto("/tests/app.html");
+  await expect.poll(() => map.label(page)).toBe("定理 3.2");
+
+  // Open an ink note from the source node.
+  await page.evaluate(() => window.appHarness.selectNode("r-unit-thm"));
+  await page.getByRole("button", { name: "新建手稿" }).click();
+  await page.locator(".ink-create-popover").getByRole("button", { name: "在电脑上书写" }).click();
+  await expect(page.locator("#ink-document-heading")).toHaveText("尝试 · 定理 3.2");
+
+  // Create a question directly from #ink-link-bar via "+ 记为问题".
+  await page.locator("#ink-ask-inquiry").click();
+  const popover = page.locator(".ink-ask-inquiry-popover");
+  await expect(popover).toBeVisible();
+  await popover.locator("textarea").fill("为什么正交分解唯一？");
+  await popover.getByRole("button", { name: "加入我的问题" }).click();
+  await expect(popover).toHaveCount(0);
+
+  // The Ink link bar immediately shows the ❓ inquiry chip.
+  const chip = page.locator("#ink-link-bar .ink-link-chip.ink-inquiry-chip");
+  await expect(chip).toHaveCount(1);
+  await expect(chip).toContainText("为什么正交分解唯一？");
+
+  // Clicking the ❓ chip opens 小π directly on 「我的问题」; verify the ✍️ ink anchor chip jumps back to the ink note.
+  await toMap(page);
+  await page.getByRole("button", { name: "展开沙箱对话" }).click();
+  const dock = page.locator(".sandbox-dock");
+  await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+  const row = dock.locator(".inquiry-row", { hasText: "为什么正交分解唯一？" });
+  await expect(row).toBeVisible();
+  await row.locator(".inquiry-row-more").click();
+  const inkChip = row.locator(".inquiry-ink-anchor-chip");
+  await expect(inkChip).toHaveCount(1);
+  await expect(inkChip).toContainText("尝试 · 定理 3.2");
+  await inkChip.click();
+  await expect(page.locator("#ink-document-heading")).toHaveText("尝试 · 定理 3.2");
+});

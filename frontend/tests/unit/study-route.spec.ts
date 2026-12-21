@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eventBus } from "../../src/core/events";
 import { setLocale } from "../../src/i18n";
 import { changeStep, newRoute, routeOffer, validPin } from "../../src/inquiry/study-route";
+import { sameRouteOffer } from "../../src/inquiry/route-panel";
 import { buildStudyContextBanner } from "../../src/reader/reader";
 
 const gap = { label: "exercise", pin: null };
@@ -50,6 +51,13 @@ it("keeps optional completion criteria, estimates and explicit gap reasons out o
   expect(routeOffer(block(offer))?.offer).toEqual(offer);
   current.steps[0].minutes = -2;
   expect(routeOffer(block(current))).toBeNull();
+});
+
+it("matches duplicate study route offers after whitespace normalization", () => {
+  const saved = newRoute("q1", offer);
+  expect(sameRouteOffer(saved, offer)).toBe(true);
+  expect(sameRouteOffer(saved, { ...offer, goal: "  Projection  " })).toBe(true);
+  expect(sameRouteOffer(saved, { ...offer, goal: "Different goal" })).toBe(false);
 });
 
 interface FakeBannerNode {

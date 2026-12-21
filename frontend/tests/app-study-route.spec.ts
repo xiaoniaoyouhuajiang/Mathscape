@@ -197,4 +197,50 @@ test("one-click adopt on focused question and guide-first inline note + overview
   await expect(saved).toHaveAttribute("open", "");
   await expect(dock.locator(".route-editor")).toHaveCount(0);
   await expect(dock.locator(".inquiry-row")).toHaveCount(1);
+  // Deleting a saved route uses a two-click inline confirm and removes it cleanly.
+  await saved.getByRole("button", { name: "删除路线" }).click();
+  await saved.getByRole("button", { name: "确认删除" }).click();
+  await expect(dock.locator(".route-saved")).toHaveCount(0);
+});
+
+test("adopting a different route offers replace vs keep-both and deduplicates identical offers", async ({ page }) => {
+  const dock = page.locator(".sandbox-dock");
+  const tab = dock.getByRole("button", { name: "我的问题" });
+  await tab.click();
+  const q = dock.locator(".inquiry-inline-text");
+  await q.fill("正交补与最小改动");
+  await q.press("Enter");
+  const input = dock.locator(".sandbox-dock-input");
+
+  // Round 1: adopt first route.
+  await page.evaluate(replyText => { window.appHarness.sandboxRound.replyText = replyText; }, message);
+  await input.fill("路线 1");
+  await input.press("Enter");
+  await expect(dock.locator(".route-offer")).toHaveCount(1);
+  await dock.locator(".route-offer").nth(0).getByRole("button", { name: "收入当前问题" }).click();
+  await expect(dock.locator(".route-offer").nth(0).getByRole("button", { name: "已收入问题" })).toBeDisabled();
+
+  // Round 2: identical offer deduplicates instead of stacking.
+  await input.fill("再给一次同样路线");
+  await input.press("Enter");
+  await expect(dock.locator(".route-offer")).toHaveCount(2);
+  await dock.locator(".route-offer").nth(1).getByRole("button", { name: "收入当前问题" }).click();
+  await expect(page.locator("#toast")).toContainText("已在当前问题下");
+
+  // Round 3: different route prompts replace vs keep-both; replacing keeps route count at 1.
+  const revised = { goal: "新版精简路线", steps: [{ action: "直接验证投影幂等性", readings: [{ label: "投影定义", pin: null }] }] };
+  await page.evaluate(replyText => { window.appHarness.sandboxRound.replyText = replyText; },
+    "```mathscape-route-v1\n" + JSON.stringify(revised) + "\n```");
+  await input.fill("换一条更短的路线");
+  await input.press("Enter");
+  await expect(dock.locator(".route-offer")).toHaveCount(3);
+  const lastOffer = dock.locator(".route-offer").nth(2);
+  await lastOffer.getByRole("button", { name: "收入当前问题" }).click();
+  await expect(lastOffer.locator(".route-adopt-choice")).toBeVisible();
+  await lastOffer.getByRole("button", { name: "替换当前路线" }).click();
+  await expect(page.locator("#toast")).toContainText("已替换");
+
+  await tab.click();
+  await expect(dock.locator(".route-saved")).toHaveCount(1);
+  await expect(dock.locator(".route-saved")).toContainText("新版精简路线");
 });
