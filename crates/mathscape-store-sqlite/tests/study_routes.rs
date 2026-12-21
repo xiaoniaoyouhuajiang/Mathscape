@@ -32,7 +32,7 @@ fn upgrade_reopen_reorder_and_retry() {
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("catalog.db");
     let initial = seed(&mut Store::prepare(&path).unwrap());
-    rusqlite::Connection::open(&path).unwrap().execute_batch("DROP TABLE study_route_writes; DROP TABLE study_routes; DELETE FROM schema_migrations WHERE version=36; PRAGMA user_version=35;").unwrap();
+    rusqlite::Connection::open(&path).unwrap().execute_batch("DROP TABLE working_claims; DROP TABLE study_route_writes; DROP TABLE study_routes; DELETE FROM schema_migrations WHERE version IN (36, 37); PRAGMA user_version=35;").unwrap();
     assert!(Store::open(&path).is_err());
     let mut db = Store::prepare(&path).unwrap();
     assert!(db.study_routes(&initial.inquiry_id).unwrap().is_empty());
