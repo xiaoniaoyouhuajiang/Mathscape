@@ -268,10 +268,25 @@ function accordion<T extends SuggestedStep>(
   return list;
 }
 
+export type AdoptOfferMode = "auto" | "replace" | "new";
+export type AdoptOfferResult = "saved" | "duplicate" | "has_active" | "error";
+
+function normalizeOfferText(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+/** True when a saved route matches an offered route's goal and ordered step actions. */
+export function sameRouteOffer(route: Pick<StudyRoute, "goal" | "steps">, offer: RouteOffer): boolean {
+  if (normalizeOfferText(route.goal) !== normalizeOfferText(offer.goal)) return false;
+  if (route.steps.length !== offer.steps.length) return false;
+  return route.steps.every((step, idx) =>
+    normalizeOfferText(step.action) === normalizeOfferText(offer.steps[idx].action));
+}
+
 export interface OfferCardHooks {
   onPreview: (index: number) => void;
   focusedInquiryId?: () => string | null;
-  onAdopt?: (offer: RouteOffer, inquiryId: string) => Promise<boolean>;
+  onAdopt?: (offer: RouteOffer, inquiryId: string, mode: AdoptOfferMode) => Promise<AdoptOfferResult>;
   toast?: Toast;
 }
 
@@ -280,13 +295,41 @@ export function offerCard(offer: RouteOffer, investigationId: string, hooks: Off
   let selected = 0;
   const heading = node("div", "", "route-actions route-offer-head");
   const buttons = node("div", "", "route-actions");
+  const choiceSlot = node("div", "", "route-adopt-choice-slot");
   const focusedId = hooks.focusedInquiryId?.() ?? null;
   if (focusedId && hooks.onAdopt) {
     const adopt = button(t("route.adoptNow"), () => {
       adopt.disabled = true;
-      void hooks.onAdopt!(offer, focusedId).then(ok => {
-        if (ok) {
+      void hooks.onAdopt!(offer, focusedId, "auto").then(result => {
+        if (result === "saved" || result === "duplicate") {
           adopt.textContent = t("route.adopted");
+          choiceSlot.replaceChildren();
+        } else if (result === "has_active") {
+          const box = node("div", "", "route-inline-panel route-adopt-choice");
+          box.append(node("small", t("route.adoptConflictHint")));
+          const row = node("div", "", "route-actions");
+          const runChoice = (mode: "replace" | "new") => {
+            row.querySelectorAll("button").forEach(b => { b.disabled = true; });
+            void hooks.onAdopt!(offer, focusedId, mode).then(res => {
+              if (res === "saved" || res === "duplicate") {
+                adopt.textContent = t("route.adopted");
+                choiceSlot.replaceChildren();
+              } else {
+                adopt.disabled = false;
+                choiceSlot.replaceChildren();
+              }
+            });
+          };
+          row.append(
+            button(t("route.adoptReplace"), () => runChoice("replace"), false, "route-primary-btn"),
+            button(t("route.adoptKeepBoth"), () => runChoice("new")),
+            button(t("route.cancel"), () => {
+              choiceSlot.replaceChildren();
+              adopt.disabled = false;
+            }),
+          );
+          box.append(row);
+          choiceSlot.replaceChildren(box);
         } else {
           adopt.disabled = false;
         }
@@ -298,6 +341,7 @@ export function offerCard(offer: RouteOffer, investigationId: string, hooks: Off
   heading.append(node("strong", t("route.offer")), buttons);
   card.append(
     heading,
+    choiceSlot,
     rich(offer.goal),
     accordion(
       offer.steps,
@@ -416,6 +460,8 @@ export class RoutePanel {
   /** Inline quick-add step open for `routeId`. */
   private addingStepRouteId: string | null = null;
   private addStepText = "";
+  /** Two-click inline confirmation before deleting `routeId`. */
+  private pendingDeleteRouteId: string | null = null;
 
   constructor(
     private investigationId: string,
@@ -439,12 +485,55 @@ export class RoutePanel {
     this.editor.scrollIntoView({ block: "start" });
   }
 
-  /** Direct one-click adoption of a suggested route into a focused inquiry. */
-  async adoptOffer(offer: RouteOffer, inquiryId: string): Promise<boolean> {
-    if (!inquiryId) return false;
-    const route = newRoute(inquiryId, offer);
-    if (route.steps.length > 0) route.resume_step_id = route.steps[0].id;
+  /**
+   * One-click adoption of a suggested route into a focused inquiry:
+   * - Deduplicates identical goal + step actions (opens existing route instead of stacking);
+   * - Prompts to replace or keep both when another active incomplete route already exists.
+   */
+  async adoptOffer(
+    offer: RouteOffer,
+    inquiryId: string,
+    mode: AdoptOfferMode = "auto",
+  ): Promise<AdoptOfferResult> {
+    if (!inquiryId) return "error";
     try {
+      const existing = await safeInvoke<StudyRoute[]>("list_study_routes", {
+        investigationId: this.investigationId,
+        inquiryId,
+      });
+      const dup = existing.find(route => sameRouteOffer(route, offer));
+      if (dup) {
+        this.expanded.add(dup.id);
+        this.lastStep.set(dup.id, dup.resume_step_id ?? dup.steps[0]?.id ?? "");
+        this.toast?.(t("route.adoptDuplicate"), "success");
+        this.redraw(inquiryId);
+        return "duplicate";
+      }
+      const active = [...existing].reverse().find(route => routeStatus(route) !== "completed");
+      if (active && mode === "auto") {
+        return "has_active";
+      }
+      if (active && mode === "replace") {
+        const fresh = newRoute(inquiryId, offer);
+        const replaced: StudyRoute = {
+          ...fresh,
+          id: active.id,
+          revision: active.revision,
+          resume_step_id: fresh.steps[0]?.id ?? null,
+        };
+        await safeInvoke<void>("save_study_route", {
+          investigationId: this.investigationId,
+          route: replaced,
+          requestId: crypto.randomUUID(),
+        });
+        this.expanded.add(replaced.id);
+        this.lastStep.set(replaced.id, replaced.steps[0]?.id ?? "");
+        this.toast?.(t("route.replacedToast"), "success");
+        this.redraw(inquiryId);
+        return "saved";
+      }
+      const route = newRoute(inquiryId, offer);
+      if (route.steps.length > 0) route.resume_step_id = route.steps[0].id;
       await safeInvoke<void>("save_study_route", {
         investigationId: this.investigationId,
         route,
@@ -454,10 +543,27 @@ export class RoutePanel {
       this.lastStep.set(route.id, route.steps[0]?.id ?? "");
       this.toast?.(t("route.adoptToast"), "success");
       this.redraw(inquiryId);
-      return true;
+      return "saved";
     } catch (error) {
       this.toast?.(errorMessage(error), "error");
-      return false;
+      return "error";
+    }
+  }
+
+  private async deleteSavedRoute(route: StudyRoute): Promise<void> {
+    try {
+      await safeInvoke<boolean>("delete_study_route", {
+        investigationId: this.investigationId,
+        routeId: route.id,
+        inquiryId: route.inquiry_id,
+      });
+      this.expanded.delete(route.id);
+      this.lastStep.delete(route.id);
+      this.pendingDeleteRouteId = null;
+      this.toast?.(t("route.deletedToast"), "success");
+      this.redraw(route.inquiry_id);
+    } catch (error) {
+      this.toast?.(errorMessage(error), "error");
     }
   }
 
@@ -996,15 +1102,39 @@ export class RoutePanel {
 
           const current = () => this.lastStep.get(route.id) ?? route.resume_step_id ?? route.steps[0].id;
           const toolbar = node("div", "", "route-saved-toolbar");
+          const confirmingDelete = this.pendingDeleteRouteId === route.id;
           toolbar.append(
             button(`+ ${t("route.add")}`, () => {
               this.addingStepRouteId = this.addingStepRouteId === route.id ? null : route.id;
               this.addStepText = "";
+              this.pendingDeleteRouteId = null;
               this.expanded.add(route.id);
               this.redraw(inquiryId);
             }, route.steps.length >= 64),
-            button(t("route.edit"), () => this.begin(route, false, current())),
+            button(t("route.edit"), () => {
+              this.pendingDeleteRouteId = null;
+              this.begin(route, false, current());
+            }),
+            button(
+              confirmingDelete ? t("route.deleteConfirm") : t("route.delete"),
+              () => {
+                if (!confirmingDelete) {
+                  this.pendingDeleteRouteId = route.id;
+                  this.redraw(inquiryId);
+                  return;
+                }
+                void this.deleteSavedRoute(route);
+              },
+              false,
+              confirmingDelete ? "route-danger-btn" : "route-delete-btn",
+            ),
           );
+          if (confirmingDelete) {
+            toolbar.append(button(t("route.cancel"), () => {
+              this.pendingDeleteRouteId = null;
+              this.redraw(inquiryId);
+            }));
+          }
 
           card.append(
             summary,

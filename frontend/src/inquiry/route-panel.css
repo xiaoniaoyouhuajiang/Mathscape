@@ -211,3 +211,13 @@
   gap: 6px;
 }
 .route-link-fields { font-size: 12px; color: var(--ms-text-secondary); }
+.route-adopt-choice-slot:empty { display: none; }
+.route-adopt-choice { margin-block: 6px; }
+.study-route .route-delete-btn { color: var(--ms-text-secondary); margin-inline-start: auto; }
+.study-route .route-danger-btn {
+  color: var(--ms-danger, #b83b3b);
+  border-color: color-mix(in srgb, var(--ms-danger, #b83b3b) 55%, var(--ms-border));
+  background: color-mix(in srgb, var(--ms-danger, #b83b3b) 10%, var(--ms-panel));
+  font-weight: 600;
+  margin-inline-start: auto;
+}

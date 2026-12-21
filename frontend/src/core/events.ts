@@ -65,6 +65,8 @@ export interface MathscapeEventMap {
   "collapse-sandbox-dialogue": void;
   /** Reopen the sandbox dialogue dock from its floating handle (e.g. from the reader's study banner). */
   "reopen-sandbox-dialogue": { tab?: "dialogue" | "inquiries"; inquiryId?: string | null } | void;
+  /** An inquiry was created or updated outside the dock (e.g. from the ink workspace). */
+  "inquiries-changed": { focusInquiryId?: string | null } | void;
   /** N3d: open the workspace search panel (⌘K / Ctrl+K, 搜索 buttons). */
   "open-workspace-search": { query?: string } | void;
   "open-review": OpenReviewDetail;

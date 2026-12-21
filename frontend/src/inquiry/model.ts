@@ -60,6 +60,9 @@ export const modeRequirement = (mode: InquiryMode): string => t(`inquiry.receipt
 export const understoodReceipts = (view: Pick<InquiryView, "receipts">): InquiryReceipt[] =>
   view.receipts.filter(receipt => !receipt.withdrawn_at && receipt.self_assessment === "understood");
 
+/** Maximum nesting depth (0 = root, 1 = sub-inquiry, 2 = leaf sub-inquiry => 3 levels). */
+export const MAX_INQUIRY_DEPTH = 2;
+
 /** Direct sub-inquiries of `parentId` in creation order (roadmap reading order). */
 export const childrenOf = <T extends Pick<InquiryView, "inquiry_id" | "parent_id">>(
   inquiries: readonly T[],
@@ -72,22 +75,67 @@ export const parentOf = <T extends Pick<InquiryView, "inquiry_id" | "parent_id">
   view: Pick<InquiryView, "parent_id">,
 ): T | null => (view.parent_id ? inquiries.find(item => item.inquiry_id === view.parent_id) ?? null : null);
 
-/** Completion progress across direct sub-inquiries of `parentId`. */
+/** Ancestor chain `[directParent, grandparent, ...]` (cycle-guarded). */
+export function ancestorsOf<T extends Pick<InquiryView, "inquiry_id" | "parent_id">>(
+  inquiries: readonly T[],
+  view: Pick<InquiryView, "parent_id"> & { inquiry_id?: string },
+): T[] {
+  const out: T[] = [];
+  const seen = new Set<string>(view.inquiry_id ? [view.inquiry_id] : []);
+  let cursor = view.parent_id ?? null;
+  for (let hop = 0; hop < 4 && cursor; hop++) {
+    if (seen.has(cursor)) break;
+    const found = inquiries.find(item => item.inquiry_id === cursor);
+    if (!found) break;
+    seen.add(found.inquiry_id);
+    out.push(found);
+    cursor = found.parent_id ?? null;
+  }
+  return out;
+}
+
+/** Nesting depth: 0 = root, 1 = direct child, 2 = grandchild. */
+export const depthOf = <T extends Pick<InquiryView, "inquiry_id" | "parent_id">>(
+  inquiries: readonly T[],
+  view: Pick<InquiryView, "parent_id"> & { inquiry_id?: string },
+): number => ancestorsOf(inquiries, view).length;
+
+/** All descendants of `parentId` across the 3-level tree in BFS order. */
+export function descendantsOf<T extends Pick<InquiryView, "inquiry_id" | "parent_id">>(
+  inquiries: readonly T[],
+  parentId: string,
+): T[] {
+  const out: T[] = [];
+  const seen = new Set<string>([parentId]);
+  const queue = [parentId];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    for (const child of childrenOf(inquiries, id)) {
+      if (seen.has(child.inquiry_id)) continue;
+      seen.add(child.inquiry_id);
+      out.push(child);
+      queue.push(child.inquiry_id);
+    }
+  }
+  return out;
+}
+
+/** Completion progress across all descendant sub-inquiries of `parentId`. */
 export function subInquiryProgress(
   inquiries: readonly Pick<InquiryView, "inquiry_id" | "parent_id" | "status">[],
   parentId: string,
 ): { total: number; answered: number } {
-  const children = childrenOf(inquiries, parentId);
+  const descendants = descendantsOf(inquiries, parentId);
   return {
-    total: children.length,
-    answered: children.filter(child => child.status === "answered").length,
+    total: descendants.length,
+    answered: descendants.filter(child => child.status === "answered").length,
   };
 }
 
 /**
  * Marking answered needs either one of the user's own live `understood`
- * receipts on this question, or (for an umbrella parent) at least one answered
- * direct sub-inquiry backed by its own live `understood` receipt (D22).
+ * receipts on this question, or at least one answered descendant sub-inquiry
+ * backed by its own live `understood` receipt.
  */
 export const canResolve = (
   view: Pick<InquiryView, "receipts" | "status"> & { inquiry_id?: string },
@@ -96,7 +144,7 @@ export const canResolve = (
   if (view.status === "answered") return false;
   if (understoodReceipts(view).length > 0) return true;
   if (!view.inquiry_id) return false;
-  return childrenOf(allInquiries, view.inquiry_id).some(
+  return descendantsOf(allInquiries, view.inquiry_id).some(
     child => child.status === "answered" && understoodReceipts(child).length > 0,
   );
 };
@@ -119,16 +167,15 @@ export function receiptMarkdown(receipt: Pick<InquiryReceipt, "form" | "body">):
 }
 
 /**
- * Views included in a map lens: for a parent with sub-inquiries, aggregates
- * the parent together with all direct sub-inquiries; for a leaf/sub-inquiry,
- * focuses strictly on that inquiry (D21).
+ * Views included in a map lens: aggregates the inquiry together with all
+ * descendant sub-inquiries; a leaf inquiry focuses strictly on itself.
  */
 export function lensScopeViews<T extends Pick<InquiryView, "inquiry_id" | "parent_id">>(
   view: T,
   allInquiries: readonly T[] = [],
 ): T[] {
-  const children = childrenOf(allInquiries, view.inquiry_id);
-  return children.length > 0 ? [view, ...children] : [view];
+  const descendants = descendantsOf(allInquiries, view.inquiry_id);
+  return descendants.length > 0 ? [view, ...descendants] : [view];
 }
 
 /** Map objects the lens shows for a question (or parent + all sub-inquiries). */
@@ -201,4 +248,13 @@ export function focusCapsuleParts(
     ? (rawParent.length > parentChars ? `${rawParent.slice(0, parentChars)}…` : rawParent)
     : null;
   return { parentLabel, label: questionText(view) };
+}
+
+/** Full root -> parent -> current breadcrumb for hover tooltips. */
+export function inquiryBreadcrumb(
+  view: Pick<InquiryView, "parent_id" | "text" | "refined_text"> & { inquiry_id?: string },
+  allInquiries: readonly Pick<InquiryView, "inquiry_id" | "parent_id" | "text" | "refined_text">[] = [],
+): string {
+  const ancestors = ancestorsOf(allInquiries, view).reverse();
+  return [...ancestors.map(questionText), questionText(view)].filter(Boolean).join(" / ");
 }

@@ -1294,3 +1294,124 @@ html.reduce-motion .inquiry-focus-capsule.is-pulsing {
   color: var(--ms-accent);
   background: color-mix(in srgb, var(--ms-accent) 14%, var(--ms-control));
 }
+
+/* 3-level sub-inquiry indentation & tree nodes */
+.inquiry-tree-node,
+.inquiry-tree-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inquiry-sublist.is-depth-2 {
+  margin-inline-start: 14px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px dashed var(--ms-border);
+}
+
+/* Collapsible sections for Materials, Experiments, and Receipt shelf pickers */
+.inquiry-collapsible-section {
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--ms-panel-raised) 65%, transparent);
+}
+
+.inquiry-collapsible-summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-text);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-block: 2px;
+}
+
+.inquiry-collapsible-summary::-webkit-details-marker { display: none; }
+.inquiry-collapsible-summary::after { content: "▾"; color: var(--ms-text-secondary); }
+.inquiry-collapsible-section[open] > .inquiry-collapsible-summary::after { content: "▴"; }
+.inquiry-collapsible-section[open] > .inquiry-collapsible-summary { margin-bottom: 6px; }
+
+.inquiry-receipt-shelf-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.inquiry-shelf-ref-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.inquiry-collapsible-picker {
+  border: 1px dashed var(--ms-border);
+  border-radius: 7px;
+  padding: 4px 8px;
+  background: color-mix(in srgb, var(--ms-panel) 80%, transparent);
+}
+
+.inquiry-collapsible-picker-summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--ms-text-secondary);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.inquiry-collapsible-picker-summary::-webkit-details-marker { display: none; }
+.inquiry-collapsible-picker-summary::after { content: "▾"; }
+.inquiry-collapsible-picker[open] > .inquiry-collapsible-picker-summary::after { content: "▴"; }
+.inquiry-collapsible-picker[open] > .inquiry-collapsible-picker-summary { margin-bottom: 6px; }
+
+/* Linked ink note anchors on an inquiry */
+.inquiry-ink-anchors {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inquiry-ink-anchors-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.inquiry-ink-anchor-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.inquiry-ink-anchor-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ms-accent) 42%, var(--ms-border));
+  background: color-mix(in srgb, var(--ms-accent) 9%, var(--ms-panel));
+  color: var(--ms-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.inquiry-ink-anchor-chip:hover {
+  background: color-mix(in srgb, var(--ms-accent) 18%, var(--ms-panel));
+}
+
+.inquiry-ink-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ms-border);
+  background: var(--ms-panel-raised);
+}
