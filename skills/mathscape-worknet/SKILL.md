@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区或沙箱中回答数学问题、阅读材料、按需引导举例、实验或自由画图，并在用户要求时提议构建可回溯的数学地图。
 metadata:
-  version: "0.10.20"
+  version: "0.10.21"
   tool_schema_version: "mathscape-mcp/34"
 ---
 
-# Mathscape 数学探索与地图构建 skill v0.10.20
+# Mathscape 数学探索与地图构建 skill v0.10.21
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 

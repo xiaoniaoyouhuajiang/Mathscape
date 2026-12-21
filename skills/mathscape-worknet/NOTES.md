@@ -101,3 +101,9 @@
 - 对齐 `mathscape-mcp/34`（C1 手稿优先共识状态卡与轻量 F 同步）：
   - 新增回合绑定草稿工具 `claim.upsert`（26 个工具；只写独立草稿表 `working_claims`，绝不修改正式地图），支持 `sketching | probing | agreed_gap | converged` 双向收敛与手稿快照锚定；
   - 同步更新 `references/guided-exploration.md`、`SKILL.md` 与 `references/runtime-capabilities.md`：明确仅在聚焦问题进入搭桥/排雷/证明分支/方法沉淀且用户接话或交出手稿时开卡（模式 1 顺手锚定、倾听轮、取材轮绝不开卡），每轮单焦点 1 处检验，收敛即停等用户点击「沉淀进地图」再编译最小 EMIR 提案。
+
+## 仓库版变更（v0.10.21）
+
+- 同步学习路线阅读流与活主干闭环（工具表不变，仍为 `mathscape-mcp/34`）：
+  - 修订 `references/study-route-guide.md`：明确 `pin` 优先级（已接受 `source` 单元 > `markdown` 精准块级 `md_byte_range` > 未解析时的 `pdf` 页序），停用 `minutes` 打卡估时并鼓励精炼行动指引；
+  - 接入每轮只读上下文 `[mathscape.active_route]`，让 Agent 能感知用户当前聚焦问题下已保存的活跃路线、当前步、已完成状态与步骤笔记，顺着用户的真实调整推进主干。
