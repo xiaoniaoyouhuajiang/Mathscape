@@ -917,6 +917,60 @@ fn inquiry_focus_note(
     }
 }
 
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let trimmed = text.trim();
+    let mut chars = trimmed.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn active_route_note(route: &mathscape_store_sqlite::StudyRoute) -> ContextNote {
+    let steps: Vec<_> = route
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(i, step)| {
+            let status = if step.completed {
+                "completed"
+            } else if step.skipped {
+                "skipped"
+            } else if route.resume_step_id.as_deref() == Some(step.id.as_str()) {
+                "current"
+            } else {
+                "pending"
+            };
+            let mut item = json!({
+                "step": i + 1,
+                "status": status,
+                "action": truncate_chars(&step.action, 160),
+                "readings_count": step.readings.len(),
+            });
+            if !step.last_attempt.trim().is_empty() {
+                item["user_note"] = json!(truncate_chars(&step.last_attempt, 200));
+            }
+            item
+        })
+        .collect();
+    let body = json!({
+        "route_id": route.id,
+        "inquiry_id": route.inquiry_id,
+        "goal": truncate_chars(&route.goal, 200),
+        "steps": steps,
+    });
+    let intro = "当前聚焦问题下用户已保存一条活跃学习路线（`mathscape.active_route`，只读参考）。请把它当作用户的主干导航：顺着当前步与用户的笔记/调整推进，不要重复布置 `completed` 步骤；仅在用户明确希望重排或补充路线时才输出新的 `mathscape-route-v1` 建议卡：";
+    ContextNote {
+        key: "mathscape.active_route".to_owned(),
+        text: format!(
+            "{intro}\n{}",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        ),
+    }
+}
+
 fn working_claim_note(
     claim: &mathscape_store_sqlite::WorkingClaim,
     parked_count: usize,
@@ -1826,6 +1880,15 @@ impl SandboxDialogueState {
                             .filter(|c| !c.is_active)
                             .count();
                         extra_notes.push(working_claim_note(&claim, parked_count));
+                    }
+                    if !is_receipt_listen
+                        && let Ok(routes) = store.study_routes(&inquiry.inquiry_id)
+                        && let Some(active_route) = routes.iter().rev().find(|route| {
+                            route.resume_step_id.is_some()
+                                || route.steps.iter().any(|s| !s.completed && !s.skipped)
+                        })
+                    {
+                        extra_notes.push(active_route_note(active_route));
                     }
                 }
                 if let Some(note) = store.as_ref().and_then(|store| {
@@ -4198,6 +4261,111 @@ mod tests {
                 .unwrap()
                 .to_string()
                 .contains("mathscape.working_claim")
+        );
+    }
+
+    #[test]
+    fn focused_active_study_route_rides_on_turn_context_and_omits_completed() {
+        use mathscape_store_sqlite::{
+            InquiryMode, NewInquiry, SqliteArtifactStore, StudyRoute, StudyStep,
+        };
+
+        let fx = fixture("active-route-ctx");
+        let state = dialogue(&fx, &["app-server"]);
+        let _ = send_and_wait(&state, &fx, "热身");
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let mut store = SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
+        let inq_id = "mathscape:inquiry/route-focus";
+        store
+            .create_inquiry(
+                inq_id,
+                &NewInquiry {
+                    text: "正交分解如何解释权重干预？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: None,
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "2026-12-21T00:00:00Z",
+            )
+            .unwrap();
+        let route = StudyRoute {
+            id: "route-1".into(),
+            inquiry_id: inq_id.into(),
+            revision: 0,
+            goal: "掌握正交补与投影分解".into(),
+            steps: vec![
+                StudyStep {
+                    id: "s1".into(),
+                    action: "读正交补定义并画图".into(),
+                    criterion: None,
+                    minutes: None,
+                    readings: vec![],
+                    last_attempt: "已画出二维正交补".into(),
+                    skipped: false,
+                    completed: true,
+                },
+                StudyStep {
+                    id: "s2".into(),
+                    action: "验证残差与子空间正交".into(),
+                    criterion: None,
+                    minutes: None,
+                    readings: vec![],
+                    last_attempt: "卡在有限维前提的作用".into(),
+                    skipped: false,
+                    completed: false,
+                },
+            ],
+            resume_step_id: Some("s2".into()),
+        };
+        store.save_study_route("req-route-1", &route).unwrap();
+        drop(store);
+
+        let (sink, updates) = channel_sink();
+        tauri::async_runtime::block_on(state.send_focused(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "结合我写的笔记帮我继续第 2 步".into(),
+            Some(inq_id.into()),
+            sink,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates, finished);
+        let turns = logged(&fx, "codex-home", "turn/start");
+        let last = turns.last().unwrap().to_string();
+        assert!(last.contains("mathscape.active_route"), "{last}");
+        assert!(last.contains("掌握正交补与投影分解"), "{last}");
+        assert!(last.contains("卡在有限维前提的作用"), "{last}");
+        assert!(last.contains("completed"), "{last}");
+
+        // Completing all steps removes the route from active turn context.
+        let mut finished_route = route;
+        finished_route.revision = 1;
+        finished_route.steps[1].completed = true;
+        finished_route.resume_step_id = None;
+        SqliteArtifactStore::open(&workspace.join("mathscape.sqlite3"))
+            .unwrap()
+            .save_study_route("req-route-2", &finished_route)
+            .unwrap();
+
+        let (sink2, updates2) = channel_sink();
+        tauri::async_runtime::block_on(state.send_focused(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "下一步呢".into(),
+            Some(inq_id.into()),
+            sink2,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates2, finished);
+        let turns2 = logged(&fx, "codex-home", "turn/start");
+        assert!(
+            !turns2
+                .last()
+                .unwrap()
+                .to_string()
+                .contains("mathscape.active_route")
         );
     }
 

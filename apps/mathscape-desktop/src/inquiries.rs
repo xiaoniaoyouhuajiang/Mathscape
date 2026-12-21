@@ -836,6 +836,21 @@ pub async fn open_study_reading(
 }
 
 #[tauri::command]
+pub async fn resolve_study_reading(
+    pin: mathscape_store_sqlite::ReadingPin,
+    investigation_id: String,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<crate::study_reading::ResolvedStudyReading, String> {
+    let root = workspace_for(&desktop, &sandbox, &investigation_id).await?;
+    blocking(move || {
+        crate::study_reading::resolve_for_reader(&root, &pin)
+            .ok_or_else(|| "study_reading_unavailable".into())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn list_study_routes(
     inquiry_id: String,
     investigation_id: Option<String>,

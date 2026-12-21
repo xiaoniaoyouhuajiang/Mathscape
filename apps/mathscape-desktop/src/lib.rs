@@ -1285,6 +1285,7 @@ pub fn run() {
             change_sets::amend_change_set_item,
             inquiries::list_inquiries,
             inquiries::open_study_reading,
+            inquiries::resolve_study_reading,
             inquiries::list_study_routes,
             inquiries::save_study_route,
             inquiries::list_working_claims,
