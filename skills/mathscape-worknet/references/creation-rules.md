@@ -52,7 +52,16 @@
 - **前置条件**：确认每条 `branches[].conclusion`（或 `task`）都是真正的数学命题而非操作提示语；能说明 `guard_partition`（`partition | disjoint_partial | overlapping | unspecified`）；共享对象文本已完全去除单书公式编号（如 `(80)`、`(83)`）。
 - **关键字段**：`guards`（`guard_id`、`label`、`predicate`）、`guard_partition`、`branches`（`branch_id`、`guards`、`is_degenerate`、`binders`、`assumptions`/`constraints`、`conclusion`/`task`）、`exclusions`（`case`、`kind`: `undefined | diverges | out_of_scope | counterexample`、`reason`）；对齐线用 `target_branches` 指向所覆盖的 `branch_id`。
 - **常见错误**：把同一结论的两条证明方法写成 `guards`；把“某情形不能直接套本定理”的说明文字伪装成第二条 `branch`（应进 `exclusions`）；同一情形既建 `branch` 又建 `exclusion`；对齐多分支对象时漏写 `target_branches` 与 `lost_information`。
-- **工具**：已确认 `propose_changes`（内嵌于 `kind: "semantic_entity"` 与 `kind: "alignment"` 的 `target_branches`）；证明路线级实例守卫 `rdtx.upsert_guard` 仍为【假定】。
+- **工具**：已确认 `propose_changes`（内聚于 `kind: "semantic_entity"`、`kind: "transport"`、`kind: "theory_adapter"`，并由 `kind: "alignment"` 的 `target_branches`/`target_guards` 与 `kind: "evidence"` 的 `broken_guards` 精确指向）。
+
+### E1 共享子类：`mathematical_object`、`proof`、`method_pattern`
+
+- **什么时候创建**：
+  - `mathematical_object`：需要在多种表示核之间共享同一个具体数学个体（如数列 $(2^n)$、标准正态分布）时；
+  - `proof`：提炼跨来源共享的证明路线（**不能拿原书 `source_unit(proof)` 直接充当**）；**默认先写轻量 `outline_steps`（`outline_only`）**，仅当需要追踪分支假设隔离或把账/反例挂到单步时才挂 `root_state`/`transition_refs`/`inference_refs`；
+  - `method_pattern`：提炼跨题复用的方法套路；填 `applicability_guards`、`input_contract`、`output_contract`、`instance_refs`（指向共享 `proof` 或来源 `proof`/`solution`/`method`）与可选检索线索 `trigger_cues`（E-H2）；单实例先记为候选（`candidate_single_instance`），第 2 个独立实例出现后由服务端自动升格为 `promoted_multi_instance`。
+- **常见错误**：自填只读派生字段 `structural_completeness` / `promotion_status`；把单道普通练习硬造 `method_pattern`；把 `instance_refs` 指向 `example` 而非 `proof`/`solution`/`method`。
+- **工具**：已确认 `propose_changes`（`kind: "semantic_entity"`）、`workspace.search`（可传 `semantic_kind` 过滤）、`graph.get`。
 
 ## 表示和证明结构
 
@@ -72,89 +81,93 @@
 - **常见错误**：同一表示内的代数递推或归纳法硬拆成第二个表示核；把普适载体（如普通母函数）窄绑到特例子概念上；改个变量名就重复新建表示核。
 - **工具**：已确认 `propose_changes`（`kind: "representation_core"`，放 `proposed_objects`，支持 `create` / `edit` / `retire`）、`workspace.search`、`graph.get`、`graph.neighborhood`（`edge_types: ["binds_representation", "in_theory", "of_concept"]`）。
 
-### X（宏）
+### OperationalProfile（运行特性）与 TheoryAdapter（理论适配器）
 
-- **什么时候创建**：重复的定义展开、见证集、切分、换元或方法模式会遮住主链时创建宏；X 是压缩，不是偷藏前提。
-- **前置条件**：能列出完整展开、输入输出接口和所有 side Debt/guard；被核心边消费的中间载体另建 R。
-- **关键字段**：宏接口、展开子图/局部定义、分支、量词、消费它的边、是否 view/App。
-- **常见错误**：用 X 隐藏缺失证明；把真正跨表示的保持引理压成 X；把 view/App 放进核心偏序。
-- **工具**：rdtx.upsert_node(rdtx_kind=X)【假定】、rdtx.upsert_edge【假定】。
+- **什么时候创建**：
+  - `operational_profile`：同一 `RepresentationCore` 需要区分不同粒度（`L0 | L1 | L2 | custom`）、受众（`learner_intro | learner_proof | cas_probe | lean_kernel | general`）或成本说明时创建，**不要为了换粒度而克隆 `RepresentationCore`**；
+  - `theory_adapter`：多条 `Alignment` 或 `RepresentationBinding` 共享同一套跨方言/跨理论的符号映射与假设强弱翻译时提取为可复用适配器；若 `lost_information` 非空且无 `inverse_guards`，禁止声明 `directionality: "bidirectional"`（触发 `contradictory_bidirectionality`）。
+- **关键字段**：`operational_profile` 填 `representation_core`、`label`、`granularity`（身份字段不可改）及可选 `audience_kind`/`preferred_operators`/`cost_notes`；`theory_adapter` 填 `label`、`source`（`DialectScope` 或 `theory`）、`target_theory`、`directionality`（身份字段不可改）及非空 `symbol_map` 或 `assumption_map`。
+- **工具**：已确认 `propose_changes`（`kind: "operational_profile" | "theory_adapter"`，支持 `create` / `edit` / `retire`）、`graph.get`、`graph.neighborhood`（`profile_of`、`adapts_from`、`adapts_to`）。
 
-### ProofContext / ProofState
+### X（可展开宏 `macro`）
 
-- **什么时候创建**：进入一条证明路线时建 ProofContext；目标变成新子目标、引入/解除局部声明或分支状态改变时建新 ProofState。
-- **前置条件**：已有 object、路线和来源引用；能区分长期来源方言与本题局部 binder/假设。
-- **关键字段**：所属路线、父 context、局部 binder、临时假设、当前 goal、状态 revision、产生它的 D/T 边。
-- **常见错误**：把整个 DialectScope 复制到每步；覆盖旧 state；把局部 witness 写成全局前提。
-- **工具**：emir.upsert_proof_context / emir.upsert_proof_state【假定】。
+- **什么时候创建**：重复的定义展开、见证集、切分、换元或桥接步骤确实会遮住主链，且能明确给出展开引用时创建；建前先 `workspace.search { kinds: ["macro"], scope: "investigation" }` 查重。X 是压缩，不是偷藏前提。
+- **前置条件**：提供非空 `expansion_refs`（`[{ kind, id }]`）；若为空则必须同时填写 `trust_boundary_note` 与非空 `evidence_refs`（否则 `unexpandable_macro`）；禁止循环展开（`macro_cycle`）。
+- **关键字段**：`label`、`extension_kind`（`definition | schema | bridge | view`）、`parameters`、`contract`（前三者不可 `edit`）、`expansion_refs`、`scope`、可选 `declaration`/`method_pattern`/`trigger_cues`（E-H2，可被 `workspace.search` 命中）/`value_notes`/`evidence_refs`；`validity`、`reuse_sites` 与 `extension_event` 由服务端派生。
+- **常见错误**：用 X 隐藏缺失证明；把真正跨表示的保持引理压成 X；填了空 `expansion_refs` 又没给边界说明与证据。
+- **工具**：已确认 `propose_changes`（`kind: "macro"`，支持 `create` / `edit` / `retire`）、`workspace.search`、`graph.get`、`graph.neighborhood`（`expands_to`、`implements_method`、`invokes_macro`）。
 
-### D 边
+### ProofContext / ProofState / ProofTransition / ExpressionCandidate（证明局部四元组）
 
-- **什么时候创建**：同一表示内，由定义、已登记 Debt/guard/L 和已有边可逐步推出结论时创建。
-- **前置条件**：两端在同一 R/ProofState；列出所有非定义性前提、消费的 Debt/guard/L 和偏序位置。
-- **关键字段**：edge_id、from/to、分支、前提、结论、消费索引、状态、序、证据。
-- **常见错误**：用 D 跨越两个 carrier；漏记跨分支消费者；把原文 proves 当形式证书；把“看起来等价”当 D。
-- **工具**：rdtx.upsert_edge(edge_kind=D)【假定】。
+- **什么时候创建**：**按需下钻**——只有当轻量 `proof(outline_only)` 不足以表达分支临时假设隔离（如 $a=0$ vs $a\ne 0$）、逐步代入（`instantiations`）或单步挂账/反例时，才创建证明局部四元组。`proof_context` 与 `proof_state` **不可变**（仅 `create`/`retire`，改假设须建新分支上下文）。
+- **前置条件**：分清长期来源方言（`dialect_scope`）与分支临时假设（`proof_context.introduced_assumptions[]`，含域内唯一 `assumption_id`）；`proof_transition.used_assumptions` 必须全部位于每个输入状态上下文的祖先链内（兄弟分支偷用会直接报 `assumption_out_of_scope`）；`expression_candidate.candidate_status` 只能写 `parsed | disambiguated | rejected`（禁写 `typechecked`）。
+- **关键字段**：`proof_context`（`parent_context`、`dialect_scope`、`branch_label`、`introduced_locals`、`introduced_assumptions`、`discharged_assumptions`；服务端计算 `effective_context_hash` 并在读时物化 `effective_assumptions`）；`proof_state`（`context`、`state_kind`: `open | closed`、`goals`）；`proof_transition`（`transition_kind`、`input_states`、`output_states`、`operator_label`、可选 `used_assumptions`/`instantiations`/`transport_ref`/`evidence_refs`）；`expression_candidate`（`surface_latex`、`dialect_scope`、可选 `proof_context`/`symbol_refs` 支持 `<scope>#sym/<id>`、`candidate_status`）。
+- **常见错误**：把整个 `DialectScope` 复制到每步；试图 `edit` 不可变的 `proof_context`/`proof_state`；兄弟分支互借假设；把 `state_kind: "closed"` 当成 `trust.proof = verified`。
+- **工具**：已确认 `propose_changes`（`kind: "proof_context" | "proof_state" | "proof_transition" | "expression_candidate"`）、`graph.get`、`graph.neighborhood`（`preset: "proof_local"`）。
 
-### T 边与重建证书
+### D 边（固定表示内推理 `inference`）
 
-- **什么时候创建**：目标 R 引入源定义不能直接展开的新语义对象/算子，且需要独立保持引理时创建硬 T。若只是换坐标、同表示换元或定义性计算，降为 D/X/view。
-- **前置条件**：通过 I3 的最小不可消除性判断；若删 T 后已有源内 D/X 能重建全部结论，就不能保留硬 T。
-- **关键字段**：源/目标 carrier、精确保持引理、量词、适用分支、重建映射、证据端点、实例 guard、消费者。
-- **常见错误**：把同义改写标成 T；T 没有保持引理或重建映射；把 T1@λΦ 当新硬 T 类型；跨表示误用 D。
-- **工具**：rdtx.upsert_node(rdtx_kind=T)、rdtx.upsert_edge(edge_kind=T)【假定】。
+- **什么时候创建**：同一 `RepresentationCore` 内，由若干前提状态共同（`aggregation: "AND"`）推出一个结论状态（多条 `inference` 共享同一 `conclusion` 形成 OR 选择）时创建。
+- **前置条件**：`conclusion` 与所有 `premises` 须归属同一表示核（否则 `cross_representation_inference`）；禁止自环（`self_cyclic_inference`）与展开环（`inference_expansion_cycle`）；`level: "macro_level"` 必填 `macro_ref`。
+- **关键字段**：`representation`、`conclusion`、`premises`、`aggregation: "AND"`（四者不可 `edit`）、`level`（`tactic_level | kernel_level | macro_level`）、`operator_label`、可选 `macro_ref`/`witness_transition`/`expands_to`/`evidence_refs`；读时自动给出 `direction_semantics`（搜索 `goal_to_premises`、证书 `premises_to_goal`）与只读 `certification_status`（`candidate | certified`）。
+- **常见错误**：用 `inference` 跨越两个 `representation_core`；缺形式证书误以为会阻断（实际允许暂存并标 `candidate`、`trust.proof = none`）；把原文 `proves` 当形式证书。
+- **工具**：已确认 `propose_changes`（`kind: "inference"`，支持 `create` / `edit` / `retire`）、`graph.get`、`graph.neighborhood`（`preset: "proof_local"`）。
+
+### T 边与重建证书（跨表示运输 `transport`）
+
+- **什么时候创建**：真正跨越两个不同 `RepresentationCore`（如数列 $R_{\text{seq}}$ $\to$ 形式幂级数 $R_{\text{fps}}$ $\to$ 实数点态求值 $R_{\text{eval}}$），且需要独立保持条件、重建映射或单独挂账/局部拒绝时创建；建前先 `workspace.search { kinds: ["transport"], scope: "investigation" }` 查重。若只是同表示代数变换，降为 `proof_transition`/`inference`/`macro`。
+- **前置条件**：`source_representation != target_representation`（否则 `same_representation_transport`）；`transport_tier: "equivalence"` 必须提供 `reverse_map`（否则 `missing_reverse_map`）；带收敛半径等边界限制的求值转换单独建为单向 `goal_reduction`，并写清 `preconditions`、`lost_information` 与 `exclusions`，方便用户只拒该边界运输而保留纯形式推导；`proof_transition.transport_ref` 反向调用非 `equivalence` 运输须具备带 `reverse_evidence_refs` 的 `reverse_map` 或显式 `reverse_transport`（否则 `unidirectional_transport_reversal`）。
+- **关键字段**：`label`、`source_representation`、`target_representation`、`transport_tier`（`goal_reduction | embedding | equivalence | theory_morphism | heuristic_analogy`；前三者不可 `edit`）、`forward_map`、可选 `reverse_map`/`preconditions`/`preserved_invariants`/`lost_information`/`exclusions`/`rebuild_evidence_refs`/`reverse_evidence_refs`/`witness_transitions`。
+- **常见错误**：把同义改写或同表示代换标成 `transport`；把有收敛域限制的单向求值硬标成 `equivalence`；把无条件双程与有条件求值混在一条运输里导致用户无法局部拒绝。
+- **工具**：已确认 `propose_changes`（`kind: "transport"`，支持 `create` / `edit` / `retire`）、`workspace.search`、`graph.get`、`graph.neighborhood`（`transports_from`、`transports_to`、`uses_transport`）。
 
 ## Debt、引理、证据和失败
 
-### Debt 三类
+### Debt 挂账（跨全端点与六类 `failure_mode`）
 
-- **什么时候创建**：核心边的成立确实依赖一个可去掉的假设时创建原子 Debt；不存在失败见证时不要保留该分支 Debt。
-- **theorem-Debt**：去掉后对象的定理结论失败。例如 T12 Debt-μP 由 W-μ 见证 KL 变负；写 scope=A/B-lo/B-att，不扩到 B-up。
-- **statement-Debt**：去掉后原 object 陈述因定义域、类型或算子适用性失效，但不据此断言自然扩展结论失败。例如 T12 Debt-μfin-up 的 W-μ∞ 使 ∫Φ dμ 成为 ∞−∞，记录 statement_applicability / premise_inapplicable / integral_indeterminate。
-- **route-Debt**：只说明当前路线需要它。例如 T12 RD-μpos 仅服务 B-up 的平移截断路线；见证域写扩展域 D_up^0，并记录 proof_route / route_failure / normalization_route_failure。若是对象外域扩展且不是被移除的域条件，标 route-extension note，不进核心 I2/I6。
-- **前置条件**：每条写 debt_kind、failure_target、scope/量词、consumer、保持其余 Debt/guard/结论前提不变的具体 witness；不同分支类型不同就拆 ID。跨分支消费要把被消费 Debt/guard 和传递 consumer 放进偏序，不能默认全局清偿。
-- **常见错误**：把 guard/L 当 Debt；写一个“所有 Debt”大债；把 B-up 消费 B-lo 的 Debt；用不满足其他前提的反例；把 route-Debt 写成定理失败。
-- **工具**：挂在对齐线或共享对象上的地图 Debt 已支持 `propose_changes`（`kind: "debt"`，`status` 最多写 `claimed_paid` 并附 `paid_by`，`paid`/`waived` 由用户确认）；路线级失败见证 `rdtx.record_failure`【假定】。
+- **什么时候创建**：核心对象、对齐线、表示绑定、单步过渡或跨表示运输确实依赖一个尚未补齐的前提或收敛条件时创建原子 `debt`；不存在具体风险时不要凭空凑账。
+- **六类 `failure_mode`**：`theorem`（去掉后定理结论失败）、`statement`（原陈述不适用或无定义）、`route`（仅当前证明路线失效）、`step`（单个证明步失效）、`branch`（当前分支遗漏条件，如未证 $a\ne 0$ 直接除）、`transport`（跨表示运输/求值边界条件未证）。
+- **前置条件**：写明 `debt_kind`、`attached_to`（支持 `alignment`、`semantic_entity`、`representation_core`、`representation_binding`、证明局部四元组、`evidence`/`theory_adapter`/`operational_profile`、`inference`/`transport`/`macro` 与 `source_unit`）、`obligation`、`quantifier`、`failure_mode`；`status` 只能写 `open` 或 `claimed_paid`（附 `paid_by`），`paid`/`waived` 仅由用户确认。
+- **常见错误**：把 guard/引理当 `debt`；写一条笼统大债而不指明具体步骤/运输；把 `branch`/`transport` 失败误写成整条 `theorem` 失败。
+- **工具**：已确认 `propose_changes`（`kind: "debt"`，支持 `create` / `edit` / `retire`）、`graph.get`、`graph.neighborhood`（`debt_on`、`paid_by`）。
 
 ### 派生引理 L
 
-- **什么时候创建**：事实由定义或已列 Debt 推出，并被至少一条核心边消费时创建；它不是额外假设。
-- **前置条件**：写完整陈述、量词、输入 Debt/guard、输出和 consumer；若作为 Debt 清偿物，consumer 索引必须可追踪。
-- **关键字段**：L id、陈述、作用域、依据、消费边、证据。
-- **常见错误**：把未证明的关键假设命名为 L；L 没有端点；把 L* 聚合成一条 evidence。
-- **工具**：rdtx.upsert_lemma【假定】。
+- **什么时候创建**：事实由定义或已列条件推出，并被至少一条核心边/证明消费时创建；它不是额外假设。
+- **前置条件**：写完整陈述、量词、前提与 `uses_entities`；若用于偿还某笔 `debt`，通过 `debt.paid_by` 建立可追踪引用。
+- **关键字段**：使用 `semantic_entity`（`semantic_kind: "declaration"`, `declaration_kind: "lemma"`），配合 `proof` 与 `evidence` 记录依据。
+- **常见错误**：把未证明的关键假设命名为引理；不给原文或计算/推理支撑。
+- **工具**：已确认 `propose_changes`（`kind: "semantic_entity"` + `kind: "evidence"`）。
 
-### 每边证据
+### 结构化证据与反例见证（`evidence`）
 
-- **什么时候创建**：每条核心 D/T（以及被核心边消费的必要 L/保持引理）一边一行；X 是否需要端点按 v0.5.1 的 N/A 规则处理并写理由。
-- **前置条件**：已有唯一 edge_id 和可回溯 locator/span/proves|states 关系。
-- **关键字段**：edge_id、等级 complete|partial|待补、来源（外部或“非外部·自包含”）、覆盖量词、分支、边界、locator、待核说明。
-- **常见错误**：用“见表”、L*、D-* 聚合；作者笔记当端点；只支撑方法却标 complete；漏写分支边界。
-- **工具**：rdtx.attach_edge_evidence【假定】；定位先用已确认读工具。
+- **什么时候创建**：需要把原文定位（`source_quote`）、已落盘的 `sage.probe` 精确计算（`computation`）、具体反例见证（`counterexample`）、已通过的 `lean.check` 回执（`typecheck` / `kernel_certificate`）或非证明分析（`llm_analysis`）正式桥接到地图对象上时创建。
+- **签发与反例纪律**：
+  - `computation` 必须绑定本地已存在的 `sage_receipt`；`typecheck`/`kernel_certificate` 必须绑定 `checked` 的本地 `lean_receipt`；禁止提议 `parser_output` / `human_review`（`forbidden_evidence_kind`）；
+  - `counterexample` 必须先尽量用 `sage.probe` 实算取回执，写明精确 `refutation_scope`（`step | branch | transport_direction | adapter | statement`）、`witness_summary`（`assignment`、`expected_if_valid`、`actual`）及可选 E-H1 `broken_guards`（指向目标内的单条 `guard_id`），并在 `caveats` 中申明**不把局部反例扩大成否定整条定理**；
+  - 挂接任何 `evidence` 均不自动抬升 `TrustRecord.proof`。
+- **关键字段**：`evidence_kind`、`supports`、`source_spans`、`receipt_refs`、`refutation_scope`、`broken_guards`、`witness_summary`、`summary`、`caveats`（仅 `summary`/`supports`/`caveats` 可 `edit`）。
+- **常见错误**：用一条空泛说明当证据；无 `sage_receipt` 编造 `computation`；把 $x=1$ 处发散反例写成否定形式幂级数通项。
+- **工具**：已确认 `sage.probe` / `lean.check` + `propose_changes`（`kind: "evidence"`，支持 `create` / `edit` / `retire`）、`graph.get`、`graph.neighborhood`（`evidences`、`supported_by`、`backed_by_span`）。
 
-### 失败记录（I6）
+### 第二路线与多证明对比
 
-- **什么时候创建**：Debt 或分支边界有可检查的失败见证，或路线实际失败时创建；失败是一等记录，不删除节点。
-- **前置条件**：见证保持其余 Debt、guard 和结论前提；每个被击穿的分支单独记录，可共用 witness id；填写 failure_target、顶层 failure_type、failure_subtype、branch。
-- **关键字段**：目标（节点/边/分支结论）、scope、witness、theorem_conclusion|statement_applicability|proof_route、no_solution_or_minimum_absent|limit_nonexistent_or_wrong|rate_or_order_changed|premise_inapplicable|branch_conclusion_mismatch|route_failure，以及 subtype（如 integral_indeterminate、normalizer_invalid、normalization_route_failure）。Z=0 或 +∞/log Z 不可定义用 normalizer_invalid；只有 ∞−∞ 用 integral_indeterminate。对象许可扩展值且结论仍失败时 target 才可为 theorem_conclusion。
-- **常见错误**：写“待讨论”；同一见证同时偷偷去掉多条 Debt；把 J 不实值写成 theorem failure；把无失败见证伪造成记录。
-- **工具**：rdtx.record_failure【假定】。
+- **什么时候创建**：同一共享 `declaration` 存在两条独立证明思路（如 SVD 路线 vs 投影/勾股路线）时，各自建立独立的 `semantic_entity(proof)`（指向同一 `target_declaration`），必要时再按需挂各自的 `proof_context`/`proof_state`/`proof_transition`/`inference`/`transport`，而不是把两条路线混成一个对象或伪装成 `declaration.branches`。
+- **常见错误**：把不同证明方法写成 `guards`；未核对各自的前提与 `debt` 就宣称两条路线等价。
+- **工具**：已确认 `propose_changes`（多条 `semantic_entity(proof)` + 各自按需挂载的证明局部与演绎对象）、`get_change_set`。
 
-### 第二路线与 (O,ρ) 等价
+### TrustRecord（服务端/用户专属，禁止 Agent 写入）
 
-- **什么时候创建**：第一条路线完成后有独立证明思路（如 T04 α=SVD、β=投影/勾股，或 T12 α=Jensen、β=逐点不等式+倾斜测度）时，复制对象承诺而不是复制旧边，建立新 ρ。
-- **前置条件**：两条路线都带同一 object_ref，各自完成 I1–I7；没有字段缺失、未登记 consumer 或 undecidable_under_current_criteria 才能比较。
-- **关键字段**：路线 id、R/D/T/X、Debt scope、规范化保持引理签名、失败语义键 failure_target–branch–conclusion、跨分支传递消费者、比较结果。改名、写作顺序、X 展开/折叠不影响比较；不同路线可都合格但不等价。
-- **常见错误**：把两条路线合并成一个对象等价类；比较单条边；用字面 edge id 比较；未补 I5 就宣布等价。
-- **工具**：rdtx.upsert_node / rdtx.upsert_edge【假定】、get_change_set【已确认】。
+- **边界**：`TrustRecord` 的全部轴（`provenance`、`parse`、`segmentation`、`typing`、`proof`、`alignment`、`curation`）以及 `structural_completeness`、`promotion_status`、`certification_status`、`verification_status`、`validity` 均由服务端校验管线或用户在 Desktop 显式审核时写入；提案中严禁夹带 `trust` 或上述保留字段（触发 `forbidden_trust_claim` / `forbidden_server_field`）。
 
-### TrustRecord
+## E1–E4 场景选型速查（先轻后重，按问题模式克制）
 
-- **什么时候创建**：需要记录来源、解析、切分、类型、证明、对齐或整理轴的当前状态时创建；不是“网建完自动可信”。
-- **前置条件**：有对应证据和审查范围；区分 candidate/staged/accepted；模型 confidence 不算审查者。
-- **关键字段**：对象 ref、轴、状态、证据、审查者/用户接受回执、时间和 revision；只更新声明的轴。
-- **常见错误**：用一个总分覆盖所有轴；用 Lean 通过替代来源忠实；agent 自填 accepted_by；把 proves 当 Trust 证书。
-- **工具**：emir.upsert_trust_record【假定】；正式接受由 Desktop 用户操作。
+| 数学场景 | 推荐最小对象组合 | 刻意不做的事 |
+| --- | --- | --- |
+| **卡壳：形式恒等式与代值边界冲突**（如 $a_n=2^n$ 在 $x=1$ 处发散） | 双程 `transport(equivalence)`（数列 $\leftrightarrow$ 形式幂级数）+ 独立单向 `transport(goal_reduction, |x|<1/2)` + `sage.probe` 支撑的 `evidence(counterexample, refutation_scope="transport_direction", broken_guards=["radius_half"])` + 挂在求值运输上的 `debt(transport)` | 不把两条运输揉成一条；不否定形式推导；`unblock` 模式下不铺开完整证明状态树 |
+| **分支假设隔离**（如 $ax=b$ 分 $a=0$ 与 $a\ne 0$） | `proof_context`（root → zero / nonzero 各自带 `introduced_assumptions`）+ `proof_state` + `proof_transition(case_split / apply)`（带 `used_assumptions` 与 `instantiations`）+ `inference(AND)`；遗漏 $a\ne 0$ 的非法直除在 `st.root` 下挂 `debt(branch)` | 不把临时分支假设塞进 `dialect_scope`；不把“缺形式证书”当报错阻断 |
+| **沉淀跨题方法**（如连续两道线性递推都用普通母函数） | 共享 `semantic_entity(proof)`（先写 `outline_only`）+ `semantic_entity(method_pattern)`（带 `applicability_guards` 与 `trigger_cues`，第 1 题记候选，第 2 题补 `instance_refs` 自动升格）；仅当步骤反复遮住主链时再抽 `macro` | 不为单道习题硬造 `method_pattern` 或 `macro`；不手填 `promotion_status` |
+| **同一表示换教学/计算粒度或跨章翻译** | 在既有 `representation_core` 上挂 `operational_profile`；多条对齐共享同一套符号翻译时抽 `theory_adapter`（注明 `lost_information`） | 不为换粒度克隆第二个 `representation_core`；不改已有表示核的 `carrier` |
 
 ## 何时调整、拆分、合并、废弃
 

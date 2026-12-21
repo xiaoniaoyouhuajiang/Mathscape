@@ -36,7 +36,8 @@
 | `criteria-stable` | 相对稳定声明和剩余风险 | 阅读包 `inputs/criteria/STABLE-v0.5.1.md` | α/β 未正式等价、Folland 端点待核等 |
 | `map-edit-draft` | Agent 构图与写入边界 | `docs/map-edit-contract-draft.md` 或阅读包 `inputs/map-edit-contract-draft.md` | 设计草案，区分已确认和假定工具 |
 | `phase2-write` | propose → staged/blocked → 用户接受 | `docs/phase2-write-contract.md` | Phase2-0 只编译来源层写入 |
-| `semantic-write` | 语义层与表示层写入契约 | `docs/semantic-write-contract.md` | S1–S3 前半：共享对象、内聚多分支/守卫/排除、约定卡符号表、表示核与表示绑定 |
+| `semantic-write` | 完整 EMIR / RDTX 语义写契约 | `docs/semantic-write-contract.md` | 现行全量契约（`mathscape-mcp/33`）：共享对象七子类、证明局部四元组、证据/画像/适配器、R/D/T/X 演绎层与审核诊断码（19 类可写对象） |
+| `emir-coverage` | EMIR 32 类覆盖裁决与 E5 验收记录 | `docs/proposals/emir-proposal-coverage-v0.1.md` | E0–E5 32 类对象边界、§4/§5 完整样例与 §7 实跑核销记录 |
 | `artifact-staging` | 文件产物暂存 | `docs/artifact-staging-contract.md` | `artifact.stage` 的实际边界 |
 
 ## 3. 案例索引

@@ -10,9 +10,9 @@ skill 不能假设文档里写出的工具已经存在。每次启动一个工�
 
 通常包括：
 
-- `workspace.search`（支持 `note`、`source_unit`、`theory`、`semantic_entity`、`representation_core`、`material`、`snapshot`，以及 `scope: "investigation"` 检索本会话暂存）
-- `graph.get`（支持来源层、语义层与表示层节点/关系，语义与表示对象在 `semantic` 字段返回结构化内容）
-- `graph.neighborhood`（`edge_types` 除结构边和书内关系外，支持按需遍历 `aligns`、`binds_representation`、`in_theory`、`debt_on`、`scope_of`、`uses_entity`、`of_concept`、`paid_by`）
+- `workspace.search`（支持 `note`、`source_unit`、`theory`、`semantic_entity`、`representation_core`、`transport`、`macro`、`material`、`snapshot`、`shelf`，支持可选 `semantic_kind` 过滤七种共享子类，以及 `scope: "investigation"` 检索本会话暂存）
+- `graph.get`（支持来源层及全部 16 类语义、表示、证明局部、证据/画像/适配与 R/D/T/X 对象，在 `semantic` 字段返回结构化内容，并附带读时 `effective_assumptions`、`direction_semantics`、`reuse_sites` 与 `extension_event`）
+- `graph.neighborhood`（`preset` 支持 `heuristic` 默认跨书启发邻域（折叠证明局部）、`structural`、`semantic_only`、`proof_local`（展开证明上下文/状态/过渡/推理/表达式与局部挂账）及 `raw`；`edge_types` 支持全部 58 种结构、来源、语义、表示、证据/适配与 R/D/T/X 关系）
 - `material.read`
 - `material.grep`
 - `material.locate`（把一段原文换成快照里的精确 `md_byte_range`，供 `propose_changes` 的 source_span 使用）
@@ -74,33 +74,32 @@ skill 不能假设文档里写出的工具已经存在。每次启动一个工�
 
 如果本轮工具列表中没有某项写或追问工具，Agent 不得假装调用成功。可以把草案放进 `artifact.stage`（若已挂载）或 scratch，并在输出中写 `deferred_capability`。
 
-## 语义层假定工具
+## 历史设计名与当前写入口映射（`mathscape-mcp/33`）
 
-自 `mathscape-mcp/17` 起，共享对象、对齐线、一笔账和最小约定卡已经由 `propose_changes` 直接支持；自 `mathscape-mcp/21` 起，多分支/守卫/排除（`guards`/`branches`/`exclusions`）、局部符号表（`local_symbols`）、表示核（`representation_core`）与表示绑定（`representation_binding`）也已由 `propose_changes` 原生支持，不需要单独假定工具。
+自 `mathscape-mcp/33`（E1–E5 全量验收闭环）起，**全部 19 类可写 EMIR / RDTX 对象均已由 `propose_changes` 原生支持**（详见 `SKILL.md` §4.2 与 `docs/semantic-write-contract.md`），不再需要独立的假定写入工具。若在早期研究文档或案例笔记中看到下列历史设计名，请直接映射到对应的 `propose_changes` 条目，**不要把它们标成 `unavailable` 或跳过建图**：
 
-下面这些名字只是设计接口，不是当前 API：
+| 早期设计名（已收口） | 当前原生写入口（均经 `propose_changes` → `staged` → 用户审核） |
+| --- | --- |
+| `emir.upsert_proof_context` / `emir.upsert_proof_state` | `proposed_objects` 中的 `kind: "proof_context"`（含 `introduced_assumptions`）、`kind: "proof_state"`、`kind: "proof_transition"`、`kind: "expression_candidate"` |
+| `rdtx.upsert_node(R / T / X)` | `kind: "representation_core"`（及 `operational_profile`）、`kind: "transport"`、`kind: "macro"` |
+| `rdtx.upsert_edge(D / T)` | `kind: "inference"`（固定表示内 AND 推理）、`kind: "transport"`（跨表示运输）、`kind: "proof_transition"` |
+| `rdtx.upsert_debt` / `rdtx.upsert_guard` | `kind: "debt"`（`attached_to` 已覆盖全部可挂接端点，`failure_mode` 含 `step\|branch\|transport`）；守卫内聚于 `declaration`/`problem_schema`/`method_pattern`/`transport`/`theory_adapter` |
+| `rdtx.upsert_lemma` | 共享引理建为 `kind: "semantic_entity"`（`semantic_kind: "declaration"`, `declaration_kind: "lemma"`） |
+| `rdtx.attach_edge_evidence` / `rdtx.record_failure` | `kind: "evidence"`（含 `source_quote` / `computation` / `counterexample` 含 `refutation_scope` 与 `broken_guards` / `llm_analysis` / 受控 `typecheck` & `kernel_certificate`）与 `exclusions` |
 
-- `emir.upsert_proof_context`
-- `emir.upsert_proof_state`
-- `rdtx.upsert_node`
-- `rdtx.upsert_edge`
-- `rdtx.upsert_debt`
-- `rdtx.upsert_guard`
-- `rdtx.upsert_lemma`
-- `rdtx.attach_edge_evidence`
-- `rdtx.record_failure`
-- `emir.upsert_trust_record`
+**仍严格属于服务端/用户专属、Agent 永远不得直接写入的边界**：
 
-它们未来只能作为 `propose_changes` 的薄封装，不能形成绕过用户接受的第二条写路径。
+- `emir.upsert_trust_record`（`TrustRecord` 与正式认证状态只由服务端校验管线或用户审核签发，禁止在提案中写 `trust` 或保留派生字段）；
+- 12 类系统签发对象（`source_work`、`source_edition`、`source_artifact`、`ingestion_request`、`ingestion_result`、`conversion_run`、`document_index`、`region_candidate`、`map_build_unit`、`boundary_issue`、`parse_issue`、`quality_report`），提交即报 `forbidden_system_kind`。
 
 ## 能力状态的写法
 
-对每个本轮需要的工具写一行：
+对每个本轮需要的工具写一行（以本轮实际挂载为准）：
 
 ```text
 workspace.search        implemented
 propose_changes         implemented_staged_only
-rdtx.upsert_edge        unavailable
+lean.check              unavailable
 artifact.stage          implemented_round_bound
 ```
 
@@ -113,7 +112,7 @@ artifact.stage          implemented_round_bound
 - **挂载的 mathscape 工具**：`workspace.search`、`material.read`、`material.grep`、`pdf.outline`、`graph.get`、`graph.neighborhood`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`propose_changes`、`get_change_set`、`material.locate`、`list_change_sets`、`user.ask`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`、`inquiry.list`、`curation.request`、`sketch.propose`、`sketch.get`。提案工具只写当前沙箱副本的 staged/blocked 记录；接受和丢弃仍由 Desktop 审核命令完成。
 - **向用户追问确认**：遇到章节指代歧义、升格粒度选择、超范围清理、手稿字迹不清或需要用户附上手稿快照时，调用非阻塞追问工具并在收到 end_turn 后立即结束本轮；用户的选项、补充说明与手稿快照引用会在下一轮上下文的回答块中返回（详见 SKILL.md §4.3）。
 - **对话连续性**：同一沙箱会话的各轮延续同一条 Codex 线程，之前轮次的工具调用与结果都保留在上下文中。每个非首轮开头会有一段「自上轮以来工作区变化」摘要（用户可能在两轮之间接受、丢弃提案或改动地图）；与旧结果冲突时以摘要和本轮新调用的工具结果为准。若出现「上下文已降级」，说明线程无法恢复，此前只剩文字转录；出现「工具/skill 已更新」时，按提示重读变化的部分。
-- **汇报提案数量**：以 `propose_changes` / `get_change_set` 返回的 `staged_ids` 为准（按 id 前缀分单元、关系、证据、共享对象、表示核、对齐线、表示绑定、账、约定卡计数），不要凭记忆估算（见 SKILL.md §4.1「汇报数量」）。
+- **汇报提案数量**：以 `propose_changes` / `get_change_set` 返回的 `staged_ids` 为准（按 19 类可写对象的 id 前缀分来源层、语义/表示层、证明局部层、证据/画像/适配层与演绎层计数），不要凭记忆估算（见 SKILL.md §4.1「汇报数量」）。
 - **找回之前的提案**：旧提案的 id 和状态可能已变，修订旧提案前先调用只读的提案列表工具（见 SKILL.md §4.1「修订」），它只列本沙箱会话的提案，并给出可直接用于修订的对象。
 - **未挂载**：`artifact.stage`。文件草稿仍写入 scratch；需要登记来源时使用 `propose_changes`，不能把文件暂存冒充正式地图写入。
 - **harness 自带的文件与 shell 工具**：只能写会话 scratch 目录（路径见本轮 developer instructions）；工作区副本、本 skill 目录和 Lean profile 都是只读；网络关闭。scratch 中的文件是草稿，不是地图变更，也不会提升任何可信状态。
