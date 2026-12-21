@@ -362,18 +362,24 @@ pub(crate) fn understood_receipt_ids(
 }
 
 /// Ids of live `understood` receipts owned by direct sub-inquiries that have
-/// already been marked `answered`. These allow an umbrella parent inquiry to
-/// resolve with an optional synthesis summary without duplicating receipts.
+/// Live `understood` receipt ids belonging to any answered descendant
+/// sub-inquiry of `parent_inquiry_id` (up to the 3-level hierarchy cap). These
+/// allow an umbrella parent inquiry to resolve without duplicating receipts.
 pub(crate) fn answered_children_understood_receipt_ids(
     connection: &Connection,
     parent_inquiry_id: &str,
 ) -> Result<Vec<String>, SqliteStoreError> {
     let mut stmt = connection.prepare(
-        "SELECT r.receipt_id
+        "WITH RECURSIVE descendants(inquiry_id, status) AS (
+             SELECT inquiry_id, status FROM inquiries WHERE parent_id = ?1
+             UNION ALL
+             SELECT c.inquiry_id, c.status FROM inquiries c
+             JOIN descendants d ON c.parent_id = d.inquiry_id
+         )
+         SELECT r.receipt_id
          FROM inquiry_receipts r
-         JOIN inquiries c ON c.inquiry_id = r.inquiry_id
-         WHERE c.parent_id = ?1
-           AND c.status = 'answered'
+         JOIN descendants d ON d.inquiry_id = r.inquiry_id
+         WHERE d.status = 'answered'
            AND r.self_assessment = 'understood'
            AND r.withdrawn_at IS NULL
          ORDER BY r.created_at ASC, r.receipt_id ASC",
@@ -642,21 +648,29 @@ fn keep_answered_backed(
             "this is the last understood receipt of an answered inquiry; reopen the inquiry first",
         ));
     }
-    if let Some(parent_id) = owner
-        .as_ref()
-        .and_then(|inquiry| inquiry.parent_id.as_deref())
-        && get_inquiry(tx, parent_id)?
-            .is_some_and(|parent| parent.status == InquiryStatus::Answered)
-    {
-        let parent_has_own = !understood_receipt_ids(tx, parent_id)?.is_empty();
-        let other_child_backing = answered_children_understood_receipt_ids(tx, parent_id)?
-            .into_iter()
-            .any(|id| id != receipt.receipt_id);
-        if !parent_has_own && !other_child_backing {
-            return Err(invariant(
-                "this is the last understood receipt backing the answered parent inquiry; reopen the parent inquiry first",
-            ));
+    let mut cursor = owner.and_then(|inquiry| inquiry.parent_id);
+    let mut hops = 0;
+    while let Some(ancestor_id) = cursor {
+        hops += 1;
+        if hops > 4 {
+            break;
         }
+        let Some(ancestor) = get_inquiry(tx, &ancestor_id)? else {
+            break;
+        };
+        if ancestor.status == InquiryStatus::Answered {
+            let ancestor_has_own = !understood_receipt_ids(tx, &ancestor_id)?.is_empty();
+            let other_descendant_backing =
+                answered_children_understood_receipt_ids(tx, &ancestor_id)?
+                    .into_iter()
+                    .any(|id| id != receipt.receipt_id);
+            if !ancestor_has_own && !other_descendant_backing {
+                return Err(invariant(
+                    "this is the last understood receipt backing the answered parent inquiry; reopen the parent inquiry first",
+                ));
+            }
+        }
+        cursor = ancestor.parent_id;
     }
     Ok(())
 }

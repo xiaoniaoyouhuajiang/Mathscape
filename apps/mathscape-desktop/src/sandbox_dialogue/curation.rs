@@ -767,9 +767,26 @@ pub(crate) fn shelf_note(
     focused_inquiry_id: Option<&str>,
 ) -> Option<ContextNote> {
     let entries = store.list_curation_shelf(investigation_id).ok()?;
-    let parent_inquiry_id = focused_inquiry_id
-        .and_then(|fid| store.get_inquiry(fid).ok().flatten())
-        .and_then(|inquiry| inquiry.parent_id);
+    let mut ancestor_ids: Vec<String> = Vec::new();
+    if let Some(fid) = focused_inquiry_id {
+        let mut cursor = store
+            .get_inquiry(fid)
+            .ok()
+            .flatten()
+            .and_then(|inq| inq.parent_id);
+        for _ in 0..4 {
+            let Some(aid) = cursor else { break };
+            if ancestor_ids.contains(&aid) {
+                break;
+            }
+            cursor = store
+                .get_inquiry(&aid)
+                .ok()
+                .flatten()
+                .and_then(|inq| inq.parent_id);
+            ancestor_ids.push(aid);
+        }
+    }
     let mounted_roots: Vec<Value> = focused_inquiry_id
         .and_then(|fid| store.list_effective_inquiry_mounted_roots(fid).ok())
         .unwrap_or_default()
@@ -806,30 +823,32 @@ pub(crate) fn shelf_note(
     let focused_premise_note = focused_req
         .and_then(|r| r.dossier.as_ref())
         .and_then(|d| d.premise_note.clone());
-    let parent_req = parent_inquiry_id.as_deref().and_then(find_req);
-    let parent_index_path = parent_req.and_then(|r| r.index_shelf_path.clone());
-    let parent_premise_note = parent_req
+    let ancestor_req = ancestor_ids.iter().find_map(|aid| find_req(aid));
+    let parent_index_path = ancestor_req.and_then(|r| r.index_shelf_path.clone());
+    let parent_premise_note = ancestor_req
         .and_then(|r| r.dossier.as_ref())
         .and_then(|d| d.premise_note.clone());
 
     let mut ordered: Vec<&mathscape_store_sqlite::ShelfEntry> = Vec::with_capacity(entries.len());
     if let Some(fid) = focused_inquiry_id {
-        let pid = parent_inquiry_id.as_deref();
         ordered.extend(
             entries
                 .iter()
                 .filter(|e| e.inquiry_id.as_deref() == Some(fid)),
         );
-        if let Some(pid) = pid {
+        for aid in &ancestor_ids {
             ordered.extend(
                 entries
                     .iter()
-                    .filter(|e| e.inquiry_id.as_deref() == Some(pid)),
+                    .filter(|e| e.inquiry_id.as_deref() == Some(aid.as_str())),
             );
         }
         ordered.extend(entries.iter().filter(|e| {
             e.inquiry_id.as_deref() != Some(fid)
-                && (pid.is_none() || e.inquiry_id.as_deref() != pid)
+                && !e
+                    .inquiry_id
+                    .as_deref()
+                    .is_some_and(|eid| ancestor_ids.iter().any(|aid| aid == eid))
         }));
     } else {
         ordered.extend(entries.iter());

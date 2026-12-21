@@ -561,6 +561,10 @@ pub fn board_in(root: &Path, lang: DisplayLang) -> Result<InquiryBoard, String> 
     let all_sage_receipts = SageReceiptStore::for_workspace(root)
         .list_all()
         .unwrap_or_default();
+    let parent_by_inquiry: BTreeMap<String, Option<String>> = inquiries
+        .iter()
+        .map(|inq| (inq.inquiry_id.clone(), inq.parent_id.clone()))
+        .collect();
     let inquiries = inquiries
         .into_iter()
         .map(|inquiry| -> Result<InquiryView, String> {
@@ -588,21 +592,30 @@ pub fn board_in(root: &Path, lang: DisplayLang) -> Result<InquiryBoard, String> 
                 .get(&inquiry.inquiry_id)
                 .cloned()
                 .unwrap_or_default();
-            if let Some(parent_id) = inquiry.parent_id.as_deref()
-                && let Some(parent_mounts) = mounted_by_inquiry.get(parent_id)
-            {
-                for pm in parent_mounts {
-                    if !mounted_roots
-                        .iter()
-                        .any(|own| own.mount.root_path == pm.mount.root_path)
-                    {
-                        mounted_roots.push(InquiryMountedRootView {
-                            mount: pm.mount.clone(),
-                            exists: pm.exists,
-                            inherited: true,
-                        });
+            let mut ancestor_cursor = inquiry.parent_id.as_deref();
+            let mut ancestor_hops = 0;
+            while let Some(ancestor_id) = ancestor_cursor {
+                ancestor_hops += 1;
+                if ancestor_hops > 4 {
+                    break;
+                }
+                if let Some(ancestor_mounts) = mounted_by_inquiry.get(ancestor_id) {
+                    for pm in ancestor_mounts {
+                        if !mounted_roots
+                            .iter()
+                            .any(|own| own.mount.root_path == pm.mount.root_path)
+                        {
+                            mounted_roots.push(InquiryMountedRootView {
+                                mount: pm.mount.clone(),
+                                exists: pm.exists,
+                                inherited: true,
+                            });
+                        }
                     }
                 }
+                ancestor_cursor = parent_by_inquiry
+                    .get(ancestor_id)
+                    .and_then(|parent| parent.as_deref());
             }
             let sketches: Vec<InquirySketchSummary> = sketch_store
                 .list_for_inquiry(&inquiry.inquiry_id)
@@ -878,6 +891,23 @@ pub async fn save_study_route(
     blocking(move || {
         open_store(&root)?
             .save_study_route(&request_id, &route)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_study_route(
+    route_id: String,
+    inquiry_id: String,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<bool, String> {
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    blocking(move || {
+        open_store(&root)?
+            .delete_study_route(&route_id, &inquiry_id)
             .map_err(|e| e.to_string())
     })
     .await

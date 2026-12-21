@@ -888,6 +888,7 @@ fn record_pi_ink_receipt(
 fn inquiry_focus_note(
     inquiry: &mathscape_store_sqlite::Inquiry,
     parent: Option<&mathscape_store_sqlite::Inquiry>,
+    root: Option<&mathscape_store_sqlite::Inquiry>,
 ) -> ContextNote {
     let mut body = json!({
         "inquiry_id": inquiry.inquiry_id,
@@ -903,8 +904,15 @@ fn inquiry_focus_note(
             "refined_text": parent.refined_text,
         });
     }
+    if let Some(root) = root {
+        body["root"] = json!({
+            "inquiry_id": root.inquiry_id,
+            "text": root.text,
+            "refined_text": root.refined_text,
+        });
+    }
     let intro = if parent.is_some() {
-        "用户这条消息聚焦在某个总问题下的具体子问题上；回答与提案应严格围绕当前子问题的范围与主模式（提案的 serves 写当前子问题的 inquiry_id），同时把 parent 作为大局背景参考（父问题的只读挂载目录与资料区已自动向当前子问题共享）："
+        "用户这条消息聚焦在某个总问题下的具体子问题上；回答与提案应严格围绕当前子问题的范围与主模式（提案的 serves 写当前子问题的 inquiry_id），同时把 parent / root 作为大局背景参考（祖先问题的只读挂载目录与资料区已自动向当前子问题共享）："
     } else {
         "用户这条消息聚焦在自己的问题上；回答和提案都应服务它（提案的 serves 写这个 inquiry_id，按主模式决定扩图深度）："
     };
@@ -1867,7 +1875,15 @@ impl SandboxDialogueState {
                         .parent_id
                         .as_deref()
                         .and_then(|pid| store.get_inquiry(pid).ok().flatten());
-                    extra_notes.push(inquiry_focus_note(&inquiry, parent.as_ref()));
+                    let root_anc = parent
+                        .as_ref()
+                        .and_then(|p| p.parent_id.as_deref())
+                        .and_then(|rid| store.get_inquiry(rid).ok().flatten());
+                    extra_notes.push(inquiry_focus_note(
+                        &inquiry,
+                        parent.as_ref(),
+                        root_anc.as_ref(),
+                    ));
                     if !is_receipt_listen
                         && let Some(claim) = store
                             .active_working_claim(&inquiry.inquiry_id)
