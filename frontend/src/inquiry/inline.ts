@@ -201,8 +201,16 @@ export class InquiryDock {
   routeSuggestion(offer: RouteOffer): HTMLElement | null {
     if (!this.investigationId) return null;
     const id = this.investigationId;
-    return offerCard(offer, id, index => {
-      if (this.investigationId === id) this.previewRoute(offer, index);
+    return offerCard(offer, id, {
+      focusedInquiryId: () => this.focused,
+      onAdopt: async (accepted, inquiryId) => {
+        if (this.investigationId !== id || !this.routes) return false;
+        return this.routes.adoptOffer(accepted, inquiryId);
+      },
+      onPreview: index => {
+        if (this.investigationId === id) this.previewRoute(offer, index);
+      },
+      toast: this.toast,
     });
   }
 
@@ -389,7 +397,7 @@ export class InquiryDock {
       if (id) this.expandedId = id;
       this.render();
       if (id) this.inner.querySelector(".route-list")?.scrollIntoView({ block: "nearest" });
-    }) : null;
+    }, this.toast) : null;
     this.routes = panel;
     const claimsPanel: WorkingClaimPanel | null = investigationId ? new WorkingClaimPanel(investigationId, {
       onChanged: () => {
