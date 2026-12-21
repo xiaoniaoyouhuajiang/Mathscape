@@ -15,6 +15,7 @@ mod ink_lan;
 mod ink_link;
 mod ink_problem_card;
 mod inquiries;
+mod study_reading;
 pub use ink_link::{
     CreateInkNoteFromContextRequest, InkLinkTargetRequest, InkMarkdownLinks,
     InkMarkdownTargetRequest, LinkInkNoteRequest,
@@ -1283,6 +1284,9 @@ pub fn run() {
             change_sets::preview_amend_change_set_item,
             change_sets::amend_change_set_item,
             inquiries::list_inquiries,
+            inquiries::open_study_reading,
+            inquiries::list_study_routes,
+            inquiries::save_study_route,
             inquiries::create_inquiry,
             inquiries::update_inquiry,
             inquiries::attach_change_set_to_inquiry,

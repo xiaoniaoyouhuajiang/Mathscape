@@ -1165,6 +1165,30 @@ test.describe("S1 sandbox shell", () => {
     await expect(win.locator("img")).toHaveCount(0);
   });
 
+  test("My questions: a deferred map refresh doesn't swallow the exploration disclosure click", async ({ page }) => {
+    await page.getByRole("button", { name: "展开沙箱对话" }).click();
+    const dock = page.locator(".sandbox-dock");
+    await dock.getByRole("button", { name: "我的问题" }).click();
+    const panel = dock.locator(".inquiry-inline");
+    const input = panel.locator(".inquiry-inline-text");
+    await expect(input).toBeFocused();
+    await input.fill("unfinished question");
+    await page.evaluate(() => {
+      window.appHarness.inquiryBoard.explorations[0].title = "updated exploration";
+      window.appHarness.mapChanged();
+    });
+    const disclosure = panel.locator(".inquiry-inline-disclosure");
+    await disclosure.hover();
+    await page.mouse.down();
+    // Let the focusout task run between press and release. WebKit doesn't
+    // focus buttons on pointer clicks, so focus alone can't protect the target.
+    await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+    await page.mouse.up();
+    await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    await expect(panel.locator(".inquiry-exploration")).toContainText("updated exploration");
+    await expect(input).toHaveValue("unfinished question");
+  });
+
   test("My questions: inline panel records a question, focuses it above the composer and sends it with the message", async ({ page }) => {
     await page.locator("#sandbox-button").click();
     page.once("dialog", (dialog) => void dialog.accept());
