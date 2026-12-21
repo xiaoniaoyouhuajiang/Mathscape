@@ -529,6 +529,16 @@ extraCommands.set("get_artifact_content_info", (args) => {
   if (id === importedMarkdown.artifactId && importedMarkdown.imported) return { artifact_id: id, media_type: "text/markdown", byte_size: importedMarkdown.bytes.length, contexts: [] };
   if (id === webSnapshot.artifactId && webSnapshot.imported) return { artifact_id: id, media_type: "text/markdown", byte_size: webSnapshot.bytes.length, contexts: [], resources: [{ path: "resources/0123abcd.png", artifact_id: webSnapshot.imageId }] };
   if (id === webSnapshot.imageId && webSnapshot.imported) return { artifact_id: id, media_type: "image/png", byte_size: webPng.length, contexts: [] };
+  const routeBuf = routeReadings.get(id);
+  if (routeBuf) {
+    const view = new DataView(routeBuf);
+    if (view.getUint8(0) === 0) {
+      return { artifact_id: id, media_type: "text/markdown", byte_size: routeBuf.byteLength - 1, contexts: [] };
+    }
+    if (view.getUint8(0) === 1) {
+      return { artifact_id: id, media_type: "application/pdf", byte_size: routeBuf.byteLength - 9, contexts: [] };
+    }
+  }
   throw new Error("artifact not found: " + id);
 });
 extraCommands.set("read_artifact_bytes", (args) => {
@@ -541,9 +551,30 @@ extraCommands.set("read_artifact_bytes", (args) => {
   if (id === webSnapshot.artifactId) return webSnapshot.bytes.slice(offset, offset + length).buffer;
   if (id === webSnapshot.imageId) return webPng.slice(offset, offset + length).buffer;
   if (id === "pdf-notes") return pdfBytes.slice(offset, offset + length).buffer;
+  const routeBuf = routeReadings.get(id);
+  if (routeBuf) {
+    const view = new DataView(routeBuf);
+    const body = view.getUint8(0) === 0 ? new Uint8Array(routeBuf, 1) : new Uint8Array(routeBuf, 9);
+    return body.slice(offset, offset + length).buffer;
+  }
   return new ArrayBuffer(0);
 });
 extraCommands.set("get_markdown_document", (args) => {
+  const routeId = String(args.artifactId);
+  const routeBuf = routeReadings.get(routeId);
+  if (routeBuf && new DataView(routeBuf).getUint8(0) === 0) {
+    const raw = new Uint8Array(routeBuf, 1);
+    const text = new TextDecoder().decode(raw);
+    const hash = routeId.replace(/^mathscape:artifact\/sha256\//, "sha256:");
+    return {
+      schema_version: "mathscape.anchored-markdown.v1",
+      artifact_id: routeId,
+      conversion_id: null,
+      source: text,
+      blocks: [{ id: "b-route-0", kind: "paragraph", range: { start: 0, end: raw.byteLength } }],
+      snapshot: { artifact_id: routeId, conversion_id: null, content_hash: hash, anchor_scheme: "mathscape-markdown-blocks-1", fingerprint: "fp-route", byte_size: raw.byteLength },
+    };
+  }
   if (String(args.artifactId) === webSnapshot.artifactId) {
     return {
       schema_version: "mathscape.anchored-markdown.v1",
@@ -1602,6 +1633,48 @@ extraCommands.set("open_study_reading", args => {
   const bytes = routeReadings.get(id);
   if (!bytes) throw new Error("unavailable");
   return bytes.slice(0);
+});
+extraCommands.set("resolve_study_reading", args => {
+  const pin = args.pin as { kind: string; artifact_id?: string; content_hash?: string; start?: number; end?: number; first?: number; last?: number };
+  const id = pin.artifact_id ?? "";
+  const bytes = routeReadings.get(id);
+  if (!bytes) throw new Error("study_reading_unavailable");
+  const view = new DataView(bytes);
+  if (view.getUint8(0) === 0) {
+    const raw = new Uint8Array(bytes, 1);
+    const text = new TextDecoder().decode(raw);
+    const hash = pin.content_hash ?? id.replace(/^mathscape:artifact\/sha256\//, "sha256:");
+    return {
+      artifact_id: id,
+      title: "route-reading.md",
+      prefer_canonical: true,
+      upgraded_to_canonical: false,
+      focus_start: pin.start ?? 0,
+      focus_end: pin.end ?? raw.byteLength,
+      focus_artifact_id: id,
+      block_ids: ["b-route-0"],
+      ink_markdown_target: {
+        artifact_id: id,
+        content_hash: hash,
+        first_block: "b-route-0",
+        last_block: "b-route-0",
+      },
+      excerpt: text.slice(0, 120),
+    };
+  }
+  if (view.getUint8(0) === 1) {
+    const first = view.getUint32(1, true);
+    const last = view.getUint32(5, true);
+    return {
+      artifact_id: id,
+      title: "route-reading.pdf",
+      prefer_canonical: false,
+      upgraded_to_canonical: false,
+      pdf_page_index: Math.max(0, first - 1),
+      pdf_last_page_index: Math.max(0, last - 1),
+    };
+  }
+  throw new Error("study_reading_unavailable");
 });
 type TestWorkingClaim = import("../src/inquiry/working-claim").WorkingClaim;
 const workingClaims = new Map<string, TestWorkingClaim>();
