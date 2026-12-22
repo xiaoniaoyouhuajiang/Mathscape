@@ -5,15 +5,16 @@ import type { SelectionShape } from "./lasso";
 export class SelectionTools {
   shape: SelectionShape = "lasso";
   private readonly collect = document.createElement("button");
+  private readonly rect = document.createElement("button");
+  private readonly band = document.createElement("button");
   private enabled = false;
+  private awaitingEnd = false;
   get collecting(): boolean { return this.collect.getAttribute("aria-pressed") === "true"; }
 
   stopCollecting(): void {
     this.collect.setAttribute("aria-pressed", "false");
     this.collect.classList.remove("is-active");
   }
-  private readonly rect = document.createElement("button");
-  private readonly band = document.createElement("button");
 
   constructor(private readonly free: HTMLButtonElement, select: (shape: SelectionShape) => void) {
     this.rect.type = this.band.type = "button";
@@ -39,10 +40,11 @@ export class SelectionTools {
     this.collect.title = t("ink.pi.continuousHint");
     this.rect.textContent = t("ink.pi.rect");
     this.band.title = t("ink.pi.bandHint");
-    this.markStart(false);
+    this.markStart(this.awaitingEnd);
   }
 
   markStart(active: boolean): void {
+    this.awaitingEnd = active;
     this.band.textContent = t(active ? "ink.pi.bandEnd" : "ink.pi.band");
   }
 

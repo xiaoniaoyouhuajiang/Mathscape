@@ -1105,6 +1105,7 @@ export const en: Messages = {
   "ink.pi.stageViewport": "Viewport",
   "ink.pi.emptyArea": "No strokes in this area.",
   "ink.pi.bandReady": "Row selection finished",
+  "ink.pi.clipVolatile": "Storage full. Sync before closing.",
   "ink.pi.micListening": "Listening… review the text before sending.",
   "ink.pi.micDenied": "Microphone permission denied; allow access in settings and retry.",
   "ink.pi.micNoSpeech": "No speech detected; please try again.",

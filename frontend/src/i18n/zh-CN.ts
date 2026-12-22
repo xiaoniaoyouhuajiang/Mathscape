@@ -1107,6 +1107,7 @@ export const zhCN = {
   "ink.pi.stageViewport": "收入视口",
   "ink.pi.emptyArea": "这个范围内没有可收集的笔迹。",
   "ink.pi.bandReady": "带选结束",
+  "ink.pi.clipVolatile": "暂存空间不足，关闭前请确认已同步。",
   "ink.pi.micListening": "正在聆听… 说完后可编辑文字再发送。",
   "ink.pi.micDenied": "未获得麦克风权限，请在浏览器或系统设置中允许后重试。",
   "ink.pi.micNoSpeech": "没有检测到语音，请靠近麦克风重试。",

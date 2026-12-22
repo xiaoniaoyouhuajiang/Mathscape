@@ -1307,7 +1307,7 @@ export class DesktopInkWorkspace {
     this.currentSegment = undefined;
     this.logicalHead = localHead;
     this.confirmedHeads.set(documentState.document_id, head);
-    this.clipStore.bind(documentState, this.workspaceScope(), () => void this.syncClips());
+    this.clipStore.bind(documentState, this.workspaceScope(), () => void this.syncClips(), () => !!this.piDock?.composing());
     if (!trashed) void this.syncClips();
     this.renderSessionList(this.sessionSummaries);
     element<HTMLInputElement>(this.host, "#desktop-ink-title").value = documentState.title;
@@ -1709,7 +1709,7 @@ export class DesktopInkWorkspace {
         documentId: doc.document_id, requestId: request.request_id,
         known: request.known ?? null, edit: request.edit ?? null,
       }), revision);
-      if (doc === this.documentState) this.piDock?.setClipStatus(this.clipStore.waiting ? t("ink.pi.clipPending") : "");
+      if (doc === this.documentState) this.piDock?.setClipStatus(this.clipStore.syncStatus());
     } catch {
       if (doc === this.documentState) this.piDock?.setClipStatus(t("ink.pi.clipSyncError"));
     }

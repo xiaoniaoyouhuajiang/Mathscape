@@ -376,31 +376,38 @@ export class InkClipTrayStore {
   private revision?: number;
   private syncing = false;
   private wake?: () => void;
+  private composing?: () => boolean;
+  private volatile = false;
 
   /** Acknowledgements and optimistic edits are persisted together per document. */
-  bind(doc: InkDocument, workspace: string, wake: () => void): void {
+  bind(doc: InkDocument, workspace: string, wake: () => void, composing?: () => boolean): void {
     const scope = JSON.stringify([workspace, doc.document_id]);
     this.wake = wake;
+    this.composing = composing;
     if (scope === this.scope) return;
     this.scope = scope;
     this.revision = undefined;
     this.pending = [];
     this.clips = [];
     this.serial = 0;
-    this.load();
+    this.load(doc);
     this.notify();
   }
 
-  private enqueue(edit: ClipEdit): void {
-    if (this.scope) this.pending.push({ request_id: inkId(), edit });
+  private enqueue(edit: ClipEdit, requestId = inkId()): void {
+    if (this.scope) this.pending.push({ request_id: requestId, edit });
   }
 
-  get waiting(): boolean { return this.pending.length > 0; }
+  syncStatus(): string {
+    if (!this.pending.length) return "";
+    return t(this.volatile ? "ink.pi.clipVolatile" : "ink.pi.clipPending");
+  }
 
   async sync(doc: InkDocument, saved: number, exchange: ClipExchange, revision?: number): Promise<void> {
     if (this.syncing || !this.scope) return;
     if (!this.pending.length && revision !== undefined && revision === this.revision) return;
     const scope = this.scope;
+    const queue = this.pending;
     this.syncing = true;
     try {
       // Publish in order. Only apply the final snapshot, so a late reply can
@@ -409,7 +416,7 @@ export class InkClipTrayStore {
         const next = this.pending[0];
         if (next?.edit.kind === "add" && next.edit.clip.captured_head_seq > saved) return;
         const reply = await exchange(next ?? { request_id: inkId(), known: this.revision });
-        if (scope !== this.scope || !reply) return;
+        if (scope !== this.scope || queue !== this.pending || !reply) return;
         if (next && this.pending[0] === next) this.pending.shift();
         if (this.pending.length) {
           this.persist();
@@ -421,7 +428,13 @@ export class InkClipTrayStore {
           this.persist();
           return;
         }
-        const restored = reply.clips.map(ref => fromHistory(doc, ref, this.clips.find(c => c.clip_id === ref.clip_id)));
+        const composing = this.composing?.();
+        const restored = reply.clips.map(ref => {
+          const existing = this.clips.find(c => c.clip_id === ref.clip_id);
+          const clip = fromHistory(doc, ref, existing);
+          if (clip && !existing && composing) clip.checked = false;
+          return clip;
+        });
         if (restored.some(clip => !clip)) throw new Error(t("ink.pi.clipSyncError"));
         this.clips = restored.filter((clip): clip is InkClip => !!clip);
         this.serial = Math.max(this.serial, this.clips.length);
@@ -508,7 +521,7 @@ export class InkClipTrayStore {
    * Marks submitted clips as sent and automatically unchecks them so they
    * remain available as reusable bookmarks without being resent accidentally.
    */
-  markSent(clipIds: readonly string[], sentAt = new Date().toISOString()): number {
+  markSent(clipIds: readonly string[], sentAt = new Date().toISOString(), requestId?: string): number {
     if (!clipIds.length) return 0;
     const ids = new Set(clipIds);
     let updated = 0;
@@ -520,7 +533,7 @@ export class InkClipTrayStore {
       updated++;
     }
     if (!updated) return 0;
-    this.enqueue({ kind: "sent", ids: [...ids], at: sentAt });
+    this.enqueue({ kind: "sent", ids: [...ids], at: sentAt }, requestId);
     this.persist();
     this.notify();
     return updated;
@@ -604,18 +617,24 @@ export class InkClipTrayStore {
     if (this.pending.length) this.wake?.();
   }
 
-  private load(): void {
+  private load(doc?: InkDocument): void {
     if (!this.storage) return;
     try {
       const raw = this.storage.getItem(this.key);
       if (!raw) {
-        if (this.scope) {
-          const [, docId] = JSON.parse(this.scope);
+        if (doc) {
           const legacy = new InkClipTrayStore(this.storageKey, this.storage);
-          this.clips = legacy.all().filter(c => c.document_id === docId);
-          for (const clip of this.clips) {
-            this.enqueue(addReference(clip));
-            if (clip.last_sent_at) this.enqueue({ kind: "sent", ids: [clip.clip_id], at: clip.last_sent_at });
+          // Never publish a legacy entry from another copy of the manuscript
+          // unless its page and strokes resolve in this exact history.
+          for (const clip of legacy.all()) {
+            if (clip.document_id !== doc.document_id || clip.captured_head_seq > doc.operations.length ||
+                clip.stroke_ids.length > 5000 || !fromHistory(doc, clip)) continue;
+            this.clips.push(clip);
+            this.pending.push({ request_id: "import-" + clip.clip_id, edit: addReference(clip) });
+            if (clip.last_sent_at) this.pending.push({
+              request_id: "import-sent-" + clip.clip_id,
+              edit: { kind: "sent", ids: [clip.clip_id], at: clip.last_sent_at },
+            });
           }
           this.serial = this.clips.length;
           this.persist();
@@ -637,6 +656,7 @@ export class InkClipTrayStore {
   }
 
   private persist(): void {
+    this.volatile = !this.storage;
     if (!this.storage) return;
     const encode = (clips: unknown[]) => JSON.stringify(this.scope ? { clips, pending: this.pending } : clips);
     try {
@@ -647,7 +667,7 @@ export class InkClipTrayStore {
         const compact = this.clips.map(({ thumbnail_data_url: _omit, ...rest }) => rest);
         this.storage.setItem(this.key, encode(compact));
       } catch {
-        /* Storage unavailable; keep clips in memory for this session. */
+        this.volatile = true;
       }
     }
   }

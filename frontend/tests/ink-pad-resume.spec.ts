@@ -305,7 +305,7 @@ test("Pi submission interrupted before delivery queries status once, no second s
   await page.evaluate(() => { window.resumeProbe.cutPi = true; });
   await page.locator("#pad-board .ink-lasso-menu").getByRole("button", { name: "直发小π", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.resumeProbe.piQueries)).toBe(1);
-  await expect.poll(() => page.evaluate(() => localStorage.getItem("mathscape:ink-pad-pi-pending"))).toBeNull();
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("mathscape:ink-pad-pi-pending")))).toHaveLength(0);
   const probe = await page.evaluate(() => window.resumeProbe);
   expect(probe.piSubmits).toBe(1);
   expect(await serverInk()).toHaveLength(1);

@@ -447,6 +447,7 @@ export class InkPiDock {
     if (!open) this.speech.abort();
     if (open) {
       this.micBtn.hidden = !this.speech.isSupported();
+      if (this.micBtn.hidden) this.keyboard.hidden = false;
       this.render();
     }
   }
@@ -469,6 +470,10 @@ export class InkPiDock {
 
   isSaveAsReceipt(): boolean {
     return this.saveAsReceipt;
+  }
+
+  composing(): boolean {
+    return this.submitting || !!this.noteInput.value.trim() || this.speech.isListening();
   }
 
   setClipStatus(message: string): void {
@@ -793,7 +798,7 @@ export class InkPiDock {
       this.submitBtn.disabled = true;
       try {
         const result = await this.options.onSubmit(draft);
-        if (behavior.clearNoteOnSuccess) this.noteInput.value = "";
+        if (behavior.clearNoteOnSuccess && this.noteInput.value.trim() === draft.user_note) this.noteInput.value = "";
         if (result !== "busy") this.setState("ready");
         return true;
       } catch (error) {

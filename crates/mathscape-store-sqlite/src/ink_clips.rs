@@ -196,7 +196,12 @@ impl SqliteArtifactStore {
             } else {
                 tray.apply(&tx, doc, edit)?;
                 tray.revision += 1;
-                tx.execute("INSERT INTO ink_clip_trays VALUES (?1,?2,?3) ON CONFLICT(document_id) DO UPDATE SET revision=excluded.revision, clips_json=excluded.clips_json",params![doc,tray.revision,serde_json::to_string(&tray.clips)?])?;
+                tx.execute(
+                    "INSERT INTO ink_clip_trays(document_id, revision, clips_json) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(document_id) DO UPDATE SET
+                     revision=excluded.revision, clips_json=excluded.clips_json",
+                    params![doc, tray.revision, serde_json::to_string(&tray.clips)?],
+                )?;
                 tx.execute(
                     "INSERT INTO ink_clip_edits VALUES (?1,?2,?3)",
                     params![doc, request_id, fingerprint],

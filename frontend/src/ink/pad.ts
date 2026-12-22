@@ -30,6 +30,12 @@ function credential():string{return Array.from(crypto.getRandomValues(new Uint8A
 interface RenameIntent { request_id:string;document_id:string;title:string;expected:number }
 function canonical(value:unknown):string {function ordered(value:unknown):unknown {if(Array.isArray(value))return value.map(ordered);if(value!==null&&typeof value==="object")return Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,value])=>[key,ordered(value)]));return value;}return JSON.stringify(ordered(value));}
 
+interface PendingPi {
+  id: string;
+  ids?: string[];
+  submittedAt?: string;
+}
+
 class InkPad {
   private recovery!: PadRecoveryPanel;
   private startupIssue?: string;
@@ -292,14 +298,17 @@ class InkPad {
   }
   private async syncClips(): Promise<void> {
     const transport = this.transport;
-    if (!this.document || this.fenced || !transport?.isReady()) return;
+    if (!this.document || this.fenced || !transport?.isReady()) {
+      this.piDock?.setClipStatus(this.clipStore.syncStatus());
+      return;
+    }
     if (!this.sharedTray) {
       this.piDock?.setClipStatus(t("ink.pi.clipLocal"));
       return;
     }
     try {
       await this.clipStore.sync(this.document, this.confirmed, request => transport.syncClips(request));
-      this.piDock?.setClipStatus(this.clipStore.waiting ? t("ink.pi.clipPending") : "");
+      this.piDock?.setClipStatus(this.clipStore.syncStatus());
     } catch {
       this.piDock?.setClipStatus(t("ink.pi.clipSyncError"));
     }
@@ -369,7 +378,7 @@ class InkPad {
     this.recovery.render(null);
     if (this.document?.document_id !== document.document_id) this.selectionTools.stopCollecting();
     this.board?.dispose();this.gestureActive=false;this.lassoMenu?.hide();this.piDock?.setReceiving(false);this.document=document;this.page=document.pages.some(page=>page.id===pageId)?pageId!:document.pages[0].id;this.segment=undefined;
-    if (this.binding) this.clipStore.bind(document, this.binding.key, () => void this.syncClips());
+    if (this.binding) this.clipStore.bind(document, this.binding.key, () => void this.syncClips(), () => !!this.piDock?.composing());
     this.board=new InkCanvas(element("#pad-board"),{document:()=>this.document!,page:()=>this.document!.pages.find(page=>page.id===this.page)!,segmentId:()=>this.segmentId(),brush:()=>this.brush(),tool:()=>this.tool,fingerWriting:()=>element<HTMLInputElement>("#pad-finger").checked,readOnly:this.fenced,refitOnResize:true,
       onCollect: () => this.selectionTools.collecting && this.stageSelectionToPi(),
       selectionShape: () => this.selectionTools.shape,
@@ -532,7 +541,24 @@ class InkPad {
       }
       if(state==="ready")void this.database?.clearNeedsReauth(binding.key).then(()=>this.refreshDrafts()).catch(()=>this.message(t("ink.recovery.checkStorage")));
       this.controls();this.summary();
-    },()=>{void this.syncClips();const pendingPi=this.piPending();if(pendingPi){this.piDock?.setState("busy");transport.queryPiTurn(pendingPi);}void this.sendRename();void (this.flushing??Promise.resolve()).then(()=>{if(current())void this.flush();});},note=>{if(current())void this.applyNote(note);},offer=>{if(current())void this.handleSwitchOffer(offer);},(card,documentId)=>{if(current())this.applyProblemCard(card,documentId);},status=>{if(current())this.applyPiStatus(status);});this.transport=transport;transport.connect();
+    }, () => {
+      if (!current()) return;
+      void this.syncClips();
+      const pending = this.piPending();
+      if (pending) {
+        this.piDock?.setState("busy");
+        transport.queryPiTurn(pending.id);
+      }
+      void this.sendRename();
+      void (this.flushing ?? Promise.resolve()).then(() => {
+        if (current()) void this.flush();
+      });
+    }, note => { if (current()) void this.applyNote(note); },
+    offer => { if (current()) void this.handleSwitchOffer(offer); },
+    (card, documentId) => { if (current()) this.applyProblemCard(card, documentId); },
+    status => { if (current()) this.applyPiStatus(status); });
+    this.transport = transport;
+    transport.connect();
   }
   private async restore(context:PadContext,binding:PadBinding,current:()=>boolean):Promise<void> {
     if(!current())return;
@@ -669,32 +695,68 @@ class InkPad {
     }
   }
   private static readonly PI_PENDING_KEY="mathscape:ink-pad-pi-pending";
-  private piPending():string|undefined {try{return localStorage.getItem(InkPad.PI_PENDING_KEY)??undefined;}catch{return undefined;}}
-  private setPiPending(id:string|undefined):void {try{if(id)localStorage.setItem(InkPad.PI_PENDING_KEY,id);else localStorage.removeItem(InkPad.PI_PENDING_KEY);}catch{/* Status then only lives for this page load. */}}
+  private readonly runningTurns = new Map<string, PendingPi>();
+
+  private piKey(): string {
+    return InkPad.PI_PENDING_KEY + ":" + this.binding?.key;
+  }
+
+  private piPending(): PendingPi | undefined {
+    const key = this.piKey();
+    const active = this.runningTurns.get(key);
+    if (active) return active;
+    try {
+      const stored = localStorage.getItem(key);
+      if (stored) return JSON.parse(stored);
+      const legacy = localStorage.getItem(InkPad.PI_PENDING_KEY);
+      if (legacy) return { id: legacy };
+    } catch { /* Local storage can be unavailable. */ }
+    return undefined;
+  }
+
+  private setPiPending(turn?: PendingPi): void {
+    const key = this.piKey();
+    if (turn) this.runningTurns.set(key, turn);
+    else this.runningTurns.delete(key);
+    try {
+      if (turn) localStorage.setItem(key, JSON.stringify(turn));
+      else localStorage.removeItem(key);
+      localStorage.removeItem(InkPad.PI_PENDING_KEY);
+    } catch { /* The in-memory entry still covers a socket reconnect. */ }
+  }
   /** Slice 1b: the PC must have saved the strokes before it is asked to render them. */
   private async submitToPi(draft:PiSubmissionDraft):Promise<"busy"|void> {
+    const binding = this.binding;
     const payload=piTurnPayload(draft,this.document?.document_id,inkId());
     if (!this.clipHeads && payload.clips.some(clip => clip.captured_head_seq !== undefined)) {
       throw new Error(t("ink.pi.updateHost"));
     }
     this.board?.finish();await this.enqueueTail;
-    if(!await this.flush()||this.confirmed<payload.captured_head_seq)throw new Error(t("ink.pi.submitNeedSync"));
+    if(!await this.flush()||this.binding!==binding||this.confirmed<payload.captured_head_seq)throw new Error(t("ink.pi.submitNeedSync"));
     // A refused send must not hide the round this pad is still waiting on.
     const waiting=this.piPending();
-    this.setPiPending(payload.request_id);
+    this.setPiPending({ id: payload.request_id, ids: draft.clips.map(clip => clip.clip_id), submittedAt: draft.submitted_at });
     let status:PiTurnStatus;
     try{status=await this.transport!.submitPiTurn(payload);}
     catch(error){
       // A refusal is final; a lost connection is resolved by the reconnect query.
       if(error instanceof PadTransportError&&(error.code==="offline"||error.code==="ack_timeout"))throw new Error(t("ink.pi.submitOffline"));
-      this.setPiPending(waiting);throw error;
+      if (binding === this.binding) this.setPiPending(waiting);
+      throw error;
     }
-    this.clipStore.markSent(draft.clips.map(clip=>clip.clip_id));
+    if (binding !== this.binding) return;
     return this.applyPiStatus(status)?"busy":undefined;
   }
   /** Returns true while the round is still running. Only server states move the badge. */
   private applyPiStatus(status:PiTurnStatus):boolean {
-    if(status.request_id!==this.piPending())return false;
+    const pending = this.piPending();
+    if (!pending || status.request_id !== pending.id) return false;
+    // A reconnect status can be the first proof that the desktop accepted
+    // the submission. Never resubmit the model request to recover a lost ACK.
+    if (pending.ids && status.state !== "unknown") {
+      this.clipStore.markSent(pending.ids, pending.submittedAt, "turn-" + pending.id);
+      this.setPiPending({ id: pending.id });
+    }
     const message=piTurnStateMessage(status);
     this.piDock?.setFeedback(message);this.message(message);
     if(status.state==="running"){this.piDock?.setState("busy");return true;}
