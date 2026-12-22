@@ -53,17 +53,17 @@ test("N3.0 the desktop palette defaults to #193a66, remembers its choice and nev
 });
 
 test("N3.0 deleting a lasso selection is one erase that a single undo restores", async ({ page }) => {
-  const remove = page.getByRole("button", { name: "删除所选", exact: true });
+  const remove = page.locator('.ink-lasso-menu [data-action="delete"]');
   await writeLine(page, -45); await writeLine(page, 45);
   await expect(page.locator("#ink-save-badge")).toContainText("head 2");
-  await expect(remove).toBeDisabled();
+  await expect(remove).toBeHidden();
   await page.getByRole("button", { name: "套索选择", exact: true }).click();
-  await expect(remove).toBeDisabled();
+  await expect(remove).toBeHidden();
   await lassoAll(page);
   await expect(remove).toBeEnabled();
   await remove.click();
   await expect(page.locator("#desktop-ink-summary")).toContainText("0 笔");
-  await expect(remove).toBeDisabled();
+  await expect(remove).toBeHidden();
   await expect(page.locator("#ink-save-badge")).toContainText("head 3");
   const erase = (await operations(page)).at(-1)!;
   expect(erase.kind).toBe("erase");
@@ -81,7 +81,7 @@ test("N3.0 Delete/Backspace remove the selection but never while typing in a fie
   await expect(page.locator("#desktop-ink-summary")).toContainText("2 笔");
   await page.getByRole("button", { name: "套索选择", exact: true }).click();
   await lassoAll(page);
-  await expect(page.getByRole("button", { name: "删除所选", exact: true })).toBeEnabled();
+  await expect(page.locator('.ink-lasso-menu [data-action="delete"]')).toBeEnabled();
 
   const title = page.locator("#desktop-ink-title");
   await title.focus();
@@ -143,16 +143,17 @@ test("N3.0 without a LAN address no QR is drawn until an address is picked by ha
 });
 
 test("N3a restyle recolours a lasso selection in one undoable command", async ({ page }) => {
-  const restyle = page.getByRole("button", { name: "改颜色", exact: true });
+  const restyle = page.locator('.ink-lasso-menu [data-action="recolor"]');
   const palette = page.getByRole("group", { name: "笔迹颜色" });
   await writeLine(page, -45); await writeLine(page, 45);
   await expect(page.locator("#ink-save-badge")).toContainText("head 2");
-  await expect(restyle).toBeDisabled();
+  await expect(restyle).toBeHidden();
   await page.getByRole("button", { name: "套索选择", exact: true }).click();
   await lassoAll(page);
   await expect(restyle).toBeEnabled();
   await palette.getByRole("button", { name: "红" }).click();
   await restyle.click();
+  await page.locator('.ink-lasso-menu [data-action="current-color"]').click();
   await expect(page.locator("#ink-save-badge")).toContainText("head 3");
   const ops = await operations(page);
   const last = ops.at(-1)!;
@@ -200,4 +201,88 @@ test("N3a mirror mode still allows push to tablet", async ({ page }) => {
   await expect(page.locator("#ink-lan-panel")).toBeVisible();
   await expect(page.locator("[data-qr]")).toBeVisible();
   await expect(page.locator("[data-link]")).toHaveValue(/#pair=/);
+});
+
+test("dark paper and the clipboard preserve brush data, cancel safely and undo a whole paste", async ({ page }) => {
+  const paper = page.locator('[data-paper="dark"]');
+  const palette = page.locator(".ink-palette");
+  await paper.check();
+  await expect(palette).toHaveAttribute("data-color", "#f4f1e9");
+  await writeLine(page, -40);
+  await palette.locator('[data-color="#ff8680"]').click();
+  await writeLine(page, 40);
+  await paper.uncheck();
+  await expect(palette).toHaveAttribute("data-color", "#193a66");
+  await paper.check();
+  await expect(palette).toHaveAttribute("data-color", "#ff8680");
+  await page.locator("#desktop-ink-select").click();
+  await lassoAll(page);
+  await expect(page.locator('.ink-lasso-menu [data-action="copy"]')).toBeVisible();
+  await page.keyboard.press("Control+c");
+  await page.keyboard.press("Control+v");
+  const place = page.locator('[data-action="place"]');
+  await expect(place).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(place).toBeHidden();
+  await expect(page.locator("#ink-save-badge")).toContainText("head 5");
+  await page.locator("#desktop-ink-add-page").click();
+  await page.locator('[data-action="paste"]').click();
+  const box = (await page.locator(".ink-input").boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 30, y + 50, { steps: 4 });
+  await page.mouse.up();
+  await place.click();
+  await expect(page.locator("#ink-save-badge")).toContainText("head 7");
+  const ops = await page.evaluate(() => [...window.inkDesktopHarness.storedDocuments.values()].flatMap(d => d.operations));
+  const paste = ops.at(-1);
+  if (paste?.kind !== "paste" || ops[5].kind !== "page_add" || ops[1].kind !== "stroke") throw Error("unexpected history");
+  expect(paste.strokes.map(s => s.brush.color)).toEqual(["#f4f1e9", "#ff8680"]);
+  expect(paste.strokes[0].id).not.toBe(ops[1].stroke.id);
+  expect(paste.strokes[0].points[0].x).toBeGreaterThan(ops[1].stroke.points[0].x);
+  expect(paste.strokes[0].page_id).toBe(ops[5].page.id);
+  await page.keyboard.press("Control+x");
+  await expect(page.locator("#ink-save-badge")).toContainText("head 8");
+  expect((await operations(page)).at(-1)?.stroke_ids).toHaveLength(2);
+  // The summary counts all pages. The two originals remain on page one.
+  await page.locator("#desktop-ink-undo").click();
+  await expect(page.locator("#desktop-ink-summary")).toContainText("4 笔");
+  await page.locator("#desktop-ink-undo").click();
+  await expect(page.locator("#desktop-ink-summary")).toContainText("2 笔");
+});
+
+test("copy from a read-only snapshot to a different manuscript retains source and targets a new segment", async ({page}) => {
+  await page.locator('[data-paper="dark"]').check();
+  await writeLine(page);
+  await expect(page.locator("#ink-save-badge")).toContainText("head 2");
+  await page.getByRole("button", { name: "保存快照" }).click();
+  await page.locator("#ink-dialog [data-choice=ok]").click();
+  await page.locator("#ink-snapshot-list .ink-session-item").click();
+  await expect(page.locator("#ink-editability-badge")).toHaveText("只读");
+  await page.getByRole("button", { name: "选择本页全部笔迹" }).click();
+  const menu = page.locator("#desktop-ink-board .ink-lasso-menu");
+  await expect(menu.locator('[data-action="cut"]')).toBeHidden();
+  await menu.locator('[data-action="copy"]').click();
+  await page.keyboard.press("Meta+v");
+  await expect(page.locator(".ink-paste-bar")).toBeHidden();
+  await page.getByRole("button", { name: /手稿 B/ }).click();
+  await expect(page.locator("#ink-editability-badge")).toHaveText("可编辑");
+  await expect(page.locator('[data-paper="dark"]')).not.toBeChecked();
+  await page.locator("#desktop-ink-title").focus();
+  await page.keyboard.press("Control+v");
+  await expect(page.locator(".ink-paste-bar")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await page.locator(".ink-input").click({ button: "right" });
+  await page.locator('[data-action="place"]').click();
+  await expect(page.locator("#ink-save-badge")).toContainText("head 1");
+  await expect(page.locator('[data-paper="adapt"]')).toBeChecked();
+  const docs = await page.evaluate(() => [...window.inkDesktopHarness.storedDocuments.values()]);
+  const source = docs.find(d => d.operations[0]?.kind === "paper")!;
+  const target = docs.find(d => d.operations[0]?.kind === "paste")!;
+  const first = source.operations[1], paste = target.operations[0];
+  if (first.kind !== "stroke" || paste.kind !== "paste") throw Error("unexpected history");
+  expect(source.operations).toHaveLength(2);
+  expect(paste.strokes[0].capture_segment_id).not.toBe(first.stroke.capture_segment_id);
+  expect(paste.strokes[0].brush).toEqual(first.stroke.brush);
 });

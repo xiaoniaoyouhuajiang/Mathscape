@@ -197,7 +197,7 @@ test.describe("M4 lasso majority rule and live pre-selection", () => {
     expect(await pixel(page, "input", c.x + 45, c.y + 45)).toEqual([0, 0, 0, 0]);
     await page.mouse.up();
     // After release the selection is exactly A: deleting it leaves B.
-    const remove = page.getByRole("button", { name: "删除所选", exact: true });
+    const remove = page.locator('.ink-lasso-menu [data-action="delete"]');
     await expect(remove).toBeEnabled();
     await remove.click();
     await head(page, 3);
@@ -217,10 +217,10 @@ test.describe("M4 lasso majority rule and live pre-selection", () => {
     await page.waitForTimeout(80);
     expect(await pixel(page, "input", c.x + 45, c.y)).toEqual([0, 0, 0, 0]);
     await page.mouse.up();
-    await expect(page.getByRole("button", { name: "删除所选", exact: true })).toBeDisabled();
+    await expect(page.locator('.ink-lasso-menu [data-action="delete"]')).toBeHidden();
     // Widening the lasso past the middle selects it.
     await lassoRect(page, -20, -40, 90, 40);
-    await expect(page.getByRole("button", { name: "删除所选", exact: true })).toBeEnabled();
+    await expect(page.locator('.ink-lasso-menu [data-action="delete"]')).toBeEnabled();
   });
 });
 
@@ -276,14 +276,14 @@ test.describe("M1 keyboard shortcuts", () => {
     await page.waitForTimeout(60);
     expect(await paintedBounds(page, "input")).toBeNull();
     await page.mouse.up();
-    const remove = page.getByRole("button", { name: "删除所选", exact: true });
-    await expect(remove).toBeDisabled();
+    const remove = page.locator('.ink-lasso-menu [data-action="delete"]');
+    await expect(remove).toBeHidden();
     // A real lasso, then Esc clears the selection (its frame disappears).
     await lassoRect(page, -110, -90, 110, 90);
     await expect(remove).toBeEnabled();
     await expect.poll(() => paintedBounds(page, "input")).not.toBeNull();
     await page.keyboard.press("Escape");
-    await expect(remove).toBeDisabled();
+    await expect(remove).toBeHidden();
     await expect.poll(() => paintedBounds(page, "input")).toBeNull();
     // Delete: one multi-stroke erase; one Ctrl+Z brings both back.
     await lassoRect(page, -110, -90, 110, 90);

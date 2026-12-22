@@ -208,11 +208,11 @@ test("N3.0 the tablet palette offers six presets, defaults to #193a66 and rememb
   await expect(page.locator("#pad-drafts option").first()).toContainText("最近手稿");
 });
 test("N3.0 the tablet deletes a lasso selection with one erase that a single undo restores",async({page})=>{
-  const remove=page.getByRole("button",{name:"删除所选",exact:true});
+  const remove=page.locator('.ink-lasso-menu [data-action="delete"]');
   await writeLine(page,-45);await writeLine(page,45);await expect(page.locator("#pad-desktop-status")).toContainText("head 2");
-  await expect(remove).toBeDisabled();
+  await expect(remove).toBeHidden();
   await page.getByRole("button",{name:"套索选择",exact:true}).click();await lassoAll(page);
-  await expect(remove).toBeEnabled();await remove.click();await expect(remove).toBeDisabled();
+  await expect(remove).toBeEnabled();await remove.click();await expect(remove).toBeHidden();
   await expect(page.locator("#pad-desktop-status")).toContainText("head 3");
   const erase=(await control("status")).document.document.operations.at(-1);
   expect(erase.kind).toBe("erase");expect(erase.stroke_ids).toHaveLength(2);
@@ -221,14 +221,15 @@ test("N3.0 the tablet deletes a lasso selection with one erase that a single und
 });
 
 test("N3a the tablet restyles a lasso selection with one undoable command",async({page})=>{
-  const restyle=page.getByRole("button",{name:"改颜色",exact:true});
+  const restyle=page.locator('.ink-lasso-menu [data-action="recolor"]');
   const palette=page.getByRole("group",{name:"笔迹颜色"});
   await writeLine(page,-45);await writeLine(page,45);await expect(page.locator("#pad-desktop-status")).toContainText("head 2");
-  await expect(restyle).toBeDisabled();
+  await expect(restyle).toBeHidden();
   await page.getByRole("button",{name:"套索选择",exact:true}).click();await lassoAll(page);
   await expect(restyle).toBeEnabled();
   await palette.getByRole("button",{name:"红"}).click();
   await restyle.click();
+  await page.locator('.ink-lasso-menu [data-action="current-color"]').click();
   await expect(page.locator("#pad-desktop-status")).toContainText("head 3");
   const restyleOp=(await control("status")).document.document.operations.at(-1);
   expect(restyleOp.kind).toBe("restyle");expect(restyleOp.stroke_ids).toHaveLength(2);expect(restyleOp.color).toBe("#c62828");
@@ -565,4 +566,41 @@ test("Slice 1a drag-to-Pi captures clip without moving original strokes and Xiao
   await expect(page.locator("#pad-pi-tray .ink-clip-label-input").first()).toHaveValue("关键卡壳步");
   await expect(page.locator("#pad-pi-tray").getByRole("button",{name:"卡壳点拨",exact:true})).toHaveAttribute("aria-pressed","true");
   await expect(page.locator("#pad-pi-tray").getByRole("button",{name:"开新对话",exact:true})).toHaveAttribute("aria-pressed","true");
+});
+
+test("tablet paper and cut/paste survive LAN replay, reload and snapshot", async ({ page, context }) => {
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await page.locator('[data-paper="dark"]').check();
+  await writeLine(page, -45);
+  await writeLine(page, 45);
+  await page.locator("#pad-select").click();
+  await lassoAll(page);
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 3");
+  await control("pause");
+  await context.setOffline(true);
+  await page.locator('.ink-lasso-menu [data-action="cut"]').click();
+  await expect(page.locator("#pad-local-status")).toContainText("待同步 1");
+  const canvas = page.locator("#pad-board .ink-input");
+  const box = (await canvas.boundingBox())!;
+  const touch = { pointerType: "touch", pointerId: 101, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+  await canvas.dispatchEvent("pointerdown", touch);
+  await expect(page.locator(".ink-paste-bar")).toBeVisible();
+  await canvas.dispatchEvent("pointerup", touch);
+  await page.locator('[data-action="place"]').click();
+  await expect(page.locator("#pad-local-status")).toContainText("待同步 2");
+  await page.reload();
+  await expect(page.locator("#pad-local-status")).toContainText("待同步 2");
+  await expect(page.locator('[data-paper="dark"]')).toBeChecked();
+  await control("resume");
+  await context.setOffline(false);
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 5", { timeout: 15000 });
+  const ops = (await control("status")).document.document.operations;
+  expect(ops.map((op: {kind: string}) => op.kind)).toEqual(["paper", "stroke", "stroke", "erase", "paste"]);
+  expect(ops[4].strokes).toHaveLength(2);
+  expect(ops[4].strokes[0].brush.color).toBe("#f4f1e9");
+  await page.reload();
+  await expect(page.locator("#pad-connection")).toContainText("电脑已连接");
+  await expect(page.locator('[data-paper="dark"]')).toBeChecked();
+  await page.getByRole("button",{name:"保存快照",exact:true}).click();
+  await expect(page.locator("#pad-status")).toContainText("电脑已保存快照");
 });
