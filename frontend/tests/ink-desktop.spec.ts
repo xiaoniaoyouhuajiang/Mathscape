@@ -175,6 +175,33 @@ async function remoteHolder(page:Page,values:Record<string,unknown>={}){
   await expect(page.locator("#ink-mode-badge")).toHaveText("平板镜像");
 }
 
+test("a tablet clip reaches the read-only mirror and can be sent with a desktop note", async ({ page }) => {
+  await writeLine(page);
+  await expect(page.locator("#ink-save-badge")).toContainText("head 1");
+  await remoteHolder(page);
+  await page.locator("#desktop-ink-pi-badge").click();
+  const tray = page.locator("#desktop-ink-pi-tray");
+  await tray.locator(".ink-pi-note-input").fill("为什么这一步成立？");
+  await page.evaluate(() => {
+    const h = window.inkDesktopHarness;
+    const id = h.documents.a;
+    const op = h.storedDocuments.get(id)!.operations[0];
+    if (op.kind !== "stroke") throw new Error("missing stroke");
+    h.clipTrays.set(id, {revision: 1, clips: [{
+      clip_id: "pad-1", captured_head_seq: 1, page_id: op.stroke.page_id,
+      stroke_ids: [op.stroke.id], label: "第一行", created_at: "t1",
+    }]});
+  });
+  await expect(tray.locator(".ink-clip-thumb")).toBeVisible();
+  await expect(tray.locator(".ink-pi-note-input")).toBeFocused();
+  await tray.locator('[data-action="submit-pi"]').click();
+  await expect(tray.locator(".ink-clip-sent-badge")).toHaveText("已发");
+  expect(await page.evaluate(() => window.inkDesktopHarness.piTurns)).toMatchObject([
+    { note: "为什么这一步成立？", source_device: "desktop", clips: [{ label: "第一行" }] },
+  ]);
+  await expect(page.locator("#ink-mode-badge")).toHaveText("平板镜像");
+});
+
 test("P3.1.1 a tablet-held manuscript offers continue and transfer instead of a raw error",async({page})=>{
   await remoteHolder(page);
   await page.getByRole("button",{name:"平板书写",exact:true}).click();

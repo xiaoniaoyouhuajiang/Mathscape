@@ -49,7 +49,7 @@ import {
 import { InkOutbox, InkOutboxFlushError, type InkOutboxItem } from "./outbox";
 import { InkEvidencePanel } from "./evidence-panel";
 import { LOCALE_CHANGED, t } from "../i18n/core";
-import { buildInkClip, DESKTOP_CLIPS_KEY, InkClipTrayStore, piTurnPayload, piTurnStateMessage, postureLabel, type InkClip, type PiSubmissionDraft, type PiTurnStatus } from "./clips";
+import { type ClipTraySnapshot, buildInkClip, DESKTOP_CLIPS_KEY, InkClipTrayStore, piTurnPayload, piTurnStateMessage, postureLabel, type InkClip, type PiSubmissionDraft, type PiTurnStatus } from "./clips";
 import { InkLassoMenu } from "./lasso-menu";
 import { InkPiDock } from "./pi-dock";
 import "./pi-clip-ui.css";
@@ -217,6 +217,7 @@ export class DesktopInkWorkspace {
     private readonly onClose: () => void,
     private readonly showToast: (message: string, kind: "success" | "error") => void,
     private readonly onFooterMount?: (footer: HTMLElement) => void,
+    private readonly workspaceScope: () => string = () => "",
   ) {}
 
   async open(): Promise<void> {
@@ -1301,6 +1302,8 @@ export class DesktopInkWorkspace {
     this.currentSegment = undefined;
     this.logicalHead = localHead;
     this.confirmedHeads.set(documentState.document_id, head);
+    this.clipStore.bind(documentState, this.workspaceScope(), () => void this.syncClips());
+    if (!trashed) void this.syncClips();
     this.renderSessionList(this.sessionSummaries);
     element<HTMLInputElement>(this.host, "#desktop-ink-title").value = documentState.title;
     this.renderPages();
@@ -1680,11 +1683,28 @@ export class DesktopInkWorkspace {
     });
   }
 
+  private async syncClips(revision?: number): Promise<void> {
+    const doc = this.documentState;
+    if (!doc || this.trashedView) return;
+    const saved = this.confirmedHeads.get(doc.document_id) ?? 0;
+    try {
+      await this.clipStore.sync(doc, saved, request => safeInvoke<ClipTraySnapshot | null>("sync_ink_clips", {
+        documentId: doc.document_id, requestId: request.request_id,
+        known: request.known ?? null, edit: request.edit ?? null,
+      }), revision);
+      if (doc === this.documentState) this.piDock?.setClipStatus(this.clipStore.waiting ? t("ink.pi.clipPending") : "");
+    } catch {
+      if (doc === this.documentState) this.piDock?.setClipStatus(t("ink.pi.clipSyncError"));
+    }
+  }
+
   /** Slice 1b: same backend service as the tablet's `submit_pi_turn`; the reply streams in the 小π dock. */
   private async submitToPi(draft: PiSubmissionDraft): Promise<void> {
     const documentId = this.documentState?.document_id;
     const payload = piTurnPayload(draft, documentId, inkId());
     if (!this.readOnly && !await this.flush()) throw new Error(t("ink.pi.submitNeedSync"));
+    if (documentId !== this.documentState?.document_id ||
+        (this.mirrorMode && payload.captured_head_seq > this.logicalHead)) throw new Error(t("ink.pi.submitNeedSync"));
     let status: PiTurnStatus;
     try {
       status = await safeInvoke<PiTurnStatus>("submit_pi_ink_turn", { request: { ...payload, document_id: documentId, source_device: "desktop" } });
@@ -1703,6 +1723,10 @@ export class DesktopInkWorkspace {
     const strokes = this.board.selectedStrokesSnapshot();
     if (!strokes.length) {
       this.status(t("ink.pi.statusNoSelection"), false);
+      return undefined;
+    }
+    if (strokes.length > 5000) {
+      this.status(t("ink.pi.clipLimit"), true);
       return undefined;
     }
     const pageIndex = Math.max(1, this.documentState.pages.findIndex(page => page.id === this.currentPage) + 1);
@@ -2101,6 +2125,7 @@ export class DesktopInkWorkspace {
       const note=mirror.delta.note;
       if(note&&note.document_id===id&&this.note&&note.title_revision>this.note.title_revision)this.applyNote(note);
       if(mirror.delta.snapshot_count!==this.snapshotCount){this.snapshotCount=mirror.delta.snapshot_count;void this.refreshSnapshots();}
+      void this.syncClips(mirror.delta.clip_revision);
       const observe=mirror.delta.writer.remote||mirror.delta.writer.pairing_pending;
       if(!observe){
         if(this.mirrorMode){const summary=this.sessionSummaries.find(item=>item.document_id===id);if(summary)await this.openDocument(summary);}

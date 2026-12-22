@@ -200,12 +200,31 @@ mockIPC(async (command, payload) => {
     linkRequests.set(request.request_id, receipt);
     return receipt;
   }
+  if (command === "sync_ink_clips") {
+    const doc = String(args.documentId);
+    const tray = clipTrays.get(doc) ?? { revision: 0, clips: [] };
+    const edit = args.edit as {kind: string; clip: Record<string, unknown>; clip_id: string; ids: string[]; label: string; at: string} | null;
+    if (edit) {
+      if (edit.kind === "add") tray.clips.push(edit.clip);
+      if (edit.kind === "remove") tray.clips = tray.clips.filter(c => !edit.ids.includes(String(c.clip_id)));
+      for (const clip of tray.clips) {
+        if (edit.kind === "rename" && edit.clip_id === clip.clip_id) clip.label = edit.label;
+        if (edit.kind === "sent" && edit.ids.includes(String(clip.clip_id))) {
+          clip.last_sent_at = edit.at;
+          clip.sent_count = Number(clip.sent_count ?? 0) + 1;
+        }
+      }
+      tray.revision++;
+      clipTrays.set(doc, tray);
+    }
+    return args.known === tray.revision ? null : structuredClone(tray);
+  }
   if(command==="get_ink_lan_mirror") {
     behavior.mirrorPolls++;
     const document=documents.get(args.documentId as string)!;
     const remote=behavior.remoteDocumentId===document.document_id;
     const session={document_id:document.document_id,session_id:sessions.get(document.document_id)!,writer_id:remote?"inkpad-test":"desktop-local",writer_epoch:behavior.epoch,status:"active",device:{},started_at:document.created_at,last_seen_at:document.created_at};
-    return {delta:{metadata:inkMetadata(document),operations:document.operations.filter(operation=>operation.seq>Number(args.afterSeq)),head_seq:document.operations.length,server_head:document.operations.length,writer:{document_id:document.document_id,head_seq:document.operations.length,writer_epoch:behavior.epoch,session,remote,pairing_pending:behavior.pairingPending},snapshot_count:snapshots.get(document.document_id)!.length},connected:remote&&behavior.remoteConnected,preview:null,client:remote&&behavior.remoteConnected?{pending_count:behavior.remotePending,locally_durable:true,secure_context:true,page_id:document.pages[0].id}:null};
+    return {delta:{clip_revision:clipTrays.get(document.document_id)?.revision ?? 0,metadata:inkMetadata(document),operations:document.operations.filter(operation=>operation.seq>Number(args.afterSeq)),head_seq:document.operations.length,server_head:document.operations.length,writer:{document_id:document.document_id,head_seq:document.operations.length,writer_epoch:behavior.epoch,session,remote,pairing_pending:behavior.pairingPending},snapshot_count:snapshots.get(document.document_id)!.length},connected:remote&&behavior.remoteConnected,preview:null,client:remote&&behavior.remoteConnected?{pending_count:behavior.remotePending,locally_durable:true,secure_context:true,page_id:document.pages[0].id}:null};
   }
   if(command==="get_ink_lan_status"||command==="start_ink_lan")return {enabled:true,running:true,port:1443,urls:["https://192.168.31.20:1443/pad/","https://100.90.0.2:1443/pad/","https://127.0.0.1:1443/pad/","https://localhost:1443/pad/"],url_kinds:["lan","vpn","loopback","loopback"],preferred_host:behavior.preferredHost||null,certificate_file_sha256:"fixture",assets_ready:true,online_tablets:behavior.pushOffline?0:1,error:null};
   if(command==="set_ink_lan_preferred_host"){behavior.preferredHost=(args.host as string|null|undefined)||null;return{enabled:true,port:1443,preferred_host:behavior.preferredHost};}
@@ -409,6 +428,7 @@ mockIPC(async (command, payload) => {
 /** Extra commands a harness adds (e.g. the app shell's snapshot). */
 export const extraCommands = new Map<string, (args: Record<string, unknown>) => unknown>();
 /** Slice 1b: requests the desktop ink view sent to the shared submission service. */
+export const clipTrays = new Map<string, {revision: number; clips: Record<string, unknown>[]}>();
 export const piTurns: Array<Record<string, unknown>> = [];
 export { snapshotLabelCalls, exportBehavior };
 export { a, b, documents, sessions, snapshots, evidence, evidenceRequests, calls, notes, noteCalls, noteState, behavior, links, linkCalls, exports, sourceLabels, overlayCalls };
