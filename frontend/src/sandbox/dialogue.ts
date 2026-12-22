@@ -440,7 +440,9 @@ export class SandboxDialogueDock {
       if (this.insertFeedback(text)) accept();
     });
     eventBus.on("collapse-sandbox-dialogue", () => {
-      if (!this.root.hidden) this.collapseToFloat();
+      if (!this.root.hidden && this.effectiveMode() === "floating") {
+        this.collapseToFloat();
+      }
     });
     eventBus.on("reopen-sandbox-dialogue", (detail) => {
       if (this.root.hidden) this.expandFromFloat();

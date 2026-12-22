@@ -143,10 +143,15 @@ for (const width of [1280, 540]) {
     await expect(offerCard.locator(".katex")).toHaveCount(1);
     await expect(offerCard).toContainText("两部分垂直");
     await offerCard.getByRole("button", { name: "查看材料" }).click();
-    // Main reader opens unobstructed; floating dialogue collapses; collapsible banner sits in-flow.
+    // Main reader opens unobstructed; docked sidebar stays open at desktop width,
+    // while floating dialogue (narrow viewport) collapses out of the way.
     const readerHost = page.locator("#reader");
     await expect(readerHost).toBeVisible();
-    await expect(dock).toBeHidden();
+    if (width >= 1140) {
+      await expect(dock).toBeVisible();
+    } else {
+      await expect(dock).toBeHidden();
+    }
     const banner = readerHost.locator(".reader-study-banner");
     await expect(banner).toBeVisible();
     await expect(banner.locator(".reader-study-banner-body")).toBeHidden();
@@ -158,6 +163,43 @@ for (const width of [1280, 540]) {
     await expect(dock).toBeVisible();
   });
 }
+
+test("opening study reading from docked sidebar while single-pane Ink is open enters split view and keeps sidebar", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  const md = offer.steps[1].readings[0].pin!;
+  const suggestion = { goal: "核对投影", steps: [
+    { action: "阅读投影定义", readings: [{ label: "投影公式", pin: md }] },
+  ] };
+  await page.evaluate(({ replyText, mdId }) => {
+    const h = window.appHarness;
+    h.sandboxRound.replyText = replyText;
+    h.routeReadings.set(mdId, new TextEncoder().encode("\0正交投影公式：$P(w)=(u^Tw)u$").buffer);
+  }, { replyText: "```mathscape-route-v1\n" + JSON.stringify(suggestion) + "\n```", mdId: md.artifact_id });
+
+  const dock = page.locator(".sandbox-dock");
+  const input = dock.locator(".sandbox-dock-input");
+  await input.fill("给投影阅读材料");
+  await input.press("Enter");
+  const offerCard = dock.locator(".route-offer");
+  await expect(offerCard).toBeVisible();
+
+  // Switch center to single-pane Ink workspace while chat remains docked in the right sidebar.
+  await page.getByRole("button", { name: "手写", exact: true }).click();
+  const inkWorkspace = page.locator("#ink-workspace");
+  await expect(inkWorkspace).toBeVisible();
+  await expect(inkWorkspace).not.toHaveClass(/is-split/);
+  await expect(dock).toBeVisible();
+
+  // Click 「查看材料」 from the docked sidebar: Ink automatically enters split view
+  // (left reader, right Ink) AND the docked sidebar stays open!
+  await offerCard.getByRole("button", { name: "查看材料" }).click();
+  await expect(inkWorkspace).toBeVisible();
+  await expect(inkWorkspace).toHaveClass(/is-split/);
+  const splitReader = page.locator("#ink-split-reader #reader");
+  await expect(splitReader).toBeVisible();
+  await expect(splitReader.locator(".reader-study-banner")).toBeVisible();
+  await expect(dock).toBeVisible();
+});
 
 test("one-click adopt on focused question and guide-first inline note + overview reopen", async ({ page }) => {
   const dock = page.locator(".sandbox-dock");
