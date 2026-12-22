@@ -881,11 +881,58 @@ fn record_pi_ink_receipt(
     Ok(receipt.receipt_id)
 }
 
+/// Serialize one inquiry anchor, enriching `ink_note` anchors with their live
+/// title and page count so the agent can call `ink.page_image(node_id=document_id)`
+/// directly without first guessing or running extra list lookups.
+fn serialize_focus_anchor(
+    anchor: &mathscape_store_sqlite::InquiryAnchor,
+    ink_meta: &HashMap<String, (String, u64, bool)>,
+    inherited_from: Option<&str>,
+) -> Value {
+    let mut item = match anchor {
+        mathscape_store_sqlite::InquiryAnchor::MapObject { object_id } => json!({
+            "kind": "map_object",
+            "object_id": object_id,
+        }),
+        mathscape_store_sqlite::InquiryAnchor::InkNote { document_id } => {
+            let mut obj = json!({
+                "kind": "ink_note",
+                "document_id": document_id,
+            });
+            if let Some((title, page_count, trashed)) = ink_meta.get(document_id) {
+                obj["title"] = json!(title);
+                obj["page_count"] = json!(page_count);
+                if *trashed {
+                    obj["trashed"] = json!(true);
+                }
+            }
+            obj
+        }
+    };
+    if let Some(source_id) = inherited_from {
+        item["inherited_from"] = json!(source_id);
+    }
+    item
+}
+
+fn anchor_dedup_key(anchor: &mathscape_store_sqlite::InquiryAnchor) -> (&'static str, &str) {
+    match anchor {
+        mathscape_store_sqlite::InquiryAnchor::MapObject { object_id } => {
+            ("map_object", object_id.as_str())
+        }
+        mathscape_store_sqlite::InquiryAnchor::InkNote { document_id } => {
+            ("ink_note", document_id.as_str())
+        }
+    }
+}
+
 /// The question the user has in focus for this message (learner layer).
-/// When focused on a sub-inquiry, carries lightweight parent context so the
-/// agent keeps the umbrella goal in mind while respecting the sub-inquiry's
+/// When focused on a sub-inquiry, carries lightweight parent/root context and
+/// inherited anchors (e.g. parent ink notes) so the agent keeps the umbrella
+/// goal and shared handwritten notes in reach while respecting the sub-inquiry's
 /// own scope and mode (D21).
 fn inquiry_focus_note(
+    store: &mathscape_store_sqlite::SqliteArtifactStore,
     inquiry: &mathscape_store_sqlite::Inquiry,
     parent: Option<&mathscape_store_sqlite::Inquiry>,
     root: Option<&mathscape_store_sqlite::Inquiry>,
@@ -911,10 +958,72 @@ fn inquiry_focus_note(
             "refined_text": root.refined_text,
         });
     }
-    let intro = if parent.is_some() {
-        "用户这条消息聚焦在某个总问题下的具体子问题上；回答与提案应严格围绕当前子问题的范围与主模式（提案的 serves 写当前子问题的 inquiry_id），同时把 parent / root 作为大局背景参考（祖先问题的只读挂载目录与资料区已自动向当前子问题共享）："
+    let has_any_ink_anchor = std::iter::once(inquiry)
+        .chain(parent)
+        .chain(root)
+        .flat_map(|item| item.anchors.iter())
+        .any(|anchor| {
+            matches!(
+                anchor,
+                mathscape_store_sqlite::InquiryAnchor::InkNote { .. }
+            )
+        });
+    let ink_meta: HashMap<String, (String, u64, bool)> = if has_any_ink_anchor {
+        let mut map = HashMap::new();
+        if let Ok(docs) = store.list_ink_documents() {
+            for doc in docs {
+                map.insert(doc.document_id, (doc.title, doc.page_count, false));
+            }
+        }
+        if let Ok(trashed) = store.list_trashed_ink_documents() {
+            for doc in trashed {
+                map.entry(doc.document_id)
+                    .or_insert((doc.title, doc.page_count, true));
+            }
+        }
+        map
+    } else {
+        HashMap::new()
+    };
+
+    let mut seen: std::collections::HashSet<(&'static str, &str)> =
+        std::collections::HashSet::new();
+    let mut own_anchors: Vec<Value> = Vec::new();
+    for anchor in &inquiry.anchors {
+        if seen.insert(anchor_dedup_key(anchor)) {
+            own_anchors.push(serialize_focus_anchor(anchor, &ink_meta, None));
+        }
+    }
+    let mut inherited_anchors: Vec<Value> = Vec::new();
+    for ancestor in parent.into_iter().chain(root) {
+        for anchor in &ancestor.anchors {
+            if seen.insert(anchor_dedup_key(anchor)) {
+                inherited_anchors.push(serialize_focus_anchor(
+                    anchor,
+                    &ink_meta,
+                    Some(ancestor.inquiry_id.as_str()),
+                ));
+            }
+        }
+    }
+    if !own_anchors.is_empty() {
+        body["anchors"] = json!(own_anchors);
+    }
+    if !inherited_anchors.is_empty() {
+        body["inherited_anchors"] = json!(inherited_anchors);
+    }
+
+    let base_intro = if parent.is_some() {
+        "用户这条消息聚焦在某个总问题下的具体子问题上；回答与提案应严格围绕当前子问题的范围与主模式（提案的 serves 写当前子问题的 inquiry_id），同时把 parent / root 作为大局背景参考（祖先问题的只读挂载目录、资料区与关联手稿已自动向当前子问题共享）："
     } else {
         "用户这条消息聚焦在自己的问题上；回答和提案都应服务它（提案的 serves 写这个 inquiry_id，按主模式决定扩图深度）："
+    };
+    let intro = if has_any_ink_anchor {
+        format!(
+            "{base_intro}\n提示：若 anchors / inherited_anchors 中包含关联手稿（kind: \"ink_note\"），可直接调用 `ink.page_image(node_id=document_id, page_index=0..page_count-1)` 读取该手稿最新页面画面（无需用户先导快照）。"
+        )
+    } else {
+        base_intro.to_owned()
     };
     ContextNote {
         key: "mathscape.inquiry_focus".to_owned(),
@@ -1880,6 +1989,7 @@ impl SandboxDialogueState {
                         .and_then(|p| p.parent_id.as_deref())
                         .and_then(|rid| store.get_inquiry(rid).ok().flatten());
                     extra_notes.push(inquiry_focus_note(
+                        store,
                         &inquiry,
                         parent.as_ref(),
                         root_anc.as_ref(),
@@ -4200,6 +4310,107 @@ mod tests {
                 .to_string()
                 .contains("mathscape.inquiry_focus")
         );
+    }
+
+    #[test]
+    fn focused_inquiry_inherits_ancestor_ink_anchors_with_live_metadata() {
+        use mathscape_store_sqlite::{InquiryAnchor, InquiryMode, NewInquiry, SqliteArtifactStore};
+
+        let fx = fixture("inquiry-focus-ink");
+        let state = dialogue(&fx, &["app-server"]);
+        let _ = send_and_wait(&state, &fx, "初始化线程");
+        let workspace = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        pi_write_note_at(&workspace);
+        let mut store = SqliteArtifactStore::prepare(&workspace.join("mathscape.sqlite3")).unwrap();
+        store
+            .create_inquiry(
+                "mathscape:inquiry/root-ink",
+                &NewInquiry {
+                    text: "梳理正交分解推导".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Mastery,
+                    parent_id: None,
+                    anchors: vec![InquiryAnchor::InkNote {
+                        document_id: PI_NOTE.to_owned(),
+                    }],
+                },
+                "mathscape-desktop-user",
+                "2026-12-10T00:00:00Z",
+            )
+            .unwrap();
+        store
+            .create_inquiry(
+                "mathscape:inquiry/child-ink",
+                &NewInquiry {
+                    text: "手稿第 2 步的正交性怎么证？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: Some("mathscape:inquiry/root-ink".into()),
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "2026-12-10T00:01:00Z",
+            )
+            .unwrap();
+        store
+            .create_inquiry(
+                "mathscape:inquiry/grand-ink",
+                &NewInquiry {
+                    text: "这一步需要有限维条件吗？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: Some("mathscape:inquiry/child-ink".into()),
+                    anchors: vec![],
+                },
+                "mathscape-desktop-user",
+                "2026-12-10T00:02:00Z",
+            )
+            .unwrap();
+        drop(store);
+
+        // Focus level-2 child: inherits root ink anchor with live title + page_count.
+        let (sink, updates) = channel_sink();
+        tauri::async_runtime::block_on(state.send_focused(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "看看我手稿上的第二步".into(),
+            Some("mathscape:inquiry/child-ink".into()),
+            sink,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates, finished);
+        let child_turn = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .expect("child turn")
+            .to_string();
+        assert!(child_turn.contains("inherited_anchors"), "{child_turn}");
+        assert!(child_turn.contains(PI_NOTE), "{child_turn}");
+        assert!(child_turn.contains("推演"), "{child_turn}");
+        assert!(child_turn.contains("page_count"), "{child_turn}");
+        assert!(child_turn.contains("ink.page_image"), "{child_turn}");
+        assert!(
+            child_turn.contains("mathscape:inquiry/root-ink"),
+            "{child_turn}"
+        );
+
+        // Focus level-3 grandchild: also inherits root ink anchor through grandparent chain.
+        let (sink2, updates2) = channel_sink();
+        tauri::async_runtime::block_on(state.send_focused(
+            Arc::clone(&fx.home),
+            fx.session_id.clone(),
+            "有限维用在哪？".into(),
+            Some("mathscape:inquiry/grand-ink".into()),
+            sink2,
+        ))
+        .unwrap();
+        let _ = wait_for(&updates2, finished);
+        let grand_turn = logged(&fx, "codex-home", "turn/start")
+            .last()
+            .expect("grand turn")
+            .to_string();
+        assert!(grand_turn.contains("inherited_anchors"), "{grand_turn}");
+        assert!(grand_turn.contains(PI_NOTE), "{grand_turn}");
+        assert!(grand_turn.contains("推演"), "{grand_turn}");
     }
 
     #[test]
