@@ -75,6 +75,7 @@ export class InkPiDock {
   private readonly noteInput: HTMLInputElement;
   private readonly micBtn: HTMLButtonElement;
   private readonly submitBtn: HTMLButtonElement;
+  private readonly keyboard = document.createElement("button");
   private readonly feedbackEl: HTMLParagraphElement;
   private readonly speech: SpeechDictationController;
   private speechPrefix = "";
@@ -295,6 +296,16 @@ export class InkPiDock {
 
     this.speech = new SpeechDictationController({
       getLang: () => (getLocale() === "en" ? "en-US" : "zh-CN"),
+      onStarting: starting => {
+        this.micBtn.disabled = starting;
+        this.micBtn.setAttribute("aria-busy", String(starting));
+        if (starting) {
+          this.setFeedback("");
+          this.micBtn.setAttribute("aria-label", t("ink.pi.micStarting"));
+        } else if (!this.speech.isListening()) {
+          this.micBtn.setAttribute("aria-label", t("ink.pi.micStartAria"));
+        }
+      },
       onStateChange: listening => {
         this.micBtn.classList.toggle("is-listening", listening);
         this.micBtn.setAttribute("aria-pressed", String(listening));
@@ -314,13 +325,17 @@ export class InkPiDock {
           this.noteInput.setSelectionRange(this.noteInput.value.length, this.noteInput.value.length);
         }
       },
-      onError: kind => {
-        const msg = kind === "denied"
+      onError: (kind, code) => {
+        const reason = code === "aborted" ? t("ink.pi.micStopped")
+          : code === "service-not-allowed" ? t("ink.pi.micService")
+          : kind === "denied"
           ? t("ink.pi.micDenied")
           : kind === "no_speech"
             ? t("ink.pi.micNoSpeech")
             : t("ink.pi.micUnavailable");
+        const msg = reason + " (" + code + ")";
         this.setFeedback(msg);
+        this.keyboard.hidden = false;
         this.options.onStatus?.(msg);
       },
     });
@@ -345,7 +360,13 @@ export class InkPiDock {
     this.feedbackEl.setAttribute("role", "status");
     this.feedbackEl.hidden = true;
 
-    composer.append(this.postureGroupEl, this.postureDescEl, controlsRow, submitRow, this.feedbackEl);
+    const feedbackRow = document.createElement("div");
+    feedbackRow.className = "ink-pi-feedback-row";
+    this.keyboard.type = "button";
+    this.keyboard.hidden = true;
+    this.keyboard.onclick = () => this.noteInput.focus();
+    feedbackRow.append(this.feedbackEl, this.keyboard);
+    composer.append(this.postureGroupEl, this.postureDescEl, controlsRow, submitRow, feedbackRow);
     this.trayEl.append(header, this.listEl, composer);
 
     options.host.append(this.dockEl, this.trayEl);
@@ -416,7 +437,7 @@ export class InkPiDock {
     this.trayEl.hidden = !open;
     this.badgeBtn.setAttribute("aria-expanded", String(open));
     this.dockEl.classList.toggle("is-open", open);
-    if (!open) this.speech.stop();
+    if (!open) this.speech.abort();
     if (open) {
       this.micBtn.hidden = !this.speech.isSupported();
       this.render();
@@ -444,6 +465,7 @@ export class InkPiDock {
   }
 
   setFeedback(message: string): void {
+    this.keyboard.hidden = true;
     this.feedbackEl.textContent = message;
     this.feedbackEl.hidden = !message;
   }
@@ -472,6 +494,7 @@ export class InkPiDock {
     this.saveReceiptBtn.setAttribute("aria-label", t("ink.pi.saveAsReceipt"));
     this.noteInput.placeholder = t("ink.pi.notePlaceholder");
     this.noteInput.setAttribute("aria-label", t("ink.pi.noteAria"));
+    this.keyboard.textContent = t("ink.pi.keyboard");
     this.micBtn.title = t("ink.pi.micTitle");
     this.micBtn.setAttribute("aria-label", t(this.speech.isListening() ? "ink.pi.micStopAria" : "ink.pi.micStartAria"));
     this.render();
@@ -692,7 +715,7 @@ export class InkPiDock {
    * reason are immediately visible.
    */
   async submitDirect(clip: InkClip): Promise<boolean> {
-    this.speech.stop();
+    this.speech.abort();
     const draft: PiSubmissionDraft = {
       posture: this.posture,
       thread_mode: "continue",
@@ -705,7 +728,7 @@ export class InkPiDock {
   }
 
   private async submit(): Promise<void> {
-    this.speech.stop();
+    this.speech.abort();
     const clips = this.options.store.checked();
     const note = this.noteInput.value.trim();
     if (!clips.length && !note) {

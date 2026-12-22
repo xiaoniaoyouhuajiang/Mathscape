@@ -389,6 +389,32 @@ test("Slice 1a desktop lasso micro-menu, drag-to-Pi without moving strokes, and 
   await expect(tray.locator(".ink-pi-note-input")).toHaveValue("这里 SVD 怎么对应权重");
   await tray.locator('[data-action="close-tray"]').click();
 
+  await badge.click();
+  const trayTop = (await tray.boundingBox())!.y;
+  await page.evaluate(() => {
+    class InterruptedSpeech {
+      onerror?: (event: { error: string }) => void;
+      onend?: () => void;
+      start() {
+        (window as any).interruptSpeech = () => {
+          this.onerror?.({ error: "aborted" });
+          this.onend?.();
+        };
+      }
+    }
+    (window as any).webkitSpeechRecognition = InterruptedSpeech;
+  });
+  await micBtn.click();
+  await expect(micBtn).toBeDisabled();
+  await expect(micBtn).toHaveAttribute("aria-pressed", "false");
+  await page.evaluate(() => (window as any).interruptSpeech());
+  await expect(tray.locator(".ink-pi-feedback")).toContainText("aborted");
+  expect((await tray.boundingBox())!.y).toBeCloseTo(trayTop, 0);
+  await tray.getByRole("button", { name: "用键盘听写" }).click();
+  await expect(tray.locator(".ink-pi-note-input")).toBeFocused();
+  await expect(tray.locator(".ink-pi-note-input")).toHaveValue("这里 SVD 怎么对应权重");
+  await tray.locator('[data-action="close-tray"]').click();
+
   // In read-only snapshot mode, recolor & delete are hidden while stage/send to Pi stay available.
   await page.getByRole("button", { name: "保存快照", exact: true }).click();
   await page.locator("#ink-dialog [data-choice=ok]").click();
