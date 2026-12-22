@@ -76,6 +76,7 @@ export class InkPiDock {
   private readonly micBtn: HTMLButtonElement;
   private readonly submitBtn: HTMLButtonElement;
   private readonly keyboard = document.createElement("button");
+  private readonly clipStatus = document.createElement("small");
   private readonly feedbackEl: HTMLParagraphElement;
   private readonly speech: SpeechDictationController;
   private speechPrefix = "";
@@ -184,7 +185,9 @@ export class InkPiDock {
     this.trayTitleEl.className = "ink-pi-tray-title";
     this.trayCountEl = document.createElement("span");
     this.trayCountEl.className = "ink-pi-tray-count";
-    titleWrap.append(miniMascot, this.trayTitleEl, this.trayCountEl);
+    this.clipStatus.setAttribute("role", "status");
+    this.clipStatus.hidden = true;
+    titleWrap.append(miniMascot, this.trayTitleEl, this.trayCountEl, this.clipStatus);
 
     const headerActions = document.createElement("div");
     headerActions.className = "ink-pi-tray-header-actions";
@@ -464,6 +467,11 @@ export class InkPiDock {
     return this.saveAsReceipt;
   }
 
+  setClipStatus(message: string): void {
+    this.clipStatus.hidden = !message;
+    this.clipStatus.textContent = message;
+  }
+
   setFeedback(message: string): void {
     this.keyboard.hidden = true;
     this.feedbackEl.textContent = message;
@@ -538,6 +546,12 @@ export class InkPiDock {
       : t("ink.pi.submit");
 
     // Clip list
+    // Keep a live label editor through incoming tablet/desktop updates.
+    const editing = this.listEl.querySelector<HTMLInputElement>(".ink-clip-label-input:focus");
+    if (editing) {
+      editing.onblur = () => queueMicrotask(() => this.render());
+      return;
+    }
     this.listEl.replaceChildren();
     if (!clips.length) {
       const empty = document.createElement("p");

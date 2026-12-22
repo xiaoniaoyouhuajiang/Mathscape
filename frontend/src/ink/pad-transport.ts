@@ -8,7 +8,8 @@ export class PadTransportError extends Error { constructor(readonly code:string,
 /** N1 note metadata; older desktops omit it and the document title is used. */
 export interface PadNote { document_id:string;title:string;title_mode:"auto"|"manual";title_revision:number;lifecycle:"active"|"trashed";lifecycle_revision:number }
 export const TRASHED_REASON="document_trashed";
-export interface PadContext { type:"session_context";protocol_version:string;lease:PadLease;note?:PadNote;document:InkDocument;head_seq:number;limits:{operation_bytes:number;document_bytes:number;queue_bytes:number};problem_card?:PadProblemCard|null;standby_token?:string;capabilities?:{pi_turn?:boolean;clip_heads?:boolean};pi_target_available?:boolean }
+import type { ClipSyncRequest, ClipTraySnapshot } from "./clips";
+export interface PadContext { type:"session_context";protocol_version:string;lease:PadLease;note?:PadNote;document:InkDocument;head_seq:number;limits:{operation_bytes:number;document_bytes:number;queue_bytes:number};problem_card?:PadProblemCard|null;standby_token?:string;capabilities?:{pi_turn?:boolean;clip_heads?:boolean;clip_tray?:boolean};pi_target_available?:boolean }
 /** N3a: desktop push-switch offer. */
 export interface PadSwitchOffer { type:"switch_offer";offer_id:string;document_id:string;title:string;pairing_token:string;expires_at:number;requires_takeover:boolean;message:string }
 /** N3b: primary-link excerpt. Markdown is rendered locally with the shared math renderer. */
@@ -136,6 +137,16 @@ export class InkPadTransport {
       this.onProblemCard(null,String(payload.document_id??""));
       return;
     }
+    if (message.type === "clip_receipt" || message.type === "clip_rejected") {
+      const id = message.request_id as string;
+      const task = this.pending.get(id);
+      if (!task) return;
+      clearTimeout(task.timer);
+      this.pending.delete(id);
+      if (message.type === "clip_receipt") task.resolve(message);
+      else task.reject(new PadTransportError("clip_rejected", "clip_rejected"));
+      return;
+    }
     if(message.type==="snapshot_receipt"||message.type==="rename_receipt") {
       const id=message.request_id as string,task=this.pending.get(id);
       if(task){clearTimeout(task.timer);this.pending.delete(id);task.resolve(message);}return;
@@ -194,6 +205,11 @@ export class InkPadTransport {
     return message.note as PadNote;
   }
   /** Resolves with the first server state; rejects with the server's code when refused. Starting the agent can take a while. */
+  async syncClips(request: ClipSyncRequest): Promise<ClipTraySnapshot | null> {
+    const reply = await this.request(request.request_id, { type: "clip_sync", ...request });
+    return reply.tray as ClipTraySnapshot | null;
+  }
+
   async submitPiTurn(payload:PiTurnPayload):Promise<PiTurnStatus> {return await this.request(payload.request_id,{type:"submit_pi_turn",...payload},120000) as unknown as PiTurnStatus;}
   /** The answer arrives on `onPiStatus`. */
   queryPiTurn(id:string):void {this.raw({type:"pi_turn_status",request_id:id});}

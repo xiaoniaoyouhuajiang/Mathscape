@@ -19,6 +19,8 @@ mod inquiries;
 mod inquiry_receipts;
 mod study_routes;
 pub use study_routes::{ReadingPin, StudyReading, StudyRoute, StudyStep};
+mod ink_clips;
+pub use ink_clips::{InkClipEdit, InkClipTray};
 mod working_claims;
 pub use working_claims::{
     MAX_EVIDENCE_REF_CHARS, MAX_GAP_CHARS, MAX_HISTORY_EVENTS, MAX_MIRROR_CHARS, MAX_PROBE_CHARS,
@@ -177,7 +179,7 @@ const RECEIPT_OBJECT_COVERS_MIGRATION: &str =
     include_str!("../../../migrations/0035_receipt_object_covers.sql");
 const STUDY_ROUTES_MIGRATION: &str = include_str!("../../../migrations/0036_study_routes.sql");
 const WORKING_CLAIMS_MIGRATION: &str = include_str!("../../../migrations/0037_working_claims.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 37;
+const SUPPORTED_SCHEMA_VERSION: i64 = 38;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -513,6 +515,7 @@ impl SqliteArtifactStore {
         inquiry_receipts::validate_schema(&connection)?;
         study_routes::validate_schema(&connection)?;
         working_claims::validate_schema(&connection)?;
+        ink_clips::validate_schema(&connection)?;
         curation::validate_schema(&connection)?;
         Ok(Self { connection })
     }
@@ -1669,6 +1672,19 @@ impl SqliteArtifactStore {
                 connection.pragma_update(None, "user_version", 37)?;
             }
         }
+        if version < 38 {
+            let applied: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 38)",
+                [],
+                |row| row.get(0),
+            )?;
+            if applied {
+                connection.pragma_update(None, "user_version", 38)?;
+            } else {
+                connection
+                    .execute_batch(include_str!("../../../migrations/0038_ink_clip_trays.sql"))?;
+            }
+        }
         validate_registration_schema(&connection)?;
         connection.prepare("SELECT request_id, request_json, plan_fingerprint, commit_id, receipt_json FROM map_change_requests LIMIT 0")?;
         connection.prepare("SELECT commit_id, object_id, previous_revision, current_revision, action, reason FROM map_edit_operations LIMIT 0")?;
@@ -1693,6 +1709,7 @@ impl SqliteArtifactStore {
         inquiry_receipts::validate_schema(&connection)?;
         study_routes::validate_schema(&connection)?;
         working_claims::validate_schema(&connection)?;
+        ink_clips::validate_schema(&connection)?;
         curation::validate_schema(&connection)?;
         Ok(Self { connection })
     }

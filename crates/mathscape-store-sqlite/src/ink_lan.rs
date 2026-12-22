@@ -43,6 +43,7 @@ pub struct InkMirrorDelta {
     pub head_seq: u64,
     pub server_head: u64,
     pub writer: InkWriterView,
+    pub clip_revision: i64,
     pub snapshot_count: u64,
     /// Current title and lifecycle, so the desktop follows tablet renames.
     pub note: InkNoteState,
@@ -135,7 +136,7 @@ fn writer_view(
         pairing_pending: pending,
     })
 }
-fn authenticate(
+pub(crate) fn authenticate(
     c: &Connection,
     credential: &str,
     now: i64,
@@ -725,6 +726,7 @@ impl SqliteArtifactStore {
         let note = ink_note::read_note(&tx, document)?
             .ok_or_else(|| SqliteStoreError::InkDocumentNotFound(document.into()))?;
         let delta = InkMirrorDelta {
+            clip_revision: crate::ink_clips::revision(&tx, document)?,
             metadata: InkLabDocumentMetadata {
                 version: metadata.0,
                 document_id: document.into(),

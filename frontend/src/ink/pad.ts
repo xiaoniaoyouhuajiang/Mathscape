@@ -48,6 +48,7 @@ class InkPad {
   private standbyReady=false;
   private cleanableStaleKeys:string[]=[];
   private draftsRevision=0;
+  private sharedTray = false;
   private clipHeads = false;
   private confirmed=0;
   private pending=0;
@@ -131,7 +132,7 @@ class InkPad {
       if(this.binding)this.connect();else{element("#pad-connection").textContent="尚未配对";this.connectStandby();}
       this.summary();
       if(missingDocument)this.message(t("ink.recovery.missingAccess"));
-      setInterval(()=>{this.transport?.report(this.pending,this.persisted,this.page);this.summary();},1000);
+      setInterval(()=>{void this.syncClips();this.transport?.report(this.pending,this.persisted,this.page);this.summary();},1000);
       const quiet=this.fenced||!this.binding;
       if("serviceWorker" in navigator){try{if(!navigator.serviceWorker.controller)await navigator.serviceWorker.register("/pad/sw.js",{scope:"/pad/"});await navigator.serviceWorker.ready;if(!quiet&&!this.fenced&&this.binding)this.message("画板已准备离线恢复；书写会自动同步到电脑。");}catch{if(!quiet&&!this.fenced&&this.binding)this.message("操作队列可恢复，离线页面缓存未完成；保持本页打开或先导出恢复草稿。");}}
     }catch(error){
@@ -278,10 +279,26 @@ class InkPad {
     this.lassoMenu?.update();
     this.summary();
   }
+  private async syncClips(): Promise<void> {
+    const transport = this.transport;
+    if (!this.document || this.fenced || !transport?.isReady()) return;
+    if (!this.sharedTray) {
+      this.piDock?.setClipStatus(t("ink.pi.clipLocal"));
+      return;
+    }
+    try {
+      await this.clipStore.sync(this.document, this.confirmed, request => transport.syncClips(request));
+      this.piDock?.setClipStatus(this.clipStore.waiting ? t("ink.pi.clipPending") : "");
+    } catch {
+      this.piDock?.setClipStatus(t("ink.pi.clipSyncError"));
+    }
+  }
+
   private captureSelectionClip():{clip:InkClip;duplicate:boolean}|undefined {
     if(!this.document||!this.board)return undefined;
     const strokes=this.board.selectedStrokesSnapshot();
     if(!strokes.length){this.message(t("ink.pi.statusNoSelection"));return undefined;}
+    if (strokes.length > 5000) { this.message(t("ink.pi.clipLimit")); return undefined; }
     const pageIndex=Math.max(1,this.document.pages.findIndex(page=>page.id===this.page)+1);
     const clip=buildInkClip({
       documentId:this.document.document_id,
@@ -336,6 +353,7 @@ class InkPad {
   private mount(document:InkDocument,pageId?:string):void {
     this.recovery.render(null);
     this.board?.dispose();this.gestureActive=false;this.lassoMenu?.hide();this.piDock?.setReceiving(false);this.document=document;this.page=document.pages.some(page=>page.id===pageId)?pageId!:document.pages[0].id;this.segment=undefined;
+    if (this.binding) this.clipStore.bind(document, this.binding.key, () => void this.syncClips());
     this.board=new InkCanvas(element("#pad-board"),{document:()=>this.document!,page:()=>this.document!.pages.find(page=>page.id===this.page)!,segmentId:()=>this.segmentId(),brush:()=>this.brush(),tool:()=>this.tool,fingerWriting:()=>element<HTMLInputElement>("#pad-finger").checked,readOnly:this.fenced,refitOnResize:true,
       onStroke:stroke=>this.commit({kind:"stroke",stroke}),onErase:stroke_ids=>this.commit({kind:"erase",stroke_ids}),onPartialErase:(source_stroke_id,fragments)=>this.commit(fragments.length?{kind:"partial_erase",source_stroke_id,fragments}:{kind:"erase",stroke_ids:[source_stroke_id]}),onTransform:(stroke_ids,matrix)=>this.commit({kind:"transform",stroke_ids,matrix}),onSelection:()=>{this.lassoMenu?.update();this.summary();},onViewportChange:()=>this.lassoMenu?.update(),onGestureChange:active=>{this.gestureActive=active;if(active)this.lassoMenu?.hide();else this.lassoMenu?.update();},onSelectionDragMove:(clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(hit);return hit;},onSelectionDragDrop:(_ids,clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(false);if(!hit)return false;this.stageSelectionToPi();return true;},onSelectionDragCancel:()=>{this.piDock?.setReceiving(false);},onMetrics:metrics=>{this.metrics=metrics;if(performance.now()-this.lastMetricsSummary>=100){this.lastMetricsSummary=performance.now();this.summary();}},onMessage:message=>this.message(message),onPreview:stroke=>this.transport?.preview(stroke)});
     element("#pad-title").textContent=document.title;this.pages();this.controls();this.piDock?.render();this.board.refresh();this.lassoMenu?.update();
@@ -495,7 +513,7 @@ class InkPad {
       }
       if(state==="ready")void this.database?.clearNeedsReauth(binding.key).then(()=>this.refreshDrafts()).catch(()=>this.message(t("ink.recovery.checkStorage")));
       this.controls();this.summary();
-    },()=>{const pendingPi=this.piPending();if(pendingPi){this.piDock?.setState("busy");transport.queryPiTurn(pendingPi);}void this.sendRename();void (this.flushing??Promise.resolve()).then(()=>{if(current())void this.flush();});},note=>{if(current())void this.applyNote(note);},offer=>{if(current())void this.handleSwitchOffer(offer);},(card,documentId)=>{if(current())this.applyProblemCard(card,documentId);},status=>{if(current())this.applyPiStatus(status);});this.transport=transport;transport.connect();
+    },()=>{void this.syncClips();const pendingPi=this.piPending();if(pendingPi){this.piDock?.setState("busy");transport.queryPiTurn(pendingPi);}void this.sendRename();void (this.flushing??Promise.resolve()).then(()=>{if(current())void this.flush();});},note=>{if(current())void this.applyNote(note);},offer=>{if(current())void this.handleSwitchOffer(offer);},(card,documentId)=>{if(current())this.applyProblemCard(card,documentId);},status=>{if(current())this.applyPiStatus(status);});this.transport=transport;transport.connect();
   }
   private async restore(context:PadContext,binding:PadBinding,current:()=>boolean):Promise<void> {
     if(!current())return;
@@ -522,6 +540,7 @@ class InkPad {
     parseInkDocument(document);if(!current())return;
     await this.database!.cache({...this.draft(document,binding),confirmed_head:context.head_seq});
     if(!current())return;
+    this.sharedTray = !!context.capabilities?.clip_tray;
     this.clipHeads = !!context.capabilities?.clip_heads;
     this.confirmed=context.head_seq;this.pending=pending.length;this.fenced=false;this.fenceCode=undefined;
     this.disconnectedAt=undefined;

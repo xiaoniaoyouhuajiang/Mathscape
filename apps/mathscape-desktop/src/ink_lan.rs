@@ -678,6 +678,11 @@ enum ClientMessage {
         title: String,
         expected_title_revision: u64,
     },
+    ClipSync {
+        request_id: String,
+        known: Option<i64>,
+        edit: Option<mathscape_store_sqlite::InkClipEdit>,
+    },
     /// Slice 1b: send lassoed strokes of the leased note to 小π on the PC.
     /// Old pads never send it; the reply is `pi_turn_status` or
     /// `pi_turn_rejected`, and later states arrive as `pi_turn_status`.
@@ -874,7 +879,7 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState) {
         .await;
         return;
     }
-    let mut full = json!({"type":"session_context","protocol_version":INK_LAN_PROTOCOL_VERSION,"lease":lease,"note":document.note,"document":document.document,"head_seq":document.head_seq,"capabilities":{"pi_turn":true,"clip_heads":true},"pi_target_available":state.live.pi_target.lock().unwrap().is_some(),"limits":{"operation_bytes":INK_LAN_OPERATION_BYTES,"document_bytes":INK_LAN_DOCUMENT_BYTES,"queue_bytes":INK_LAN_DOCUMENT_BYTES}});
+    let mut full = json!({"type":"session_context","protocol_version":INK_LAN_PROTOCOL_VERSION,"lease":lease,"note":document.note,"document":document.document,"head_seq":document.head_seq,"capabilities":{"pi_turn":true,"clip_heads":true,"clip_tray":true},"pi_target_available":state.live.pi_target.lock().unwrap().is_some(),"limits":{"operation_bytes":INK_LAN_OPERATION_BYTES,"document_bytes":INK_LAN_DOCUMENT_BYTES,"queue_bytes":INK_LAN_DOCUMENT_BYTES}});
     if let Ok(key) = state
         .live
         .load_or_create_standby_key(state.service.workspace_root())
@@ -987,6 +992,20 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState) {
                                 }
                                 Err(_)=>Some(error("service_unavailable","电脑暂时无法改名，请稍后重试。")),
                             }
+                        }
+                        ClientMessage::ClipSync {request_id, known, edit} => {
+                            let service = state.service.clone();
+                            let credential = credential_hash.clone();
+                            let document = lease.document_id.clone();
+                            let id = request_id.clone();
+                            let result = tokio::task::spawn_blocking(move || {
+                                store(&service)?.sync_ink_clips(&document,Some(&credential),now(),known,&id,edit)
+                                    .map_err(|e|e.to_string())
+                            }).await;
+                            Some(match result {
+                                Ok(Ok(tray)) => json!({"type":"clip_receipt","request_id":request_id,"tray":tray}),
+                                _ => json!({"type":"clip_rejected","request_id":request_id}),
+                            })
                         }
                         ClientMessage::SubmitPiTurn{request_id,captured_head_seq,posture,thread_mode,clips,note,save_as_receipt}=>{
                             // The note is the leased one: a pad can never name another manuscript.
@@ -2278,6 +2297,24 @@ pub(crate) async fn cancel_ink_pairing(
         .cancel_ink_pairing(&document_id, now())
         .map_err(|e| e.to_string())
 }
+#[tauri::command]
+pub(crate) async fn sync_ink_clips(
+    state: TauriState<'_, DesktopState>,
+    document_id: String,
+    request_id: String,
+    known: Option<i64>,
+    edit: Option<mathscape_store_sqlite::InkClipEdit>,
+) -> Result<Option<mathscape_store_sqlite::InkClipTray>, String> {
+    let service = state.service();
+    tokio::task::spawn_blocking(move || {
+        store(&service)?
+            .sync_ink_clips(&document_id, None, now(), known, &request_id, edit)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub(crate) async fn get_ink_lan_mirror(
     state: TauriState<'_, DesktopState>,
