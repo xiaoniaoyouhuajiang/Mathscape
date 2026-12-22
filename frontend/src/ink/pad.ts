@@ -12,6 +12,8 @@ import { createInkPalette,INK_DEFAULT_COLOR,PAD_COLOR_KEY,type InkPalette } from
 import { problemCardMarkdown } from "./problem-card";
 import { LOCALE_CHANGED,t } from "../i18n/core";
 import { buildInkClip,InkClipTrayStore,PAD_CLIPS_KEY,piTurnPayload,piTurnStateMessage,postureLabel,type InkClip,type PiSubmissionDraft,type PiTurnStatus } from "./clips";
+import { SelectionTools } from "./selection-tools";
+import type { SelectionShape } from "./lasso";
 import { InkLassoMenu } from "./lasso-menu";
 import { InkPiDock } from "./pi-dock";
 import { PadRecoveryPanel } from "./pad-recovery";
@@ -36,6 +38,7 @@ class InkPad {
   private document:InkDocument|undefined;
   private page="";
   private segment:CaptureSegment|undefined;
+  private selectionTools!: SelectionTools;
   private tool:InkTool="pen";
   private board:InkCanvas|undefined;
   private palette:InkPalette|undefined;
@@ -231,15 +234,21 @@ class InkPad {
   private segmentId():string {
     if(!this.segment){this.segment={id:inkId(),started_at:new Date().toISOString(),user_agent:navigator.userAgent,secure_context:window.isSecureContext,coalesced_events:typeof PointerEvent.prototype.getCoalescedEvents==="function",pointer_raw_update:"onpointerrawupdate" in window,device_pixel_ratio:window.devicePixelRatio||1,time_origin_ms:performance.timeOrigin,pressure_capability:"unknown",tilt_capability:"unknown"};this.document!.capture_segments.push(this.segment);}return this.segment.id;
   }
-  private setTool(tool:InkTool):void {
+  private setTool(tool:InkTool, shape: SelectionShape = "lasso"):void {
     this.board?.resetTransientInteraction();
     this.tool=tool;
-    for(const value of ["pen","select","erase","partial_erase"])element("#pad-"+value).classList.toggle("is-active",value===tool);
+    this.selectionTools.activate(tool === "select", shape);
+    for(const value of ["pen","erase","partial_erase"])element("#pad-"+value).classList.toggle("is-active",value===tool);
     this.board?.refresh();
     this.lassoMenu?.update();
     this.summary();
   }
   private initPiWidgets():void {
+    this.selectionTools = new SelectionTools(element<HTMLButtonElement>("#pad-select"), shape => {
+      this.setTool("select", shape);
+      this.board?.setSelection([]);
+      if (shape === "band") this.message(t("ink.pi.bandHint"));
+    });
     const boardHost=element("#pad-board");
     this.piDock?.dispose();
     this.lassoMenu?.dispose();
@@ -268,7 +277,7 @@ class InkPad {
       onRecolor:color=>this.recolorSelection(color),
       onDelete:()=>{if(!this.document||this.fenced||this.tool!=="select")return;this.board?.deleteSelection();this.lassoMenu?.update();this.summary();},
     });
-    window.addEventListener(LOCALE_CHANGED,()=>{this.lassoMenu?.refreshCopy();this.piDock?.refreshCopy();});
+    window.addEventListener(LOCALE_CHANGED,()=>{this.selectionTools.refreshCopy();this.lassoMenu?.refreshCopy();this.piDock?.refreshCopy();});
   }
   private recolorSelection(color:string):void {
     if(!this.document||this.fenced||this.tool!=="select"||!this.board?.selectionCount())return;
@@ -355,6 +364,8 @@ class InkPad {
     this.board?.dispose();this.gestureActive=false;this.lassoMenu?.hide();this.piDock?.setReceiving(false);this.document=document;this.page=document.pages.some(page=>page.id===pageId)?pageId!:document.pages[0].id;this.segment=undefined;
     if (this.binding) this.clipStore.bind(document, this.binding.key, () => void this.syncClips());
     this.board=new InkCanvas(element("#pad-board"),{document:()=>this.document!,page:()=>this.document!.pages.find(page=>page.id===this.page)!,segmentId:()=>this.segmentId(),brush:()=>this.brush(),tool:()=>this.tool,fingerWriting:()=>element<HTMLInputElement>("#pad-finger").checked,readOnly:this.fenced,refitOnResize:true,
+      selectionShape: () => this.selectionTools.shape,
+      onBandStart: active => this.selectionTools.markStart(active),
       onStroke:stroke=>this.commit({kind:"stroke",stroke}),onErase:stroke_ids=>this.commit({kind:"erase",stroke_ids}),onPartialErase:(source_stroke_id,fragments)=>this.commit(fragments.length?{kind:"partial_erase",source_stroke_id,fragments}:{kind:"erase",stroke_ids:[source_stroke_id]}),onTransform:(stroke_ids,matrix)=>this.commit({kind:"transform",stroke_ids,matrix}),onSelection:()=>{this.lassoMenu?.update();this.summary();},onViewportChange:()=>this.lassoMenu?.update(),onGestureChange:active=>{this.gestureActive=active;if(active)this.lassoMenu?.hide();else this.lassoMenu?.update();},onSelectionDragMove:(clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(hit);return hit;},onSelectionDragDrop:(_ids,clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(false);if(!hit)return false;this.stageSelectionToPi();return true;},onSelectionDragCancel:()=>{this.piDock?.setReceiving(false);},onMetrics:metrics=>{this.metrics=metrics;if(performance.now()-this.lastMetricsSummary>=100){this.lastMetricsSummary=performance.now();this.summary();}},onMessage:message=>this.message(message),onPreview:stroke=>this.transport?.preview(stroke)});
     element("#pad-title").textContent=document.title;this.pages();this.controls();this.piDock?.render();this.board.refresh();this.lassoMenu?.update();
   }

@@ -79,3 +79,5 @@
 .is-pad-empty #pad-recovery details { font-size: 14px; margin-top: 18px; padding-top: 10px; border-top: 1px solid #dce4df; }
 .is-pad-empty #pad-recovery details p { margin-top: 8px; }
 .is-pad-empty #pad-drafts { width: auto; max-width: 85vw; margin: 12px 0; }
+
+.ink-toolbar .ink-tool-group { flex-wrap: wrap; }

@@ -50,6 +50,8 @@ import { InkOutbox, InkOutboxFlushError, type InkOutboxItem } from "./outbox";
 import { InkEvidencePanel } from "./evidence-panel";
 import { LOCALE_CHANGED, t } from "../i18n/core";
 import { type ClipTraySnapshot, buildInkClip, DESKTOP_CLIPS_KEY, InkClipTrayStore, piTurnPayload, piTurnStateMessage, postureLabel, type InkClip, type PiSubmissionDraft, type PiTurnStatus } from "./clips";
+import { SelectionTools } from "./selection-tools";
+import type { SelectionShape } from "./lasso";
 import { InkLassoMenu } from "./lasso-menu";
 import { InkPiDock } from "./pi-dock";
 import "./pi-clip-ui.css";
@@ -166,6 +168,7 @@ export class DesktopInkWorkspace {
   private palette?: InkPalette;
   private readonly clipStore = new InkClipTrayStore(DESKTOP_CLIPS_KEY);
   private piDock: InkPiDock | undefined;
+  private selectionTools!: SelectionTools;
   private lassoMenu: InkLassoMenu | undefined;
   private gestureActive = false;
   private brushWidth = 4;
@@ -451,7 +454,7 @@ export class DesktopInkWorkspace {
     element<HTMLButtonElement>(this.host, "#desktop-ink-pan").addEventListener("click", () => {
       this.board?.resetTransientInteraction();
       this.panTool = !this.panTool;
-      this.setTool(this.tool);
+      this.setTool(this.tool, this.selectionTools.shape);
     });
     // Hold Space to pan; releasing returns to the previous tool. Typing keeps Space.
     window.addEventListener("keydown", event => {
@@ -1321,6 +1324,8 @@ export class DesktopInkWorkspace {
       onErase: strokeIds => this.commit({ kind: "erase", stroke_ids: strokeIds }),
       onPartialErase: (sourceStrokeId, fragments) => this.commit(fragments.length ? { kind: "partial_erase", source_stroke_id: sourceStrokeId, fragments } : { kind: "erase", stroke_ids: [sourceStrokeId] }),
       onTransform: (strokeIds, matrix) => this.commit({ kind: "transform", stroke_ids: strokeIds, matrix }),
+      selectionShape: () => this.selectionTools.shape,
+      onBandStart: active => this.selectionTools.markStart(active),
       onSelection: ids => { this.selectedStrokeIds = ids; this.selectionMode = "lasso"; this.evidencePanel?.update(); this.lassoMenu?.update(); this.renderSummary(); },
       onViewportChange: () => this.lassoMenu?.update(),
       onGestureChange: active => { this.gestureActive = active; if (active) this.lassoMenu?.hide(); else this.lassoMenu?.update(); },
@@ -1647,6 +1652,13 @@ export class DesktopInkWorkspace {
   }
 
   private initPiWidgets(): void {
+    this.selectionTools = new SelectionTools(element<HTMLButtonElement>(this.host, "#desktop-ink-select"), shape => {
+      this.board?.resetTransientInteraction();
+      this.panTool = false;
+      this.setTool("select", shape);
+      this.board?.setSelection([]);
+      if (shape === "band") this.status(t("ink.pi.bandHint"), false);
+    });
     const boardHost = element(this.host, "#desktop-ink-board");
     this.piDock?.dispose();
     this.lassoMenu?.dispose();
@@ -1678,6 +1690,7 @@ export class DesktopInkWorkspace {
       onDelete: () => this.deleteSelection(),
     });
     window.addEventListener(LOCALE_CHANGED, () => {
+      this.selectionTools.refreshCopy();
       this.lassoMenu?.refreshCopy();
       this.piDock?.refreshCopy();
     });
@@ -1827,9 +1840,10 @@ export class DesktopInkWorkspace {
     this.showToast("已推送至在线平板，请在平板上确认切换（无需重新扫码）。", "success");
   }
 
-  private setTool(tool: InkTool): void {
+  private setTool(tool: InkTool, shape: SelectionShape = "lasso"): void {
     this.tool = tool;
-    for (const value of ["pen", "erase", "partial_erase", "select"] as const) {
+    this.selectionTools.activate(tool === "select" && !this.panTool, shape);
+    for (const value of ["pen", "erase", "partial_erase"] as const) {
       const button = element<HTMLButtonElement>(this.host, "#desktop-ink-" + value);
       button.classList.toggle("is-active", value === tool && !this.panTool);
     }
@@ -1881,7 +1895,7 @@ export class DesktopInkWorkspace {
         // Cancel a gesture in progress first, then the selection, then the hand tool.
         if (board.cancelGesture()) { event.preventDefault(); this.renderSummary(); return; }
         if (this.tool === "select" && board.selectionCount()) { event.preventDefault(); board.setSelection([]); this.renderSummary(); return; }
-        if (this.panTool) { event.preventDefault(); this.panTool = false; this.setTool(this.tool); }
+        if (this.panTool) { event.preventDefault(); this.panTool = false; this.setTool(this.tool, this.selectionTools.shape); }
         return;
       case "zoom-in": event.preventDefault(); board.zoom(1.3); return;
       case "zoom-out": event.preventDefault(); board.zoom(1 / 1.3); return;
@@ -1890,7 +1904,7 @@ export class DesktopInkWorkspace {
         event.preventDefault();
         board.resetTransientInteraction();
         this.panTool = !this.panTool;
-        this.setTool(this.tool);
+        this.setTool(this.tool, this.selectionTools.shape);
         return;
       default: {
         const tool: InkTool = shortcut === "tool-pen" ? "pen" : shortcut === "tool-erase" ? "erase" : shortcut === "tool-partial-erase" ? "partial_erase" : "select";

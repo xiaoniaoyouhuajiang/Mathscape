@@ -27,3 +27,9 @@ export function lassoCoverage(points: readonly LassoPoint[], polygon: readonly L
 export function lassoSelects(points: readonly LassoPoint[], polygon: readonly LassoPoint[]): boolean {
   return lassoCoverage(points, polygon) > 0.5;
 }
+
+export type SelectionShape = "lasso" | "rect" | "band";
+
+export function selectionBox(a: LassoPoint, b: LassoPoint): LassoPoint[] {
+  return [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }, a];
+}
