@@ -278,6 +278,47 @@ async fn https_pairing_ws_durable_ack_replay_and_snapshot_share_the_desktop_stor
         .unwrap();
     let replay = next(&mut socket).await;
     assert_eq!(replay["receipt"]["replayed"], true);
+    assert_eq!(context["capabilities"]["clip_tray"], true);
+    let stroke = &serde_json::to_value(&f.operation).unwrap()["stroke"];
+    let add = json!({"type":"clip_sync","request_id":"stage-1","edit":{"kind":"add","clip":{
+        "clip_id":"c1","page_id":stroke["page_id"],"stroke_ids":[stroke["id"]],
+        "captured_head_seq":1,"label":"first","created_at":"t1"
+    }}});
+    send_json(&mut socket, add.clone()).await;
+    let staged = next(&mut socket).await;
+    assert_eq!(staged["tray"]["revision"], 1);
+    assert_eq!(
+        f.service
+            .ink_lan_mirror(&f.document.document_id, 1)
+            .unwrap()
+            .delta
+            .clip_revision,
+        1
+    );
+    let mut db = mathscape_store_sqlite::SqliteArtifactStore::open(
+        &f.service.workspace_root().join("mathscape.sqlite3"),
+    )
+    .unwrap();
+    let rename =
+        serde_json::from_value(json!({"kind":"rename","clip_id":"c1","label":"desktop"})).unwrap();
+    db.sync_ink_clips(
+        &f.document.document_id,
+        None,
+        0,
+        None,
+        "rename-1",
+        Some(rename),
+    )
+    .unwrap();
+    send_json(&mut socket, add.clone()).await;
+    let replayed = next(&mut socket).await;
+    assert_eq!(replayed["tray"]["revision"], 2);
+    assert_eq!(replayed["tray"]["clips"][0]["label"], "desktop");
+    let mut conflicting = add;
+    conflicting["edit"]["clip"]["label"] = json!("stale");
+    send_json(&mut socket, conflicting).await;
+    assert_eq!(next(&mut socket).await["type"], "clip_rejected");
+    drop(db);
     assert_eq!(
         f.service
             .open_ink_document(f.document.document_id.clone())

@@ -436,7 +436,7 @@ const closeInkWorkspace = () => {
   });
   loadInkOverlay();
 };
-inkWorkspace = new DesktopInkWorkspace(el.inkHost, closeInkWorkspace, (message, kind) => shell.showToast(message, kind), reserveDiscoveryTaskSpace);
+inkWorkspace = new DesktopInkWorkspace(el.inkHost, closeInkWorkspace, (message, kind) => shell.showToast(message, kind), reserveDiscoveryTaskSpace, () => currentSnapshot?.workspace_root ?? "");
 inkSplitHandle = mountInkSplitResizer(el.inkWorkspace, el.inkSplitReader, el.inkSplitResizer);
 el.inkHost.addEventListener("pointerdown", () => { inkPaneFocused = true; }, true);
 el.inkSplitReader.addEventListener("pointerdown", () => { inkPaneFocused = false; }, true);

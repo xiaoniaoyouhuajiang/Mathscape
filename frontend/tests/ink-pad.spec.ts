@@ -456,6 +456,38 @@ test("Slice 1a lasso micro-menu supports inline recolor and delete with single u
   expect((await control("status")).document.document.operations.at(-1).kind).toBe("undo");
 });
 
+test("offline selections replay once and survive clearing the tablet tray cache", async ({ page, context }) => {
+  await writeLine(page, -35);
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 1");
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await control("pause");
+  await context.setOffline(true);
+  await writeLine(page, 35);
+  await expect(page.locator("#pad-local-status")).toContainText("待同步 1");
+  await page.locator("#pad-pi-badge").click();
+  await page.locator('[data-action="stage-page"]').click();
+  await expect(page.locator(".ink-clip-card")).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator("#pad-local-status")).toContainText("待同步 1");
+  await context.setOffline(false);
+  await control("resume");
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 2");
+  await expect.poll(async () => (await control("status")).clip_revision).toBe(1);
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("mathscape:ink-pad-clips")) localStorage.removeItem(key);
+    }
+  });
+  await page.reload();
+  await expect(page.locator("#pad-connection")).toContainText("电脑已连接");
+  await page.locator("#pad-pi-badge").click();
+  await expect(page.locator(".ink-clip-card")).toHaveCount(1);
+  await expect(page.locator(".ink-clip-meta-text")).toContainText("2 笔");
+  await expect(page.locator(".ink-clip-thumb")).toBeVisible();
+  await page.locator(".ink-clip-remove").click();
+  await expect.poll(async () => (await control("status")).clip_revision).toBe(2);
+});
+
 test("Slice 1a drag-to-Pi captures clip without moving original strokes and Xiao-Pi tray persists across reload",async({page})=>{
   const badge=page.locator("#pad-pi-badge");
   await expect(badge).toBeVisible();

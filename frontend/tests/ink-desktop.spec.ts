@@ -175,6 +175,66 @@ async function remoteHolder(page:Page,values:Record<string,unknown>={}){
   await expect(page.locator("#ink-mode-badge")).toHaveText("平板镜像");
 }
 
+test("collect rectangles and two-tap rows across a pan without editing the page", async ({ page }) => {
+  await writeLine(page, -40);
+  await writeLine(page, 40);
+  await expect(page.locator("#ink-save-badge")).toContainText("head 2");
+  const board = page.locator("#desktop-ink-board .ink-input");
+  const count = page.locator("#desktop-ink-pi-badge .ink-pi-count");
+  await page.locator('[data-action="select-rect"]').click();
+  await page.locator('[data-action="collect"]').click();
+  const box = (await board.boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x + 85, y - 15);
+  await page.mouse.down();
+  await page.mouse.move(x - 85, y - 65, { steps: 5 });
+  await page.mouse.up();
+  await expect(count).toHaveText("1");
+  const band = page.locator('[data-action="select-band"]');
+  await band.click();
+  await page.mouse.click(x, y + 15);
+  await expect(band).toHaveText("点终点");
+  await page.mouse.wheel(0, 20);
+  await page.mouse.click(x, y + 75);
+  await expect(count).toHaveText("2");
+  await page.locator("#desktop-ink-pi-badge").click();
+  const tray = page.locator("#desktop-ink-pi-tray");
+  await tray.locator('[data-action="stage-viewport"]').click();
+  await tray.locator('[data-action="stage-page"]').click();
+  await expect(tray.locator(".ink-clip-card")).toHaveCount(3);
+  await expect(tray.locator(".ink-clip-meta-text")).toHaveText([/1 笔/, /1 笔/, /2 笔/]);
+  await expect(page.locator("#ink-save-badge")).toContainText("head 2");
+});
+
+test("a tablet clip reaches the read-only mirror and can be sent with a desktop note", async ({ page }) => {
+  await writeLine(page);
+  await expect(page.locator("#ink-save-badge")).toContainText("head 1");
+  await remoteHolder(page);
+  await page.locator("#desktop-ink-pi-badge").click();
+  const tray = page.locator("#desktop-ink-pi-tray");
+  await tray.locator(".ink-pi-note-input").fill("为什么这一步成立？");
+  await page.evaluate(() => {
+    const h = window.inkDesktopHarness;
+    const id = h.documents.a;
+    const op = h.storedDocuments.get(id)!.operations[0];
+    if (op.kind !== "stroke") throw new Error("missing stroke");
+    h.clipTrays.set(id, {revision: 1, clips: [{
+      clip_id: "pad-1", captured_head_seq: 1, page_id: op.stroke.page_id,
+      stroke_ids: [op.stroke.id], label: "第一行", created_at: "t1",
+    }]});
+  });
+  await expect(tray.locator(".ink-clip-thumb")).toBeVisible();
+  await expect(tray.locator(".ink-pi-note-input")).toBeFocused();
+  await expect(tray.locator(".ink-clip-check")).not.toBeChecked();
+  await tray.locator(".ink-clip-check").check();
+  await tray.locator('[data-action="submit-pi"]').click();
+  await expect(tray.locator(".ink-clip-sent-badge")).toHaveText("已发");
+  expect(await page.evaluate(() => window.inkDesktopHarness.piTurns)).toMatchObject([
+    { note: "为什么这一步成立？", source_device: "desktop", clips: [{ label: "第一行" }] },
+  ]);
+  await expect(page.locator("#ink-mode-badge")).toHaveText("平板镜像");
+});
+
 test("P3.1.1 a tablet-held manuscript offers continue and transfer instead of a raw error",async({page})=>{
   await remoteHolder(page);
   await page.getByRole("button",{name:"平板书写",exact:true}).click();
@@ -386,6 +446,32 @@ test("Slice 1a desktop lasso micro-menu, drag-to-Pi without moving strokes, and 
   await badge.click();
   await expect(micBtn).toBeVisible();
   await micBtn.click();
+  await expect(tray.locator(".ink-pi-note-input")).toHaveValue("这里 SVD 怎么对应权重");
+  await tray.locator('[data-action="close-tray"]').click();
+
+  await badge.click();
+  const trayTop = (await tray.boundingBox())!.y;
+  await page.evaluate(() => {
+    class InterruptedSpeech {
+      onerror?: (event: { error: string }) => void;
+      onend?: () => void;
+      start() {
+        (window as any).interruptSpeech = () => {
+          this.onerror?.({ error: "aborted" });
+          this.onend?.();
+        };
+      }
+    }
+    (window as any).webkitSpeechRecognition = InterruptedSpeech;
+  });
+  await micBtn.click();
+  await expect(micBtn).toBeDisabled();
+  await expect(micBtn).toHaveAttribute("aria-pressed", "false");
+  await page.evaluate(() => (window as any).interruptSpeech());
+  await expect(tray.locator(".ink-pi-feedback")).toContainText("aborted");
+  expect((await tray.boundingBox())!.y).toBeCloseTo(trayTop, 0);
+  await tray.getByRole("button", { name: "用键盘听写" }).click();
+  await expect(tray.locator(".ink-pi-note-input")).toBeFocused();
   await expect(tray.locator(".ink-pi-note-input")).toHaveValue("这里 SVD 怎么对应权重");
   await tray.locator('[data-action="close-tray"]').click();
 

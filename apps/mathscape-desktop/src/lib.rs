@@ -1398,6 +1398,7 @@ pub fn run() {
             ink_lan::set_ink_lan_preferred_host,
             ink_lan::cancel_ink_pairing,
             ink_lan::get_ink_lan_mirror,
+            ink_lan::sync_ink_clips,
             ink_lan::reclaim_ink_writer,
             ink_lan::export_ink_trust_certificate,
             ink_lan::choose_ink_recovery,

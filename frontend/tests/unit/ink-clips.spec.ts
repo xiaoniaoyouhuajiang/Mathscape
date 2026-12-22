@@ -7,7 +7,7 @@ import {
   MAX_INK_CLIPS,
   piTurnPayload,
 } from "../../src/ink/clips";
-import type { InkStroke } from "../../src/ink/model";
+import { appendInk, newDocument, type InkStroke } from "../../src/ink/model";
 
 function makeStroke(id: string, color: string, points: Array<[number, number]>, width = 4): InkStroke {
   return {
@@ -251,6 +251,51 @@ describe("ink clips model and tray store", () => {
     expect(reloaded.count()).toBe(MAX_INK_CLIPS - 1);
   });
 
+  it("waits for ink, replays lost acknowledgements and restores the captured version", async () => {
+    const doc = newDocument("Proof");
+    doc.pages[0].id = "page-1";
+    const stroke = makeStroke("s", "#193a66", [[0, 0], [20, 20]]);
+    appendInk(doc, { kind: "stroke", stroke });
+    const clip = buildInkClip({
+      documentId: doc.document_id, documentTitle: doc.title, pageId: stroke.page_id,
+      pageIndex: 1, capturedHeadSeq: 1, strokes: [stroke], thumbnailDataUrl: "data:image/png,local",
+    })!;
+    const storage = new MemoryStorage();
+    const pad = new InkClipTrayStore("pad", storage);
+    pad.bind(doc, "lease", () => {});
+    pad.add(clip);
+    await pad.sync(doc, 0, async () => { throw new Error("ink not saved yet"); });
+    let requestId = "";
+    await expect(pad.sync(doc, 1, async request => {
+      requestId = request.request_id;
+      expect(JSON.stringify(request)).not.toContain("data:image");
+      throw new Error("offline");
+    })).rejects.toThrow("offline");
+    const reopened = new InkClipTrayStore("pad", storage);
+    reopened.bind(doc, "lease", () => {});
+    appendInk(doc, { kind: "erase", stroke_ids: ["s"] });
+    const ref = {
+      clip_id: clip.clip_id, page_id: stroke.page_id, label: "A", created_at: clip.created_at,
+      stroke_ids: ["s"], captured_head_seq: 1,
+    };
+    await reopened.sync(doc, 2, async request => {
+      expect(request.request_id).toBe(requestId);
+      return {revision: 1, clips: [ref]};
+    });
+    expect(reopened.syncStatus()).toBe("");
+    const desktop = new InkClipTrayStore("desktop", storage);
+    desktop.bind(doc, "work", () => {});
+    await desktop.sync(doc, 2, async () => ({revision: 1, clips: [ref]}));
+    expect(desktop.all()[0].bbox).toEqual(clip.bbox);
+    desktop.setChecked(clip.clip_id, false);
+    await desktop.sync(doc, 2, async () => ({revision: 2, clips: [{...ref, label: "B"}]}));
+    expect(desktop.checked()).toHaveLength(0);
+    expect(desktop.all()[0].label).toBe("B");
+    expect(reopened.checked()).toHaveLength(1);
+    desktop.bind(doc, "other workspace", () => {});
+    expect(desktop.count()).toBe(0);
+  });
+
   it("serializes save_as_receipt in piTurnPayload only when explicitly enabled", () => {
     const clip = buildInkClip({
       documentId: "doc-1",
@@ -274,6 +319,12 @@ describe("ink clips model and tray store", () => {
 
     const plain = piTurnPayload(baseDraft, "doc-1", "req-plain");
     expect("save_as_receipt" in plain).toBe(false);
+
+    const mixed = { ...baseDraft, clips: [clip, { ...clip, captured_head_seq: 9, page_id: "page-2" }] };
+    const payload = piTurnPayload(mixed, "doc-1", "req-mixed");
+    expect(payload.captured_head_seq).toBe(9);
+    expect(payload.clips.map(c => c.captured_head_seq ?? payload.captured_head_seq)).toEqual([7, 9]);
+    expect(() => piTurnPayload({ ...mixed, save_as_receipt: true }, "doc-1", "req-invalid")).toThrow();
 
     const asReceipt = piTurnPayload({ ...baseDraft, save_as_receipt: true }, "doc-1", "req-receipt");
     expect(asReceipt.save_as_receipt).toBe(true);

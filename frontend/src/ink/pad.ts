@@ -12,6 +12,9 @@ import { createInkPalette,INK_DEFAULT_COLOR,PAD_COLOR_KEY,type InkPalette } from
 import { problemCardMarkdown } from "./problem-card";
 import { LOCALE_CHANGED,t } from "../i18n/core";
 import { buildInkClip,InkClipTrayStore,PAD_CLIPS_KEY,piTurnPayload,piTurnStateMessage,postureLabel,type InkClip,type PiSubmissionDraft,type PiTurnStatus } from "./clips";
+import type { ClipArea } from "./canvas";
+import { SelectionTools } from "./selection-tools";
+import type { SelectionShape } from "./lasso";
 import { InkLassoMenu } from "./lasso-menu";
 import { InkPiDock } from "./pi-dock";
 import { PadRecoveryPanel } from "./pad-recovery";
@@ -27,6 +30,12 @@ function credential():string{return Array.from(crypto.getRandomValues(new Uint8A
 interface RenameIntent { request_id:string;document_id:string;title:string;expected:number }
 function canonical(value:unknown):string {function ordered(value:unknown):unknown {if(Array.isArray(value))return value.map(ordered);if(value!==null&&typeof value==="object")return Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,value])=>[key,ordered(value)]));return value;}return JSON.stringify(ordered(value));}
 
+interface PendingPi {
+  id: string;
+  ids?: string[];
+  submittedAt?: string;
+}
+
 class InkPad {
   private recovery!: PadRecoveryPanel;
   private startupIssue?: string;
@@ -36,6 +45,7 @@ class InkPad {
   private document:InkDocument|undefined;
   private page="";
   private segment:CaptureSegment|undefined;
+  private selectionTools!: SelectionTools;
   private tool:InkTool="pen";
   private board:InkCanvas|undefined;
   private palette:InkPalette|undefined;
@@ -48,6 +58,8 @@ class InkPad {
   private standbyReady=false;
   private cleanableStaleKeys:string[]=[];
   private draftsRevision=0;
+  private sharedTray = false;
+  private clipHeads = false;
   private confirmed=0;
   private pending=0;
   private persisted=true;
@@ -130,7 +142,7 @@ class InkPad {
       if(this.binding)this.connect();else{element("#pad-connection").textContent="尚未配对";this.connectStandby();}
       this.summary();
       if(missingDocument)this.message(t("ink.recovery.missingAccess"));
-      setInterval(()=>{this.transport?.report(this.pending,this.persisted,this.page);this.summary();},1000);
+      setInterval(()=>{void this.syncClips();this.transport?.report(this.pending,this.persisted,this.page);this.summary();},1000);
       const quiet=this.fenced||!this.binding;
       if("serviceWorker" in navigator){try{if(!navigator.serviceWorker.controller)await navigator.serviceWorker.register("/pad/sw.js",{scope:"/pad/"});await navigator.serviceWorker.ready;if(!quiet&&!this.fenced&&this.binding)this.message("画板已准备离线恢复；书写会自动同步到电脑。");}catch{if(!quiet&&!this.fenced&&this.binding)this.message("操作队列可恢复，离线页面缓存未完成；保持本页打开或先导出恢复草稿。");}}
     }catch(error){
@@ -229,15 +241,21 @@ class InkPad {
   private segmentId():string {
     if(!this.segment){this.segment={id:inkId(),started_at:new Date().toISOString(),user_agent:navigator.userAgent,secure_context:window.isSecureContext,coalesced_events:typeof PointerEvent.prototype.getCoalescedEvents==="function",pointer_raw_update:"onpointerrawupdate" in window,device_pixel_ratio:window.devicePixelRatio||1,time_origin_ms:performance.timeOrigin,pressure_capability:"unknown",tilt_capability:"unknown"};this.document!.capture_segments.push(this.segment);}return this.segment.id;
   }
-  private setTool(tool:InkTool):void {
+  private setTool(tool:InkTool, shape: SelectionShape = "lasso"):void {
     this.board?.resetTransientInteraction();
     this.tool=tool;
-    for(const value of ["pen","select","erase","partial_erase"])element("#pad-"+value).classList.toggle("is-active",value===tool);
+    this.selectionTools.activate(tool === "select", shape);
+    for(const value of ["pen","erase","partial_erase"])element("#pad-"+value).classList.toggle("is-active",value===tool);
     this.board?.refresh();
     this.lassoMenu?.update();
     this.summary();
   }
   private initPiWidgets():void {
+    this.selectionTools = new SelectionTools(element<HTMLButtonElement>("#pad-select"), shape => {
+      this.setTool("select", shape);
+      this.board?.setSelection([]);
+      if (shape === "band") this.message(t("ink.pi.bandHint"));
+    });
     const boardHost=element("#pad-board");
     this.piDock?.dispose();
     this.lassoMenu?.dispose();
@@ -249,6 +267,7 @@ class InkPad {
       storageKeyPrefix:"mathscape:ink-pad-pi",
       pinnedTheme:"parchment",
       currentDocumentId:()=>this.document?.document_id,
+      onStageArea: area => this.stageSelectionToPi(area),
       onLocateClip:clip=>this.locateClip(clip),
       onSubmit:draft=>this.submitToPi(draft),
       onStatus:message=>this.message(message),
@@ -266,7 +285,7 @@ class InkPad {
       onRecolor:color=>this.recolorSelection(color),
       onDelete:()=>{if(!this.document||this.fenced||this.tool!=="select")return;this.board?.deleteSelection();this.lassoMenu?.update();this.summary();},
     });
-    window.addEventListener(LOCALE_CHANGED,()=>{this.lassoMenu?.refreshCopy();this.piDock?.refreshCopy();});
+    window.addEventListener(LOCALE_CHANGED,()=>{this.selectionTools.refreshCopy();this.lassoMenu?.refreshCopy();this.piDock?.refreshCopy();});
   }
   private recolorSelection(color:string):void {
     if(!this.document||this.fenced||this.tool!=="select"||!this.board?.selectionCount())return;
@@ -277,10 +296,33 @@ class InkPad {
     this.lassoMenu?.update();
     this.summary();
   }
-  private captureSelectionClip():{clip:InkClip;duplicate:boolean}|undefined {
+  private async syncClips(): Promise<void> {
+    const transport = this.transport;
+    if (!this.document || this.fenced || !transport?.isReady()) {
+      this.piDock?.setClipStatus(this.clipStore.syncStatus());
+      return;
+    }
+    if (!this.sharedTray) {
+      this.piDock?.setClipStatus(t("ink.pi.clipLocal"));
+      return;
+    }
+    try {
+      await this.clipStore.sync(this.document, this.confirmed, request => transport.syncClips(request));
+      this.piDock?.setClipStatus(this.clipStore.syncStatus());
+    } catch {
+      this.piDock?.setClipStatus(t("ink.pi.clipSyncError"));
+    }
+  }
+
+  private captureSelectionClip(area: ClipArea = "selection"):{clip:InkClip;duplicate:boolean}|undefined {
     if(!this.document||!this.board)return undefined;
-    const strokes=this.board.selectedStrokesSnapshot();
-    if(!strokes.length){this.message(t("ink.pi.statusNoSelection"));return undefined;}
+    const strokes=this.board.clipStrokes(area);
+    if (!strokes.length || strokes.length > 5000) {
+      const message = t(strokes.length ? "ink.pi.clipLimit" : area === "selection" ? "ink.pi.statusNoSelection" : "ink.pi.emptyArea");
+      this.piDock?.setFeedback(message);
+      this.message(message);
+      return undefined;
+    }
     const pageIndex=Math.max(1,this.document.pages.findIndex(page=>page.id===this.page)+1);
     const clip=buildInkClip({
       documentId:this.document.document_id,
@@ -294,8 +336,8 @@ class InkPad {
     if(!clip)return undefined;
     return this.clipStore.add(clip);
   }
-  private stageSelectionToPi():boolean {
-    const added=this.captureSelectionClip();
+  private stageSelectionToPi(area: ClipArea = "selection"):boolean {
+    const added=this.captureSelectionClip(area);
     if(!added)return false;
     this.piDock?.pulseReceived();
     const msg=added.duplicate?t("ink.pi.statusDuplicate"):t("ink.pi.statusStaged",{count:this.clipStore.count()});
@@ -334,8 +376,13 @@ class InkPad {
   }
   private mount(document:InkDocument,pageId?:string):void {
     this.recovery.render(null);
+    if (this.document?.document_id !== document.document_id) this.selectionTools.stopCollecting();
     this.board?.dispose();this.gestureActive=false;this.lassoMenu?.hide();this.piDock?.setReceiving(false);this.document=document;this.page=document.pages.some(page=>page.id===pageId)?pageId!:document.pages[0].id;this.segment=undefined;
+    if (this.binding) this.clipStore.bind(document, this.binding.key, () => void this.syncClips(), () => !!this.piDock?.composing());
     this.board=new InkCanvas(element("#pad-board"),{document:()=>this.document!,page:()=>this.document!.pages.find(page=>page.id===this.page)!,segmentId:()=>this.segmentId(),brush:()=>this.brush(),tool:()=>this.tool,fingerWriting:()=>element<HTMLInputElement>("#pad-finger").checked,readOnly:this.fenced,refitOnResize:true,
+      onCollect: () => this.selectionTools.collecting && this.stageSelectionToPi(),
+      selectionShape: () => this.selectionTools.shape,
+      onBandStart: active => this.selectionTools.markStart(active),
       onStroke:stroke=>this.commit({kind:"stroke",stroke}),onErase:stroke_ids=>this.commit({kind:"erase",stroke_ids}),onPartialErase:(source_stroke_id,fragments)=>this.commit(fragments.length?{kind:"partial_erase",source_stroke_id,fragments}:{kind:"erase",stroke_ids:[source_stroke_id]}),onTransform:(stroke_ids,matrix)=>this.commit({kind:"transform",stroke_ids,matrix}),onSelection:()=>{this.lassoMenu?.update();this.summary();},onViewportChange:()=>this.lassoMenu?.update(),onGestureChange:active=>{this.gestureActive=active;if(active)this.lassoMenu?.hide();else this.lassoMenu?.update();},onSelectionDragMove:(clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(hit);return hit;},onSelectionDragDrop:(_ids,clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(false);if(!hit)return false;this.stageSelectionToPi();return true;},onSelectionDragCancel:()=>{this.piDock?.setReceiving(false);},onMetrics:metrics=>{this.metrics=metrics;if(performance.now()-this.lastMetricsSummary>=100){this.lastMetricsSummary=performance.now();this.summary();}},onMessage:message=>this.message(message),onPreview:stroke=>this.transport?.preview(stroke)});
     element("#pad-title").textContent=document.title;this.pages();this.controls();this.piDock?.render();this.board.refresh();this.lassoMenu?.update();
   }
@@ -494,7 +541,24 @@ class InkPad {
       }
       if(state==="ready")void this.database?.clearNeedsReauth(binding.key).then(()=>this.refreshDrafts()).catch(()=>this.message(t("ink.recovery.checkStorage")));
       this.controls();this.summary();
-    },()=>{const pendingPi=this.piPending();if(pendingPi){this.piDock?.setState("busy");transport.queryPiTurn(pendingPi);}void this.sendRename();void (this.flushing??Promise.resolve()).then(()=>{if(current())void this.flush();});},note=>{if(current())void this.applyNote(note);},offer=>{if(current())void this.handleSwitchOffer(offer);},(card,documentId)=>{if(current())this.applyProblemCard(card,documentId);},status=>{if(current())this.applyPiStatus(status);});this.transport=transport;transport.connect();
+    }, () => {
+      if (!current()) return;
+      void this.syncClips();
+      const pending = this.piPending();
+      if (pending) {
+        this.piDock?.setState("busy");
+        transport.queryPiTurn(pending.id);
+      }
+      void this.sendRename();
+      void (this.flushing ?? Promise.resolve()).then(() => {
+        if (current()) void this.flush();
+      });
+    }, note => { if (current()) void this.applyNote(note); },
+    offer => { if (current()) void this.handleSwitchOffer(offer); },
+    (card, documentId) => { if (current()) this.applyProblemCard(card, documentId); },
+    status => { if (current()) this.applyPiStatus(status); });
+    this.transport = transport;
+    transport.connect();
   }
   private async restore(context:PadContext,binding:PadBinding,current:()=>boolean):Promise<void> {
     if(!current())return;
@@ -521,6 +585,8 @@ class InkPad {
     parseInkDocument(document);if(!current())return;
     await this.database!.cache({...this.draft(document,binding),confirmed_head:context.head_seq});
     if(!current())return;
+    this.sharedTray = !!context.capabilities?.clip_tray;
+    this.clipHeads = !!context.capabilities?.clip_heads;
     this.confirmed=context.head_seq;this.pending=pending.length;this.fenced=false;this.fenceCode=undefined;
     this.disconnectedAt=undefined;
     if(wasStorageBlocked)this.message(t("ink.recovery.resumed"));
@@ -629,29 +695,68 @@ class InkPad {
     }
   }
   private static readonly PI_PENDING_KEY="mathscape:ink-pad-pi-pending";
-  private piPending():string|undefined {try{return localStorage.getItem(InkPad.PI_PENDING_KEY)??undefined;}catch{return undefined;}}
-  private setPiPending(id:string|undefined):void {try{if(id)localStorage.setItem(InkPad.PI_PENDING_KEY,id);else localStorage.removeItem(InkPad.PI_PENDING_KEY);}catch{/* Status then only lives for this page load. */}}
+  private readonly runningTurns = new Map<string, PendingPi>();
+
+  private piKey(): string {
+    return InkPad.PI_PENDING_KEY + ":" + this.binding?.key;
+  }
+
+  private piPending(): PendingPi | undefined {
+    const key = this.piKey();
+    const active = this.runningTurns.get(key);
+    if (active) return active;
+    try {
+      const stored = localStorage.getItem(key);
+      if (stored) return JSON.parse(stored);
+      const legacy = localStorage.getItem(InkPad.PI_PENDING_KEY);
+      if (legacy) return { id: legacy };
+    } catch { /* Local storage can be unavailable. */ }
+    return undefined;
+  }
+
+  private setPiPending(turn?: PendingPi): void {
+    const key = this.piKey();
+    if (turn) this.runningTurns.set(key, turn);
+    else this.runningTurns.delete(key);
+    try {
+      if (turn) localStorage.setItem(key, JSON.stringify(turn));
+      else localStorage.removeItem(key);
+      localStorage.removeItem(InkPad.PI_PENDING_KEY);
+    } catch { /* The in-memory entry still covers a socket reconnect. */ }
+  }
   /** Slice 1b: the PC must have saved the strokes before it is asked to render them. */
   private async submitToPi(draft:PiSubmissionDraft):Promise<"busy"|void> {
+    const binding = this.binding;
     const payload=piTurnPayload(draft,this.document?.document_id,inkId());
+    if (!this.clipHeads && payload.clips.some(clip => clip.captured_head_seq !== undefined)) {
+      throw new Error(t("ink.pi.updateHost"));
+    }
     this.board?.finish();await this.enqueueTail;
-    if(!await this.flush()||this.confirmed<payload.captured_head_seq)throw new Error(t("ink.pi.submitNeedSync"));
+    if(!await this.flush()||this.binding!==binding||this.confirmed<payload.captured_head_seq)throw new Error(t("ink.pi.submitNeedSync"));
     // A refused send must not hide the round this pad is still waiting on.
     const waiting=this.piPending();
-    this.setPiPending(payload.request_id);
+    this.setPiPending({ id: payload.request_id, ids: draft.clips.map(clip => clip.clip_id), submittedAt: draft.submitted_at });
     let status:PiTurnStatus;
     try{status=await this.transport!.submitPiTurn(payload);}
     catch(error){
       // A refusal is final; a lost connection is resolved by the reconnect query.
       if(error instanceof PadTransportError&&(error.code==="offline"||error.code==="ack_timeout"))throw new Error(t("ink.pi.submitOffline"));
-      this.setPiPending(waiting);throw error;
+      if (binding === this.binding) this.setPiPending(waiting);
+      throw error;
     }
-    this.clipStore.markSent(draft.clips.map(clip=>clip.clip_id));
+    if (binding !== this.binding) return;
     return this.applyPiStatus(status)?"busy":undefined;
   }
   /** Returns true while the round is still running. Only server states move the badge. */
   private applyPiStatus(status:PiTurnStatus):boolean {
-    if(status.request_id!==this.piPending())return false;
+    const pending = this.piPending();
+    if (!pending || status.request_id !== pending.id) return false;
+    // A reconnect status can be the first proof that the desktop accepted
+    // the submission. Never resubmit the model request to recover a lost ACK.
+    if (pending.ids && status.state !== "unknown") {
+      this.clipStore.markSent(pending.ids, pending.submittedAt, "turn-" + pending.id);
+      this.setPiPending({ id: pending.id });
+    }
     const message=piTurnStateMessage(status);
     this.piDock?.setFeedback(message);this.message(message);
     if(status.state==="running"){this.piDock?.setState("busy");return true;}

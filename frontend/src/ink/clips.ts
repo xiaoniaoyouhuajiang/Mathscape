@@ -1,6 +1,6 @@
 import { t, type MessageKey } from "../i18n/core";
 import { drawInkStroke } from "./canvas";
-import { inkId, type InkStroke } from "./model";
+import { inkId, projectInk, type InkDocument, type InkStroke } from "./model";
 import { normalizeInkColor } from "./palette";
 
 export type PiAlignmentPosture =
@@ -64,7 +64,7 @@ export interface PiTurnPayload {
   captured_head_seq: number;
   posture: PiAlignmentPosture;
   thread_mode: PiThreadMode;
-  clips: { page_id: string; stroke_ids: string[]; label?: string }[];
+  clips: { captured_head_seq?: number; page_id: string; stroke_ids: string[]; label?: string }[];
   note: string;
   save_as_receipt?: boolean;
 }
@@ -81,16 +81,23 @@ export interface PiTurnStatus { request_id: string; state: PiTurnState; seq: num
 export function piTurnPayload(draft: PiSubmissionDraft, documentId: string | undefined, requestId: string): PiTurnPayload {
   if (!draft.clips.length) throw new Error(t("ink.pi.submitNeedClip"));
   if (!documentId || draft.clips.some(clip => clip.document_id !== documentId)) throw new Error(t("ink.pi.submitOtherDoc"));
+  const head = Math.max(...draft.clips.map(clip => clip.captured_head_seq));
+  if (draft.save_as_receipt && draft.clips.some(clip => clip.captured_head_seq !== head)) {
+    throw new Error(t("ink.pi.mixedHeads"));
+  }
   return {
     request_id: requestId,
-    captured_head_seq: Math.max(...draft.clips.map(clip => clip.captured_head_seq)),
+    captured_head_seq: head,
     posture: draft.posture,
     thread_mode: draft.thread_mode,
     clips: draft.clips.map(clip => {
       const label = normalizeClipLabel(clip.label);
-      return label
-        ? { page_id: clip.page_id, stroke_ids: [...clip.stroke_ids], label }
-        : { page_id: clip.page_id, stroke_ids: [...clip.stroke_ids] };
+      return {
+        page_id: clip.page_id,
+        stroke_ids: [...clip.stroke_ids],
+        ...(label ? { label } : {}),
+        ...(clip.captured_head_seq !== head ? { captured_head_seq: clip.captured_head_seq } : {}),
+      };
     }),
     note: draft.user_note,
     ...(draft.save_as_receipt ? { save_as_receipt: true } : {}),
@@ -330,7 +337,118 @@ function parseStoredClip(raw: unknown): InkClip | undefined {
   };
 }
 
+type SharedClip = Pick<InkClip, "clip_id" | "page_id" | "stroke_ids" | "label" | "captured_head_seq" | "created_at" | "sent_count" | "last_sent_at">;
+type ClipEdit =
+  | { kind: "add"; clip: SharedClip }
+  | { kind: "rename"; clip_id: string; label: string }
+  | { kind: "remove"; ids: string[] }
+  | { kind: "sent"; ids: string[]; at: string };
+interface PendingEdit { request_id: string; edit: ClipEdit }
+export interface ClipTraySnapshot { revision: number; clips: SharedClip[] }
+export interface ClipSyncRequest { request_id: string; known?: number; edit?: ClipEdit }
+export type ClipExchange = (request: ClipSyncRequest) => Promise<ClipTraySnapshot | null>;
+
+function addReference(clip: InkClip): ClipEdit {
+  const { clip_id, page_id, stroke_ids, label, captured_head_seq, created_at } = clip;
+  return { kind: "add", clip: { clip_id, page_id, stroke_ids, label, captured_head_seq, created_at } };
+}
+
+function fromHistory(doc: InkDocument, ref: SharedClip, existing?: InkClip): InkClip | undefined {
+  let preview = existing;
+  if (!preview?.thumbnail_data_url || dedupeSignature(preview) !== dedupeSignature({ ...ref, document_id: doc.document_id })) {
+    const prefix = { ...doc, operations: doc.operations.slice(0, ref.captured_head_seq) };
+    const ids = new Set(ref.stroke_ids);
+    const strokes = projectInk(prefix).visible.filter(s => s.page_id === ref.page_id && ids.has(s.id));
+    if (strokes.length !== ids.size) return undefined;
+    preview = buildInkClip({
+      documentId: doc.document_id, documentTitle: doc.title,
+      pageId: ref.page_id, pageIndex: doc.pages.findIndex(page => page.id === ref.page_id) + 1,
+      capturedHeadSeq: ref.captured_head_seq, strokes, label: ref.label,
+    });
+  }
+  if (!preview) return undefined;
+  return { ...preview, ...ref, checked: existing?.checked ?? !ref.last_sent_at };
+}
+
 export class InkClipTrayStore {
+  private scope = "";
+  private pending: PendingEdit[] = [];
+  private revision?: number;
+  private syncing = false;
+  private wake?: () => void;
+  private composing?: () => boolean;
+  private volatile = false;
+
+  /** Acknowledgements and optimistic edits are persisted together per document. */
+  bind(doc: InkDocument, workspace: string, wake: () => void, composing?: () => boolean): void {
+    const scope = JSON.stringify([workspace, doc.document_id]);
+    this.wake = wake;
+    this.composing = composing;
+    if (scope === this.scope) return;
+    this.scope = scope;
+    this.revision = undefined;
+    this.pending = [];
+    this.clips = [];
+    this.serial = 0;
+    this.load(doc);
+    this.notify();
+  }
+
+  private enqueue(edit: ClipEdit, requestId = inkId()): void {
+    if (this.scope) this.pending.push({ request_id: requestId, edit });
+  }
+
+  syncStatus(): string {
+    if (!this.pending.length) return "";
+    return t(this.volatile ? "ink.pi.clipVolatile" : "ink.pi.clipPending");
+  }
+
+  async sync(doc: InkDocument, saved: number, exchange: ClipExchange, revision?: number): Promise<void> {
+    if (this.syncing || !this.scope) return;
+    if (!this.pending.length && revision !== undefined && revision === this.revision) return;
+    const scope = this.scope;
+    const queue = this.pending;
+    this.syncing = true;
+    try {
+      // Publish in order. Only apply the final snapshot, so a late reply can
+      // never undo an edit made while a previous request was in flight.
+      do {
+        const next = this.pending[0];
+        if (next?.edit.kind === "add" && next.edit.clip.captured_head_seq > saved) return;
+        const reply = await exchange(next ?? { request_id: inkId(), known: this.revision });
+        if (scope !== this.scope || queue !== this.pending || !reply) return;
+        if (next && this.pending[0] === next) this.pending.shift();
+        if (this.pending.length) {
+          this.persist();
+          continue;
+        }
+        // A mirror response may contain only the first batch of ink operations.
+        if (reply.clips.some(ref => ref.captured_head_seq > doc.operations.length)) {
+          this.revision = undefined;
+          this.persist();
+          return;
+        }
+        const composing = this.composing?.();
+        const restored = reply.clips.map(ref => {
+          const existing = this.clips.find(c => c.clip_id === ref.clip_id);
+          const clip = fromHistory(doc, ref, existing);
+          if (clip && !existing && composing) clip.checked = false;
+          return clip;
+        });
+        if (restored.some(clip => !clip)) throw new Error(t("ink.pi.clipSyncError"));
+        this.clips = restored.filter((clip): clip is InkClip => !!clip);
+        this.serial = Math.max(this.serial, this.clips.length);
+        this.revision = reply.revision;
+        this.persist();
+        this.notify();
+      } while (this.pending.length);
+    } finally {
+      this.syncing = false;
+    }
+  }
+
+  private get key(): string { return this.scope ? this.storageKey + ":" + this.scope : this.storageKey; }
+
   private clips: InkClip[] = [];
   private serial = 0;
   private readonly listeners = new Set<() => void>();
@@ -388,6 +506,7 @@ export class InkClipTrayStore {
       bbox: { ...clip.bbox },
     };
     this.clips.push(stored);
+    this.enqueue(addReference(stored));
     while (this.clips.length > MAX_INK_CLIPS) {
       // Evict oldest already-sent & unchecked clips first so active unsent drafts stay safe.
       const evictIndex = this.pickEvictionIndex();
@@ -402,7 +521,7 @@ export class InkClipTrayStore {
    * Marks submitted clips as sent and automatically unchecks them so they
    * remain available as reusable bookmarks without being resent accidentally.
    */
-  markSent(clipIds: readonly string[], sentAt = new Date().toISOString()): number {
+  markSent(clipIds: readonly string[], sentAt = new Date().toISOString(), requestId?: string): number {
     if (!clipIds.length) return 0;
     const ids = new Set(clipIds);
     let updated = 0;
@@ -414,6 +533,7 @@ export class InkClipTrayStore {
       updated++;
     }
     if (!updated) return 0;
+    this.enqueue({ kind: "sent", ids: [...ids], at: sentAt }, requestId);
     this.persist();
     this.notify();
     return updated;
@@ -421,10 +541,12 @@ export class InkClipTrayStore {
 
   /** Removes only clips that have already been sent, preserving unsent drafts. */
   clearSent(): number {
+    const ids = this.clips.filter(clip => clip.last_sent_at).map(clip => clip.clip_id);
     const before = this.clips.length;
     this.clips = this.clips.filter(clip => !clip.last_sent_at);
     const removed = before - this.clips.length;
     if (!removed) return 0;
+    this.enqueue({ kind: "remove", ids });
     this.persist();
     this.notify();
     return removed;
@@ -434,6 +556,7 @@ export class InkClipTrayStore {
     const index = this.clips.findIndex(item => item.clip_id === clipId);
     if (index < 0) return false;
     this.clips.splice(index, 1);
+    this.enqueue({ kind: "remove", ids: [clipId] });
     this.persist();
     this.notify();
     return true;
@@ -445,6 +568,7 @@ export class InkClipTrayStore {
     const next = normalizeClipLabel(label);
     if (!next || next === target.label) return false;
     target.label = next;
+    this.enqueue({ kind: "rename", clip_id: clipId, label: next });
     this.persist();
     this.notify();
     return true;
@@ -461,6 +585,7 @@ export class InkClipTrayStore {
 
   clear(): void {
     if (!this.clips.length) return;
+    this.enqueue({ kind: "remove", ids: this.clips.map(clip => clip.clip_id) });
     this.clips = [];
     this.persist();
     this.notify();
@@ -489,14 +614,36 @@ export class InkClipTrayStore {
 
   private notify(): void {
     for (const listener of this.listeners) listener();
+    if (this.pending.length) this.wake?.();
   }
 
-  private load(): void {
+  private load(doc?: InkDocument): void {
     if (!this.storage) return;
     try {
-      const raw = this.storage.getItem(this.storageKey);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
+      const raw = this.storage.getItem(this.key);
+      if (!raw) {
+        if (doc) {
+          const legacy = new InkClipTrayStore(this.storageKey, this.storage);
+          // Never publish a legacy entry from another copy of the manuscript
+          // unless its page and strokes resolve in this exact history.
+          for (const clip of legacy.all()) {
+            if (clip.document_id !== doc.document_id || clip.captured_head_seq > doc.operations.length ||
+                clip.stroke_ids.length > 5000 || !fromHistory(doc, clip)) continue;
+            this.clips.push(clip);
+            this.pending.push({ request_id: "import-" + clip.clip_id, edit: addReference(clip) });
+            if (clip.last_sent_at) this.pending.push({
+              request_id: "import-sent-" + clip.clip_id,
+              edit: { kind: "sent", ids: [clip.clip_id], at: clip.last_sent_at },
+            });
+          }
+          this.serial = this.clips.length;
+          this.persist();
+        }
+        return;
+      }
+      const value = JSON.parse(raw);
+      const parsed = this.scope ? value.clips : value;
+      if (this.scope && Array.isArray(value.pending)) this.pending = value.pending;
       if (!Array.isArray(parsed)) return;
       this.clips = parsed
         .map(parseStoredClip)
@@ -509,16 +656,18 @@ export class InkClipTrayStore {
   }
 
   private persist(): void {
+    this.volatile = !this.storage;
     if (!this.storage) return;
+    const encode = (clips: unknown[]) => JSON.stringify(this.scope ? { clips, pending: this.pending } : clips);
     try {
-      this.storage.setItem(this.storageKey, JSON.stringify(this.clips));
+      this.storage.setItem(this.key, encode(this.clips));
     } catch {
       // Fallback when thumbnails exceed localStorage quota: persist clip metadata without previews.
       try {
         const compact = this.clips.map(({ thumbnail_data_url: _omit, ...rest }) => rest);
-        this.storage.setItem(this.storageKey, JSON.stringify(compact));
+        this.storage.setItem(this.key, encode(compact));
       } catch {
-        /* Storage unavailable; keep clips in memory for this session. */
+        this.volatile = true;
       }
     }
   }

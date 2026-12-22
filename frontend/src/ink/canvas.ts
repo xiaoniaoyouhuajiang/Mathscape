@@ -1,8 +1,10 @@
 import { getStroke } from "perfect-freehand";
 import { inkId, MAX_INK_POINTS, projectInk, type InkBrush, type InkDocument, type InkPage, type InkPoint, type InkProjection, type InkStroke, type InkTransform } from "./model";
 import { cornerDirections, cornerScale } from "./transform-math";
-import { lassoSelects } from "./lasso";
+import { t } from "../i18n/core";
+import { lassoSelects, selectionBox, type SelectionShape } from "./lasso";
 
+export type ClipArea = "selection" | "page" | "viewport";
 export type InkTool = "pen" | "erase" | "partial_erase" | "select";
 export interface InkCanvasOptions {
   document: () => InkDocument;
@@ -21,6 +23,9 @@ export interface InkCanvasOptions {
   onErase: (ids: string[]) => void;
   onPartialErase: (sourceStrokeId: string, fragments: InkStroke[]) => void;
   onTransform: (strokeIds: string[], matrix: InkTransform) => void;
+  selectionShape?: () => SelectionShape;
+  onCollect?: () => boolean;
+  onBandStart?: (active: boolean) => void;
   onSelection: (strokeIds: string[]) => void;
   onViewportChange?: () => void;
   onGestureChange?: (active: boolean) => void;
@@ -120,6 +125,7 @@ export class InkCanvas {
   private eraserPoint: Point | undefined;
   private wholeErase = new Set<string>();
   private selected = new Set<string>();
+  private bandStart?: { page: string; y: number };
   private lasso: Point[] = [];
   /** M4: ids the current lasso would select (live pre-selection highlight). */
   private lassoPreview = new Set<string>();
@@ -267,6 +273,14 @@ export class InkCanvas {
     if (!this.selected.size) return [];
     return this.visible().filter(stroke => this.selected.has(stroke.id));
   }
+  /** Snapshot references only. Leave the editing selection and history intact. */
+  clipStrokes(area: ClipArea): InkStroke[] {
+    if (area === "selection") return this.selectedStrokesSnapshot();
+    if (area === "page") return this.visible();
+    const viewport = selectionBox(this.world({ x: 0, y: 0 }), this.world({ x: this.width, y: this.height }));
+    return this.visible().filter(stroke => lassoSelects(stroke.points, viewport));
+  }
+
   /** Bounding box of the current selection in host CSS pixels (including 10px frame padding). */
   selectionHostRect(): { left: number; top: number; right: number; bottom: number; width: number; height: number } | undefined {
     if (this.options.tool() !== "select" || !this.selected.size || this.transform || this.lasso.length) return undefined;
@@ -300,7 +314,15 @@ export class InkCanvas {
     return true;
   }
   /** Clear only transient gesture state; the selected ids remain available when re-entering lasso mode. */
+  private clearBand(): void {
+    if (!this.bandStart) return;
+    this.bandStart = undefined;
+    this.options.onBandStart?.(false);
+    this.schedule();
+  }
+
   resetTransientInteraction(): void {
+    this.clearBand();
     if (this.active) this.finish("interrupted");
     else this.cancelTransientInteraction();
   }
@@ -412,6 +434,16 @@ export class InkCanvas {
         ctx.shadowColor = "#2c8976";
         ctx.shadowBlur = 8;
         for (const stroke of this.selectedStrokes()) drawInkStroke(ctx, stroke);
+        ctx.restore();
+      }
+      if (this.bandStart && this.bandStart.page === this.options.page().id) {
+        ctx.save();
+        ctx.strokeStyle = "#2c8976";
+        ctx.lineWidth = 2 / this.scale;
+        ctx.beginPath();
+        ctx.moveTo(0, this.bandStart.y);
+        ctx.lineTo(this.options.page().width, this.bandStart.y);
+        ctx.stroke();
         ctx.restore();
       }
       if (this.lasso.length > 1 && this.lassoPreview.size) this.drawLassoPreview(ctx);
@@ -557,10 +589,21 @@ export class InkCanvas {
       this.refresh();
       return;
     }
+    if (this.bandStart?.page !== this.options.page().id) this.clearBand();
     this.lasso = [point];
+    if (this.bandStart) this.updateBox(point);
     this.selected.clear();
     this.options.onSelection([]);
   }
+  private updateBox(point: Point): void {
+    const start = this.lasso[0];
+    const band = this.options.selectionShape?.() === "band";
+    this.lasso = band
+      ? selectionBox({ x: -1, y: this.bandStart?.y ?? start.y }, { x: this.options.page().width + 1, y: point.y })
+      : selectionBox(start, point);
+    this.lassoDirty = true;
+  }
+
   private move(e: PointerEvent): void {
     const position = this.local(e.clientX, e.clientY);
     if (e.pointerId === this.activePointer) {
@@ -582,6 +625,8 @@ export class InkCanvas {
             }
           }
           this.updateTransform(world);
+        } else if ((this.options.selectionShape?.() ?? "lasso") !== "lasso") {
+          this.updateBox(world);
         } else {
           const last = this.lasso.at(-1);
           if (!last || distance(last, world) >= 1.5 / this.scale) { this.lasso.push(world); this.lassoDirty = true; }
@@ -729,10 +774,22 @@ export class InkCanvas {
     this.lassoPreview = new Set(this.lassoHits());
   }
   private selectLasso(): void {
+    if (this.lasso.length && this.options.selectionShape?.() === "band") {
+      const start = this.lasso[0].y;
+      if (!this.bandStart && Math.abs(start - this.lasso[2].y) * this.scale < 6) {
+        this.bandStart = { page: this.options.page().id, y: start };
+        this.options.onBandStart?.(true);
+        this.options.onMessage(t("ink.pi.bandNext"));
+        return;
+      }
+      this.clearBand();
+      this.options.onMessage(t("ink.pi.bandReady"));
+    }
     if (this.lasso.length < 3) return;
     const ids = this.lassoHits();
     this.selected = new Set(ids);
     this.options.onSelection(ids);
+    if (ids.length && this.options.onCollect?.()) this.setSelection([]);
   }
   /** True while a pointer is drawing, erasing, lassoing or transforming. */
   gestureActive(): boolean { return this.activePointer !== undefined; }
@@ -741,6 +798,10 @@ export class InkCanvas {
    * creating an operation. A pen stroke in progress is left alone.
    */
   cancelGesture(): boolean {
+    if (this.bandStart && this.activePointer === undefined) {
+      this.clearBand();
+      return true;
+    }
     if (this.activePointer === undefined || this.active) return false;
     this.cancelTransientInteraction();
     return true;
@@ -770,6 +831,9 @@ export class InkCanvas {
     if (e.pointerId === this.activePointer) {
       if (status === "completed" && this.transform?.mode === "drag") {
         this.lastDragClient = { x: e.clientX, y: e.clientY };
+      }
+      if (status === "completed" && this.lasso.length && (this.options.selectionShape?.() ?? "lasso") !== "lasso") {
+        this.updateBox(this.world(this.local(e.clientX, e.clientY)));
       }
       if (status === "completed" && this.active) this.samples(e);
       const stroke = this.active;
@@ -806,6 +870,7 @@ export class InkCanvas {
     this.refresh();
   }
   private cancelTransientInteraction(): void {
+    this.clearBand();
     this.active = undefined;
     this.clearTransient();
   }
@@ -830,6 +895,7 @@ export class InkCanvas {
     return canvas;
   }
   dispose(): void {
+    this.clearBand();
     this.observer.disconnect();
     window.removeEventListener("blur", this.blur);
     document.removeEventListener("visibilitychange", this.visibility);

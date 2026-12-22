@@ -67,12 +67,14 @@ export interface SpeechDictationCallbacks {
   getLang: () => string;
   onStateChange: (listening: boolean) => void;
   onTranscript: (text: string, isFinal: boolean) => void;
-  onError: (kind: SpeechDictationErrorKind) => void;
+  onStarting: (starting: boolean) => void;
+  onError: (kind: SpeechDictationErrorKind, code: string) => void;
 }
 
 export class SpeechDictationController {
   private recognition: BrowserSpeechRecognition | undefined;
   private listening = false;
+  private startupTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
 
   constructor(private readonly callbacks: SpeechDictationCallbacks) {}
@@ -95,12 +97,13 @@ export class SpeechDictationController {
 
   start(): boolean {
     if (this.disposed) return false;
-    if (this.listening) return true;
+    if (this.recognition) return true;
     const Ctor = getSpeechConstructor();
     if (!Ctor) {
-      this.callbacks.onError("unavailable");
+      this.callbacks.onError("unavailable", "unsupported");
       return false;
     }
+    let hasText = false;
     try {
       const rec = new Ctor();
       rec.lang = this.callbacks.getLang();
@@ -110,6 +113,7 @@ export class SpeechDictationController {
 
       rec.onstart = () => {
         if (this.recognition !== rec || this.disposed) return;
+        this.endStartup();
         this.setListening(true);
       };
 
@@ -126,37 +130,42 @@ export class SpeechDictationController {
         }
         const combined = (finalPart + interimPart).trim();
         if (combined) {
+          hasText = true;
           this.callbacks.onTranscript(combined, interimPart.length === 0 && finalPart.length > 0);
         }
       };
 
       rec.onerror = event => {
         if (this.recognition !== rec || this.disposed) return;
-        const code = String(event?.error ?? "");
-        if (code === "aborted") return;
+        const code = String(event?.error || "unknown");
         if (code === "not-allowed" || code === "service-not-allowed") {
-          this.callbacks.onError("denied");
+          this.callbacks.onError("denied", code);
         } else if (code === "no-speech") {
-          this.callbacks.onError("no_speech");
+          this.callbacks.onError("no_speech", code);
         } else {
-          this.callbacks.onError("unavailable");
+          this.callbacks.onError("unavailable", code);
         }
         this.finish(rec);
       };
 
       rec.onend = () => {
         if (this.recognition !== rec) return;
+        if (!hasText) this.callbacks.onError("no_speech", "no-result");
         this.finish(rec);
       };
 
       this.recognition = rec;
-      this.setListening(true);
+      this.callbacks.onStarting(true);
+      this.startupTimer = setTimeout(() => {
+        if (this.recognition !== rec) return;
+        this.abort();
+        this.callbacks.onError("unavailable", "start-timeout");
+      }, 12000);
       rec.start();
       return true;
-    } catch {
-      this.recognition = undefined;
-      this.setListening(false);
-      this.callbacks.onError("unavailable");
+    } catch (error) {
+      this.abort();
+      this.callbacks.onError("unavailable", error instanceof Error ? error.name : "start-failed");
       return false;
     }
   }
@@ -167,6 +176,9 @@ export class SpeechDictationController {
       this.setListening(false);
       return;
     }
+    if (!this.listening) return this.abort();
+    rec.onerror = () => this.finish(rec);
+    rec.onend = () => this.finish(rec);
     try { rec.stop(); } catch { this.finish(rec); }
   }
 
@@ -177,6 +189,7 @@ export class SpeechDictationController {
       return;
     }
     this.recognition = undefined;
+    this.endStartup();
     this.setListening(false);
     try { rec.abort(); } catch { /* ignore */ }
   }
@@ -187,8 +200,16 @@ export class SpeechDictationController {
   }
 
   private finish(rec: BrowserSpeechRecognition): void {
-    if (this.recognition === rec) this.recognition = undefined;
+    if (this.recognition !== rec) return;
+    this.recognition = undefined;
+    this.endStartup();
     this.setListening(false);
+  }
+
+  private endStartup(): void {
+    clearTimeout(this.startupTimer);
+    this.startupTimer = undefined;
+    if (!this.disposed) this.callbacks.onStarting(false);
   }
 
   private setListening(active: boolean): void {

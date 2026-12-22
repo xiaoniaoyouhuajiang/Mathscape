@@ -14,6 +14,7 @@ import {
   type PiSubmissionDraft,
   type PiThreadMode,
 } from "./clips";
+import type { ClipArea } from "./canvas";
 import { SpeechDictationController } from "./speech";
 
 export type PiDockCorner = "bottom-right" | "bottom-left" | "top-right" | "top-left";
@@ -26,6 +27,7 @@ export interface InkPiDockOptions {
   storageKeyPrefix: string;
   pinnedTheme?: "obsidian" | "parchment" | "slate";
   currentDocumentId: () => string | undefined;
+  onStageArea?: (area: ClipArea) => void;
   onLocateClip?: (clip: InkClip) => void;
   /** Resolve `"busy"` to keep the badge busy until a later `setState`; throw a user-facing Error to reject. */
   onSubmit?: (draft: PiSubmissionDraft) => void | "busy" | Promise<void | "busy">;
@@ -75,6 +77,9 @@ export class InkPiDock {
   private readonly noteInput: HTMLInputElement;
   private readonly micBtn: HTMLButtonElement;
   private readonly submitBtn: HTMLButtonElement;
+  private readonly keyboard = document.createElement("button");
+  private readonly captureBar = document.createElement("div");
+  private readonly clipStatus = document.createElement("small");
   private readonly feedbackEl: HTMLParagraphElement;
   private readonly speech: SpeechDictationController;
   private speechPrefix = "";
@@ -183,6 +188,8 @@ export class InkPiDock {
     this.trayTitleEl.className = "ink-pi-tray-title";
     this.trayCountEl = document.createElement("span");
     this.trayCountEl.className = "ink-pi-tray-count";
+    this.clipStatus.setAttribute("role", "status");
+    this.clipStatus.hidden = true;
     titleWrap.append(miniMascot, this.trayTitleEl, this.trayCountEl);
 
     const headerActions = document.createElement("div");
@@ -295,6 +302,16 @@ export class InkPiDock {
 
     this.speech = new SpeechDictationController({
       getLang: () => (getLocale() === "en" ? "en-US" : "zh-CN"),
+      onStarting: starting => {
+        this.micBtn.disabled = starting;
+        this.micBtn.setAttribute("aria-busy", String(starting));
+        if (starting) {
+          this.setFeedback("");
+          this.micBtn.setAttribute("aria-label", t("ink.pi.micStarting"));
+        } else if (!this.speech.isListening()) {
+          this.micBtn.setAttribute("aria-label", t("ink.pi.micStartAria"));
+        }
+      },
       onStateChange: listening => {
         this.micBtn.classList.toggle("is-listening", listening);
         this.micBtn.setAttribute("aria-pressed", String(listening));
@@ -314,13 +331,17 @@ export class InkPiDock {
           this.noteInput.setSelectionRange(this.noteInput.value.length, this.noteInput.value.length);
         }
       },
-      onError: kind => {
-        const msg = kind === "denied"
+      onError: (kind, code) => {
+        const reason = code === "aborted" ? t("ink.pi.micStopped")
+          : code === "service-not-allowed" ? t("ink.pi.micService")
+          : kind === "denied"
           ? t("ink.pi.micDenied")
           : kind === "no_speech"
             ? t("ink.pi.micNoSpeech")
             : t("ink.pi.micUnavailable");
+        const msg = reason + " (" + code + ")";
         this.setFeedback(msg);
+        this.keyboard.hidden = false;
         this.options.onStatus?.(msg);
       },
     });
@@ -345,8 +366,15 @@ export class InkPiDock {
     this.feedbackEl.setAttribute("role", "status");
     this.feedbackEl.hidden = true;
 
-    composer.append(this.postureGroupEl, this.postureDescEl, controlsRow, submitRow, this.feedbackEl);
-    this.trayEl.append(header, this.listEl, composer);
+    const feedbackRow = document.createElement("div");
+    feedbackRow.className = "ink-pi-feedback-row";
+    this.keyboard.type = "button";
+    this.keyboard.hidden = true;
+    this.keyboard.onclick = () => this.noteInput.focus();
+    feedbackRow.append(this.feedbackEl, this.keyboard);
+    composer.append(this.postureGroupEl, this.postureDescEl, controlsRow, submitRow, feedbackRow);
+    this.captureBar.className = "ink-pi-capture";
+    this.trayEl.append(header, this.captureBar, this.listEl, composer);
 
     options.host.append(this.dockEl, this.trayEl);
     this.unsubscribeStore = options.store.subscribe(() => this.render());
@@ -416,9 +444,10 @@ export class InkPiDock {
     this.trayEl.hidden = !open;
     this.badgeBtn.setAttribute("aria-expanded", String(open));
     this.dockEl.classList.toggle("is-open", open);
-    if (!open) this.speech.stop();
+    if (!open) this.speech.abort();
     if (open) {
       this.micBtn.hidden = !this.speech.isSupported();
+      if (this.micBtn.hidden) this.keyboard.hidden = false;
       this.render();
     }
   }
@@ -443,7 +472,17 @@ export class InkPiDock {
     return this.saveAsReceipt;
   }
 
+  composing(): boolean {
+    return this.submitting || !!this.noteInput.value.trim() || this.speech.isListening();
+  }
+
+  setClipStatus(message: string): void {
+    this.clipStatus.hidden = !message;
+    this.clipStatus.textContent = message;
+  }
+
   setFeedback(message: string): void {
+    this.keyboard.hidden = true;
     this.feedbackEl.textContent = message;
     this.feedbackEl.hidden = !message;
   }
@@ -472,6 +511,20 @@ export class InkPiDock {
     this.saveReceiptBtn.setAttribute("aria-label", t("ink.pi.saveAsReceipt"));
     this.noteInput.placeholder = t("ink.pi.notePlaceholder");
     this.noteInput.setAttribute("aria-label", t("ink.pi.noteAria"));
+    this.captureBar.replaceChildren();
+    if (this.options.onStageArea) {
+      for (const [area, key] of [["selection", "stageSelection"], ["viewport", "stageViewport"], ["page", "stagePage"]] as const) {
+        const add = document.createElement("button");
+        add.type = "button";
+        add.className = "ink-pi-ghost-btn";
+        add.textContent = t(`ink.pi.${key}`);
+        add.dataset.action = "stage-" + area;
+        add.onclick = () => this.options.onStageArea?.(area);
+        this.captureBar.append(add);
+      }
+    }
+    this.captureBar.append(this.clipStatus);
+    this.keyboard.textContent = t("ink.pi.keyboard");
     this.micBtn.title = t("ink.pi.micTitle");
     this.micBtn.setAttribute("aria-label", t(this.speech.isListening() ? "ink.pi.micStopAria" : "ink.pi.micStartAria"));
     this.render();
@@ -515,6 +568,12 @@ export class InkPiDock {
       : t("ink.pi.submit");
 
     // Clip list
+    // Keep a live label editor through incoming tablet/desktop updates.
+    const editing = this.listEl.querySelector<HTMLInputElement>(".ink-clip-label-input:focus");
+    if (editing) {
+      editing.onblur = () => queueMicrotask(() => this.render());
+      return;
+    }
     this.listEl.replaceChildren();
     if (!clips.length) {
       const empty = document.createElement("p");
@@ -692,7 +751,7 @@ export class InkPiDock {
    * reason are immediately visible.
    */
   async submitDirect(clip: InkClip): Promise<boolean> {
-    this.speech.stop();
+    this.speech.abort();
     const draft: PiSubmissionDraft = {
       posture: this.posture,
       thread_mode: "continue",
@@ -705,7 +764,7 @@ export class InkPiDock {
   }
 
   private async submit(): Promise<void> {
-    this.speech.stop();
+    this.speech.abort();
     const clips = this.options.store.checked();
     const note = this.noteInput.value.trim();
     if (!clips.length && !note) {
@@ -739,7 +798,7 @@ export class InkPiDock {
       this.submitBtn.disabled = true;
       try {
         const result = await this.options.onSubmit(draft);
-        if (behavior.clearNoteOnSuccess) this.noteInput.value = "";
+        if (behavior.clearNoteOnSuccess && this.noteInput.value.trim() === draft.user_note) this.noteInput.value = "";
         if (result !== "busy") this.setState("ready");
         return true;
       } catch (error) {

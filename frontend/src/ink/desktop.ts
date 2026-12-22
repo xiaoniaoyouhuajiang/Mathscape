@@ -53,7 +53,10 @@ import {
 import { InkOutbox, InkOutboxFlushError, type InkOutboxItem } from "./outbox";
 import { InkEvidencePanel } from "./evidence-panel";
 import { LOCALE_CHANGED, t } from "../i18n/core";
-import { buildInkClip, DESKTOP_CLIPS_KEY, InkClipTrayStore, piTurnPayload, piTurnStateMessage, postureLabel, type InkClip, type PiSubmissionDraft, type PiTurnStatus } from "./clips";
+import { type ClipTraySnapshot, buildInkClip, DESKTOP_CLIPS_KEY, InkClipTrayStore, piTurnPayload, piTurnStateMessage, postureLabel, type InkClip, type PiSubmissionDraft, type PiTurnStatus } from "./clips";
+import type { ClipArea } from "./canvas";
+import { SelectionTools } from "./selection-tools";
+import type { SelectionShape } from "./lasso";
 import { InkLassoMenu } from "./lasso-menu";
 import { InkPiDock } from "./pi-dock";
 import "./pi-clip-ui.css";
@@ -170,6 +173,7 @@ export class DesktopInkWorkspace {
   private palette?: InkPalette;
   private readonly clipStore = new InkClipTrayStore(DESKTOP_CLIPS_KEY);
   private piDock: InkPiDock | undefined;
+  private selectionTools!: SelectionTools;
   private lassoMenu: InkLassoMenu | undefined;
   private gestureActive = false;
   private brushWidth = 4;
@@ -222,6 +226,7 @@ export class DesktopInkWorkspace {
     private readonly onClose: () => void,
     private readonly showToast: (message: string, kind: "success" | "error") => void,
     private readonly onFooterMount?: (footer: HTMLElement) => void,
+    private readonly workspaceScope: () => string = () => "",
   ) {}
 
   async open(): Promise<void> {
@@ -456,7 +461,7 @@ export class DesktopInkWorkspace {
     element<HTMLButtonElement>(this.host, "#desktop-ink-pan").addEventListener("click", () => {
       this.board?.resetTransientInteraction();
       this.panTool = !this.panTool;
-      this.setTool(this.tool);
+      this.setTool(this.tool, this.selectionTools.shape);
     });
     // Hold Space to pan; releasing returns to the previous tool. Typing keeps Space.
     window.addEventListener("keydown", event => {
@@ -1355,6 +1360,7 @@ export class DesktopInkWorkspace {
     this.evidencePanel?.dispose();
     this.evidencePanel = undefined;
     this.selectedStrokeIds = [];
+    this.selectionTools.stopCollecting();
     this.documentState = documentState;
     this.currentPage = documentState.pages[0]?.id ?? "";
     this.currentSession = session;
@@ -1375,6 +1381,8 @@ export class DesktopInkWorkspace {
     this.currentSegment = undefined;
     this.logicalHead = localHead;
     this.confirmedHeads.set(documentState.document_id, head);
+    this.clipStore.bind(documentState, this.workspaceScope(), () => void this.syncClips(), () => !!this.piDock?.composing());
+    if (!trashed) void this.syncClips();
     this.renderSessionList(this.sessionSummaries);
     element<HTMLInputElement>(this.host, "#desktop-ink-title").value = documentState.title;
     this.renderPages();
@@ -1392,6 +1400,9 @@ export class DesktopInkWorkspace {
       onErase: strokeIds => this.commit({ kind: "erase", stroke_ids: strokeIds }),
       onPartialErase: (sourceStrokeId, fragments) => this.commit(fragments.length ? { kind: "partial_erase", source_stroke_id: sourceStrokeId, fragments } : { kind: "erase", stroke_ids: [sourceStrokeId] }),
       onTransform: (strokeIds, matrix) => this.commit({ kind: "transform", stroke_ids: strokeIds, matrix }),
+      onCollect: () => this.selectionTools.collecting && this.stageSelectionToPi(),
+      selectionShape: () => this.selectionTools.shape,
+      onBandStart: active => this.selectionTools.markStart(active),
       onSelection: ids => { this.selectedStrokeIds = ids; this.selectionMode = "lasso"; this.evidencePanel?.update(); this.lassoMenu?.update(); this.renderSummary(); },
       onViewportChange: () => this.lassoMenu?.update(),
       onGestureChange: active => { this.gestureActive = active; if (active) this.lassoMenu?.hide(); else this.lassoMenu?.update(); },
@@ -1718,6 +1729,13 @@ export class DesktopInkWorkspace {
   }
 
   private initPiWidgets(): void {
+    this.selectionTools = new SelectionTools(element<HTMLButtonElement>(this.host, "#desktop-ink-select"), shape => {
+      this.board?.resetTransientInteraction();
+      this.panTool = false;
+      this.setTool("select", shape);
+      this.board?.setSelection([]);
+      if (shape === "band") this.status(t("ink.pi.bandHint"), false);
+    });
     const boardHost = element(this.host, "#desktop-ink-board");
     this.piDock?.dispose();
     this.lassoMenu?.dispose();
@@ -1728,6 +1746,7 @@ export class DesktopInkWorkspace {
       idPrefix: "desktop-ink-pi",
       storageKeyPrefix: "mathscape:ink-desktop-pi",
       currentDocumentId: () => this.documentState?.document_id,
+      onStageArea: area => this.stageSelectionToPi(area),
       onLocateClip: clip => this.locateClip(clip),
       onSubmit: draft => this.submitToPi(draft),
       onStatus: message => this.status(message, false),
@@ -1749,9 +1768,25 @@ export class DesktopInkWorkspace {
       onDelete: () => this.deleteSelection(),
     });
     window.addEventListener(LOCALE_CHANGED, () => {
+      this.selectionTools.refreshCopy();
       this.lassoMenu?.refreshCopy();
       this.piDock?.refreshCopy();
     });
+  }
+
+  private async syncClips(revision?: number): Promise<void> {
+    const doc = this.documentState;
+    if (!doc || this.trashedView) return;
+    const saved = this.confirmedHeads.get(doc.document_id) ?? 0;
+    try {
+      await this.clipStore.sync(doc, saved, request => safeInvoke<ClipTraySnapshot | null>("sync_ink_clips", {
+        documentId: doc.document_id, requestId: request.request_id,
+        known: request.known ?? null, edit: request.edit ?? null,
+      }), revision);
+      if (doc === this.documentState) this.piDock?.setClipStatus(this.clipStore.syncStatus());
+    } catch {
+      if (doc === this.documentState) this.piDock?.setClipStatus(t("ink.pi.clipSyncError"));
+    }
   }
 
   /** Slice 1b: same backend service as the tablet's `submit_pi_turn`; the reply streams in the 小π dock. */
@@ -1759,6 +1794,8 @@ export class DesktopInkWorkspace {
     const documentId = this.documentState?.document_id;
     const payload = piTurnPayload(draft, documentId, inkId());
     if (!this.readOnly && !await this.flush()) throw new Error(t("ink.pi.submitNeedSync"));
+    if (documentId !== this.documentState?.document_id ||
+        (this.mirrorMode && payload.captured_head_seq > this.logicalHead)) throw new Error(t("ink.pi.submitNeedSync"));
     let status: PiTurnStatus;
     try {
       status = await safeInvoke<PiTurnStatus>("submit_pi_ink_turn", { request: { ...payload, document_id: documentId, source_device: "desktop" } });
@@ -1772,11 +1809,13 @@ export class DesktopInkWorkspace {
     this.status(message, false);
   }
 
-  private captureSelectionClip(): { clip: InkClip; duplicate: boolean } | undefined {
+  private captureSelectionClip(area: ClipArea = "selection"): { clip: InkClip; duplicate: boolean } | undefined {
     if (!this.documentState || !this.board) return undefined;
-    const strokes = this.board.selectedStrokesSnapshot();
-    if (!strokes.length) {
-      this.status(t("ink.pi.statusNoSelection"), false);
+    const strokes = this.board.clipStrokes(area);
+    if (!strokes.length || strokes.length > 5000) {
+      const message = t(strokes.length ? "ink.pi.clipLimit" : area === "selection" ? "ink.pi.statusNoSelection" : "ink.pi.emptyArea");
+      this.piDock?.setFeedback(message);
+      this.status(message, true);
       return undefined;
     }
     const pageIndex = Math.max(1, this.documentState.pages.findIndex(page => page.id === this.currentPage) + 1);
@@ -1793,8 +1832,8 @@ export class DesktopInkWorkspace {
     return this.clipStore.add(clip);
   }
 
-  private stageSelectionToPi(): boolean {
-    const added = this.captureSelectionClip();
+  private stageSelectionToPi(area: ClipArea = "selection"): boolean {
+    const added = this.captureSelectionClip(area);
     if (!added) return false;
     this.piDock?.pulseReceived();
     const msg = added.duplicate ? t("ink.pi.statusDuplicate") : t("ink.pi.statusStaged", { count: this.clipStore.count() });
@@ -1877,9 +1916,10 @@ export class DesktopInkWorkspace {
     this.showToast("已推送至在线平板，请在平板上确认切换（无需重新扫码）。", "success");
   }
 
-  private setTool(tool: InkTool): void {
+  private setTool(tool: InkTool, shape: SelectionShape = "lasso"): void {
     this.tool = tool;
-    for (const value of ["pen", "erase", "partial_erase", "select"] as const) {
+    this.selectionTools.activate(tool === "select" && !this.panTool, shape);
+    for (const value of ["pen", "erase", "partial_erase"] as const) {
       const button = element<HTMLButtonElement>(this.host, "#desktop-ink-" + value);
       button.classList.toggle("is-active", value === tool && !this.panTool);
     }
@@ -1931,7 +1971,7 @@ export class DesktopInkWorkspace {
         // Cancel a gesture in progress first, then the selection, then the hand tool.
         if (board.cancelGesture()) { event.preventDefault(); this.renderSummary(); return; }
         if (this.tool === "select" && board.selectionCount()) { event.preventDefault(); board.setSelection([]); this.renderSummary(); return; }
-        if (this.panTool) { event.preventDefault(); this.panTool = false; this.setTool(this.tool); }
+        if (this.panTool) { event.preventDefault(); this.panTool = false; this.setTool(this.tool, this.selectionTools.shape); }
         return;
       case "zoom-in": event.preventDefault(); board.zoom(1.3); return;
       case "zoom-out": event.preventDefault(); board.zoom(1 / 1.3); return;
@@ -1940,7 +1980,7 @@ export class DesktopInkWorkspace {
         event.preventDefault();
         board.resetTransientInteraction();
         this.panTool = !this.panTool;
-        this.setTool(this.tool);
+        this.setTool(this.tool, this.selectionTools.shape);
         return;
       default: {
         const tool: InkTool = shortcut === "tool-pen" ? "pen" : shortcut === "tool-erase" ? "erase" : shortcut === "tool-partial-erase" ? "partial_erase" : "select";
@@ -2175,6 +2215,7 @@ export class DesktopInkWorkspace {
       const note=mirror.delta.note;
       if(note&&note.document_id===id&&this.note&&note.title_revision>this.note.title_revision)this.applyNote(note);
       if(mirror.delta.snapshot_count!==this.snapshotCount){this.snapshotCount=mirror.delta.snapshot_count;void this.refreshSnapshots();}
+      void this.syncClips(mirror.delta.clip_revision);
       const observe=mirror.delta.writer.remote||mirror.delta.writer.pairing_pending;
       if(!observe){
         if(this.mirrorMode){const summary=this.sessionSummaries.find(item=>item.document_id===id);if(summary)await this.openDocument(summary);}
