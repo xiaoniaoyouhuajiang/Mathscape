@@ -26,6 +26,8 @@ export interface InkStroke {
 export interface InkTransform { a: number; b: number; c: number; d: number; e: number; f: number }
 type Command = { seq: number; command_id: string };
 export type InkOperation = Command & (
+  { kind: "paste"; strokes: InkStroke[] } |
+  { kind: "paper"; dark: boolean; adapt: boolean } |
   { kind: "stroke"; stroke: InkStroke } |
   { kind: "erase"; stroke_ids: string[] } |
   { kind: "partial_erase"; source_stroke_id: string; fragments: InkStroke[] } |
@@ -36,6 +38,8 @@ export type InkOperation = Command & (
   { kind: "undo" | "redo"; target_command_id: string }
 );
 export type InkAppendCommand =
+  | { kind: "paste"; strokes: InkStroke[] }
+  | { kind: "paper"; dark: boolean; adapt: boolean }
   | { kind: "stroke"; stroke: InkStroke }
   | { kind: "erase"; stroke_ids: string[] }
   | { kind: "partial_erase"; source_stroke_id: string; fragments: InkStroke[] }
@@ -185,11 +189,25 @@ export function parseInkDocument(input: unknown): InkDocument {
   for (const [index, value] of d.operations.entries()) {
     if (value === null || typeof value !== "object") fail("operation 必须是对象");
     const kind = (value as Record<string, unknown>).kind;
-    if (typeof kind !== "string" || !["stroke", "erase", "partial_erase", "transform", "restyle", "page_add", "undo", "redo"].includes(kind)) fail("未知 operation kind");
+    if (typeof kind !== "string" || !["paper", "paste", "stroke", "erase", "partial_erase", "transform", "restyle", "page_add", "undo", "redo"].includes(kind)) fail("未知 operation kind");
     const restyleKeys = "width" in (value as object) ? ["kind", "seq", "command_id", "stroke_ids", "color", "width"] : ["kind", "seq", "command_id", "stroke_ids", "color"];
-    const operationKeys = kind === "stroke" ? ["kind", "seq", "command_id", "stroke"] : kind === "erase" ? ["kind", "seq", "command_id", "stroke_ids"] : kind === "partial_erase" ? ["kind", "seq", "command_id", "source_stroke_id", "fragments"] : kind === "transform" ? ["kind", "seq", "command_id", "stroke_ids", "matrix"] : kind === "restyle" ? restyleKeys : kind === "page_add" ? ["kind", "seq", "command_id", "page"] : ["kind", "seq", "command_id", "target_command_id"];
+    const operationKeys = kind === "paste" ? ["kind", "seq", "command_id", "strokes"] : kind === "paper" ? ["kind", "seq", "command_id", "dark", "adapt"] : kind === "stroke" ? ["kind", "seq", "command_id", "stroke"] : kind === "erase" ? ["kind", "seq", "command_id", "stroke_ids"] : kind === "partial_erase" ? ["kind", "seq", "command_id", "source_stroke_id", "fragments"] : kind === "transform" ? ["kind", "seq", "command_id", "stroke_ids", "matrix"] : kind === "restyle" ? restyleKeys : kind === "page_add" ? ["kind", "seq", "command_id", "page"] : ["kind", "seq", "command_id", "target_command_id"];
     const op = object(value, operationKeys, "operation");
     integer(op.seq, index + 1, index + 1, "operation.seq"); uniqueId(op.command_id, commands, "command_id");
+    if (kind === "paper") {
+      if (typeof op.dark !== "boolean" || typeof op.adapt !== "boolean") fail("paper");
+      continue;
+    }
+    if (kind === "paste") {
+      array(op.strokes, 1, MAX_INK_OPERATIONS, "paste.strokes");
+      let first: InkStroke | undefined;
+      for (const value of op.strokes) {
+        const stroke = validateStroke(value, pages, segments, strokes, total, "paste.stroke");
+        first ??= stroke;
+        if (stroke.page_id !== first.page_id || stroke.capture_segment_id !== first.capture_segment_id) fail("paste.target");
+      }
+      continue;
+    }
     if (kind === "page_add") {
       const page = object(op.page, ["id", "width", "height"], "page_add.page"); text(page.id, "page_add.page.id");
       if (!pages.has(page.id)) fail("page_add.page 必须出现在 document.pages");
@@ -255,9 +273,11 @@ export function projectInk(document: InkDocument): InkProjection {
   const knownStrokes = new Set<string>();
   let pointCount = 0;
   for (const op of document.operations) {
-    if (op.kind === "stroke" || op.kind === "erase" || op.kind === "partial_erase" || op.kind === "transform" || op.kind === "restyle" || op.kind === "page_add") {
+    if (op.kind === "paper") continue;
+    if (op.kind === "paste" || op.kind === "stroke" || op.kind === "erase" || op.kind === "partial_erase" || op.kind === "transform" || op.kind === "restyle" || op.kind === "page_add") {
       if (op.kind === "page_add") { base.push(op); active.set(op.command_id, true); continue; }
       if (op.kind === "stroke") { knownStrokes.add(op.stroke.id); pointCount += op.stroke.points.length; }
+      else if (op.kind === "paste") { for (const stroke of op.strokes) { knownStrokes.add(stroke.id); pointCount += stroke.points.length; } }
       else if (op.kind === "erase") {
         if (!op.stroke_ids.length || new Set(op.stroke_ids).size !== op.stroke_ids.length || op.stroke_ids.some(id => !knownStrokes.has(id))) fail("擦除引用不存在或重复的笔迹");
       } else if (op.kind === "partial_erase") {
@@ -283,6 +303,7 @@ export function projectInk(document: InkDocument): InkProjection {
     if (op.kind === "stroke") strokes.push(op.stroke);
     if (!active.get(op.command_id)) continue;
     if (op.kind === "stroke") visible.set(op.stroke.id, op.stroke);
+    else if (op.kind === "paste") { for (const stroke of op.strokes) visible.set(stroke.id, stroke); }
     else if (op.kind === "erase") for (const id of op.stroke_ids) visible.delete(id);
     else if (op.kind === "partial_erase") { visible.delete(op.source_stroke_id); for (const fragment of op.fragments) visible.set(fragment.id, fragment); }
     else if (op.kind === "transform") {

@@ -144,23 +144,17 @@ impl InkSnapshotManifest {
             .visible_stroke_ids
             .iter()
             .collect::<BTreeSet<_>>();
-        let mut pages = BTreeMap::new();
-        for operation in &self.document.operations {
-            match operation {
-                InkLabOperation::Stroke { stroke, .. } => {
-                    pages.insert(&stroke.id, &stroke.page_id);
-                }
-                InkLabOperation::PartialErase { fragments, .. } => {
-                    for stroke in fragments {
-                        pages.insert(&stroke.id, &stroke.page_id);
-                    }
-                }
-                _ => {}
-            }
-        }
+        let on_page: BTreeSet<_> = self
+            .document
+            .operations
+            .iter()
+            .flat_map(InkLabOperation::created_strokes)
+            .filter(|stroke| stroke.page_id == page_id)
+            .map(|stroke| &stroke.id)
+            .collect();
         for id in stroke_ids {
             require(
-                visible.contains(id) && pages.get(id).is_some_and(|page| page.as_str() == page_id),
+                visible.contains(id) && on_page.contains(id),
                 "selection.visible_stroke_on_page",
             )?;
         }
@@ -377,6 +371,17 @@ pub enum InkLabOperation {
         command_id: String,
         stroke: InkLabStroke,
     },
+    Paste {
+        seq: u32,
+        command_id: String,
+        strokes: Vec<InkLabStroke>,
+    },
+    Paper {
+        seq: u32,
+        command_id: String,
+        dark: bool,
+        adapt: bool,
+    },
     Erase {
         seq: u32,
         command_id: String,
@@ -431,9 +436,23 @@ impl InkLabOperation {
         self.identity().1
     }
 
+    fn created_strokes(&self) -> &[InkLabStroke] {
+        match self {
+            Self::Stroke { stroke, .. } => std::slice::from_ref(stroke),
+            Self::Paste { strokes, .. } => strokes,
+            Self::PartialErase { fragments, .. } => fragments,
+            _ => &[],
+        }
+    }
     fn identity(&self) -> (u32, &str) {
         match self {
             Self::Stroke {
+                seq, command_id, ..
+            }
+            | Self::Paste {
+                seq, command_id, ..
+            }
+            | Self::Paper {
                 seq, command_id, ..
             }
             | Self::Erase {
@@ -573,6 +592,9 @@ impl InkLabDocument {
                 InkLabOperation::Stroke { stroke, .. } => {
                     visible.insert(stroke.id.as_str());
                 }
+                InkLabOperation::Paste { strokes, .. } => {
+                    visible.extend(strokes.iter().map(|s| s.id.as_str()));
+                }
                 InkLabOperation::Erase { stroke_ids, .. } => {
                     for id in stroke_ids {
                         visible.remove(id.as_str());
@@ -591,22 +613,13 @@ impl InkLabDocument {
                 _ => {}
             }
         }
-        let mut visible_stroke_ids = Vec::new();
-        for operation in &self.operations {
-            match operation {
-                InkLabOperation::Stroke { stroke, .. } if visible.contains(stroke.id.as_str()) => {
-                    visible_stroke_ids.push(stroke.id.clone())
-                }
-                InkLabOperation::PartialErase { fragments, .. } => {
-                    for fragment in fragments {
-                        if visible.contains(fragment.id.as_str()) {
-                            visible_stroke_ids.push(fragment.id.clone());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
+        let visible_stroke_ids = self
+            .operations
+            .iter()
+            .flat_map(InkLabOperation::created_strokes)
+            .filter(|stroke| visible.contains(stroke.id.as_str()))
+            .map(|stroke| stroke.id.clone())
+            .collect();
         Ok(InkLabProjection {
             visible_stroke_ids,
             undo,
@@ -635,6 +648,11 @@ impl InkLabDocument {
             match operation {
                 InkLabOperation::Stroke { stroke, .. } => {
                     insert_visible(&mut order, &mut slots, stroke);
+                }
+                InkLabOperation::Paste { strokes, .. } => {
+                    for stroke in strokes {
+                        insert_visible(&mut order, &mut slots, stroke);
+                    }
                 }
                 InkLabOperation::Erase { stroke_ids, .. } => {
                     for id in stroke_ids {
@@ -684,7 +702,8 @@ impl InkLabDocument {
                         }
                     }
                 }
-                InkLabOperation::PageAdd { .. }
+                InkLabOperation::Paper { .. }
+                | InkLabOperation::PageAdd { .. }
                 | InkLabOperation::Undo { .. }
                 | InkLabOperation::Redo { .. } => {}
             }
@@ -838,6 +857,26 @@ impl InkLabDocument {
                     undo.push(command_id.to_owned());
                     redo.clear();
                 }
+                InkLabOperation::Paper { .. } => {}
+                InkLabOperation::Paste { strokes: group, .. } => {
+                    require(
+                        !group.is_empty() && group.len() <= INK_LAB_MAX_OPERATIONS,
+                        "paste.strokes",
+                    )?;
+                    for stroke in group {
+                        require(
+                            stroke.page_id == group[0].page_id
+                                && stroke.capture_segment_id == group[0].capture_segment_id,
+                            "paste.target",
+                        )?;
+                        text(&stroke.id, 200, "stroke.id")?;
+                        require(strokes.insert(stroke.id.as_str()), "duplicate stroke")?;
+                        validate_stroke_data(stroke, &pages, &segments, &mut point_count)?;
+                    }
+                    active.insert(command_id, true);
+                    undo.push(command_id.to_owned());
+                    redo.clear();
+                }
                 InkLabOperation::PageAdd { page, .. } => {
                     text(&page.id, 200, "page_add.page.id")?;
                     require(pages.contains(page.id.as_str()), "page_add.page")?;
@@ -896,4 +935,20 @@ fn insert_visible<'a>(
     }
     slots.insert(stroke.id.as_str(), order.len());
     order.push(Some(stroke.clone()));
+}
+
+impl InkLabDocument {
+    /// Paper at this history head (dark background, automatic contrast).
+    pub fn paper(&self) -> (bool, bool) {
+        let mut has_paste = false;
+        for op in self.operations.iter().rev() {
+            match op {
+                InkLabOperation::Paper { dark, adapt, .. } => return (*dark, *adapt),
+                InkLabOperation::Paste { .. } => has_paste = true,
+                _ => {}
+            }
+        }
+        // A paste from dark paper can bring white ink onto unconfigured paper.
+        (false, has_paste)
+    }
 }
