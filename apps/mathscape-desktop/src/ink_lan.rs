@@ -634,7 +634,9 @@ async fn ws(
         .max_frame_size(INK_LAN_OPERATION_BYTES)
         .on_upgrade(move |socket| async move {
             let _permit = permit;
-            socket_loop(socket, state).await;
+            // Out-of-band flag keeps v2's strict hello JSON interoperable.
+            let paper_clipboard = uri.query() == Some("paper_clipboard=1");
+            socket_loop(socket, state, paper_clipboard).await;
         })
         .into_response()
 }
@@ -742,8 +744,8 @@ async fn send(socket: &mut WebSocket, value: Value) -> bool {
         .await
         .is_ok()
 }
-async fn socket_loop(mut socket: WebSocket, state: HttpState) {
-    serve_socket(&mut socket, state).await;
+async fn socket_loop(mut socket: WebSocket, state: HttpState, paper_clipboard: bool) {
+    serve_socket(&mut socket, state, paper_clipboard).await;
     let _ = tokio::time::timeout(Duration::from_secs(1), async {
         let _ = socket.send(Message::Close(None)).await;
         if socket.flush().await.is_err() {
@@ -758,7 +760,7 @@ async fn socket_loop(mut socket: WebSocket, state: HttpState) {
     })
     .await;
 }
-async fn serve_socket(socket: &mut WebSocket, state: HttpState) {
+async fn serve_socket(socket: &mut WebSocket, state: HttpState, paper_clipboard: bool) {
     let first = tokio::time::timeout(Duration::from_secs(10), socket.recv()).await;
     let Ok(Some(Ok(Message::Text(text)))) = first else {
         return;
@@ -832,6 +834,25 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState) {
         }
         Err(_) => return,
     };
+    if !paper_clipboard
+        && document.document.operations.iter().any(|op| {
+            matches!(
+                op,
+                mathscape_domain::InkLabOperation::Paper { .. }
+                    | mathscape_domain::InkLabOperation::Paste { .. }
+            )
+        })
+    {
+        send(
+            socket,
+            error(
+                "protocol_mismatch",
+                "手稿含新版纸色或粘贴操作，请刷新 InkPad。待同步内容保留在本机。",
+            ),
+        )
+        .await;
+        return;
+    }
     let Ok(instance) = secret() else {
         return;
     };
@@ -879,7 +900,7 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState) {
         .await;
         return;
     }
-    let mut full = json!({"type":"session_context","protocol_version":INK_LAN_PROTOCOL_VERSION,"lease":lease,"note":document.note,"document":document.document,"head_seq":document.head_seq,"capabilities":{"pi_turn":true,"clip_heads":true,"clip_tray":true},"pi_target_available":state.live.pi_target.lock().unwrap().is_some(),"limits":{"operation_bytes":INK_LAN_OPERATION_BYTES,"document_bytes":INK_LAN_DOCUMENT_BYTES,"queue_bytes":INK_LAN_DOCUMENT_BYTES}});
+    let mut full = json!({"type":"session_context","protocol_version":INK_LAN_PROTOCOL_VERSION,"lease":lease,"note":document.note,"document":document.document,"head_seq":document.head_seq,"capabilities":{"pi_turn":true,"clip_heads":true,"clip_tray":true,"paper_clipboard":true},"pi_target_available":state.live.pi_target.lock().unwrap().is_some(),"limits":{"operation_bytes":INK_LAN_OPERATION_BYTES,"document_bytes":INK_LAN_DOCUMENT_BYTES,"queue_bytes":INK_LAN_DOCUMENT_BYTES}});
     if let Ok(key) = state
         .live
         .load_or_create_standby_key(state.service.workspace_root())

@@ -105,7 +105,10 @@ impl Fixture {
         self.socket_as(client, &"2".repeat(64)).await
     }
     async fn socket_as(&self, client: &str, credential: &str) -> Socket {
-        let mut request = format!("wss://127.0.0.1:{}/api/ws", self.port)
+        self.connect_writer(client, credential, "").await
+    }
+    async fn connect_writer(&self, client: &str, credential: &str, query: &str) -> Socket {
+        let mut request = format!("wss://127.0.0.1:{}/api/ws{query}", self.port)
             .into_client_request()
             .unwrap();
         request
@@ -1696,4 +1699,46 @@ async fn explicit_stop_revokes_standby_token_and_legacy_fallback_but_restart_pre
 
     let _ = fresh_standby.close(None).await;
     f.cleanup().await;
+}
+
+#[tokio::test]
+async fn paper_history_requires_capable_pad_before_sending_context() {
+    let f = Fixture::new("paper-history").await;
+    let lease = f.pair().await;
+    let mut writer = f
+        .connect_writer("client-paper", &"2".repeat(64), "?paper_clipboard=1")
+        .await;
+    let context = next(&mut writer).await;
+    assert_eq!(context["capabilities"]["paper_clipboard"], true);
+    let request = InkLanOperation {
+        protocol_version: INK_LAN_PROTOCOL_VERSION.into(),
+        request_id: "paper-request".into(),
+        document_id: f.document.document_id.clone(),
+        session_id: lease["session_id"].as_str().unwrap().into(),
+        writer_epoch: lease["writer_epoch"].as_u64().unwrap(),
+        operation_id: "paper".into(),
+        client_seq: 1,
+        previous_operation_id: None,
+        metadata: f.document.metadata(),
+        operation: InkLabOperation::Paper {
+            seq: 1,
+            command_id: "paper".into(),
+            dark: true,
+            adapt: true,
+        },
+    };
+    send_json(
+        &mut writer,
+        json!({"type":"operation_submit","request":request}),
+    )
+    .await;
+    assert_eq!(next(&mut writer).await["type"], "operation_ack");
+    let mut old = f.socket("client-paper").await;
+    assert_eq!(next(&mut old).await["code"], "protocol_mismatch");
+    let mut resumed = f
+        .connect_writer("client-paper", &"2".repeat(64), "?paper_clipboard=1")
+        .await;
+    let restored = next(&mut resumed).await;
+    assert_eq!(restored["head_seq"], 1);
+    assert_eq!(restored["document"]["operations"][0]["dark"], true);
 }

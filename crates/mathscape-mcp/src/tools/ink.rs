@@ -11,7 +11,7 @@ use mathscape_agent::{ToolError, ToolErrorCode, ToolStatus};
 use mathscape_domain::{EntityKind, InkLabDocument, InkLabPage, InkLabStroke, InkSnapshotManifest};
 use mathscape_ink_raster::{
     InkStrokeInput, Outline, RENDERER_ID, Rect, StrokeOptions, image_size, ink_bounds,
-    outline_stroke, outline_touches, parse_hex_color, render_png_within,
+    outline_stroke, outline_touches, parse_hex_color, render_png_within_on_paper,
 };
 use mathscape_store_sqlite::{InkLifecycle, SqliteArtifactStore, StoredInkSnapshot};
 use serde::{Deserialize, Serialize};
@@ -880,8 +880,14 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<ToolOut
         return finish(output, None);
     }
 
-    let fitted = render_png_within(&outlines, &crop, applied.max_edge_px, applied.max_bytes)
-        .map_err(|_| internal("render_failed", "the ink renderer failed"))?;
+    let fitted = render_png_within_on_paper(
+        &outlines,
+        &crop,
+        applied.max_edge_px,
+        applied.max_bytes,
+        document.paper(),
+    )
+    .map_err(|_| internal("render_failed", "the ink renderer failed"))?;
     let Some(image) = fitted.image else {
         output.status = status_value(ToolStatus::Truncated);
         output.truncated = true;

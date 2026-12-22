@@ -15,7 +15,7 @@ use mathscape_agent::ContextNote;
 use mathscape_domain::{InkLabStroke, InkSnapshotManifest};
 use mathscape_ink_raster::{
     InkStrokeInput, RENDERER_ID, Rect, StrokeOptions, ink_bounds, outline_stroke, outline_touches,
-    parse_hex_color, render_png_within,
+    parse_hex_color, render_png_within_on_paper,
 };
 use mathscape_sandbox::SandboxHome;
 use mathscape_store_sqlite::SqliteArtifactStore;
@@ -388,10 +388,16 @@ fn freeze_inner(
             .filter(|outline| outline_touches(outline, &crop))
             .collect();
         outlines.extend(selected);
-        let image = render_png_within(&outlines, &crop, CLIP_MAX_EDGE_PX, CLIP_MAX_BYTES)
-            .map_err(|error| PiTurnError::new("pi_render_failed", error.to_string()))?
-            .image
-            .ok_or_else(|| PiTurnError::new("pi_render_failed", "片段太大，请圈选更小的范围。"))?;
+        let image = render_png_within_on_paper(
+            &outlines,
+            &crop,
+            CLIP_MAX_EDGE_PX,
+            CLIP_MAX_BYTES,
+            manifest.document.paper(),
+        )
+        .map_err(|error| PiTurnError::new("pi_render_failed", error.to_string()))?
+        .image
+        .ok_or_else(|| PiTurnError::new("pi_render_failed", "片段太大，请圈选更小的范围。"))?;
         rendered.push((index, clip, crop, image));
     }
 
