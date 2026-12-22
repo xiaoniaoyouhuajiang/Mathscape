@@ -874,7 +874,7 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState) {
         .await;
         return;
     }
-    let mut full = json!({"type":"session_context","protocol_version":INK_LAN_PROTOCOL_VERSION,"lease":lease,"note":document.note,"document":document.document,"head_seq":document.head_seq,"capabilities":{"pi_turn":true},"pi_target_available":state.live.pi_target.lock().unwrap().is_some(),"limits":{"operation_bytes":INK_LAN_OPERATION_BYTES,"document_bytes":INK_LAN_DOCUMENT_BYTES,"queue_bytes":INK_LAN_DOCUMENT_BYTES}});
+    let mut full = json!({"type":"session_context","protocol_version":INK_LAN_PROTOCOL_VERSION,"lease":lease,"note":document.note,"document":document.document,"head_seq":document.head_seq,"capabilities":{"pi_turn":true,"clip_heads":true},"pi_target_available":state.live.pi_target.lock().unwrap().is_some(),"limits":{"operation_bytes":INK_LAN_OPERATION_BYTES,"document_bytes":INK_LAN_DOCUMENT_BYTES,"queue_bytes":INK_LAN_DOCUMENT_BYTES}});
     if let Ok(key) = state
         .live
         .load_or_create_standby_key(state.service.workspace_root())

@@ -48,6 +48,7 @@ class InkPad {
   private standbyReady=false;
   private cleanableStaleKeys:string[]=[];
   private draftsRevision=0;
+  private clipHeads = false;
   private confirmed=0;
   private pending=0;
   private persisted=true;
@@ -521,6 +522,7 @@ class InkPad {
     parseInkDocument(document);if(!current())return;
     await this.database!.cache({...this.draft(document,binding),confirmed_head:context.head_seq});
     if(!current())return;
+    this.clipHeads = !!context.capabilities?.clip_heads;
     this.confirmed=context.head_seq;this.pending=pending.length;this.fenced=false;this.fenceCode=undefined;
     this.disconnectedAt=undefined;
     if(wasStorageBlocked)this.message(t("ink.recovery.resumed"));
@@ -634,6 +636,9 @@ class InkPad {
   /** Slice 1b: the PC must have saved the strokes before it is asked to render them. */
   private async submitToPi(draft:PiSubmissionDraft):Promise<"busy"|void> {
     const payload=piTurnPayload(draft,this.document?.document_id,inkId());
+    if (!this.clipHeads && payload.clips.some(clip => clip.captured_head_seq !== undefined)) {
+      throw new Error(t("ink.pi.updateHost"));
+    }
     this.board?.finish();await this.enqueueTail;
     if(!await this.flush()||this.confirmed<payload.captured_head_seq)throw new Error(t("ink.pi.submitNeedSync"));
     // A refused send must not hide the round this pad is still waiting on.

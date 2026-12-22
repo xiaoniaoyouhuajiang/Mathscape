@@ -50,6 +50,8 @@ const CLIP_MAX_BYTES: usize = 524_288;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PiClipRef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captured_head_seq: Option<u64>,
     pub page_id: String,
     pub stroke_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -177,6 +179,12 @@ fn validate(request: &PiTurnRequest) -> Result<(), PiTurnError> {
         return bad("补充说明过长");
     }
     for clip in &request.clips {
+        let head = clip.captured_head_seq.unwrap_or(request.captured_head_seq);
+        if head > request.captured_head_seq
+            || (request.save_as_receipt && head != request.captured_head_seq)
+        {
+            return bad("片段版本无效，保存回执时请选择同一版本的片段");
+        }
         if clip.page_id.is_empty()
             || clip.page_id.len() > MAX_ID_CHARS
             || clip.stroke_ids.is_empty()
@@ -344,15 +352,16 @@ fn freeze_inner(
             "电脑还没有保存到圈选时的笔迹，请等同步完成后重试。",
         ));
     }
-    let manifest = InkSnapshotManifest::from_document(&stored.document, request.captured_head_seq)
-        .map_err(|_| conflict("圈选时的手稿版本无法还原，请重新圈选。"))?;
-    let visible = manifest
-        .document
-        .project_visible_strokes()
-        .map_err(|_| conflict("圈选时的手稿版本无法还原，请重新圈选。"))?;
-
     let mut rendered = Vec::new();
     for (index, clip) in request.clips.iter().enumerate() {
+        let head = clip.captured_head_seq.unwrap_or(request.captured_head_seq);
+        let manifest = InkSnapshotManifest::from_document(&stored.document, head)
+            .map_err(|_| conflict("圈选时的手稿版本无法还原，请重新圈选。"))?;
+        let visible = manifest
+            .document
+            .project_visible_strokes()
+            .map_err(|_| conflict("圈选时的手稿版本无法还原，请重新圈选。"))?;
+
         manifest
             .validate_selection(&clip.page_id, &clip.stroke_ids)
             .map_err(|_| conflict("有片段的笔迹在圈选之后变了，请重新圈选。"))?;
@@ -398,6 +407,7 @@ fn freeze_inner(
         clips.push(json!({
             "index": index + 1,
             "file": file,
+            "captured_head_seq": clip.captured_head_seq.unwrap_or(request.captured_head_seq),
             "page_id": clip.page_id,
             "stroke_ids": clip.stroke_ids,
             "crop": rect_json(crop),
@@ -461,6 +471,10 @@ pub(crate) fn context_note(
         .map(|(index, clip)| {
             let mut item = serde_json::Map::new();
             item.insert("image".into(), json!(index + 1));
+            item.insert(
+                "captured_head_seq".into(),
+                json!(clip.captured_head_seq.unwrap_or(request.captured_head_seq)),
+            );
             item.insert("page_id".into(), json!(clip.page_id));
             item.insert("stroke_count".into(), json!(clip.stroke_ids.len()));
             if let Some(label) = clip

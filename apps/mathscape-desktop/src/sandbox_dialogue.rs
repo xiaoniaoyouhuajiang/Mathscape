@@ -4837,6 +4837,7 @@ mod tests {
             posture: "audit_gaps".into(),
             thread_mode: mode.into(),
             clips: vec![crate::pi_turn::PiClipRef {
+                captured_head_seq: None,
                 page_id: "page-1".into(),
                 stroke_ids: strokes.iter().map(|id| (*id).to_owned()).collect(),
                 label: None,
@@ -4990,6 +4991,20 @@ mod tests {
             "pi_request_conflict"
         );
         state.close_all();
+    }
+
+    #[test]
+    fn pi_ink_turn_renders_each_clip_at_its_own_version() {
+        let fx = fixture("pi-mixed");
+        let state = dialogue(&fx, &["app-server"]);
+        pi_write_note(&fx);
+        let (target, _updates) = pi_target(&fx, &state);
+        let mut request = pi_request("mixed", 3, &["s2"], "new");
+        let mut earlier = pi_request("old", 1, &["s1"], "new").clips.remove(0);
+        earlier.captured_head_seq = Some(1);
+        request.clips.push(earlier);
+        // s1 is erased at head 3.
+        assert_eq!(pi_submit(&target, request).unwrap().state, "running");
     }
 
     #[test]

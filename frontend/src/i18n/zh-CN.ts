@@ -1089,6 +1089,8 @@ export const zhCN = {
   "ink.pi.micStarting": "正在启动听写",
   "ink.pi.micStopped": "听写意外中断，请重试。",
   "ink.pi.micService": "系统语音识别服务不可用，请检查听写设置。",
+  "ink.pi.mixedHeads": "这些片段来自不同版本。请取消存为回执，或按版本分开发送。",
+  "ink.pi.updateHost": "跨版本发送需要更新电脑端。",
   "ink.pi.micListening": "正在聆听… 说完后可编辑文字再发送。",
   "ink.pi.micDenied": "未获得麦克风权限，请在浏览器或系统设置中允许后重试。",
   "ink.pi.micNoSpeech": "没有检测到语音，请靠近麦克风重试。",

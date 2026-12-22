@@ -1087,6 +1087,8 @@ export const en: Messages = {
   "ink.pi.micStarting": "Starting dictation",
   "ink.pi.micStopped": "Dictation interrupted. Try again.",
   "ink.pi.micService": "Speech service unavailable. Check dictation settings.",
+  "ink.pi.mixedHeads": "Clips span multiple versions. Turn off receipt saving or send one version at a time.",
+  "ink.pi.updateHost": "Update the desktop app to send clips from multiple versions.",
   "ink.pi.micListening": "Listening… review the text before sending.",
   "ink.pi.micDenied": "Microphone permission denied; allow access in settings and retry.",
   "ink.pi.micNoSpeech": "No speech detected; please try again.",

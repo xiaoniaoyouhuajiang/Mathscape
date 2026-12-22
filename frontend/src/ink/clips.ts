@@ -64,7 +64,7 @@ export interface PiTurnPayload {
   captured_head_seq: number;
   posture: PiAlignmentPosture;
   thread_mode: PiThreadMode;
-  clips: { page_id: string; stroke_ids: string[]; label?: string }[];
+  clips: { captured_head_seq?: number; page_id: string; stroke_ids: string[]; label?: string }[];
   note: string;
   save_as_receipt?: boolean;
 }
@@ -81,16 +81,23 @@ export interface PiTurnStatus { request_id: string; state: PiTurnState; seq: num
 export function piTurnPayload(draft: PiSubmissionDraft, documentId: string | undefined, requestId: string): PiTurnPayload {
   if (!draft.clips.length) throw new Error(t("ink.pi.submitNeedClip"));
   if (!documentId || draft.clips.some(clip => clip.document_id !== documentId)) throw new Error(t("ink.pi.submitOtherDoc"));
+  const head = Math.max(...draft.clips.map(clip => clip.captured_head_seq));
+  if (draft.save_as_receipt && draft.clips.some(clip => clip.captured_head_seq !== head)) {
+    throw new Error(t("ink.pi.mixedHeads"));
+  }
   return {
     request_id: requestId,
-    captured_head_seq: Math.max(...draft.clips.map(clip => clip.captured_head_seq)),
+    captured_head_seq: head,
     posture: draft.posture,
     thread_mode: draft.thread_mode,
     clips: draft.clips.map(clip => {
       const label = normalizeClipLabel(clip.label);
-      return label
-        ? { page_id: clip.page_id, stroke_ids: [...clip.stroke_ids], label }
-        : { page_id: clip.page_id, stroke_ids: [...clip.stroke_ids] };
+      return {
+        page_id: clip.page_id,
+        stroke_ids: [...clip.stroke_ids],
+        ...(label ? { label } : {}),
+        ...(clip.captured_head_seq !== head ? { captured_head_seq: clip.captured_head_seq } : {}),
+      };
     }),
     note: draft.user_note,
     ...(draft.save_as_receipt ? { save_as_receipt: true } : {}),
