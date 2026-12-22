@@ -4,8 +4,11 @@
  */
 import { errorCode, errorMessage, safeInvoke } from "../core/ipc";
 import { eventBus } from "../core/events";
+import { t } from "../i18n";
 import { autoInkTitle, inkId, newDocument, type InkDocument } from "./model";
 import { listInkDocuments, type InkNoteState, type StoredInkSession } from "./persistence";
+import { listInquiries, updateInquiry, type InquiryView } from "../inquiry/api";
+import { questionText } from "../inquiry/model";
 
 export type InkLinkRole = "attempt" | "alt_proof" | "check" | "study" | "question" | "reference";
 
@@ -538,7 +541,8 @@ export function setInkSourceCandidateProvider(provider: () => InkSourceCandidate
 }
 
 /**
- * "添加关联" on the note page (§6.2): search source objects and other notes.
+ * "添加关联" on the note page (§6.2): search source objects, existing inquiries,
+ * and other notes.
  * There is no "最近阅读片段" list; Markdown ranges are linked from the reader.
  */
 export function openAddLinkPopover(options: {
@@ -546,11 +550,12 @@ export function openAddLinkPopover(options: {
   documentId: string;
   hasPrimary: boolean;
   onLinked: (receipt: InkLinkReceipt) => void;
+  onInquiryLinked?: (inquiry: InquiryView) => void;
 }): void {
   const root = popover(options.x, options.y, "添加关联", () => {});
   root.classList.add("ink-add-link-popover");
   const search = node("input");
-  search.type = "search"; search.placeholder = "搜索来源对象或其他手稿"; search.setAttribute("aria-label", "搜索关联目标");
+  search.type = "search"; search.placeholder = t("inquiry.fromInk.addLinkSearch"); search.setAttribute("aria-label", "搜索关联目标");
   const list = node("div", "", "ink-link-candidates");
   list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "关联目标");
   const role = roleSelect("attempt");
@@ -562,12 +567,19 @@ export function openAddLinkPopover(options: {
   const actions = node("div", "", "ink-link-actions"); actions.append(submit, cancel);
   const roleLabelEl = node("label", "用途 "); roleLabelEl.append(role);
   root.append(node("h3", "添加关联"), search, list, roleLabelEl, primaryLabel, message, actions);
-  type Candidate = { key: string; label: string; detail: string; target: InkLinkTargetRef };
+  type Candidate =
+    | { kind: "link"; key: string; label: string; detail: string; target: InkLinkTargetRef }
+    | { kind: "inquiry"; key: string; label: string; detail: string; inquiry: InquiryView };
   let candidates: Candidate[] = sourceCandidates().map(item => ({
-    key: `src:${item.object_id}`, label: item.label, detail: "来源", target: { kind: "source_object", object_id: item.object_id },
+    kind: "link", key: `src:${item.object_id}`, label: item.label, detail: "来源", target: { kind: "source_object", object_id: item.object_id },
   }));
   let selected: Candidate | undefined;
   let request: { id: string; key: string } | undefined;
+  const syncRoleFields = () => {
+    const isInquiry = selected?.kind === "inquiry";
+    roleLabelEl.hidden = isInquiry;
+    primaryLabel.hidden = isInquiry;
+  };
   const render = () => {
     const query = search.value.trim().toLowerCase();
     const shown = candidates.filter(item => !query || item.label.toLowerCase().includes(query)).slice(0, 80);
@@ -578,7 +590,7 @@ export function openAddLinkPopover(options: {
       button.type = "button"; button.setAttribute("role", "option");
       button.setAttribute("aria-selected", String(item.key === selected?.key));
       button.append(node("span", item.label), node("span", ` ${item.detail}`, "ink-related-meta"));
-      button.onclick = () => { selected = item; submit.disabled = false; render(); };
+      button.onclick = () => { selected = item; submit.disabled = false; syncRoleFields(); render(); };
       list.append(button);
     }
   };
@@ -586,6 +598,24 @@ export function openAddLinkPopover(options: {
   cancel.onclick = () => closeInkPopover();
   submit.onclick = () => void (async () => {
     if (!selected) return;
+    if (selected.kind === "inquiry") {
+      const targetInquiry = selected.inquiry;
+      submit.disabled = true;
+      message.textContent = t("inquiry.fromInk.linking");
+      try {
+        const nextAnchors = targetInquiry.anchors.some(a => a.kind === "ink_note" && a.document_id === options.documentId)
+          ? targetInquiry.anchors
+          : [...targetInquiry.anchors, { kind: "ink_note" as const, document_id: options.documentId }];
+        await updateInquiry({ inquiry_id: targetInquiry.inquiry_id, anchors: nextAnchors }, null);
+        eventBus.emit("inquiries-changed", { source: "ink" });
+        options.onInquiryLinked?.(targetInquiry);
+        closeInkPopover();
+      } catch (error) {
+        message.textContent = t("inquiry.fromInk.linkFailed", { error: errorMessage(error) });
+        submit.disabled = false;
+      }
+      return;
+    }
     const key = JSON.stringify([selected.key, role.value, primary.checked]);
     if (request?.key !== key) request = { id: inkId(), key };
     submit.disabled = true;
@@ -601,11 +631,25 @@ export function openAddLinkPopover(options: {
     }
   })();
   render();
+  void listInquiries(null).then(board => {
+    const existing = board.inquiries
+      .filter(inq => inq.status !== "dropped" && inq.status !== "dormant"
+        && !inq.anchors.some(a => a.kind === "ink_note" && a.document_id === options.documentId))
+      .map(inq => ({
+        kind: "inquiry" as const,
+        key: `inq:${inq.inquiry_id}`,
+        label: questionText(inq),
+        detail: t("inquiry.fromInk.kindLabel"),
+        inquiry: inq,
+      }));
+    candidates = [...existing, ...candidates];
+    render();
+  }).catch(() => { /* Source objects & notes remain searchable. */ });
   void listInkDocuments().then(documents => {
     const notes = documents
       .filter(item => item.lifecycle !== "trashed" && item.document_id !== options.documentId)
       .sort((a, b) => (b.last_used_at ?? 0) - (a.last_used_at ?? 0))
-      .map(item => ({ key: `ink:${item.document_id}`, label: item.title, detail: "手稿", target: { kind: "ink_note", document_id: item.document_id } as InkLinkTargetRef }));
+      .map(item => ({ kind: "link" as const, key: `ink:${item.document_id}`, label: item.title, detail: "手稿", target: { kind: "ink_note", document_id: item.document_id } as InkLinkTargetRef }));
     candidates = [...candidates, ...notes];
     render();
   }).catch(() => { /* Source objects remain searchable. */ });

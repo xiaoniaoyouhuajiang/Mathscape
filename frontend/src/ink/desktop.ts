@@ -1,4 +1,4 @@
-import { listInquiries, type InquiryView } from "../inquiry/api";
+import { listInquiries, updateInquiry, type InquiryView } from "../inquiry/api";
 import { getLastFocusedInquiryId } from "../inquiry/inline";
 import { openAskFromInkPopover } from "../inquiry/ink-popover";
 import { questionText } from "../inquiry/model";
@@ -747,6 +747,28 @@ export class DesktopInkWorkspace {
         eventBus.emit("reopen-sandbox-dialogue", { tab: "inquiries", inquiryId: inq.inquiry_id });
       };
       item.append(openInq);
+      if (editable) {
+        const unlink = document.createElement("button");
+        unlink.type = "button";
+        unlink.className = "secondary-button";
+        unlink.textContent = t("inquiry.fromInk.unlinkAction");
+        unlink.onclick = () => void (async () => {
+          unlink.disabled = true;
+          try {
+            const nextAnchors = inq.anchors.filter(
+              a => !(a.kind === "ink_note" && a.document_id === documentId),
+            );
+            await updateInquiry({ inquiry_id: inq.inquiry_id, anchors: nextAnchors }, null);
+            eventBus.emit("inquiries-changed", { source: "ink" });
+            this.showToast(t("inquiry.fromInk.unlinkedToast"), "success");
+            await this.refreshLinks();
+          } catch (error) {
+            this.showToast(errorText(error), "error");
+            unlink.disabled = false;
+          }
+        })();
+        item.append(unlink);
+      }
       list.append(item);
     }
     if (!ordered.length && !this.anchoredInquiries.length) {
@@ -766,6 +788,10 @@ export class DesktopInkWorkspace {
           x: bounds.left, y: bounds.bottom + 4, documentId,
           hasPrimary: this.noteLinks.some(link => link.is_primary),
           onLinked: receipt => this.afterLink(documentId, receipt, !receipt.existing ? "已添加关联。" : receipt.primary_changed ? "这条关联已存在，已设为主关联。" : "这条关联已存在。"),
+          onInquiryLinked: () => {
+            this.showToast(t("inquiry.fromInk.linkedToast"), "success");
+            void this.refreshLinks();
+          },
         });
       };
       const askInquiry = document.createElement("button");
@@ -780,6 +806,7 @@ export class DesktopInkWorkspace {
           documentId,
           defaultParentId: getLastFocusedInquiryId(),
           onCreated: () => void this.refreshLinks(),
+          onChanged: () => void this.refreshLinks(),
           toast: this.showToast,
         });
       };

@@ -299,7 +299,7 @@ export class InquiryDock {
     });
     eventBus.on("inquiries-changed", detail => {
       if (detail?.focusInquiryId) this.setFocus(detail.focusInquiryId, true);
-      if (this.investigationId) void this.reload();
+      if (detail?.source !== "dock" && this.investigationId) void this.reload();
     });
     eventBus.on("ink-notes-changed", () => {
       this.inkDocsCache = null;
@@ -887,14 +887,24 @@ export class InquiryDock {
     return details;
   }
 
-  /** Clickable `ink_note` anchors + inline "+ 关联手稿" picker on an inquiry. */
+  /** Clickable `ink_note` anchors (own + inherited from ancestors) + inline "+ 关联手稿" picker. */
   private inkAnchorsSection(inquiry: InquiryView): HTMLElement {
     const section = el("div", "inquiry-ink-anchors");
     const inkAnchors = inquiry.anchors.filter(
       (anchor): anchor is { kind: "ink_note"; document_id: string } => anchor.kind === "ink_note",
     );
+    const seenInkIds = new Set(inkAnchors.map(a => a.document_id));
+    const inheritedInkAnchors: Array<{ document_id: string; parentLabel: string }> = [];
+    for (const ancestor of ancestorsOf(this.board?.inquiries ?? [], inquiry)) {
+      const parentLabel = questionText(ancestor);
+      for (const anchor of ancestor.anchors) {
+        if (anchor.kind !== "ink_note" || seenInkIds.has(anchor.document_id)) continue;
+        seenInkIds.add(anchor.document_id);
+        inheritedInkAnchors.push({ document_id: anchor.document_id, parentLabel });
+      }
+    }
     const pickerOpen = this.inkPickerForInquiry === inquiry.inquiry_id;
-    if ((inkAnchors.length > 0 || pickerOpen) && this.inkDocsCache === null) {
+    if ((inkAnchors.length > 0 || inheritedInkAnchors.length > 0 || pickerOpen) && this.inkDocsCache === null) {
       void listInkDocuments().then(docs => {
         this.inkDocsCache = docs.filter(doc => !doc.trashed_at);
         if (this.isOpen && this.expandedId === inquiry.inquiry_id) this.render();
@@ -907,12 +917,13 @@ export class InquiryDock {
       docs.find(d => d.document_id === documentId)?.title || documentId.slice(-10);
 
     const row = el("div", "inquiry-ink-anchors-row");
-    if (inkAnchors.length > 0) {
+    if (inkAnchors.length > 0 || inheritedInkAnchors.length > 0) {
       row.append(el("span", "inquiry-inline-label", t("inquiry.inkAnchors.heading")));
       for (const anchor of inkAnchors) {
         const pair = el("span", "inquiry-ink-anchor-pair");
         const openBtn = button(`✍️ ${summary(titleOf(anchor.document_id))}`, "inquiry-ink-anchor-chip", () => {
           this.collapse(false);
+          eventBus.emit("collapse-sandbox-dialogue");
           eventBus.emit("open-ink-document", { documentId: anchor.document_id });
         });
         openBtn.title = t("inquiry.inkAnchors.openTitle");
@@ -922,11 +933,30 @@ export class InquiryDock {
             a => !(a.kind === "ink_note" && a.document_id === anchor.document_id),
           );
           void this.run(() => updateInquiry({ inquiry_id: inquiry.inquiry_id, anchors: next }, this.investigationId))
-            .then(ok => { if (ok) this.toast(t("inquiry.inkAnchors.detachedToast"), "success"); });
+            .then(ok => {
+              if (ok) {
+                eventBus.emit("inquiries-changed", { source: "dock" });
+                this.toast(t("inquiry.inkAnchors.detachedToast"), "success");
+              }
+            });
         });
         detachBtn.setAttribute("aria-label", titleOf(anchor.document_id));
         pair.append(openBtn, detachBtn);
         row.append(pair);
+      }
+      for (const inherited of inheritedInkAnchors) {
+        const openBtn = button(
+          `✍️ ${t("inquiry.receipt.sharedFromParent", { label: summary(titleOf(inherited.document_id)) })}`,
+          "inquiry-ink-anchor-chip is-inherited",
+          () => {
+            this.collapse(false);
+            eventBus.emit("collapse-sandbox-dialogue");
+            eventBus.emit("open-ink-document", { documentId: inherited.document_id });
+          },
+        );
+        openBtn.title = t("inquiry.inkAnchors.inheritedTitle", { parent: inherited.parentLabel });
+        openBtn.dataset.inkDocumentId = inherited.document_id;
+        row.append(openBtn);
       }
     }
     const togglePicker = button(
@@ -958,6 +988,7 @@ export class InquiryDock {
               .then(ok => {
                 if (ok) {
                   this.inkPickerForInquiry = null;
+                  eventBus.emit("inquiries-changed", { source: "dock" });
                   this.toast(t("inquiry.inkAnchors.attachedToast"), "success");
                 }
               });

@@ -1406,6 +1406,18 @@ html.reduce-motion .inquiry-focus-capsule.is-pulsing {
   background: color-mix(in srgb, var(--ms-accent) 18%, var(--ms-panel));
 }
 
+.inquiry-ink-anchor-chip.is-inherited {
+  border-style: dashed;
+  border-color: var(--ms-border);
+  background: var(--ms-panel-raised);
+  color: var(--ms-text-muted);
+}
+
+.inquiry-ink-anchor-chip.is-inherited:hover {
+  color: var(--ms-text);
+  border-color: color-mix(in srgb, var(--ms-accent) 45%, var(--ms-border));
+}
+
 .inquiry-ink-picker {
   display: flex;
   flex-wrap: wrap;

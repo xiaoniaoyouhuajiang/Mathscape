@@ -116,6 +116,47 @@ test("Ink -> Inquiry popover anchors a new question to the note and syncs chips 
   const inkChip = row.locator(".inquiry-ink-anchor-chip");
   await expect(inkChip).toHaveCount(1);
   await expect(inkChip).toContainText("尝试 · 定理 3.2");
-  await inkChip.click();
+
+  // Split a level-2 sub-inquiry under the root inquiry -> verify it inherits the parent's ink chip read-only.
+  await row.locator(".inquiry-sub-input").fill("手稿第 2 步的正交性怎么证？");
+  await row.locator(".inquiry-sub-add-btn").click();
+  const childRow = dock.locator(".inquiry-row.is-child", { hasText: "手稿第 2 步的正交性怎么证？" });
+  await expect(childRow).toBeVisible();
+  await childRow.locator(".inquiry-row-more").click();
+  const inheritedInk = childRow.locator(".inquiry-ink-anchor-chip.is-inherited");
+  await expect(inheritedInk).toHaveCount(1);
+  await expect(inheritedInk).toContainText("尝试 · 定理 3.2");
+
+  // Also create another independent inquiry to test linking an existing inquiry from the Ink workspace.
+  await dock.locator(".inquiry-inline-text").fill("已有独立问题：有限维条件用在哪里？");
+  await dock.locator(".inquiry-inline-text").press("Enter");
+  await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+
+  // Jump back to the ink note from the inherited chip!
+  await inheritedInk.click();
   await expect(page.locator("#ink-document-heading")).toHaveText("尝试 · 定理 3.2");
+
+  // Link the existing independent inquiry via the "关联已有问题" tab inside #ink-ask-inquiry.
+  await page.locator("#ink-ask-inquiry").click();
+  const linkPopover = page.locator(".ink-ask-inquiry-popover");
+  await linkPopover.getByRole("tab", { name: "关联已有问题" }).click();
+  const existingPick = linkPopover.locator(".ink-inquiry-pick-row", { hasText: "已有独立问题：有限维条件用在哪里？" });
+  await expect(existingPick).toBeVisible();
+  await existingPick.click();
+  await expect(existingPick).toHaveClass(/is-linked/);
+  await page.keyboard.press("Escape");
+  await expect(linkPopover).toHaveCount(0);
+
+  // Both anchored inquiries now appear as ❓ chips in #ink-link-bar; unlink the second one right from the bar.
+  const secondChip = page.locator("#ink-link-bar .ink-link-chip.ink-inquiry-chip", { hasText: "已有独立问题" });
+  await expect(secondChip).toHaveCount(1);
+  await secondChip.getByRole("button", { name: "解除" }).click();
+  await expect(secondChip).toHaveCount(0);
+
+  // Re-link the same existing inquiry via the main "添加关联" popover (#ink-add-link).
+  await page.locator("#ink-add-link").click();
+  const addLink = page.locator(".ink-add-link-popover");
+  await addLink.locator(".ink-link-candidate", { hasText: "已有独立问题：有限维条件用在哪里？" }).click();
+  await addLink.getByRole("button", { name: "关联", exact: true }).click();
+  await expect(secondChip).toHaveCount(1);
 });
