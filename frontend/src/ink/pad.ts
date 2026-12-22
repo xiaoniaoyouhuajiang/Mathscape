@@ -12,6 +12,7 @@ import { createInkPalette,INK_DEFAULT_COLOR,PAD_COLOR_KEY,type InkPalette } from
 import { problemCardMarkdown } from "./problem-card";
 import { LOCALE_CHANGED,t } from "../i18n/core";
 import { buildInkClip,InkClipTrayStore,PAD_CLIPS_KEY,piTurnPayload,piTurnStateMessage,postureLabel,type InkClip,type PiSubmissionDraft,type PiTurnStatus } from "./clips";
+import type { ClipArea } from "./canvas";
 import { SelectionTools } from "./selection-tools";
 import type { SelectionShape } from "./lasso";
 import { InkLassoMenu } from "./lasso-menu";
@@ -260,6 +261,7 @@ class InkPad {
       storageKeyPrefix:"mathscape:ink-pad-pi",
       pinnedTheme:"parchment",
       currentDocumentId:()=>this.document?.document_id,
+      onStageArea: area => this.stageSelectionToPi(area),
       onLocateClip:clip=>this.locateClip(clip),
       onSubmit:draft=>this.submitToPi(draft),
       onStatus:message=>this.message(message),
@@ -303,11 +305,15 @@ class InkPad {
     }
   }
 
-  private captureSelectionClip():{clip:InkClip;duplicate:boolean}|undefined {
+  private captureSelectionClip(area: ClipArea = "selection"):{clip:InkClip;duplicate:boolean}|undefined {
     if(!this.document||!this.board)return undefined;
-    const strokes=this.board.selectedStrokesSnapshot();
-    if(!strokes.length){this.message(t("ink.pi.statusNoSelection"));return undefined;}
-    if (strokes.length > 5000) { this.message(t("ink.pi.clipLimit")); return undefined; }
+    const strokes=this.board.clipStrokes(area);
+    if (!strokes.length || strokes.length > 5000) {
+      const message = t(strokes.length ? "ink.pi.clipLimit" : area === "selection" ? "ink.pi.statusNoSelection" : "ink.pi.emptyArea");
+      this.piDock?.setFeedback(message);
+      this.message(message);
+      return undefined;
+    }
     const pageIndex=Math.max(1,this.document.pages.findIndex(page=>page.id===this.page)+1);
     const clip=buildInkClip({
       documentId:this.document.document_id,
@@ -321,8 +327,8 @@ class InkPad {
     if(!clip)return undefined;
     return this.clipStore.add(clip);
   }
-  private stageSelectionToPi():boolean {
-    const added=this.captureSelectionClip();
+  private stageSelectionToPi(area: ClipArea = "selection"):boolean {
+    const added=this.captureSelectionClip(area);
     if(!added)return false;
     this.piDock?.pulseReceived();
     const msg=added.duplicate?t("ink.pi.statusDuplicate"):t("ink.pi.statusStaged",{count:this.clipStore.count()});
@@ -361,9 +367,11 @@ class InkPad {
   }
   private mount(document:InkDocument,pageId?:string):void {
     this.recovery.render(null);
+    if (this.document?.document_id !== document.document_id) this.selectionTools.stopCollecting();
     this.board?.dispose();this.gestureActive=false;this.lassoMenu?.hide();this.piDock?.setReceiving(false);this.document=document;this.page=document.pages.some(page=>page.id===pageId)?pageId!:document.pages[0].id;this.segment=undefined;
     if (this.binding) this.clipStore.bind(document, this.binding.key, () => void this.syncClips());
     this.board=new InkCanvas(element("#pad-board"),{document:()=>this.document!,page:()=>this.document!.pages.find(page=>page.id===this.page)!,segmentId:()=>this.segmentId(),brush:()=>this.brush(),tool:()=>this.tool,fingerWriting:()=>element<HTMLInputElement>("#pad-finger").checked,readOnly:this.fenced,refitOnResize:true,
+      onCollect: () => this.selectionTools.collecting && this.stageSelectionToPi(),
       selectionShape: () => this.selectionTools.shape,
       onBandStart: active => this.selectionTools.markStart(active),
       onStroke:stroke=>this.commit({kind:"stroke",stroke}),onErase:stroke_ids=>this.commit({kind:"erase",stroke_ids}),onPartialErase:(source_stroke_id,fragments)=>this.commit(fragments.length?{kind:"partial_erase",source_stroke_id,fragments}:{kind:"erase",stroke_ids:[source_stroke_id]}),onTransform:(stroke_ids,matrix)=>this.commit({kind:"transform",stroke_ids,matrix}),onSelection:()=>{this.lassoMenu?.update();this.summary();},onViewportChange:()=>this.lassoMenu?.update(),onGestureChange:active=>{this.gestureActive=active;if(active)this.lassoMenu?.hide();else this.lassoMenu?.update();},onSelectionDragMove:(clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(hit);return hit;},onSelectionDragDrop:(_ids,clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(false);if(!hit)return false;this.stageSelectionToPi();return true;},onSelectionDragCancel:()=>{this.piDock?.setReceiving(false);},onMetrics:metrics=>{this.metrics=metrics;if(performance.now()-this.lastMetricsSummary>=100){this.lastMetricsSummary=performance.now();this.summary();}},onMessage:message=>this.message(message),onPreview:stroke=>this.transport?.preview(stroke)});

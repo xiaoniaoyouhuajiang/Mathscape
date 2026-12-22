@@ -14,6 +14,7 @@ import {
   type PiSubmissionDraft,
   type PiThreadMode,
 } from "./clips";
+import type { ClipArea } from "./canvas";
 import { SpeechDictationController } from "./speech";
 
 export type PiDockCorner = "bottom-right" | "bottom-left" | "top-right" | "top-left";
@@ -26,6 +27,7 @@ export interface InkPiDockOptions {
   storageKeyPrefix: string;
   pinnedTheme?: "obsidian" | "parchment" | "slate";
   currentDocumentId: () => string | undefined;
+  onStageArea?: (area: ClipArea) => void;
   onLocateClip?: (clip: InkClip) => void;
   /** Resolve `"busy"` to keep the badge busy until a later `setState`; throw a user-facing Error to reject. */
   onSubmit?: (draft: PiSubmissionDraft) => void | "busy" | Promise<void | "busy">;
@@ -76,6 +78,7 @@ export class InkPiDock {
   private readonly micBtn: HTMLButtonElement;
   private readonly submitBtn: HTMLButtonElement;
   private readonly keyboard = document.createElement("button");
+  private readonly captureBar = document.createElement("div");
   private readonly clipStatus = document.createElement("small");
   private readonly feedbackEl: HTMLParagraphElement;
   private readonly speech: SpeechDictationController;
@@ -187,7 +190,7 @@ export class InkPiDock {
     this.trayCountEl.className = "ink-pi-tray-count";
     this.clipStatus.setAttribute("role", "status");
     this.clipStatus.hidden = true;
-    titleWrap.append(miniMascot, this.trayTitleEl, this.trayCountEl, this.clipStatus);
+    titleWrap.append(miniMascot, this.trayTitleEl, this.trayCountEl);
 
     const headerActions = document.createElement("div");
     headerActions.className = "ink-pi-tray-header-actions";
@@ -370,7 +373,8 @@ export class InkPiDock {
     this.keyboard.onclick = () => this.noteInput.focus();
     feedbackRow.append(this.feedbackEl, this.keyboard);
     composer.append(this.postureGroupEl, this.postureDescEl, controlsRow, submitRow, feedbackRow);
-    this.trayEl.append(header, this.listEl, composer);
+    this.captureBar.className = "ink-pi-capture";
+    this.trayEl.append(header, this.captureBar, this.listEl, composer);
 
     options.host.append(this.dockEl, this.trayEl);
     this.unsubscribeStore = options.store.subscribe(() => this.render());
@@ -502,6 +506,19 @@ export class InkPiDock {
     this.saveReceiptBtn.setAttribute("aria-label", t("ink.pi.saveAsReceipt"));
     this.noteInput.placeholder = t("ink.pi.notePlaceholder");
     this.noteInput.setAttribute("aria-label", t("ink.pi.noteAria"));
+    this.captureBar.replaceChildren();
+    if (this.options.onStageArea) {
+      for (const [area, key] of [["selection", "stageSelection"], ["viewport", "stageViewport"], ["page", "stagePage"]] as const) {
+        const add = document.createElement("button");
+        add.type = "button";
+        add.className = "ink-pi-ghost-btn";
+        add.textContent = t(`ink.pi.${key}`);
+        add.dataset.action = "stage-" + area;
+        add.onclick = () => this.options.onStageArea?.(area);
+        this.captureBar.append(add);
+      }
+    }
+    this.captureBar.append(this.clipStatus);
     this.keyboard.textContent = t("ink.pi.keyboard");
     this.micBtn.title = t("ink.pi.micTitle");
     this.micBtn.setAttribute("aria-label", t(this.speech.isListening() ? "ink.pi.micStopAria" : "ink.pi.micStartAria"));

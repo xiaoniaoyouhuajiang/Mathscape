@@ -50,6 +50,7 @@ import { InkOutbox, InkOutboxFlushError, type InkOutboxItem } from "./outbox";
 import { InkEvidencePanel } from "./evidence-panel";
 import { LOCALE_CHANGED, t } from "../i18n/core";
 import { type ClipTraySnapshot, buildInkClip, DESKTOP_CLIPS_KEY, InkClipTrayStore, piTurnPayload, piTurnStateMessage, postureLabel, type InkClip, type PiSubmissionDraft, type PiTurnStatus } from "./clips";
+import type { ClipArea } from "./canvas";
 import { SelectionTools } from "./selection-tools";
 import type { SelectionShape } from "./lasso";
 import { InkLassoMenu } from "./lasso-menu";
@@ -1285,6 +1286,7 @@ export class DesktopInkWorkspace {
     this.evidencePanel?.dispose();
     this.evidencePanel = undefined;
     this.selectedStrokeIds = [];
+    this.selectionTools.stopCollecting();
     this.documentState = documentState;
     this.currentPage = documentState.pages[0]?.id ?? "";
     this.currentSession = session;
@@ -1324,6 +1326,7 @@ export class DesktopInkWorkspace {
       onErase: strokeIds => this.commit({ kind: "erase", stroke_ids: strokeIds }),
       onPartialErase: (sourceStrokeId, fragments) => this.commit(fragments.length ? { kind: "partial_erase", source_stroke_id: sourceStrokeId, fragments } : { kind: "erase", stroke_ids: [sourceStrokeId] }),
       onTransform: (strokeIds, matrix) => this.commit({ kind: "transform", stroke_ids: strokeIds, matrix }),
+      onCollect: () => this.selectionTools.collecting && this.stageSelectionToPi(),
       selectionShape: () => this.selectionTools.shape,
       onBandStart: active => this.selectionTools.markStart(active),
       onSelection: ids => { this.selectedStrokeIds = ids; this.selectionMode = "lasso"; this.evidencePanel?.update(); this.lassoMenu?.update(); this.renderSummary(); },
@@ -1669,6 +1672,7 @@ export class DesktopInkWorkspace {
       idPrefix: "desktop-ink-pi",
       storageKeyPrefix: "mathscape:ink-desktop-pi",
       currentDocumentId: () => this.documentState?.document_id,
+      onStageArea: area => this.stageSelectionToPi(area),
       onLocateClip: clip => this.locateClip(clip),
       onSubmit: draft => this.submitToPi(draft),
       onStatus: message => this.status(message, false),
@@ -1731,15 +1735,13 @@ export class DesktopInkWorkspace {
     this.status(message, false);
   }
 
-  private captureSelectionClip(): { clip: InkClip; duplicate: boolean } | undefined {
+  private captureSelectionClip(area: ClipArea = "selection"): { clip: InkClip; duplicate: boolean } | undefined {
     if (!this.documentState || !this.board) return undefined;
-    const strokes = this.board.selectedStrokesSnapshot();
-    if (!strokes.length) {
-      this.status(t("ink.pi.statusNoSelection"), false);
-      return undefined;
-    }
-    if (strokes.length > 5000) {
-      this.status(t("ink.pi.clipLimit"), true);
+    const strokes = this.board.clipStrokes(area);
+    if (!strokes.length || strokes.length > 5000) {
+      const message = t(strokes.length ? "ink.pi.clipLimit" : area === "selection" ? "ink.pi.statusNoSelection" : "ink.pi.emptyArea");
+      this.piDock?.setFeedback(message);
+      this.status(message, true);
       return undefined;
     }
     const pageIndex = Math.max(1, this.documentState.pages.findIndex(page => page.id === this.currentPage) + 1);
@@ -1756,8 +1758,8 @@ export class DesktopInkWorkspace {
     return this.clipStore.add(clip);
   }
 
-  private stageSelectionToPi(): boolean {
-    const added = this.captureSelectionClip();
+  private stageSelectionToPi(area: ClipArea = "selection"): boolean {
+    const added = this.captureSelectionClip(area);
     if (!added) return false;
     this.piDock?.pulseReceived();
     const msg = added.duplicate ? t("ink.pi.statusDuplicate") : t("ink.pi.statusStaged", { count: this.clipStore.count() });

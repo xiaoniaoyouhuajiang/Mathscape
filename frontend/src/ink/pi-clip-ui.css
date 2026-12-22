@@ -402,7 +402,8 @@ button.ink-pi-badge:hover:not(:disabled) {
   box-shadow: var(--pi-shadow);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  overflow: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   pointer-events: auto;
 }
 
@@ -480,6 +481,19 @@ button.ink-pi-ghost-btn[hidden] {
   display: none;
 }
 
+button[data-action="select-band"] { min-width: 5em; }
+.ink-pi-capture {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 11px 0;
+  font-size: 12px;
+  color: var(--pi-text-muted);
+}
+
+.ink-pi-capture button { min-height: 32px; }
 .ink-pi-clip-list {
   display: flex;
   flex-direction: column;

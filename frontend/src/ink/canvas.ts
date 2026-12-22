@@ -4,6 +4,7 @@ import { cornerDirections, cornerScale } from "./transform-math";
 import { t } from "../i18n/core";
 import { lassoSelects, selectionBox, type SelectionShape } from "./lasso";
 
+export type ClipArea = "selection" | "page" | "viewport";
 export type InkTool = "pen" | "erase" | "partial_erase" | "select";
 export interface InkCanvasOptions {
   document: () => InkDocument;
@@ -23,6 +24,7 @@ export interface InkCanvasOptions {
   onPartialErase: (sourceStrokeId: string, fragments: InkStroke[]) => void;
   onTransform: (strokeIds: string[], matrix: InkTransform) => void;
   selectionShape?: () => SelectionShape;
+  onCollect?: () => boolean;
   onBandStart?: (active: boolean) => void;
   onSelection: (strokeIds: string[]) => void;
   onViewportChange?: () => void;
@@ -271,6 +273,14 @@ export class InkCanvas {
     if (!this.selected.size) return [];
     return this.visible().filter(stroke => this.selected.has(stroke.id));
   }
+  /** Snapshot references only. Leave the editing selection and history intact. */
+  clipStrokes(area: ClipArea): InkStroke[] {
+    if (area === "selection") return this.selectedStrokesSnapshot();
+    if (area === "page") return this.visible();
+    const viewport = selectionBox(this.world({ x: 0, y: 0 }), this.world({ x: this.width, y: this.height }));
+    return this.visible().filter(stroke => lassoSelects(stroke.points, viewport));
+  }
+
   /** Bounding box of the current selection in host CSS pixels (including 10px frame padding). */
   selectionHostRect(): { left: number; top: number; right: number; bottom: number; width: number; height: number } | undefined {
     if (this.options.tool() !== "select" || !this.selected.size || this.transform || this.lasso.length) return undefined;
@@ -773,11 +783,13 @@ export class InkCanvas {
         return;
       }
       this.clearBand();
+      this.options.onMessage(t("ink.pi.bandReady"));
     }
     if (this.lasso.length < 3) return;
     const ids = this.lassoHits();
     this.selected = new Set(ids);
     this.options.onSelection(ids);
+    if (ids.length && this.options.onCollect?.()) this.setSelection([]);
   }
   /** True while a pointer is drawing, erasing, lassoing or transforming. */
   gestureActive(): boolean { return this.activePointer !== undefined; }
