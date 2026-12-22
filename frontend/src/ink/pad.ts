@@ -1,3 +1,5 @@
+import { InkClipboard } from "./clipboard";
+import { paperOf } from "./paper";
 import { InkCanvas,type CanvasMetrics,type InkTool } from "./canvas";
 import { appendInk,encodeInk,inkId,inkMetadata,normalizeInkTitle,INK_TITLE_MAX,parseInkDocument,projectInk,type InkDocument,type InkStroke,type InkBrush,type CaptureSegment,type InkPage,type InkProjection } from "./model";
 import { formatPadDraftLabel,reconcilePadDrafts,type PadDraftSummary } from "./pad-drafts";
@@ -48,6 +50,8 @@ class InkPad {
   private selectionTools!: SelectionTools;
   private tool:InkTool="pen";
   private board:InkCanvas|undefined;
+  private paperClipboard = false;
+  private readonly clipboard = new InkClipboard(() => this.board);
   private palette:InkPalette|undefined;
   private readonly clipStore=new InkClipTrayStore(PAD_CLIPS_KEY);
   private piDock:InkPiDock|undefined;
@@ -83,7 +87,7 @@ class InkPad {
     root.innerHTML=`<main class="lab-pad"><header class="pad-header"><div class="pad-title"><span class="lab-mark">M</span><strong id="pad-title">Mathscape InkPad</strong><button id="pad-rename" type="button" class="pad-rename-button" title="修改手稿标题">改名</button><span class="lab-badge">P3</span></div><span id="pad-connection" role="status">正在准备本机存储…</span></header>
       <form id="pad-rename-form" class="pad-rename" hidden><input id="pad-rename-input" maxlength="${INK_TITLE_MAX}" aria-label="手稿标题" placeholder="留空恢复自动标题" autocomplete="off"><button id="pad-rename-save" type="submit">保存标题</button><button id="pad-rename-cancel" type="button">取消</button></form>
       <div id="pad-title-choice" class="pad-rename" role="group" aria-label="标题冲突" hidden><span id="pad-title-choice-text"></span><button id="pad-title-theirs" type="button"></button><button id="pad-title-mine" type="button"></button></div>
-      <nav class="ink-toolbar" aria-label="书写工具"><div class="ink-tool-group"><button id="pad-pen" class="is-active">笔</button><button id="pad-select">套索选择</button><button id="pad-erase">整笔擦除</button><button id="pad-partial_erase">局部擦除</button><button id="pad-undo">撤销</button><button id="pad-redo">重做</button><button id="pad-delete-selection" disabled title="删除套索选中的笔迹，可撤销">删除所选</button><button id="pad-restyle" disabled title="把选中笔迹改成当前颜色，可撤销">改颜色</button></div>
+      <nav class="ink-toolbar" aria-label="书写工具"><div class="ink-tool-group"><button id="pad-pen" class="is-active">笔</button><button id="pad-select">套索选择</button><button id="pad-erase">整笔擦除</button><button id="pad-partial_erase">局部擦除</button><button id="pad-undo">撤销</button><button id="pad-redo">重做</button></div>
       <div class="ink-tool-group"><span id="pad-palette-host"></span><label class="ink-control">笔宽<input id="pad-width" type="range" min="1" max="16" step="0.5" value="4"></label><label class="ink-control"><input id="pad-finger" type="checkbox">手指书写</label></div>
       <div class="ink-tool-group"><select id="pad-page" aria-label="页面"></select><button id="pad-add-page">新增页面</button><button id="pad-zoom-out" aria-label="缩小">−</button><button id="pad-fit">整页</button><button id="pad-zoom-in" aria-label="放大">＋</button></div></nav>
       <details id="pad-problem-card" class="pad-problem-card" hidden>
@@ -96,7 +100,8 @@ class InkPad {
       <section id="pad-board" class="ink-board" aria-label="平板画板"></section>
       <footer class="pad-footer"><div class="pad-save-state"><span id="pad-local-status">尚未打开手稿</span><span id="pad-desktop-status">尚未连接电脑</span></div><div class="ink-file-actions"><button id="pad-sync">立即同步</button><button id="pad-snapshot">保存快照</button><button id="pad-export">导出恢复草稿</button><button id="pad-png">导出 PNG</button><button id="pad-retry">重试连接</button><select id="pad-drafts" aria-label="最近手稿"></select><button id="pad-clean-stale" type="button" class="pad-clean-stale" hidden title="仅清理已完全同步且失去写入权的旧缓存，绝不删除任何未同步笔迹">清理旧缓存</button></div><p id="pad-status" class="lab-status" role="status">请使用 Mathscape 中展示的二维码配对。</p><details class="ink-diagnostics"><summary>输入与恢复诊断</summary><div id="pad-diagnostics"></div></details></footer></main>`;
     // N3.0: shared presets + custom colour; the tablet remembers its own choice.
-    this.palette=createInkPalette({storageKey:PAD_COLOR_KEY,idPrefix:"pad"});element("#pad-palette-host").replaceWith(this.palette.element);
+    this.palette=createInkPalette({storageKey:PAD_COLOR_KEY,idPrefix:"pad",onPaper:paper=>{if(this.paperClipboard)this.commit({kind:"paper",...paper});this.summary();}});element("#pad-palette-host").replaceWith(this.palette.element);
+    element("#pad-redo").after(this.clipboard.button);
     this.recovery = new PadRecoveryPanel(element(".pad-footer"));
     this.initPiWidgets();
     this.events();this.controls();this.initProblemCard();
@@ -166,6 +171,7 @@ class InkPad {
     this.pending = pending.length;
     this.fenceCode = this.startupIssue ?? reason;
     this.fenced = !!this.fenceCode;
+    this.paperClipboard = !!draft.paper_clipboard;
     this.mount(parseInkDocument(draft.document),draft.page_id);
     this.summary();
   }
@@ -189,9 +195,10 @@ class InkPad {
     form.onsubmit=event=>{event.preventDefault();void this.requestRename(input.value);};
     for(const tool of ["pen","select","erase","partial_erase"] as const)element<HTMLButtonElement>("#pad-"+tool).onclick=()=>{this.setTool(tool);};
     // N3.0: delete the lasso selection with one multi-stroke erase (one undo restores it).
-    element<HTMLButtonElement>("#pad-delete-selection").onclick=()=>{if(!this.document||this.fenced||this.tool!=="select")return;this.board?.deleteSelection();this.summary();};
-    // N3a: one restyle command for the whole selection (one undo restores).
-    element<HTMLButtonElement>("#pad-restyle").onclick=()=>{if(!this.document||this.fenced||this.tool!=="select"||!this.board?.selectionCount())return;const ids=this.board.selectedIds();const color=this.palette?.value()??INK_DEFAULT_COLOR;this.commit({kind:"restyle",stroke_ids:ids,color});this.board.setSelection(ids);this.summary();};
+    window.addEventListener("keydown", event => {
+      if (!this.document || isTypingTarget(event.target) || document.querySelector('[role="dialog"]:not([hidden])')) return;
+      if (this.clipboard.shortcut(event)) event.preventDefault();
+    });
     window.addEventListener("keydown",event=>{if(!isDeleteKey(event)||isTypingTarget(event.target)||!this.document||this.fenced||this.tool!=="select"||!this.board?.selectionCount())return;event.preventDefault();this.board.deleteSelection();this.summary();});
     for(const kind of ["undo","redo"] as const)element<HTMLButtonElement>("#pad-"+kind).onclick=()=>{if(!this.document||this.fenced)return;this.board?.resetTransientInteraction();const target=projectInk(this.document)[kind].at(-1);if(target)this.commit({kind,target_command_id:target});};
     element<HTMLButtonElement>("#pad-add-page").onclick=()=>{if(!this.document||this.fenced)return;this.board?.resetTransientInteraction();const page:InkPage={id:inkId(),width:1200,height:1600};this.document.pages.push(page);this.commit({kind:"page_add",page});this.page=page.id;this.pages();this.board?.setSelection([]);this.board?.fit();};
@@ -278,6 +285,8 @@ class InkPad {
       getSelectionCount:()=>this.board?.selectionCount()??0,
       isReadOnly:()=>this.fenced,
       isVisible:()=>Boolean(this.document&&this.board&&this.tool==="select"&&!this.gestureActive),
+      onCopy: cut => this.clipboard.copy(cut),
+      isDark: () => !!this.document && paperOf(this.document).dark,
       getCurrentColor:()=>this.palette?.value()??INK_DEFAULT_COLOR,
       getSendPostureLabel:()=>postureLabel(this.piDock?.getPosture()??"feynman_align"),
       onStageToPi:()=>{this.stageSelectionToPi();},
@@ -325,6 +334,7 @@ class InkPad {
     }
     const pageIndex=Math.max(1,this.document.pages.findIndex(page=>page.id===this.page)+1);
     const clip=buildInkClip({
+      paper:paperOf(this.document),
       documentId:this.document.document_id,
       documentTitle:this.document.title,
       pageId:this.page,
@@ -379,8 +389,15 @@ class InkPad {
     if (this.document?.document_id !== document.document_id) this.selectionTools.stopCollecting();
     this.board?.dispose();this.gestureActive=false;this.lassoMenu?.hide();this.piDock?.setReceiving(false);this.document=document;this.page=document.pages.some(page=>page.id===pageId)?pageId!:document.pages[0].id;this.segment=undefined;
     if (this.binding) this.clipStore.bind(document, this.binding.key, () => void this.syncClips(), () => !!this.piDock?.composing());
+    this.clipboard.bind(location.origin);
     this.board=new InkCanvas(element("#pad-board"),{document:()=>this.document!,page:()=>this.document!.pages.find(page=>page.id===this.page)!,segmentId:()=>this.segmentId(),brush:()=>this.brush(),tool:()=>this.tool,fingerWriting:()=>element<HTMLInputElement>("#pad-finger").checked,readOnly:this.fenced,refitOnResize:true,
       onCollect: () => this.selectionTools.collecting && this.stageSelectionToPi(),
+      clipboard: this.clipboard,
+      writable: () => this.paperClipboard && !this.fenced && !!this.binding && !!this.database,
+      onPaste: strokes => {
+        this.setTool("select");
+        this.commit({ kind: "paste", strokes });
+      },
       selectionShape: () => this.selectionTools.shape,
       onBandStart: active => this.selectionTools.markStart(active),
       onStroke:stroke=>this.commit({kind:"stroke",stroke}),onErase:stroke_ids=>this.commit({kind:"erase",stroke_ids}),onPartialErase:(source_stroke_id,fragments)=>this.commit(fragments.length?{kind:"partial_erase",source_stroke_id,fragments}:{kind:"erase",stroke_ids:[source_stroke_id]}),onTransform:(stroke_ids,matrix)=>this.commit({kind:"transform",stroke_ids,matrix}),onSelection:()=>{this.lassoMenu?.update();this.summary();},onViewportChange:()=>this.lassoMenu?.update(),onGestureChange:active=>{this.gestureActive=active;if(active)this.lassoMenu?.hide();else this.lassoMenu?.update();},onSelectionDragMove:(clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(hit);return hit;},onSelectionDragDrop:(_ids,clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(false);if(!hit)return false;this.stageSelectionToPi();return true;},onSelectionDragCancel:()=>{this.piDock?.setReceiving(false);},onMetrics:metrics=>{this.metrics=metrics;if(performance.now()-this.lastMetricsSummary>=100){this.lastMetricsSummary=performance.now();this.summary();}},onMessage:message=>this.message(message),onPreview:stroke=>this.transport?.preview(stroke)});
@@ -428,7 +445,7 @@ class InkPad {
     this.buffered.clear();
     this.persisted=true;
   }
-  private draft(document=this.document!,binding=this.binding!):PadDraft {return {key:binding.key,binding,document:{...inkMetadata(document),operations:document.operations},confirmed_head:this.confirmed,page_id:this.page,updated_at:new Date().toISOString()};}
+  private draft(document=this.document!,binding=this.binding!):PadDraft {return {paper_clipboard:this.paperClipboard,key:binding.key,binding,document:{...inkMetadata(document),operations:document.operations},confirmed_head:this.confirmed,page_id:this.page,updated_at:new Date().toISOString()};}
   private commit(command:Parameters<typeof appendInk>[1]):void {
     if(!this.document||!this.binding||!this.database||this.fenced)return;
     try{
@@ -576,6 +593,9 @@ class InkPad {
       (this.document && this.document.operations.length > Math.max(context.head_seq, pending.at(-1)?.operation.seq ?? 0))){
       throw new PadTransportError("sequence_conflict",t("ink.recovery.conflict"));
     }
+    if (!context.capabilities?.paper_clipboard && pending.some(item => ["paper", "paste"].includes(item.operation.kind))) {
+      throw new PadTransportError("protocol_mismatch", t("ink.edit.upgrade"));
+    }
     for(const item of pending){
       if(item.operation.seq<=context.head_seq){if(canonical(document.operations[item.operation.seq-1])!==canonical(item.operation))throw new PadTransportError("sequence_conflict","本机队列与电脑历史不一致，请导出恢复草稿。");}
       else {if(item.operation.seq!==document.operations.length+1)throw new PadTransportError("sequence_conflict","恢复队列有序号缺口，原内容将保持不变。");Object.assign(document,structuredClone(item.metadata));document.operations.push(structuredClone(item.operation));}
@@ -583,8 +603,9 @@ class InkPad {
     // Queued metadata carries the title from when it was written; the server's note wins (H1).
     document.title=context.note?.title??context.document.title;this.note=context.note;
     parseInkDocument(document);if(!current())return;
-    await this.database!.cache({...this.draft(document,binding),confirmed_head:context.head_seq});
+    await this.database!.cache({...this.draft(document,binding),paper_clipboard:!!context.capabilities?.paper_clipboard,confirmed_head:context.head_seq});
     if(!current())return;
+    this.paperClipboard = !!context.capabilities?.paper_clipboard;
     this.sharedTray = !!context.capabilities?.clip_tray;
     this.clipHeads = !!context.capabilities?.clip_heads;
     this.confirmed=context.head_seq;this.pending=pending.length;this.fenced=false;this.fenceCode=undefined;
@@ -965,7 +986,9 @@ class InkPad {
     this.showRecovery();
     if(!this.document)return;
     if(this.projection?.document!==this.document||this.projection.count!==this.document.operations.length)this.projection={document:this.document,count:this.document.operations.length,value:projectInk(this.document)};
-    const projection=this.projection.value;element<HTMLButtonElement>("#pad-undo").disabled=this.fenced||!projection.undo.length;element<HTMLButtonElement>("#pad-delete-selection").disabled=this.fenced||this.tool!=="select"||!this.board?.selectionCount();element<HTMLButtonElement>("#pad-restyle").disabled=this.fenced||this.tool!=="select"||!this.board?.selectionCount();element<HTMLButtonElement>("#pad-redo").disabled=this.fenced||!projection.redo.length;
+    this.clipboard.refresh();
+    this.palette?.setPaper(paperOf(this.document), this.fenced || !this.paperClipboard);
+    const projection=this.projection.value;element<HTMLButtonElement>("#pad-undo").disabled=this.fenced||!projection.undo.length;element<HTMLButtonElement>("#pad-redo").disabled=this.fenced||!projection.redo.length;
     this.lassoMenu?.update();
     element("#pad-local-status").textContent=this.persisted?`本机已保存 · 待同步 ${this.pending} 个操作`:`本机尚有 ${this.buffered.size} 个操作未保存`;
     element("#pad-desktop-status").textContent=`电脑已保存至 head ${this.confirmed}`;

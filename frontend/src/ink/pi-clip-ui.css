@@ -955,3 +955,29 @@ button.ink-pi-submit-btn:hover:not(:disabled) {
     transition: none;
   }
 }
+
+.ink-lasso-menu { max-width: calc(100% - 16px); box-sizing: border-box; }
+.ink-lasso-menu-row, .ink-lasso-swatches, .ink-palette { flex-wrap: wrap; }
+.ink-lasso-swatches input[type=color] { width: 32px; height: 30px; padding: 1px; }
+.ink-palette .ink-check-control { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.ink-paste-bar {
+  position: absolute;
+  z-index: 12;
+  inset: 10px auto auto 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--ms-surface, #f7faf9);
+  color: var(--ms-text, #22403a);
+  box-shadow: 0 2px 12px #0003;
+  font-size: 13px;
+  pointer-events: auto;
+}
+.ink-paste-bar button { min-height: 36px; padding: 4px 10px; border-radius: 7px; }
+.ink-paste-bar button[data-action=place] { background: #236357; color: white; }
+button[data-action=paste][hidden] { display: none; }
