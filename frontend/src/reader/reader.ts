@@ -35,6 +35,7 @@ import {
   type ShelfFilePreview,
 } from "../curation/api";
 import { openInkSnapshot } from "../ink/persistence";
+import { startInkCreateFromTarget, type InkLinkTargetRef } from "../ink/links";
 import { mountInkSnapshotReader, type InkReaderFocus } from "../ink/snapshot-reader";
 import "./reader.css";
 
@@ -42,6 +43,140 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = ""): HTML
   const result = document.createElement(tag);
   result.textContent = text;
   return result;
+}
+
+function safeStudyRich(text: string, inline = false): HTMLElement {
+  const node = element(inline ? "span" : "div");
+  node.className = "reader-study-banner-prose";
+  const md = markdownRenderer();
+  const tpl = document.createElement("template");
+  tpl.innerHTML = inline ? md.renderInline(text) : md.render(text);
+  for (const img of tpl.content.querySelectorAll("img")) img.replaceWith(img.alt);
+  for (const link of tpl.content.querySelectorAll("a")) {
+    const span = element("span", link.textContent ?? "");
+    link.replaceWith(span);
+  }
+  node.append(tpl.content);
+  return node;
+}
+
+/**
+ * In-flow, collapsible study-route banner mounted above reader content
+ * (0 px occlusion on both Markdown and PDF views).
+ */
+export function buildStudyContextBanner(ctx: ReaderStudyContext): HTMLElement {
+  const banner = element("aside");
+  banner.className = "reader-study-banner";
+  banner.setAttribute("role", "note");
+  banner.setAttribute("aria-label", t("route.banner.aria"));
+
+  const bar = element("div");
+  bar.className = "reader-study-banner-bar";
+
+  const lead = element("div");
+  lead.className = "reader-study-banner-lead";
+  const badgeText = ctx.stepNumber
+    ? (ctx.stepTotal
+      ? t("route.banner.stepOf", { number: ctx.stepNumber, total: ctx.stepTotal })
+      : t("route.step", { number: ctx.stepNumber }))
+    : t("route.title");
+  const pill = element("span", badgeText);
+  pill.className = "reader-study-banner-pill";
+  const title = element("span");
+  title.className = "reader-study-banner-title";
+  title.title = ctx.readingLabel;
+  title.append(safeStudyRich(ctx.readingLabel, true));
+  lead.append(pill, title);
+
+  const actions = element("div");
+  actions.className = "reader-study-banner-actions";
+
+  let expanded = false;
+  const body = element("div");
+  body.className = "reader-study-banner-body";
+  body.hidden = true;
+
+  const hasDetails = Boolean(
+    ctx.stepAction.trim() || ctx.stepCriterion?.trim() || ctx.stepNote?.trim() || ctx.routeGoal?.trim(),
+  );
+  if (hasDetails) {
+    const toggleBtn = element("button", t("route.banner.showGuide"));
+    toggleBtn.type = "button";
+    toggleBtn.className = "reader-study-banner-btn reader-study-banner-toggle";
+    toggleBtn.setAttribute("aria-expanded", "false");
+    toggleBtn.onclick = () => {
+      expanded = !expanded;
+      body.hidden = !expanded;
+      toggleBtn.setAttribute("aria-expanded", String(expanded));
+      toggleBtn.textContent = expanded ? t("route.banner.hideGuide") : t("route.banner.showGuide");
+    };
+    actions.append(toggleBtn);
+  }
+
+  const inkBtn = element("button", t("route.banner.newInk"));
+  inkBtn.type = "button";
+  inkBtn.className = "reader-study-banner-btn is-primary reader-study-banner-ink";
+  inkBtn.onclick = () => {
+    if (ctx.inkTarget) {
+      const rect = inkBtn.getBoundingClientRect();
+      startInkCreateFromTarget({
+        x: rect.left,
+        y: rect.bottom + 6,
+        target: ctx.inkTarget,
+        targetLabel: ctx.readingLabel,
+        excerpt: ctx.inkExcerpt,
+      });
+    } else {
+      eventBus.emit("open-ink-split-from-reader", { title: ctx.readingLabel });
+    }
+  };
+  actions.append(inkBtn);
+
+  const backBtn = element("button", t("route.banner.backToPi"));
+  backBtn.type = "button";
+  backBtn.className = "reader-study-banner-btn reader-study-banner-back";
+  backBtn.onclick = () => {
+    eventBus.emit("reopen-sandbox-dialogue", { tab: "inquiries", inquiryId: ctx.inquiryId ?? null });
+  };
+  actions.append(backBtn);
+
+  const closeBtn = element("button", "×");
+  closeBtn.type = "button";
+  closeBtn.className = "reader-study-banner-close";
+  closeBtn.title = t("route.banner.dismiss");
+  closeBtn.setAttribute("aria-label", t("route.banner.dismiss"));
+  closeBtn.onclick = () => banner.remove();
+  actions.append(closeBtn);
+
+  bar.append(lead, actions);
+  banner.append(bar);
+
+  if (hasDetails) {
+    if (ctx.stepAction.trim()) {
+      body.append(safeStudyRich(ctx.stepAction));
+    }
+    if (ctx.stepCriterion?.trim()) {
+      const crit = element("div");
+      crit.className = "reader-study-banner-meta";
+      crit.append(element("strong", `${t("route.criteria")}：`), safeStudyRich(ctx.stepCriterion, true));
+      body.append(crit);
+    }
+    if (ctx.stepNote?.trim()) {
+      const note = element("blockquote");
+      note.className = "reader-study-banner-note";
+      note.textContent = `${t("route.note.label")}：${ctx.stepNote.trim()}`;
+      body.append(note);
+    }
+    if (ctx.routeGoal?.trim()) {
+      const goal = element("div");
+      goal.className = "reader-study-banner-meta";
+      goal.append(element("span", `${t("route.banner.goalPrefix")} `), safeStudyRich(ctx.routeGoal, true));
+      body.append(goal);
+    }
+    banner.append(body);
+  }
+
+  return banner;
 }
 
 export interface ReaderFocus {
@@ -71,6 +206,22 @@ export interface ReaderReturnTarget {
   label?: string;
 }
 
+/** Non-occluding, collapsible study-route context mounted above reader content. */
+export interface ReaderStudyContext {
+  stepNumber?: number;
+  stepTotal?: number;
+  routeGoal?: string;
+  readingLabel: string;
+  stepAction: string;
+  stepCriterion?: string;
+  stepNote?: string;
+  /** Ready-to-link target (Markdown block or SourceObject) for 1-click "新建手稿". */
+  inkTarget?: InkLinkTargetRef | null;
+  inkExcerpt?: string;
+  /** Inquiry id to focus when jumping back to 小π / 学习路线. */
+  inquiryId?: string | null;
+}
+
 export interface ReaderOpenOptions {
   focus?: ReaderFocus;
   /** Zero-based PDF page index used by provenance back-links. */
@@ -94,6 +245,8 @@ export interface ReaderOpenOptions {
   notice?: string;
   /** Technical cause behind `notice`, shown on hover only. */
   noticeDetail?: string;
+  /** Study-route guidance context rendered as a collapsible top banner (0 px occlusion). */
+  studyContext?: ReaderStudyContext;
 }
 
 interface ErrataPdfReferenceTarget {
@@ -302,10 +455,14 @@ export class ArtifactReader {
       closeBtn.className = "reader-close-overlay-btn";
       closeBtn.onclick = () => this.overlayCloseHandler?.();
       headerRow.append(heading, closeBtn);
-      mainPane.append(headerRow, status);
+      mainPane.append(headerRow);
     } else {
-      mainPane.append(heading, status);
+      mainPane.append(heading);
     }
+    if (options.studyContext) {
+      mainPane.append(buildStudyContextBanner(options.studyContext));
+    }
+    mainPane.append(status);
     this.host.append(mainPane);
     try {
       if (isCanonicalMarkdownId(id)) {
@@ -320,6 +477,7 @@ export class ArtifactReader {
             ...(fallback?.id === artifactId ? fallback.options : {}),
             focus: snapshotFocus,
             preferCanonical: false,
+            studyContext: options.studyContext ?? fallback?.options.studyContext,
             notice: t("reader.canonical.noPositionNotice"),
           });
         }
@@ -851,7 +1009,10 @@ export class ArtifactReader {
     this.snapshotFallback = fallback;
     const attempt = this.openCount + 1;
     try {
-      const opened = await this.open(canonical.id, canonical.title, { focus });
+      const opened = await this.open(canonical.id, canonical.title, {
+        focus,
+        studyContext: fallback.options.studyContext,
+      });
       if (opened || this.openCount !== attempt || this.state !== "error") return opened;
       // The stitched view could not be read (e.g. another segment's file is
       // missing); the snapshot the reader asked for is still readable.

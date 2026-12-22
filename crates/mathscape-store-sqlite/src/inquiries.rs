@@ -417,9 +417,33 @@ pub(crate) fn get_inquiry(
     )
 }
 
-/// A parent must exist, be a top-level inquiry (strict 2-level hierarchy:
-/// umbrella -> sub-inquiry), and must not make the inquiry its own ancestor.
-/// Likewise, an inquiry that already owns sub-inquiries cannot be reparented.
+/// Maximum allowed inquiry nesting depth (0 = root, 1 = sub-inquiry, 2 = leaf
+/// sub-inquiry — i.e., at most 3 levels: root -> stage -> focused blocker).
+pub const MAX_INQUIRY_DEPTH: usize = 2;
+
+fn subtree_height(connection: &Connection, inquiry_id: &str) -> Result<usize, SqliteStoreError> {
+    let mut stmt = connection.prepare("SELECT inquiry_id FROM inquiries WHERE parent_id = ?1")?;
+    let children: Vec<String> = stmt
+        .query_map([inquiry_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut best = 0;
+    for child in children {
+        let mut child_stmt =
+            connection.prepare("SELECT inquiry_id FROM inquiries WHERE parent_id = ?1")?;
+        let grandchildren: Vec<String> = child_stmt
+            .query_map([&child], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let h = if grandchildren.is_empty() { 1 } else { 2 };
+        if h > best {
+            best = h;
+        }
+    }
+    Ok(best)
+}
+
+/// A parent must exist, must not make the inquiry its own ancestor, and the
+/// resulting tree depth (ancestor count + 1 + subtree height) must stay within
+/// 3 levels (depth 0 -> 1 -> 2).
 fn check_parent(
     connection: &Connection,
     inquiry_id: &str,
@@ -431,29 +455,38 @@ fn check_parent(
     if parent_id == inquiry_id {
         return Err(invariant("an inquiry cannot be its own ancestor"));
     }
-    let parent_parent: Option<String> = connection
-        .query_row(
-            "SELECT parent_id FROM inquiries WHERE inquiry_id = ?1",
-            [parent_id],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .ok_or_else(|| invariant(format!("parent inquiry {parent_id} does not exist")))?;
-    if parent_parent.is_some() {
-        return Err(invariant(
-            "a sub-inquiry cannot have sub-inquiries; attach it to the top-level inquiry instead",
-        ));
+    // Walk up from `parent_id` to find its depth and check for cycles.
+    let mut cursor = parent_id.to_owned();
+    let mut parent_depth: usize = 0;
+    loop {
+        let next_parent: Option<String> = connection
+            .query_row(
+                "SELECT parent_id FROM inquiries WHERE inquiry_id = ?1",
+                [&cursor],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .ok_or_else(|| invariant(format!("parent inquiry {cursor} does not exist")))?;
+        match next_parent {
+            None => break,
+            Some(ancestor) => {
+                if ancestor == inquiry_id {
+                    return Err(invariant("an inquiry cannot be its own ancestor"));
+                }
+                parent_depth += 1;
+                if parent_depth >= MAX_INQUIRY_DEPTH {
+                    return Err(invariant(
+                        "inquiries support at most 3 levels (root -> sub-inquiry -> leaf); attach to a higher inquiry instead",
+                    ));
+                }
+                cursor = ancestor;
+            }
+        }
     }
-    let has_children: Option<i64> = connection
-        .query_row(
-            "SELECT 1 FROM inquiries WHERE parent_id = ?1 LIMIT 1",
-            [inquiry_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if has_children.is_some() {
+    let height = subtree_height(connection, inquiry_id)?;
+    if parent_depth + 1 + height > MAX_INQUIRY_DEPTH {
         return Err(invariant(
-            "an inquiry with sub-inquiries cannot become a sub-inquiry",
+            "reparenting this inquiry would exceed the 3-level nesting limit",
         ));
     }
     Ok(())

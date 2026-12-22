@@ -2796,12 +2796,12 @@ fn sub_inquiry_two_level_cap_effective_mounts_and_parent_resolution() {
         .unwrap();
     assert_eq!(child.parent_id.as_deref(), Some(parent.inquiry_id.as_str()));
 
-    // D20: strict 2-level cap — grandchild rejected.
-    let err = store
+    // 3-level cap (root -> child -> grandchild): level 3 succeeds, level 4 rejected.
+    let grandchild = store
         .create_inquiry(
             "mathscape:inquiry/grandchild",
             &NewInquiry {
-                text: "孙问题不允许".into(),
+                text: "第三层具体数学卡点（有限维前提）".into(),
                 refined_text: None,
                 mode: InquiryMode::Unblock,
                 parent_id: Some(child.inquiry_id.clone()),
@@ -2810,10 +2810,29 @@ fn sub_inquiry_two_level_cap_effective_mounts_and_parent_resolution() {
             "mathscape-desktop-user",
             "t4",
         )
+        .unwrap();
+    assert_eq!(
+        grandchild.parent_id.as_deref(),
+        Some(child.inquiry_id.as_str())
+    );
+
+    let err = store
+        .create_inquiry(
+            "mathscape:inquiry/great-grandchild",
+            &NewInquiry {
+                text: "第四层不允许".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: Some(grandchild.inquiry_id.clone()),
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "t4b",
+        )
         .unwrap_err();
     assert!(matches!(err, SqliteStoreError::InquiryInvariant(_)));
 
-    // D20: an inquiry that already owns children cannot be reparented.
+    // Reparenting `parent` (height 2 because it owns `grandchild`) under `other_top` exceeds 3 levels.
     let reparent_err = store
         .update_inquiry(
             &InquiryUpdate {
@@ -2860,6 +2879,14 @@ fn sub_inquiry_two_level_cap_effective_mounts_and_parent_resolution() {
     assert_eq!(effective.len(), 2);
     assert_eq!(effective[0].inquiry_id, child.inquiry_id);
     assert_eq!(effective[1].inquiry_id, parent.inquiry_id);
+
+    // Grandchild inherits mounted roots along the entire ancestor chain (child + root).
+    let effective_grand = store
+        .list_effective_inquiry_mounted_roots(&grandchild.inquiry_id)
+        .unwrap();
+    assert_eq!(effective_grand.len(), 2);
+    assert_eq!(effective_grand[0].inquiry_id, child.inquiry_id);
+    assert_eq!(effective_grand[1].inquiry_id, parent.inquiry_id);
 
     // D22: parent cannot resolve before child is answered; once child is answered,
     // parent can resolve backed by child's understood receipt, and child's receipt stays guarded.

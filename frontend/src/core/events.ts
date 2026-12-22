@@ -1,4 +1,4 @@
-import type { ReaderFocus, ReaderReturnTarget } from "../reader/reader";
+import type { ReaderFocus, ReaderReturnTarget, ReaderStudyContext } from "../reader/reader";
 import type { PatchReviewMode } from "../reader/selection";
 import type { DiscoveryOutcome, ReviewRunMeta } from "../review/types";
 import type { WorkspaceSettings } from "../workspace-settings";
@@ -16,6 +16,8 @@ export interface OpenSourceDetail {
   returnTo?: ReaderReturnTarget;
   patchRunId?: string;
   patchMode?: PatchReviewMode;
+  preferCanonical?: boolean;
+  studyContext?: ReaderStudyContext;
   refreshMap?: boolean;
 }
 
@@ -57,6 +59,14 @@ export interface MathscapeEventMap {
   "open-ink-link-target": { link: InkNoteLink };
   /** N3c: toggle or set side-by-side reading (reader | 手稿). */
   "ink-split-toggle": { enabled?: boolean } | void;
+  /** Open the ink workspace in side-by-side split keeping the current reader document on the left. */
+  "open-ink-split-from-reader": { title?: string } | void;
+  /** Collapse the sandbox dialogue dock into its floating handle (e.g. when opening a reading). */
+  "collapse-sandbox-dialogue": void;
+  /** Reopen the sandbox dialogue dock from its floating handle (e.g. from the reader's study banner). */
+  "reopen-sandbox-dialogue": { tab?: "dialogue" | "inquiries"; inquiryId?: string | null } | void;
+  /** An inquiry was created or updated outside the dock (e.g. from the ink workspace). */
+  "inquiries-changed": { focusInquiryId?: string | null; source?: "dock" | "ink" } | void;
   /** N3d: open the workspace search panel (⌘K / Ctrl+K, 搜索 buttons). */
   "open-workspace-search": { query?: string } | void;
   "open-review": OpenReviewDetail;

@@ -112,5 +112,11 @@ fn optional_guidance_roundtrips_alongside_old_steps() {
     route.steps[0].readings[1].gap_reason = Some("Unregistered".into());
     db.save_study_route("guidance", &route).unwrap();
     route.revision = 1;
-    assert_eq!(db.study_routes(&route.inquiry_id).unwrap(), vec![route]);
+    assert_eq!(
+        db.study_routes(&route.inquiry_id).unwrap(),
+        vec![route.clone()]
+    );
+    assert!(db.delete_study_route(&route.id, &route.inquiry_id).unwrap());
+    assert!(db.study_routes(&route.inquiry_id).unwrap().is_empty());
+    assert!(!db.delete_study_route(&route.id, &route.inquiry_id).unwrap());
 }

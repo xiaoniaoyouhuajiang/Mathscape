@@ -219,4 +219,38 @@ impl SqliteArtifactStore {
         tx.commit()?;
         Ok(())
     }
+
+    /// Removes a learner-owned study route and its write ledger rows.
+    pub fn delete_study_route(
+        &mut self,
+        route_id: &str,
+        inquiry_id: &str,
+    ) -> Result<bool, SqliteStoreError> {
+        if !present(route_id) || !present(inquiry_id) {
+            return Err(invariant("invalid study route delete arguments"));
+        }
+        let tx = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let exists: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM study_routes WHERE route_id=?1 AND inquiry_id=?2",
+                params![route_id, inquiry_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Ok(false);
+        }
+        tx.execute(
+            "DELETE FROM study_route_writes WHERE route_id=?1",
+            [route_id],
+        )?;
+        let n = tx.execute(
+            "DELETE FROM study_routes WHERE route_id=?1 AND inquiry_id=?2",
+            params![route_id, inquiry_id],
+        )?;
+        tx.commit()?;
+        Ok(n > 0)
+    }
 }

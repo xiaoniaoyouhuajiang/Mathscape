@@ -39,11 +39,12 @@ import {
   type InquiryStatus, type InquiryView, type ReceiptForm, type ReceiptUpdate, type SelfAssessment,
 } from "./api";
 import {
-  GROUP_FORMS, RECEIPT_GROUPS, assessmentLabel, canResolve, childrenOf, coverState, coverableObjects, focusCapsuleParts, formLabel, groupLabel, groupOf, isCodeForm,
+  GROUP_FORMS, MAX_INQUIRY_DEPTH, RECEIPT_GROUPS, ancestorsOf, assessmentLabel, canResolve, childrenOf, coverState, coverableObjects, depthOf, focusCapsuleParts, formLabel, groupLabel, groupOf, inquiryBreadcrumb, isCodeForm,
   lensObjects, lensScopeViews, modeHint, modeLabel, modeRequirement, parentOf, questionText, receiptCoveredObjects, receiptMarkdown, receiptSummary,
   statusLabel, subInquiryProgress, understoodReceipts,
   type ReceiptGroup,
 } from "./model";
+import { listInkDocuments, type StoredInkDocumentSummary } from "../ink/persistence";
 import { offerCard, RoutePanel } from "./route-panel";
 import { WorkingClaimPanel } from "./working-claim";
 import { newRoute, type RouteOffer } from "./study-route";
@@ -107,6 +108,12 @@ const FOCUS_KEY = "mathscape:inquiry-focus:";
 /** Fired on `capsule` whenever the focused question (or its board) changes. */
 export const INQUIRY_FOCUS_EVENT = "inquiry-focus-change";
 const SUMMARY_CHARS = 42;
+let lastFocusedInquiryId: string | null = null;
+
+/** Most recently focused inquiry id across the dock (for Ink -> Inquiry prefill). */
+export function getLastFocusedInquiryId(): string | null {
+  return lastFocusedInquiryId;
+}
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") => textElement(tag, className, text);
 
@@ -190,6 +197,13 @@ export class InquiryDock {
   private readonly browsedMountedFiles = new Map<string, Map<string, FreezeCandidate>>();
   private readonly subDraftMode = new Map<string, InquiryMode>();
   private readonly subDraftText = new Map<string, string>();
+  /** Persistent open/closed states for collapsible sections across re-renders. */
+  private readonly openShelfPickers = new Set<string>();
+  private readonly materialsOpenPref = new Map<string, boolean>();
+  private readonly experimentsOpenPref = new Map<string, boolean>();
+  /** Cached active ink documents for 「关联手稿」 chips and picker. */
+  private inkDocsCache: StoredInkDocumentSummary[] | null = null;
+  private inkPickerForInquiry: string | null = null;
   /** Unsent text of the new-question box, kept across re-renders. */
   private newText = "";
   /** Background updates wait for typing or a pending button click to finish. */
@@ -201,8 +215,16 @@ export class InquiryDock {
   routeSuggestion(offer: RouteOffer): HTMLElement | null {
     if (!this.investigationId) return null;
     const id = this.investigationId;
-    return offerCard(offer, id, index => {
-      if (this.investigationId === id) this.previewRoute(offer, index);
+    return offerCard(offer, id, {
+      focusedInquiryId: () => this.focused,
+      onAdopt: async (accepted, inquiryId, mode) => {
+        if (this.investigationId !== id || !this.routes) return "error";
+        return this.routes.adoptOffer(accepted, inquiryId, mode);
+      },
+      onPreview: index => {
+        if (this.investigationId === id) this.previewRoute(offer, index);
+      },
+      toast: this.toast,
     });
   }
 
@@ -275,6 +297,14 @@ export class InquiryDock {
       if (!this.isOpen && this.lensId === null) return;
       this.refresh();
     });
+    eventBus.on("inquiries-changed", detail => {
+      if (detail?.focusInquiryId) this.setFocus(detail.focusInquiryId, true);
+      if (detail?.source !== "dock" && this.investigationId) void this.reload();
+    });
+    eventBus.on("ink-notes-changed", () => {
+      this.inkDocsCache = null;
+      if (this.isOpen && this.expandedId) this.render();
+    });
     this.panel.addEventListener("focusout", () => this.flushAfterInteraction());
     this.claimBarSlot.addEventListener("focusout", () => this.flushAfterInteraction());
     // WebKit can focus the panel instead of a pressed button. Keep the target
@@ -326,14 +356,17 @@ export class InquiryDock {
     this.setFocus(inquiryId, pulse);
   }
 
-  /** Creates a user-owned sub-question (strict 2-level cap: attaches to top-level parent). */
+  /** Creates a user-owned sub-question (3-level cap: root -> stage -> focused leaf). */
   async createSubInquiry(question: string, parentInquiryId: string | null, explicitMode?: InquiryMode): Promise<boolean> {
     const trimmed = question.trim();
     if (!trimmed || !this.investigationId) return false;
-    const rawParent = parentInquiryId ? this.board?.inquiries.find(item => item.inquiry_id === parentInquiryId) : null;
-    const effectiveParentId = rawParent?.parent_id ?? parentInquiryId;
+    const all = this.board?.inquiries ?? [];
+    const rawParent = parentInquiryId ? all.find(item => item.inquiry_id === parentInquiryId) : null;
+    const effectiveParentId = rawParent && depthOf(all, rawParent) >= MAX_INQUIRY_DEPTH
+      ? (rawParent.parent_id ?? parentInquiryId)
+      : parentInquiryId;
     const effectiveParent = effectiveParentId
-      ? this.board?.inquiries.find(item => item.inquiry_id === effectiveParentId) ?? rawParent
+      ? all.find(item => item.inquiry_id === effectiveParentId) ?? rawParent
       : null;
     const mode = explicitMode ?? effectiveParent?.mode ?? this.mode;
     const ok = await this.run(() =>
@@ -389,7 +422,7 @@ export class InquiryDock {
       if (id) this.expandedId = id;
       this.render();
       if (id) this.inner.querySelector(".route-list")?.scrollIntoView({ block: "nearest" });
-    }) : null;
+    }, this.toast) : null;
     this.routes = panel;
     const claimsPanel: WorkingClaimPanel | null = investigationId ? new WorkingClaimPanel(investigationId, {
       onChanged: () => {
@@ -415,6 +448,7 @@ export class InquiryDock {
     this.setLens(null);
     this.resolving = null;
     this.focused = investigationId ? localStorage.getItem(FOCUS_KEY + investigationId) : null;
+    lastFocusedInquiryId = this.focused;
     this.extras.onCountChange?.(0);
     this.collapse(false);
     this.renderCapsule(false);
@@ -500,6 +534,7 @@ export class InquiryDock {
 
   private setFocus(inquiryId: string | null, pulse: boolean): void {
     this.focused = inquiryId;
+    lastFocusedInquiryId = inquiryId;
     if (this.investigationId) {
       if (inquiryId) localStorage.setItem(FOCUS_KEY + this.investigationId, inquiryId);
       else localStorage.removeItem(FOCUS_KEY + this.investigationId);
@@ -580,7 +615,8 @@ export class InquiryDock {
       capsule.setAttribute("role", "group");
       capsule.setAttribute("aria-label", t("inquiry.focus.label"));
       const main = button("", "inquiry-focus-main", () => void this.expand());
-      main.title = t("inquiry.focus.switch");
+      const fullTrail = inquiryBreadcrumb(view, this.board?.inquiries ?? []);
+      main.title = fullTrail ? `${fullTrail}\n${t("inquiry.focus.switch")}` : t("inquiry.focus.switch");
       main.append(el("span", "inquiry-focus-eyebrow", eyebrow));
       if (parentLabel) {
         main.append(
@@ -694,23 +730,30 @@ export class InquiryDock {
     section.append(el("div", "inquiry-inline-heading", t("inquiry.list.heading", { count: board.inquiries.length })));
     const byId = new Set(board.inquiries.map(item => item.inquiry_id));
     const topLevel = board.inquiries.filter(item => !item.parent_id || !byId.has(item.parent_id));
-    for (const inquiry of [...topLevel].reverse()) {
-      section.append(this.questionRow(inquiry, board.inquiries, false));
-      const children = childrenOf(board.inquiries, inquiry.inquiry_id);
-      if (children.length > 0) {
-        const subList = el("div", "inquiry-sublist");
+    const renderSubtree = (parent: InquiryView, depth: number): HTMLElement => {
+      const container = el("div", depth === 0 ? "inquiry-tree-node" : "inquiry-tree-branch");
+      container.append(this.questionRow(parent, board.inquiries, depth));
+      const children = childrenOf(board.inquiries, parent.inquiry_id);
+      if (children.length > 0 && depth < MAX_INQUIRY_DEPTH) {
+        const subList = el("div", `inquiry-sublist${depth >= 1 ? " is-depth-2" : ""}`);
         for (const child of children) {
-          subList.append(this.questionRow(child, board.inquiries, true));
+          subList.append(renderSubtree(child, depth + 1));
         }
-        section.append(subList);
+        container.append(subList);
       }
+      return container;
+    };
+    for (const inquiry of [...topLevel].reverse()) {
+      section.append(renderSubtree(inquiry, 0));
     }
     return section;
   }
 
-  private questionRow(inquiry: InquiryView, allInquiries: InquiryView[], isChild: boolean): HTMLElement {
-    const row = el("div", `inquiry-row status-${inquiry.status}${isChild ? " is-child" : ""}`);
+  private questionRow(inquiry: InquiryView, allInquiries: InquiryView[], depth: number): HTMLElement {
+    const isChild = depth > 0;
+    const row = el("div", `inquiry-row status-${inquiry.status}${isChild ? " is-child" : ""}${depth >= 2 ? " is-grandchild" : ""}`);
     row.dataset.inquiryId = inquiry.inquiry_id;
+    row.dataset.depth = String(depth);
     if (inquiry.parent_id) row.dataset.parentId = inquiry.parent_id;
     const focused = inquiry.inquiry_id === this.focused;
     row.classList.toggle("is-focused", focused);
@@ -725,7 +768,7 @@ export class InquiryDock {
       el("span", `inquiry-mode-chip mode-${inquiry.mode}`, modeLabel(inquiry.mode)),
       el("span", "inquiry-row-meta", `${statusLabel(inquiry.status)} · ${t("inquiry.field.servingShort", { count: inquiry.serving.length })}`),
     );
-    if (!isChild) {
+    if (depth < MAX_INQUIRY_DEPTH) {
       const prog = subInquiryProgress(allInquiries, inquiry.inquiry_id);
       if (prog.total > 0) {
         const badgeText = prog.answered > 0
@@ -749,11 +792,13 @@ export class InquiryDock {
   private questionDetails(inquiry: InquiryView): HTMLElement {
     const details = el("div", "inquiry-row-details");
     const all = this.board?.inquiries ?? [];
-    const parent = parentOf(all, inquiry);
+    const ancestors = ancestorsOf(all, inquiry);
+    const parent = ancestors[0] ?? null;
     if (parent) {
+      const trail = [...ancestors].reverse().map(a => summary(questionText(a))).join(" / ");
       const banner = el("div", "inquiry-parent-banner");
       banner.append(
-        el("span", "inquiry-parent-banner-text", t("inquiry.sub.parentBanner", { parent: summary(questionText(parent)) })),
+        el("span", "inquiry-parent-banner-text", t("inquiry.sub.parentBanner", { parent: trail })),
         button(t("inquiry.sub.backToParent"), "sandbox-btn sandbox-btn-quiet inquiry-parent-back", () => {
           this.expandedId = parent.inquiry_id;
           this.render();
@@ -826,7 +871,8 @@ export class InquiryDock {
     tools.append(lens, curate, mountBtn);
     details.append(tools);
     if (curating && this.curationDraft) details.append(this.curationForm(this.curationDraft));
-    if (!inquiry.parent_id) {
+    details.append(this.inkAnchorsSection(inquiry));
+    if (depthOf(all, inquiry) < MAX_INQUIRY_DEPTH) {
       details.append(this.subInquiriesSection(inquiry));
     }
     const mounted = this.mountedRootsSection(inquiry);
@@ -841,7 +887,122 @@ export class InquiryDock {
     return details;
   }
 
-  /** Sub-inquiry decomposition workbench (2-level cap, D20–D21). */
+  /** Clickable `ink_note` anchors (own + inherited from ancestors) + inline "+ 关联手稿" picker. */
+  private inkAnchorsSection(inquiry: InquiryView): HTMLElement {
+    const section = el("div", "inquiry-ink-anchors");
+    const inkAnchors = inquiry.anchors.filter(
+      (anchor): anchor is { kind: "ink_note"; document_id: string } => anchor.kind === "ink_note",
+    );
+    const seenInkIds = new Set(inkAnchors.map(a => a.document_id));
+    const inheritedInkAnchors: Array<{ document_id: string; parentLabel: string }> = [];
+    for (const ancestor of ancestorsOf(this.board?.inquiries ?? [], inquiry)) {
+      const parentLabel = questionText(ancestor);
+      for (const anchor of ancestor.anchors) {
+        if (anchor.kind !== "ink_note" || seenInkIds.has(anchor.document_id)) continue;
+        seenInkIds.add(anchor.document_id);
+        inheritedInkAnchors.push({ document_id: anchor.document_id, parentLabel });
+      }
+    }
+    const pickerOpen = this.inkPickerForInquiry === inquiry.inquiry_id;
+    if ((inkAnchors.length > 0 || inheritedInkAnchors.length > 0 || pickerOpen) && this.inkDocsCache === null) {
+      void listInkDocuments().then(docs => {
+        this.inkDocsCache = docs.filter(doc => !doc.trashed_at);
+        if (this.isOpen && this.expandedId === inquiry.inquiry_id) this.render();
+      }).catch(() => {
+        this.inkDocsCache = [];
+      });
+    }
+    const docs = this.inkDocsCache ?? [];
+    const titleOf = (documentId: string) =>
+      docs.find(d => d.document_id === documentId)?.title || documentId.slice(-10);
+
+    const row = el("div", "inquiry-ink-anchors-row");
+    if (inkAnchors.length > 0 || inheritedInkAnchors.length > 0) {
+      row.append(el("span", "inquiry-inline-label", t("inquiry.inkAnchors.heading")));
+      for (const anchor of inkAnchors) {
+        const pair = el("span", "inquiry-ink-anchor-pair");
+        const openBtn = button(`✍️ ${summary(titleOf(anchor.document_id))}`, "inquiry-ink-anchor-chip", () => {
+          this.collapse(false);
+          eventBus.emit("collapse-sandbox-dialogue");
+          eventBus.emit("open-ink-document", { documentId: anchor.document_id });
+        });
+        openBtn.title = t("inquiry.inkAnchors.openTitle");
+        openBtn.dataset.inkDocumentId = anchor.document_id;
+        const detachBtn = button("×", "inquiry-shelf-ref-remove", () => {
+          const next = inquiry.anchors.filter(
+            a => !(a.kind === "ink_note" && a.document_id === anchor.document_id),
+          );
+          void this.run(() => updateInquiry({ inquiry_id: inquiry.inquiry_id, anchors: next }, this.investigationId))
+            .then(ok => {
+              if (ok) {
+                eventBus.emit("inquiries-changed", { source: "dock" });
+                this.toast(t("inquiry.inkAnchors.detachedToast"), "success");
+              }
+            });
+        });
+        detachBtn.setAttribute("aria-label", titleOf(anchor.document_id));
+        pair.append(openBtn, detachBtn);
+        row.append(pair);
+      }
+      for (const inherited of inheritedInkAnchors) {
+        const openBtn = button(
+          `✍️ ${t("inquiry.receipt.sharedFromParent", { label: summary(titleOf(inherited.document_id)) })}`,
+          "inquiry-ink-anchor-chip is-inherited",
+          () => {
+            this.collapse(false);
+            eventBus.emit("collapse-sandbox-dialogue");
+            eventBus.emit("open-ink-document", { documentId: inherited.document_id });
+          },
+        );
+        openBtn.title = t("inquiry.inkAnchors.inheritedTitle", { parent: inherited.parentLabel });
+        openBtn.dataset.inkDocumentId = inherited.document_id;
+        row.append(openBtn);
+      }
+    }
+    const togglePicker = button(
+      t("inquiry.inkAnchors.attach"),
+      `sandbox-btn sandbox-btn-quiet inquiry-ink-attach-btn${pickerOpen ? " is-on" : ""}`,
+      () => {
+        this.inkPickerForInquiry = pickerOpen ? null : inquiry.inquiry_id;
+        this.inkDocsCache = null;
+        this.render();
+      },
+    );
+    togglePicker.setAttribute("aria-expanded", String(pickerOpen));
+    row.append(togglePicker);
+    section.append(row);
+
+    if (pickerOpen) {
+      const picker = el("div", "inquiry-ink-picker");
+      const anchoredIds = new Set(inkAnchors.map(a => a.document_id));
+      const candidates = docs.filter(d => !anchoredIds.has(d.document_id));
+      if (this.inkDocsCache === null) {
+        picker.append(el("span", "inquiry-inline-hint", t("route.pending")));
+      } else if (candidates.length === 0) {
+        picker.append(el("span", "inquiry-inline-hint", t("inquiry.inkAnchors.empty")));
+      } else {
+        for (const doc of candidates) {
+          const pick = button(`+ ${summary(doc.title)}`, "inquiry-cover-chip", () => {
+            const next = [...inquiry.anchors, { kind: "ink_note" as const, document_id: doc.document_id }];
+            void this.run(() => updateInquiry({ inquiry_id: inquiry.inquiry_id, anchors: next }, this.investigationId))
+              .then(ok => {
+                if (ok) {
+                  this.inkPickerForInquiry = null;
+                  eventBus.emit("inquiries-changed", { source: "dock" });
+                  this.toast(t("inquiry.inkAnchors.attachedToast"), "success");
+                }
+              });
+          });
+          pick.title = doc.title;
+          picker.append(pick);
+        }
+      }
+      section.append(picker);
+    }
+    return section;
+  }
+
+  /** Sub-inquiry decomposition workbench (3-level cap: root -> stage -> focused leaf). */
   private subInquiriesSection(parent: InquiryView): HTMLElement {
     const section = el("div", "inquiry-sub-section");
     const children = childrenOf(this.board?.inquiries ?? [], parent.inquiry_id);
@@ -1168,10 +1329,14 @@ export class InquiryDock {
     const total = sketches.length + scenes.length + sageProbes.length;
     if (total === 0) return null;
 
-    const section = el("div", "inquiry-sketches inquiry-experiments");
-    section.append(
-      el("div", "inquiry-inline-heading", t("inquiry.experiments.heading", { count: total })),
-    );
+    const section = el("details", "inquiry-sketches inquiry-experiments inquiry-collapsible-section");
+    const defaultOpen = total <= 2;
+    section.open = this.experimentsOpenPref.get(inquiry.inquiry_id) ?? defaultOpen;
+    section.ontoggle = () => {
+      if (section.isConnected) this.experimentsOpenPref.set(inquiry.inquiry_id, section.open);
+    };
+    const heading = el("summary", "inquiry-collapsible-summary", t("inquiry.experiments.collapseSummary", { count: total }));
+    section.append(heading);
     const list = el("ul", "inquiry-sketches-list");
 
     for (const sketch of sketches) {
@@ -1275,12 +1440,17 @@ export class InquiryDock {
     const dossier = materials.dossier ?? null;
     if (!indexPath && !dossier && items.length === 0) return null;
 
-    const section = el("div", "inquiry-materials");
+    const section = el("details", "inquiry-materials inquiry-collapsible-section");
+    const defaultOpen = items.length <= 2;
+    section.open = this.materialsOpenPref.get(inquiry.inquiry_id) ?? defaultOpen;
+    section.ontoggle = () => {
+      if (section.isConnected) this.materialsOpenPref.set(inquiry.inquiry_id, section.open);
+    };
     section.append(el(
-      "div",
-      "inquiry-inline-heading",
+      "summary",
+      "inquiry-collapsible-summary",
       items.length > 0
-        ? t("inquiry.materials.heading", { count: items.length })
+        ? t("inquiry.materials.collapseSummary", { count: items.length })
         : t("inquiry.materials.headingIndexOnly"),
     ));
 
@@ -1547,9 +1717,9 @@ export class InquiryDock {
   private availableShelfFiles(inquiry: InquiryView): Array<{ path: string; label: string }> {
     const out: Array<{ path: string; label: string }> = [];
     const seen = new Set<string>();
-    const collect = (source: InquiryView, sharedFromParent: boolean) => {
+    const collect = (source: InquiryView, sharedFromAncestor: boolean) => {
       const formatLabel = (raw: string) =>
-        sharedFromParent ? t("inquiry.receipt.sharedFromParent", { label: raw }) : raw;
+        sharedFromAncestor ? t("inquiry.receipt.sharedFromParent", { label: raw }) : raw;
       const indexPath = source.materials?.indexShelfPath;
       if (indexPath && !seen.has(indexPath)) {
         seen.add(indexPath);
@@ -1564,8 +1734,9 @@ export class InquiryDock {
       }
     };
     collect(inquiry, false);
-    const parent = parentOf(this.board?.inquiries ?? [], inquiry);
-    if (parent) collect(parent, true);
+    for (const ancestor of ancestorsOf(this.board?.inquiries ?? [], inquiry)) {
+      collect(ancestor, true);
+    }
     return out;
   }
 
@@ -1612,39 +1783,64 @@ export class InquiryDock {
     const shelfChoices = this.availableShelfFiles(inquiry);
     const citedPaths = receipt.referenced_shelf_paths ?? [];
     if (citedPaths.length > 0 || shelfChoices.length > 0) {
-      const shelfBox = el("div", "inquiry-receipt-shelf-refs");
-      for (const path of citedPaths) {
-        const label = shelfChoices.find(c => c.path === path)?.label || path.split("/").pop() || path;
-        const openChip = button(`📄 ${label}`, "inquiry-shelf-ref-chip", () => {
-          this.openShelfPreview(path, label);
-        });
-        openChip.dataset.shelfPath = path;
-        openChip.title = t("inquiry.receipt.openShelfRefTitle", { path });
-        shelfBox.append(openChip);
+      const shelfWrap = el("div", "inquiry-receipt-shelf-wrap");
+      if (citedPaths.length > 0) {
+        const citedRow = el("div", "inquiry-receipt-shelf-refs");
+        for (const path of citedPaths) {
+          const label = shelfChoices.find(c => c.path === path)?.label || path.split("/").pop() || path;
+          const pair = el("span", "inquiry-shelf-ref-pair");
+          const openChip = button(`📄 ${summary(label)}`, "inquiry-shelf-ref-chip", () => {
+            this.openShelfPreview(path, label);
+          });
+          openChip.dataset.shelfPath = path;
+          openChip.title = t("inquiry.receipt.openShelfRefTitle", { path });
+          const detach = button("×", "inquiry-shelf-ref-remove", () => {
+            const next = citedPaths.filter(p => p !== path);
+            void this.run(() => updateReceipt({ receipt_id: receipt.receipt_id, referenced_shelf_paths: next }, this.investigationId));
+          });
+          detach.title = path;
+          detach.setAttribute("aria-label", label);
+          pair.append(openChip, detach);
+          citedRow.append(pair);
+        }
+        shelfWrap.append(citedRow);
       }
       if (shelfChoices.length > 0) {
+        const pickerKey = `receipt:${receipt.receipt_id}`;
+        const picker = el("details", "inquiry-collapsible-picker");
+        picker.open = this.openShelfPickers.has(pickerKey);
+        picker.ontoggle = () => {
+          if (!picker.isConnected) return;
+          if (picker.open) this.openShelfPickers.add(pickerKey);
+          else this.openShelfPickers.delete(pickerKey);
+        };
+        picker.append(el(
+          "summary",
+          "inquiry-collapsible-picker-summary",
+          t("inquiry.receipt.shelfPickerSummary", { selected: citedPaths.length, total: shelfChoices.length }),
+        ));
+        const grid = el("div", "inquiry-receipt-shelf-refs");
         for (const choice of shelfChoices) {
           const on = citedPaths.includes(choice.path);
-          if (on) {
-            const detach = button("×", "inquiry-shelf-ref-remove", () => {
-              const next = citedPaths.filter(p => p !== choice.path);
+          const chip = button(
+            on ? `✓ ${summary(choice.label)}` : `+ ${summary(choice.label)}`,
+            `inquiry-cover-chip inquiry-shelf-ref-toggle${on ? " is-on" : ""}`,
+            () => {
+              const next = on
+                ? citedPaths.filter(p => p !== choice.path)
+                : [...citedPaths, choice.path];
               void this.run(() => updateReceipt({ receipt_id: receipt.receipt_id, referenced_shelf_paths: next }, this.investigationId));
-            });
-            detach.title = choice.path;
-            detach.setAttribute("aria-label", choice.label);
-            shelfBox.append(detach);
-          } else {
-            const addChip = button(`+ ${summary(choice.label)}`, "inquiry-cover-chip inquiry-shelf-ref-toggle", () => {
-              const next = [...citedPaths, choice.path];
-              void this.run(() => updateReceipt({ receipt_id: receipt.receipt_id, referenced_shelf_paths: next }, this.investigationId));
-            });
-            addChip.dataset.shelfPath = choice.path;
-            addChip.title = choice.path;
-            shelfBox.append(addChip);
-          }
+            },
+          );
+          chip.dataset.shelfPath = choice.path;
+          chip.setAttribute("aria-pressed", String(on));
+          chip.title = choice.path;
+          grid.append(chip);
         }
+        picker.append(grid);
+        shelfWrap.append(picker);
       }
-      card.append(this.labelled(t("inquiry.receipt.field.shelfRefs"), shelfBox));
+      card.append(this.labelled(t("inquiry.receipt.field.shelfRefs"), shelfWrap));
     }
 
     const actions = el("div", "inquiry-receipt-actions");
@@ -1778,6 +1974,19 @@ export class InquiryDock {
     form.append(text, el("p", "inquiry-inline-hint", t("inquiry.receipt.frozenHint")));
     const shelfChoices = this.availableShelfFiles(inquiry);
     if (shelfChoices.length > 0) {
+      const pickerKey = `draft:${inquiry.inquiry_id}`;
+      const picker = el("details", "inquiry-collapsible-picker");
+      picker.open = this.openShelfPickers.has(pickerKey) || shelfChoices.length <= 3;
+      picker.ontoggle = () => {
+        if (!picker.isConnected) return;
+        if (picker.open) this.openShelfPickers.add(pickerKey);
+        else this.openShelfPickers.delete(pickerKey);
+      };
+      picker.append(el(
+        "summary",
+        "inquiry-collapsible-picker-summary",
+        t("inquiry.receipt.shelfPickerSummary", { selected: draft.referencedShelfPaths.length, total: shelfChoices.length }),
+      ));
       const chips = el("div", "inquiry-receipt-covers");
       for (const choice of shelfChoices) {
         const on = draft.referencedShelfPaths.includes(choice.path);
@@ -1785,6 +1994,7 @@ export class InquiryDock {
           draft.referencedShelfPaths = on
             ? draft.referencedShelfPaths.filter(p => p !== choice.path)
             : [...draft.referencedShelfPaths, choice.path];
+          this.openShelfPickers.add(pickerKey);
           this.render();
         });
         chip.dataset.shelfPath = choice.path;
@@ -1792,7 +2002,8 @@ export class InquiryDock {
         chip.title = choice.path;
         chips.append(chip);
       }
-      form.append(this.labelled(t("inquiry.receipt.field.shelfRefsPick"), chips));
+      picker.append(chips);
+      form.append(this.labelled(t("inquiry.receipt.field.shelfRefsPick"), picker));
     }
     const footer = el("div", "inquiry-inline-row");
     footer.append(
@@ -1931,7 +2142,7 @@ export class InquiryDock {
       this.inner.querySelector<HTMLInputElement>(".inquiry-resolve-summary-input")?.focus();
     });
     action.disabled = !resolvable;
-    const needMsg = !inquiry.parent_id && prog.total > 0
+    const needMsg = prog.total > 0
       ? t("inquiry.resolve.needReceiptOrChild")
       : t("inquiry.resolve.needReceipt");
     if (!resolvable) action.title = needMsg;

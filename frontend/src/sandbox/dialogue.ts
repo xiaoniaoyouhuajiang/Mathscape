@@ -439,6 +439,19 @@ export class SandboxDialogueDock {
     eventBus.on("insert-agent-feedback", ({ text, accept }) => {
       if (this.insertFeedback(text)) accept();
     });
+    eventBus.on("collapse-sandbox-dialogue", () => {
+      if (!this.root.hidden && this.effectiveMode() === "floating") {
+        this.collapseToFloat();
+      }
+    });
+    eventBus.on("reopen-sandbox-dialogue", (detail) => {
+      if (this.root.hidden) this.expandFromFloat();
+      if (detail?.inquiryId) {
+        this.inquiries.focusInquiry(detail.inquiryId, true);
+        this.syncInquiryFocus();
+      }
+      if (detail?.tab) this.setTab(detail.tab);
+    });
     this.root = el("aside", "sandbox-dock");
     this.root.hidden = true;
     this.root.setAttribute("aria-label", "沙箱对话");

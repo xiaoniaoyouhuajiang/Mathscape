@@ -349,7 +349,10 @@ async function ensureSplitLeftPane(): Promise<void> {
   renderSplitEmpty(primary);
 }
 
-function setInkSplit(enabled: boolean, opts: { hint?: boolean; anchor?: ReaderScrollAnchor | null } = {}): void {
+function setInkSplit(
+  enabled: boolean,
+  opts: { hint?: boolean; anchor?: ReaderScrollAnchor | null; skipEnsureLeftPane?: boolean } = {},
+): void {
   if (enabled && window.innerWidth < INK_SPLIT_WINDOW_MIN) {
     shell.showToast(`窗口窄于 ${INK_SPLIT_WINDOW_MIN}px，暂无法并排阅读。`, "error");
     enabled = false;
@@ -357,7 +360,7 @@ function setInkSplit(enabled: boolean, opts: { hint?: boolean; anchor?: ReaderSc
   if (enabled === inkSplit) {
     if (enabled) {
       inkSplitHandle?.setEnabled(true);
-      void ensureSplitLeftPane();
+      if (!opts.skipEnsureLeftPane) void ensureSplitLeftPane();
     }
     return;
   }
@@ -375,8 +378,8 @@ function setInkSplit(enabled: boolean, opts: { hint?: boolean; anchor?: ReaderSc
     toggle.setAttribute("aria-pressed", String(enabled));
     toggle.textContent = enabled ? "退出并排" : "并排阅读";
   }
-  if (enabled) void ensureSplitLeftPane();
-  else {
+  if (enabled && !opts.skipEnsureLeftPane) void ensureSplitLeftPane();
+  else if (!enabled) {
     restoreReaderHome({ hide: true });
     hideSplitEmpty(el.inkSplitReader.querySelector("#ink-split-empty"));
   }
@@ -384,6 +387,37 @@ function setInkSplit(enabled: boolean, opts: { hint?: boolean; anchor?: ReaderSc
   if (!enabled && opts.hint) {
     shell.showToast("窗口过窄，已退出并排阅读。", "error");
   }
+}
+
+/**
+ * Ensures `#reader` lives in a visible container before opening a material
+ * (source artifact, shelf file, or mounted file). When single-pane Ink is open
+ * on a wide-enough window, enters side-by-side split view (left reader, right
+ * Ink) so handwriting is never interrupted; on narrow windows where split
+ * cannot fit, asks to close Ink first.
+ */
+async function ensureReaderHostVisibleForMaterial(): Promise<boolean> {
+  if (inkOpen) {
+    if (!inkSplit) {
+      if (window.innerWidth >= INK_SPLIT_WINDOW_MIN) {
+        setInkSplit(true, { skipEnsureLeftPane: true });
+      } else if (!await inkWorkspace.close()) {
+        return false;
+      }
+    }
+    if (inkSplit && inkOpen) {
+      placeReaderInSplit(true);
+      hideSplitEmpty(ensureSplitEmptyHost(el.inkSplitReader));
+      el.readerHost.hidden = false;
+      inkPaneFocused = false;
+      return true;
+    }
+  }
+  if (el.readerHost.parentElement !== readerHome) {
+    restoreReaderHome({ hide: false });
+  }
+  el.readerHost.hidden = false;
+  return true;
 }
 
 const closeInkWorkspace = () => {
@@ -609,6 +643,7 @@ inspectorController = new InspectorController(el.nodeDetail, {
   refreshSnapshot: () => loadSnapshot(),
   canFocus: (node) => graphController.canFocus(node),
   isFocusRoot: (nodeId) => graphController.getFocusRootId() === nodeId,
+  isStudyPostureActive: () => studyHud?.isActive() ?? false,
   getStudyStatus: (unitDomainId) => studyHud?.getUnitStudyStatus(unitDomainId) ?? null,
   onSetStudyStatus: async (unitDomainId, status) => {
     await studyHud?.setUnitStudyStatus(unitDomainId, status);
@@ -872,13 +907,7 @@ eventBus.on("open-ink-link-target", ({ link }) => {
 eventBus.on("open-source", (detail) => {
   void (async () => {
     if (detail.refreshMap) await loadSnapshot();
-    if (inkSplit && inkOpen) {
-      placeReaderInSplit(true);
-      hideSplitEmpty(ensureSplitEmptyHost(el.inkSplitReader));
-    } else if (el.readerHost.parentElement !== readerHome) {
-      restoreReaderHome({ hide: false });
-    }
-    el.readerHost.hidden = false;
+    if (!await ensureReaderHostVisibleForMaterial()) return;
     await reader.open(detail.artifactId, detail.title, {
       focus: detail.focus,
       pdfPageIndex: detail.pdfPageIndex,
@@ -887,21 +916,28 @@ eventBus.on("open-source", (detail) => {
       focusExcerpt: detail.focusExcerpt,
       returnTo: detail.returnTo,
       conversionId: detail.conversionId,
+      preferCanonical: detail.preferCanonical,
+      studyContext: detail.studyContext,
       patch: detail.patchRunId
         ? { runId: detail.patchRunId, mode: detail.patchMode ?? "workflow" }
         : undefined,
     });
   })();
 });
+eventBus.on("open-ink-split-from-reader", () => {
+  const readerWasOpen = !inkOpen && !el.readerHost.hidden && reader.hasContent();
+  const anchor = readerWasOpen ? captureReaderScrollAnchor() : null;
+  if (inkOpen) {
+    if (!inkSplit) setInkSplit(true, { anchor });
+    return;
+  }
+  showInkWorkspace({ enterSplitWithReader: readerWasOpen, anchor });
+  inkPaneFocused = true;
+  void inkWorkspace.open();
+});
 eventBus.on("open-shelf-file", (detail) => {
   void (async () => {
-    if (inkSplit && inkOpen) {
-      placeReaderInSplit(true);
-      hideSplitEmpty(ensureSplitEmptyHost(el.inkSplitReader));
-    } else if (el.readerHost.parentElement !== readerHome) {
-      restoreReaderHome({ hide: false });
-    }
-    el.readerHost.hidden = false;
+    if (!await ensureReaderHostVisibleForMaterial()) return;
     await reader.openShelfFile(detail.sandboxSessionId, detail.shelfPath, {
       title: detail.title,
       onRegistered: detail.onRegistered,
@@ -911,13 +947,7 @@ eventBus.on("open-shelf-file", (detail) => {
 });
 eventBus.on("open-mounted-file", (detail) => {
   void (async () => {
-    if (inkSplit && inkOpen) {
-      placeReaderInSplit(true);
-      hideSplitEmpty(ensureSplitEmptyHost(el.inkSplitReader));
-    } else if (el.readerHost.parentElement !== readerHome) {
-      restoreReaderHome({ hide: false });
-    }
-    el.readerHost.hidden = false;
+    if (!await ensureReaderHostVisibleForMaterial()) return;
     await reader.openMountedFile(
       detail.investigationId,
       detail.sandboxSessionId,

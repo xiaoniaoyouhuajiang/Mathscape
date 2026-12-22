@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  GROUP_FORMS, RECEIPT_GROUPS, canResolve, childrenOf, focusCapsuleParts, groupOf, lensObjects, modeHint, modeLabel,
+  GROUP_FORMS, MAX_INQUIRY_DEPTH, RECEIPT_GROUPS, ancestorsOf, canResolve, childrenOf, depthOf, descendantsOf, focusCapsuleParts, groupOf, inquiryBreadcrumb, lensObjects, modeHint, modeLabel,
   parentOf, receiptCoveredObjects, coverState, coverableObjects, modeRequirement, questionText, receiptMarkdown,
   receiptSummary, servesLines, subInquiryProgress, understoodReceipts,
 } from "../../src/inquiry/model";
@@ -158,5 +158,30 @@ describe("inquiry model", () => {
     // Focus capsule breadcrumbs.
     expect(focusCapsuleParts(parent, all)).toEqual({ parentLabel: null, label: "补充完整机器视觉项目下的理论基础" });
     expect(focusCapsuleParts(child1, all, 10)).toEqual({ parentLabel: "补充完整机器视觉项目…", label: "相机径向畸变标定" });
+
+    // 3-level hierarchy (root -> stage -> focused leaf) ancestry, depth, lens & resolution.
+    const leaf = {
+      inquiry_id: "q-leaf",
+      parent_id: "q-c2",
+      text: "有限维前提在正交分解中的作用",
+      refined_text: null,
+      status: "answered" as const,
+      serving: [cs("cs-leaf", ["u-leaf"])],
+      anchors: [],
+      receipts: [receipt({ receipt_id: "r-leaf", inquiry_id: "q-leaf", covered_objects: [{ object_id: "u-leaf", revision_id: "r1" }], self_assessment: "understood" })],
+    };
+    const threeLevel = [parent, child1, child2, leaf];
+    expect(MAX_INQUIRY_DEPTH).toBe(2);
+    expect(depthOf(threeLevel, parent)).toBe(0);
+    expect(depthOf(threeLevel, child2)).toBe(1);
+    expect(depthOf(threeLevel, leaf)).toBe(2);
+    expect(ancestorsOf(threeLevel, leaf).map(a => a.inquiry_id)).toEqual(["q-c2", "q-parent"]);
+    expect(descendantsOf(threeLevel, "q-parent").map(d => d.inquiry_id)).toEqual(["q-c1", "q-c2", "q-leaf"]);
+    expect(inquiryBreadcrumb(leaf, threeLevel)).toBe("补充完整机器视觉项目下的理论基础 / 特征检测视角 / 有限维前提在正交分解中的作用");
+    expect(canResolve(child2, threeLevel)).toBe(true);
+    expect(canResolve(parent, threeLevel)).toBe(true);
+    expect(lensObjects(parent, threeLevel)).toContain("u-leaf");
+    expect(lensObjects(child2, threeLevel).sort()).toEqual(["u-c2", "u-leaf"]);
+    expect(receiptCoveredObjects(parent, threeLevel).sort()).toEqual(["u-c1", "u-leaf"]);
   });
 });

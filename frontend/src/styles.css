@@ -1365,7 +1365,7 @@ code {
 /* N2 note links (§6): popovers shared by the reader, inspector and note page. */
 .ink-link-popover {
   position: fixed;
-  z-index: 30;
+  z-index: 70;
   display: grid;
   gap: 8px;
   width: min(360px, calc(100vw - 16px));
@@ -1382,8 +1382,50 @@ code {
 .ink-link-popover h3 { margin: 0; font-size: 14px; }
 .ink-link-popover label { display: grid; gap: 4px; }
 .ink-link-popover label.ink-check { display: flex; align-items: center; gap: 6px; }
-.ink-link-popover input[type="text"], .ink-link-popover input[type="search"], .ink-link-popover select {
-  padding: 6px 8px; border: 1px solid var(--ms-control-border); border-radius: 6px; color: inherit; background: var(--ms-control);
+.ink-link-popover input[type="text"], .ink-link-popover input[type="search"], .ink-link-popover select, .ink-link-popover textarea {
+  padding: 6px 8px; border: 1px solid var(--ms-control-border); border-radius: 6px; color: inherit; background: var(--ms-control); font: inherit; resize: vertical;
+}
+.ink-inquiry-chip {
+  border-color: color-mix(in srgb, var(--ms-accent) 45%, var(--ms-border));
+}
+.ink-popover-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 2px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 7px;
+  background: var(--ms-control);
+}
+.ink-popover-tab {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ms-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.ink-popover-tab.is-active {
+  background: var(--ms-panel-raised);
+  color: var(--ms-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+.ink-inquiry-pick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ink-inquiry-pick-row.is-linked {
+  border-color: color-mix(in srgb, var(--ms-accent) 55%, var(--ms-control-border));
+  background: color-mix(in srgb, var(--ms-accent) 10%, var(--ms-control));
+}
+.ink-inquiry-pick-badge {
+  flex: none;
+  font-size: 11px;
+  color: var(--ms-accent);
 }
 .ink-link-target { margin: 0; color: var(--ms-text-secondary); }
 .ink-link-excerpt { margin: 0; padding: 6px 8px; border-left: 3px solid var(--ms-control-border); color: var(--ms-text-secondary); background: var(--ms-panel-raised); }

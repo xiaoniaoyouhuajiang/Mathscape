@@ -1,3 +1,7 @@
+import { listInquiries, updateInquiry, type InquiryView } from "../inquiry/api";
+import { getLastFocusedInquiryId } from "../inquiry/inline";
+import { openAskFromInkPopover } from "../inquiry/ink-popover";
+import { questionText } from "../inquiry/model";
 import { EDITING_SHORTCUTS, inkShortcut, isTypingTarget } from "./keys";
 import { createInkPalette, DESKTOP_COLOR_KEY, loadInkColor, type InkPalette } from "./palette";
 import { InkCanvas, type CanvasMetrics, type InkTool } from "./canvas";
@@ -208,6 +212,7 @@ export class DesktopInkWorkspace {
   private undoTimer: ReturnType<typeof setTimeout> | undefined;
   private dialogResolve: ((value: string | null) => void) | undefined;
   private noteLinks: InkNoteLink[] = [];
+  private anchoredInquiries: InquiryView[] = [];
   private linksRevision = 0;
   private tabletOnlineCount = 0;
   private lanPresenceTimer: ReturnType<typeof setInterval> | undefined;
@@ -229,6 +234,7 @@ export class DesktopInkWorkspace {
       eventBus.on("ink-notes-changed", () => void this.refreshLinks());
       // Block-level Markdown errata updates projected link labels & excerpts live.
       eventBus.on("markdown-errata-changed", () => void this.refreshLinks());
+      eventBus.on("inquiries-changed", () => void this.refreshLinks());
       this.outbox = await InkOutbox.openDefault();
       if (!this.outbox.persistent) this.status("本地恢复队列不可用；当前窗口关闭前请保持应用运行。", true);
     }
@@ -641,6 +647,7 @@ export class DesktopInkWorkspace {
     this.mirrorMode = false;
     this.writerView = undefined;
     this.noteLinks = [];
+    this.anchoredInquiries = [];
     this.linksRevision++;
     this.renderLinks();
     this.renderEmpty();
@@ -652,15 +659,24 @@ export class DesktopInkWorkspace {
   private async refreshLinks(): Promise<void> {
     const documentId = this.documentState?.document_id;
     const revision = ++this.linksRevision;
-    if (!documentId || this.currentSnapshot) { this.noteLinks = []; this.renderLinks(); return; }
-    try {
-      const links = await listInkNoteLinks(documentId);
-      if (revision !== this.linksRevision || this.documentState?.document_id !== documentId) return;
-      this.noteLinks = links.filter(link => link.state === "active");
-    } catch {
-      if (revision !== this.linksRevision) return;
+    if (!documentId || this.currentSnapshot) {
       this.noteLinks = [];
+      this.anchoredInquiries = [];
+      this.renderLinks();
+      return;
     }
+    const [linksResult, inquiriesResult] = await Promise.allSettled([
+      listInkNoteLinks(documentId),
+      listInquiries(null),
+    ]);
+    if (revision !== this.linksRevision || this.documentState?.document_id !== documentId) return;
+    this.noteLinks = linksResult.status === "fulfilled"
+      ? linksResult.value.filter(link => link.state === "active")
+      : [];
+    this.anchoredInquiries = inquiriesResult.status === "fulfilled"
+      ? inquiriesResult.value.inquiries.filter(inq =>
+        inq.anchors.some(a => a.kind === "ink_note" && a.document_id === documentId))
+      : [];
     this.renderLinks();
   }
 
@@ -717,7 +733,45 @@ export class DesktopInkWorkspace {
       item.append(remove);
       list.append(item);
     }
-    if (!ordered.length) {
+    for (const inq of this.anchoredInquiries) {
+      const item = document.createElement("li");
+      item.className = "ink-link-chip ink-inquiry-chip";
+      item.dataset.inquiryId = inq.inquiry_id;
+      const openInq = document.createElement("button");
+      openInq.type = "button";
+      openInq.className = "link-button";
+      const labelText = questionText(inq);
+      openInq.textContent = `❓ ${labelText.length > 28 ? `${labelText.slice(0, 28)}…` : labelText}`;
+      openInq.title = labelText;
+      openInq.onclick = () => {
+        eventBus.emit("reopen-sandbox-dialogue", { tab: "inquiries", inquiryId: inq.inquiry_id });
+      };
+      item.append(openInq);
+      if (editable) {
+        const unlink = document.createElement("button");
+        unlink.type = "button";
+        unlink.className = "secondary-button";
+        unlink.textContent = t("inquiry.fromInk.unlinkAction");
+        unlink.onclick = () => void (async () => {
+          unlink.disabled = true;
+          try {
+            const nextAnchors = inq.anchors.filter(
+              a => !(a.kind === "ink_note" && a.document_id === documentId),
+            );
+            await updateInquiry({ inquiry_id: inq.inquiry_id, anchors: nextAnchors }, null);
+            eventBus.emit("inquiries-changed", { source: "ink" });
+            this.showToast(t("inquiry.fromInk.unlinkedToast"), "success");
+            await this.refreshLinks();
+          } catch (error) {
+            this.showToast(errorText(error), "error");
+            unlink.disabled = false;
+          }
+        })();
+        item.append(unlink);
+      }
+      list.append(item);
+    }
+    if (!ordered.length && !this.anchoredInquiries.length) {
       const empty = document.createElement("li");
       empty.className = "ink-related-meta";
       empty.textContent = editable ? "还没有关联。" : "没有关联。";
@@ -734,9 +788,29 @@ export class DesktopInkWorkspace {
           x: bounds.left, y: bounds.bottom + 4, documentId,
           hasPrimary: this.noteLinks.some(link => link.is_primary),
           onLinked: receipt => this.afterLink(documentId, receipt, !receipt.existing ? "已添加关联。" : receipt.primary_changed ? "这条关联已存在，已设为主关联。" : "这条关联已存在。"),
+          onInquiryLinked: () => {
+            this.showToast(t("inquiry.fromInk.linkedToast"), "success");
+            void this.refreshLinks();
+          },
         });
       };
-      bar.append(add);
+      const askInquiry = document.createElement("button");
+      askInquiry.type = "button"; askInquiry.className = "secondary-button"; askInquiry.id = "ink-ask-inquiry";
+      askInquiry.textContent = `+ ${t("inquiry.fromInk.button")}`;
+      askInquiry.title = t("inquiry.fromInk.title");
+      askInquiry.onclick = () => {
+        const bounds = askInquiry.getBoundingClientRect();
+        openAskFromInkPopover({
+          x: bounds.left,
+          y: bounds.bottom + 4,
+          documentId,
+          defaultParentId: getLastFocusedInquiryId(),
+          onCreated: () => void this.refreshLinks(),
+          onChanged: () => void this.refreshLinks(),
+          toast: this.showToast,
+        });
+      };
+      bar.append(add, askInquiry);
     }
   }
 

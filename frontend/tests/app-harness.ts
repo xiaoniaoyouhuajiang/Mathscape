@@ -529,6 +529,16 @@ extraCommands.set("get_artifact_content_info", (args) => {
   if (id === importedMarkdown.artifactId && importedMarkdown.imported) return { artifact_id: id, media_type: "text/markdown", byte_size: importedMarkdown.bytes.length, contexts: [] };
   if (id === webSnapshot.artifactId && webSnapshot.imported) return { artifact_id: id, media_type: "text/markdown", byte_size: webSnapshot.bytes.length, contexts: [], resources: [{ path: "resources/0123abcd.png", artifact_id: webSnapshot.imageId }] };
   if (id === webSnapshot.imageId && webSnapshot.imported) return { artifact_id: id, media_type: "image/png", byte_size: webPng.length, contexts: [] };
+  const routeBuf = routeReadings.get(id);
+  if (routeBuf) {
+    const view = new DataView(routeBuf);
+    if (view.getUint8(0) === 0) {
+      return { artifact_id: id, media_type: "text/markdown", byte_size: routeBuf.byteLength - 1, contexts: [] };
+    }
+    if (view.getUint8(0) === 1) {
+      return { artifact_id: id, media_type: "application/pdf", byte_size: routeBuf.byteLength - 9, contexts: [] };
+    }
+  }
   throw new Error("artifact not found: " + id);
 });
 extraCommands.set("read_artifact_bytes", (args) => {
@@ -541,9 +551,30 @@ extraCommands.set("read_artifact_bytes", (args) => {
   if (id === webSnapshot.artifactId) return webSnapshot.bytes.slice(offset, offset + length).buffer;
   if (id === webSnapshot.imageId) return webPng.slice(offset, offset + length).buffer;
   if (id === "pdf-notes") return pdfBytes.slice(offset, offset + length).buffer;
+  const routeBuf = routeReadings.get(id);
+  if (routeBuf) {
+    const view = new DataView(routeBuf);
+    const body = view.getUint8(0) === 0 ? new Uint8Array(routeBuf, 1) : new Uint8Array(routeBuf, 9);
+    return body.slice(offset, offset + length).buffer;
+  }
   return new ArrayBuffer(0);
 });
 extraCommands.set("get_markdown_document", (args) => {
+  const routeId = String(args.artifactId);
+  const routeBuf = routeReadings.get(routeId);
+  if (routeBuf && new DataView(routeBuf).getUint8(0) === 0) {
+    const raw = new Uint8Array(routeBuf, 1);
+    const text = new TextDecoder().decode(raw);
+    const hash = routeId.replace(/^mathscape:artifact\/sha256\//, "sha256:");
+    return {
+      schema_version: "mathscape.anchored-markdown.v1",
+      artifact_id: routeId,
+      conversion_id: null,
+      source: text,
+      blocks: [{ id: "b-route-0", kind: "paragraph", range: { start: 0, end: raw.byteLength } }],
+      snapshot: { artifact_id: routeId, conversion_id: null, content_hash: hash, anchor_scheme: "mathscape-markdown-blocks-1", fingerprint: "fp-route", byte_size: raw.byteLength },
+    };
+  }
   if (String(args.artifactId) === webSnapshot.artifactId) {
     return {
       schema_version: "mathscape.anchored-markdown.v1",
@@ -1596,12 +1627,61 @@ extraCommands.set("save_study_route", args => {
   route.revision++;
   routes.set(key, route);
 });
+extraCommands.set("delete_study_route", args => {
+  const key = `${args.investigationId}/${args.routeId}`;
+  const existing = routes.get(key);
+  if (!existing || existing.inquiry_id !== args.inquiryId) return false;
+  routes.delete(key);
+  return true;
+});
 const routeReadings = new Map<string, ArrayBuffer>();
 extraCommands.set("open_study_reading", args => {
   const id = (args.pin as { artifact_id: string }).artifact_id;
   const bytes = routeReadings.get(id);
   if (!bytes) throw new Error("unavailable");
   return bytes.slice(0);
+});
+extraCommands.set("resolve_study_reading", args => {
+  const pin = args.pin as { kind: string; artifact_id?: string; content_hash?: string; start?: number; end?: number; first?: number; last?: number };
+  const id = pin.artifact_id ?? "";
+  const bytes = routeReadings.get(id);
+  if (!bytes) throw new Error("study_reading_unavailable");
+  const view = new DataView(bytes);
+  if (view.getUint8(0) === 0) {
+    const raw = new Uint8Array(bytes, 1);
+    const text = new TextDecoder().decode(raw);
+    const hash = pin.content_hash ?? id.replace(/^mathscape:artifact\/sha256\//, "sha256:");
+    return {
+      artifact_id: id,
+      title: "route-reading.md",
+      prefer_canonical: true,
+      upgraded_to_canonical: false,
+      focus_start: pin.start ?? 0,
+      focus_end: pin.end ?? raw.byteLength,
+      focus_artifact_id: id,
+      block_ids: ["b-route-0"],
+      ink_markdown_target: {
+        artifact_id: id,
+        content_hash: hash,
+        first_block: "b-route-0",
+        last_block: "b-route-0",
+      },
+      excerpt: text.slice(0, 120),
+    };
+  }
+  if (view.getUint8(0) === 1) {
+    const first = view.getUint32(1, true);
+    const last = view.getUint32(5, true);
+    return {
+      artifact_id: id,
+      title: "route-reading.pdf",
+      prefer_canonical: false,
+      upgraded_to_canonical: false,
+      pdf_page_index: Math.max(0, first - 1),
+      pdf_last_page_index: Math.max(0, last - 1),
+    };
+  }
+  throw new Error("study_reading_unavailable");
 });
 type TestWorkingClaim = import("../src/inquiry/working-claim").WorkingClaim;
 const workingClaims = new Map<string, TestWorkingClaim>();
@@ -1689,13 +1769,17 @@ extraCommands.set("list_inquiries", () => {
     const ownMounts = mountedRoots
       .filter(m => m.inquiry_id === id && m.status === "active")
       .map(m => ({ ...structuredClone(m), inherited: false }));
-    const parentId = inquiry.parent_id ? String(inquiry.parent_id) : null;
-    if (parentId) {
-      for (const pm of mountedRoots.filter(m => m.inquiry_id === parentId && m.status === "active")) {
+    let ancestorId = inquiry.parent_id ? String(inquiry.parent_id) : null;
+    const seenAncestors = new Set<string>([id]);
+    while (ancestorId && !seenAncestors.has(ancestorId)) {
+      seenAncestors.add(ancestorId);
+      for (const pm of mountedRoots.filter(m => m.inquiry_id === ancestorId && m.status === "active")) {
         if (!ownMounts.some(m => m.root_path === pm.root_path)) {
           ownMounts.push({ ...structuredClone(pm), inherited: true });
         }
       }
+      const ancestor = (snapshot.inquiries as Array<Record<string, unknown>>).find(item => String(item.inquiry_id) === ancestorId);
+      ancestorId = ancestor?.parent_id ? String(ancestor.parent_id) : null;
     }
     inquiry.mountedRoots = ownMounts;
     const sketches: Array<Record<string, unknown>> = [];
@@ -1749,9 +1833,9 @@ extraCommands.set("list_inquiries", () => {
   return snapshot;
 });
 extraCommands.set("create_inquiry", (args) => {
-  const input = args.input as { text: string; mode: string; parent_id?: string | null };
+  const input = args.input as { text: string; mode: string; parent_id?: string | null; anchors?: unknown[] };
   const inquiry = { inquiry_id: `mathscape:inquiry/${inquiryBoard.inquiries.length + 1}`, text: input.text, refined_text: null, mode: input.mode,
-    status: "open", parent_id: input.parent_id ?? null, anchors: [], mode_history: [{ mode: input.mode, at: "t1" }], created_by: "mathscape-desktop-user",
+    status: "open", parent_id: input.parent_id ?? null, anchors: input.anchors ?? [], mode_history: [{ mode: input.mode, at: "t1" }], created_by: "mathscape-desktop-user",
     created_at: "t1", updated_at: "t1", status_history: [{ status: "open", at: "t1" }], resolution: null,
     serving: [] as Array<Record<string, unknown>>, receipts: [] as HarnessReceipt[] };
   inquiryBoard.inquiries.push(inquiry);
@@ -1760,7 +1844,7 @@ extraCommands.set("create_inquiry", (args) => {
 extraCommands.set("update_inquiry", (args) => {
   const update = args.update as Record<string, unknown> & { inquiry_id: string };
   const inquiry = inquiryBoard.inquiries.find(item => item.inquiry_id === update.inquiry_id)!;
-  for (const key of ["mode", "status", "refined_text", "text"]) if (key in update) inquiry[key] = update[key];
+  for (const key of ["mode", "status", "refined_text", "text", "anchors"]) if (key in update) inquiry[key] = update[key];
   if ("status" in update) inquiry.resolution = null;
   return inquiry;
 });
@@ -1805,8 +1889,19 @@ extraCommands.set("resolve_inquiry", (args) => {
   const inquiry = inquiryBoard.inquiries.find(item => item.inquiry_id === args.inquiryId)!;
   let understood = inquiry.receipts.filter(item => item.self_assessment === "understood").map(item => item.receipt_id);
   if (understood.length === 0) {
+    const descendantIds = new Set<string>();
+    const queue = [inquiry.inquiry_id];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      for (const item of inquiryBoard.inquiries) {
+        if (item.parent_id === current && !descendantIds.has(item.inquiry_id)) {
+          descendantIds.add(item.inquiry_id);
+          queue.push(item.inquiry_id);
+        }
+      }
+    }
     understood = inquiryBoard.inquiries
-      .filter(child => child.parent_id === inquiry.inquiry_id && child.status === "answered")
+      .filter(child => descendantIds.has(child.inquiry_id) && child.status === "answered")
       .flatMap(child => child.receipts.filter(r => r.self_assessment === "understood").map(r => r.receipt_id));
   }
   if (understood.length === 0) throw new Error("需要自评为已理解的回执");

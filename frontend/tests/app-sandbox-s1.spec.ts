@@ -2195,15 +2195,27 @@ window.ms.stepper({
     await expect(dock.locator(".inquiry-focus-parent")).toContainText("补充完整机器视觉项目下的理论基础");
     await expect(dock.locator(".inquiry-focus-text")).toContainText("相机径向畸变标定的投影模型");
 
-    // Open sub-inquiry details -> verify parent banner, no nested sub-inquiry composer, and inherited read-only mount without detach.
+    // Open sub-inquiry details -> verify parent banner, 3-level sub-inquiry composer, and inherited read-only mount without detach.
     await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
     await firstChildRow.locator(".inquiry-row-more").click();
-    await expect(firstChildRow.locator(".inquiry-parent-banner")).toContainText("所属总问题");
-    await expect(firstChildRow.locator(".inquiry-sub-section")).toHaveCount(0);
+    await expect(firstChildRow.locator(".inquiry-parent-banner")).toContainText("所属上级问题");
+    await expect(firstChildRow.locator(".inquiry-sub-section")).toHaveCount(1);
     const inheritedMount = firstChildRow.locator(".inquiry-mount-row.is-inherited");
     await expect(inheritedMount).toHaveCount(1);
     await expect(inheritedMount.locator(".inquiry-mount-badge.is-inherited")).toContainText("继承自父问题");
     await expect(inheritedMount.locator(".inquiry-mount-detach")).toHaveCount(0);
+
+    // Split out a level-3 leaf sub-inquiry -> verify 3-level cap (no level-4 composer) and ancestor mount inheritance.
+    await firstChildRow.locator(".inquiry-sub-input").fill("畸变系数标定的数值稳定性");
+    await firstChildRow.locator(".inquiry-sub-add-btn").click();
+    const grandRow = dock.locator(".inquiry-row.is-grandchild").first();
+    await expect(grandRow).toBeVisible();
+    await grandRow.locator(".inquiry-row-more").click();
+    await expect(grandRow.locator(".inquiry-parent-banner")).toContainText("补充完整机器视觉项目下的理论基础");
+    await expect(grandRow.locator(".inquiry-sub-section")).toHaveCount(0);
+    await expect(grandRow.locator(".inquiry-mount-row.is-inherited")).toHaveCount(1);
+    // Return to level-2 child for remaining checks.
+    await firstChildRow.locator(".inquiry-row-more").click();
 
     // Browse & freeze a file from the inherited parent mount into the child's shelf.
     await inheritedMount.locator(".inquiry-mount-browse").click();
@@ -2219,10 +2231,10 @@ window.ms.stepper({
     await firstChildRow.locator(".inquiry-resolve-confirm").click();
     await expect(firstChildRow.locator(".inquiry-resolve.is-answered")).toBeVisible();
 
-    // 6. Jump back to parent via banner -> verify 1/2 progress & direct parent resolution backed by answered child!
+    // 6. Jump back to parent via banner -> verify 1/3 descendant progress & direct parent resolution backed by answered child!
     await firstChildRow.locator(".inquiry-parent-back").click();
-    await expect(parentRow.locator(".inquiry-sub-progress")).toContainText("1/2 子问题已理解");
-    await expect(parentRow.locator(".inquiry-resolve")).toContainText("已有 1/2 个子问题标为已理解");
+    await expect(parentRow.locator(".inquiry-sub-progress")).toContainText("1/3 子问题已理解");
+    await expect(parentRow.locator(".inquiry-resolve")).toContainText("已有 1/3 个子问题标为已理解");
     await parentRow.locator(".inquiry-resolve-action").click();
     await parentRow.locator(".inquiry-resolve-summary-input").fill("已打通标定核心理论链路");
     await parentRow.locator(".inquiry-resolve-confirm").click();
