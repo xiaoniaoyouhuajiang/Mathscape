@@ -202,7 +202,7 @@ mockIPC(async (command, payload) => {
   }
   if (command === "sync_ink_clips") {
     const doc = String(args.documentId);
-    const tray = clipTrays.get(doc) ?? { revision: 0, clips: [] };
+    const tray = clipTrays.get(doc) ?? { revision: 0, clips: [] as Record<string, unknown>[] };
     const edit = args.edit as {kind: string; clip: Record<string, unknown>; clip_id: string; ids: string[]; label: string; at: string} | null;
     if (edit) {
       if (edit.kind === "add") tray.clips.push(edit.clip);

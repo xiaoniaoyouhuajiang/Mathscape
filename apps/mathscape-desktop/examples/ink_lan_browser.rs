@@ -400,6 +400,10 @@ async fn main() {
                 ready["lan_status"] =
                     serde_json::to_value(service.ink_lan_status().await.unwrap()).unwrap();
                 if !document_id.is_empty() {
+                    ready["clip_revision"] = service
+                        .ink_lan_mirror(&document_id, 0)
+                        .map(|mirror| json!(mirror.delta.clip_revision))
+                        .unwrap_or_default();
                     ready["document"] = serde_json::to_value(
                         service
                             .open_ink_document(document_id.clone())

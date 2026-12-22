@@ -175,6 +175,37 @@ async function remoteHolder(page:Page,values:Record<string,unknown>={}){
   await expect(page.locator("#ink-mode-badge")).toHaveText("平板镜像");
 }
 
+test("collect rectangles and two-tap rows across a pan without editing the page", async ({ page }) => {
+  await writeLine(page, -40);
+  await writeLine(page, 40);
+  await expect(page.locator("#ink-save-badge")).toContainText("head 2");
+  const board = page.locator("#desktop-ink-board .ink-input");
+  const count = page.locator("#desktop-ink-pi-badge .ink-pi-count");
+  await page.locator('[data-action="select-rect"]').click();
+  await page.locator('[data-action="collect"]').click();
+  const box = (await board.boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x + 85, y - 15);
+  await page.mouse.down();
+  await page.mouse.move(x - 85, y - 65, { steps: 5 });
+  await page.mouse.up();
+  await expect(count).toHaveText("1");
+  const band = page.locator('[data-action="select-band"]');
+  await band.click();
+  await page.mouse.click(x, y + 15);
+  await expect(band).toHaveText("点终点");
+  await page.mouse.wheel(0, 20);
+  await page.mouse.click(x, y + 75);
+  await expect(count).toHaveText("2");
+  await page.locator("#desktop-ink-pi-badge").click();
+  const tray = page.locator("#desktop-ink-pi-tray");
+  await tray.locator('[data-action="stage-viewport"]').click();
+  await tray.locator('[data-action="stage-page"]').click();
+  await expect(tray.locator(".ink-clip-card")).toHaveCount(3);
+  await expect(tray.locator(".ink-clip-meta-text")).toHaveText([/1 笔/, /1 笔/, /2 笔/]);
+  await expect(page.locator("#ink-save-badge")).toContainText("head 2");
+});
+
 test("a tablet clip reaches the read-only mirror and can be sent with a desktop note", async ({ page }) => {
   await writeLine(page);
   await expect(page.locator("#ink-save-badge")).toContainText("head 1");
@@ -194,6 +225,8 @@ test("a tablet clip reaches the read-only mirror and can be sent with a desktop 
   });
   await expect(tray.locator(".ink-clip-thumb")).toBeVisible();
   await expect(tray.locator(".ink-pi-note-input")).toBeFocused();
+  await expect(tray.locator(".ink-clip-check")).not.toBeChecked();
+  await tray.locator(".ink-clip-check").check();
   await tray.locator('[data-action="submit-pi"]').click();
   await expect(tray.locator(".ink-clip-sent-badge")).toHaveText("已发");
   expect(await page.evaluate(() => window.inkDesktopHarness.piTurns)).toMatchObject([
