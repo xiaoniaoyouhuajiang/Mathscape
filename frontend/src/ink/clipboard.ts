@@ -66,10 +66,10 @@ export class PastePlacement {
     readonly strokes: InkStroke[],
     readonly page: InkPage,
     private bounds: { minX: number; minY: number; maxX: number; maxY: number },
-    center: Point, confirm: () => void, cancel: () => void,
+    center: Point, confirm: () => void, cancel: () => void, private infinite = false,
   ) {
     const { minX, minY, maxX, maxY } = bounds;
-    if (maxX - minX > page.width || maxY - minY > page.height) throw new Error(t("ink.edit.large"));
+    if (maxX - minX > (infinite ? 2e6 : page.width) || maxY - minY > (infinite ? 2e6 : page.height)) throw new Error(t("ink.edit.large"));
     this.position(center.x - (minX + maxX) / 2, center.y - (minY + maxY) / 2);
     this.bar.className = "ink-paste-bar";
     const hint = document.createElement("span");
@@ -86,8 +86,8 @@ export class PastePlacement {
   }
 
   private position(x: number, y: number): void {
-    this.dx = Math.max(-this.bounds.minX, Math.min(this.page.width - this.bounds.maxX, x));
-    this.dy = Math.max(-this.bounds.minY, Math.min(this.page.height - this.bounds.maxY, y));
+    this.dx = Math.max((this.infinite ? -1e6 : 0) - this.bounds.minX, Math.min((this.infinite ? 1e6 : this.page.width) - this.bounds.maxX, x));
+    this.dy = Math.max((this.infinite ? -1e6 : 0) - this.bounds.minY, Math.min((this.infinite ? 1e6 : this.page.height) - this.bounds.maxY, y));
   }
 
   down(id: number, p: Point): void {

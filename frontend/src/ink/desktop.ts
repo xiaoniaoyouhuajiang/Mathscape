@@ -1,5 +1,7 @@
+import { choosePaper, chooseExport, type ExportOptions } from "./paper-picker";
+import { isInfinite } from "./model";
 import { InkClipboard } from "./clipboard";
-import { paperOf, preferredPaper, rememberPaper } from "./paper";
+import { paperOf, preferredPaper } from "./paper";
 import { listInquiries, updateInquiry, type InquiryView } from "../inquiry/api";
 import { getLastFocusedInquiryId } from "../inquiry/inline";
 import { openAskFromInkPopover } from "../inquiry/ink-popover";
@@ -438,12 +440,7 @@ export class DesktopInkWorkspace {
     });
     element<HTMLInputElement>(this.host,"#desktop-ink-follow-pad").onchange=event=>{this.followPadPage=(event.target as HTMLInputElement).checked;};
     // N3.0: shared presets + custom colour; the desktop remembers its own choice.
-    this.palette = createInkPalette({ storageKey: DESKTOP_COLOR_KEY, idPrefix: "desktop-ink", onPaper: paper => {
-      if (this.readOnly || !this.documentState) return;
-      this.commit({ kind: "paper", ...paper });
-      rememberPaper(paperOf(this.documentState));
-      this.renderSummary();
-    }, onChange: color => { this.brushColor = color; } });
+    this.palette = createInkPalette({ storageKey: DESKTOP_COLOR_KEY, idPrefix: "desktop-ink", onPaper: () => this.openPaper(), onChange: color => { this.brushColor = color; } });
     this.brushColor = this.palette.value();
     element(this.host, "#desktop-ink-palette-host").replaceWith(this.palette.element);
     element(this.host, "#desktop-ink-redo").after(this.clipboard.button);
@@ -1299,7 +1296,8 @@ export class DesktopInkWorkspace {
       await this.mountDocument(documentState, receipt, 0, false, undefined, revision);
       if (revision !== this.navigationRevision) return;
       const paper = preferredPaper();
-      if (paper.dark || paper.adapt) this.commit({ kind: "paper", dark: paper.dark, adapt: paper.adapt });
+      if (paper.layout) this.commit({kind:"layout", ...paper.layout});
+      else if (paper.dark || paper.adapt) this.commit({ kind: "paper", dark: paper.dark, adapt: paper.adapt });
       this.status("手稿已创建，书写后会自动保存。", false);
       await this.refreshDocuments();
       this.notesChanged();
@@ -1422,6 +1420,7 @@ export class DesktopInkWorkspace {
       selectionShape: () => this.selectionTools.shape,
       onBandStart: active => this.selectionTools.markStart(active),
       onSelection: ids => { this.selectedStrokeIds = ids; this.selectionMode = "lasso"; this.evidencePanel?.update(); this.lassoMenu?.update(); this.renderSummary(); },
+      fitButton: element(this.host, "#desktop-ink-fit"),
       onViewportChange: () => this.lassoMenu?.update(),
       onGestureChange: active => { this.gestureActive = active; if (active) this.lassoMenu?.hide(); else this.lassoMenu?.update(); },
       onSelectionDragMove: (clientX, clientY) => { const hit = this.piDock?.hitTestDropZone(clientX, clientY) ?? false; this.piDock?.setReceiving(hit); return hit; },
@@ -1446,6 +1445,7 @@ export class DesktopInkWorkspace {
       this.renderPages();
       this.board?.fit();
       this.board?.setSelection(selected.stroke_ids);
+      this.board?.focusSelection();
       this.selectionMode = selected.selection_mode;
       this.evidencePanel?.update();
     });
@@ -1712,10 +1712,18 @@ export class DesktopInkWorkspace {
     }
   }
 
-  private async exportPng(): Promise<void> {
+  private exportPng(): void {
+    const board = this.board, page = this.currentPage;
+    if (!board || !this.documentState) return;
+    chooseExport(isInfinite(this.documentState, page), !!board.selectionCount(), options => {
+      if (this.board === board && this.currentPage === page) void this.savePng(options);
+    });
+  }
+
+  private async savePng(options: ExportOptions): Promise<void> {
     if (!this.board || !this.documentState) return;
     try {
-      const canvas = this.board.png();
+      const canvas = this.board.png(options);
       const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw new Error("PNG 生成失败");
       const suffix = this.readOnly ? `snapshot-head-${this.logicalHead}` : "current";
@@ -1885,6 +1893,7 @@ export class DesktopInkWorkspace {
       this.board?.fit();
     }
     this.board?.setSelection(clip.stroke_ids);
+    this.board?.focusSelection();
     if (!(this.board?.selectionCount() ?? 0)) {
       const msg = t("ink.pi.statusStrokesMissing");
       this.piDock?.setFeedback(msg);
@@ -1935,6 +1944,25 @@ export class DesktopInkWorkspace {
     this.renderPushButtonState();
     this.status(result.message, false);
     this.showToast("已推送至在线平板，请在平板上确认切换（无需重新扫码）。", "success");
+  }
+
+  private openPaper(): void {
+    const doc = this.documentState, page = this.currentPage;
+    if (!doc || this.readOnly) return;
+    this.board?.resetTransientInteraction();
+    const previous = isInfinite(doc, page);
+    choosePaper(paperOf(doc), previous, true, (layout, infinite) => {
+      if (doc !== this.documentState || page !== this.currentPage || this.readOnly) {
+        this.status(t("ink.layout.changed"), true);
+        return false;
+      }
+      if (layout) this.commit({ kind: "layout", ...layout });
+      if (previous !== infinite) {
+        this.board?.setSelection([]);
+        this.commit({ kind: "canvas", page_id: page, infinite });
+      }
+      return true;
+    });
   }
 
   private setTool(tool: InkTool, shape: SelectionShape = "lasso"): void {
@@ -2016,7 +2044,7 @@ export class DesktopInkWorkspace {
   }
 
   private shortcutsAllowed(event: KeyboardEvent): boolean {
-    if (isTypingTarget(event.target) || this.dialogResolve || !this.board || !this.documentState) return false;
+    if (document.querySelector(".ink-paper-dialog[open]") || isTypingTarget(event.target) || this.dialogResolve || !this.board || !this.documentState) return false;
     if (!this.host.isConnected || !this.host.getClientRects().length) return false;
     // Another modal (search panel, LAN panel dialogs) or the split reader owns the keys.
     const target = event.target as Element | null;
@@ -2027,7 +2055,7 @@ export class DesktopInkWorkspace {
   }
 
   private spacePanAllowed(event: KeyboardEvent): boolean {
-    if (isTypingTarget(event.target) || this.dialogResolve || !this.board || !this.documentState) return false;
+    if (document.querySelector(".ink-paper-dialog[open]") || isTypingTarget(event.target) || this.dialogResolve || !this.board || !this.documentState) return false;
     if (!this.host.isConnected || !this.host.getClientRects().length) return false;
     // N3c: Space in the reader pane scrolls the reader.
     const inkFocused = (window as unknown as { __mathscapeInkPaneFocused?: () => boolean }).__mathscapeInkPaneFocused;
@@ -2060,7 +2088,7 @@ export class DesktopInkWorkspace {
     if (mode === this.listMode) return;
     this.listMode = mode;
     this.applyListState();
-    if (split) requestAnimationFrame(() => this.board?.fit());
+    if (split && this.documentState && !isInfinite(this.documentState, this.currentPage)) requestAnimationFrame(() => this.board?.fit());
   }
 
   /** Viewport of the open board (tests / diagnostics). */
@@ -2120,7 +2148,7 @@ export class DesktopInkWorkspace {
     if (!this.documentState) return;
     this.clipboard.refresh();
     this.palette?.setPaper(paperOf(this.documentState), this.readOnly);
-    const projection = projectInk(this.documentState);
+    const projection = this.board?.projection() ?? projectInk(this.documentState);
     element<HTMLButtonElement>(this.host, "#desktop-ink-undo").disabled = this.readOnly || !projection.undo.length;
     element<HTMLButtonElement>(this.host, "#desktop-ink-redo").disabled = this.readOnly || !projection.redo.length;
     this.lassoMenu?.update();

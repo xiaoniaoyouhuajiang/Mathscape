@@ -1,3 +1,7 @@
+import { PageIndex, boxOf } from "./spatial";
+import { paintPaper, type WorldRect } from "./paper-render";
+import type { ExportOptions } from "./paper-picker";
+import { isInfinite } from "./model";
 import { PastePlacement, type InkClipboard } from "./clipboard";
 import { paperOf, displayColor, paperColor, lightPaper } from "./paper";
 import { getStroke } from "perfect-freehand";
@@ -32,6 +36,7 @@ export interface InkCanvasOptions {
   onCollect?: () => boolean;
   onBandStart?: (active: boolean) => void;
   onSelection: (strokeIds: string[]) => void;
+  fitButton?: HTMLElement;
   onViewportChange?: () => void;
   onGestureChange?: (active: boolean) => void;
   onSelectionDragMove?: (clientX: number, clientY: number) => boolean;
@@ -84,8 +89,6 @@ type Bounds = { minX: number; minY: number; maxX: number; maxY: number };
 type TransformHandle = "move" | "nw" | "ne" | "sw" | "se" | "rotate";
 type TransformState = { mode: "drag" | "scale" | "rotate"; handle: TransformHandle; start: Point; bounds: Bounds; matrix: InkTransform };
 type InteractionTarget = "canvas" | TransformHandle;
-type StrokeIndex = { key: string; strokes: Map<string, InkStroke>; bounds: Map<string, Bounds>; cells: Map<string, Set<string>> };
-
 /** M4 pre-selection halo colour (selection teal, translucent). */
 export const LASSO_HALO = "rgba(44, 137, 118, 0.42)";
 const identity: InkTransform = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
@@ -117,10 +120,6 @@ function transformedStroke(stroke: InkStroke, matrix: InkTransform): InkStroke {
 function transformedBounds(strokes: InkStroke[], matrix: InkTransform): Bounds | undefined {
   return boundsFor(strokes.map(stroke => transformedStroke(stroke, matrix)));
 }
-function intersects(a: Bounds, b: Bounds): boolean {
-  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
-}
-
 export class InkCanvas {
   private scale = 1;
   private offset = { x: 0, y: 0 };
@@ -158,7 +157,7 @@ export class InkCanvas {
   private cachedOperationCount = -1;
   private cachedPageId = "";
   private cachedProjection: InkProjection | undefined;
-  private spatialIndex: StrokeIndex | undefined;
+  private spatialIndex: PageIndex | undefined;
   private metrics: CanvasMetrics = { pointerEvents: 0, coalescedSamples: 0, cancelled: 0, lastPointer: "—", frameMs: 0, activePoints: 0, candidateStrokes: 0, previewStrokes: 0, lassoPreview: 0 };
   private readonly settledCanvas = document.createElement("canvas");
   private readonly previewCanvas = document.createElement("canvas");
@@ -207,6 +206,7 @@ export class InkCanvas {
       this.panBy(-dx * unit, -dy * unit);
     }, { passive: false });
     window.addEventListener("blur", this.blur);
+    window.addEventListener("pagehide", this.persistView);
     document.addEventListener("visibilitychange", this.visibility);
     this.observer = new ResizeObserver(() => this.resized());
     this.observer.observe(host);
@@ -233,7 +233,7 @@ export class InkCanvas {
       canvas.width = Math.round(this.width * this.dpr);
       canvas.height = Math.round(this.height * this.dpr);
     }
-    if (!this.sized || this.options.refitOnResize || (this.fitted && this.activePointer === undefined)) { this.sized = true; this.fit(); return; }
+    if (!this.sized || (!this.infinite && (this.options.refitOnResize || (this.fitted && this.activePointer === undefined)))) { this.sized = true; this.fit(); return; }
     // Never shift the mapping under a stroke in progress.
     if (this.activePointer !== undefined) { this.refresh(); return; }
     this.offset = { x: this.width / 2 - center.x * this.scale, y: this.height / 2 - center.y * this.scale };
@@ -257,26 +257,56 @@ export class InkCanvas {
     return { x: x - rect.left, y: y - rect.top };
   }
   private world(point: Point): Point { return { x: (point.x - this.offset.x) / this.scale, y: (point.y - this.offset.y) / this.scale }; }
-  private projection(): InkProjection {
+  projection(): InkProjection {
     const documentState = this.options.document();
     const page = this.options.page();
+    // The writer appends to a single history. A pen-up only adds one stroke.
+    // Rebuild for edits, history replay, document replacement or page switches.
+    if (this.infinite && this.cachedProjection && this.cachedDocument === documentState &&
+        this.cachedPageId === page.id && this.cachedOperationCount + 1 === documentState.operations.length) {
+      const op = documentState.operations.at(-1);
+      if (op?.kind === "stroke") {
+        const projection = this.cachedProjection;
+        projection.visible.push(op.stroke);
+        projection.strokes.push(op.stroke);
+        projection.pointCount += op.stroke.points.length;
+        projection.undo.push(op.command_id);
+        projection.redo.length = 0;
+        if (op.stroke.page_id === page.id) this.spatialIndex?.append(op.stroke);
+        this.cachedOperationCount++;
+        return projection;
+      }
+    }
     if (!this.cachedProjection || this.cachedDocument !== documentState || this.cachedOperationCount !== documentState.operations.length || this.cachedPageId !== page.id) {
       this.cachedDocument = documentState;
       this.cachedOperationCount = documentState.operations.length;
       this.cachedPageId = page.id;
       this.cachedProjection = projectInk(documentState);
+      this.paper = paperOf(documentState);
+      this.infinite = isInfinite(documentState, page.id);
+      this.host.dataset.infinite = String(this.infinite);
+      const fit = this.options.fitButton;
+      if (fit) {
+        fit.dataset.sheetLabel ??= fit.textContent ?? "";
+        fit.dataset.sheetTitle ??= fit.title;
+        fit.textContent = this.infinite ? t("ink.layout.home") : fit.dataset.sheetLabel;
+        fit.title = this.infinite ? t("ink.layout.home") : fit.dataset.sheetTitle;
+      }
       this.spatialIndex = undefined;
     }
     return this.cachedProjection;
   }
   private visible(): InkStroke[] { return this.projection().visible.filter(stroke => stroke.page_id === this.options.page().id); }
   private selectedStrokes(): InkStroke[] {
-    const byId = new Map(this.visible().map(stroke => [stroke.id, stroke]));
+    if (!this.selected.size) return [];
+    const byId = this.index().byId;
     return [...this.selected].map(id => byId.get(id)).filter((stroke): stroke is InkStroke => Boolean(stroke));
   }
   setSelection(ids: string[]): void {
-    const visible = new Set(this.visible().map(stroke => stroke.id));
-    this.selected = new Set(ids.filter(id => visible.has(id)));
+    if (ids.length) {
+      const visible = this.index().byId;
+      this.selected = new Set(ids.filter(id => visible.has(id)));
+    } else this.selected.clear();
     this.options.onSelection([...this.selected]);
     this.schedule();
   }
@@ -287,14 +317,15 @@ export class InkCanvas {
   /** Visible selected strokes in natural page order (for clip capture & thumbnails). */
   selectedStrokesSnapshot(): InkStroke[] {
     if (!this.selected.size) return [];
-    return this.visible().filter(stroke => this.selected.has(stroke.id));
+    return this.index().strokes.filter(stroke => this.selected.has(stroke.id));
   }
   /** Snapshot references only. Leave the editing selection and history intact. */
   clipStrokes(area: ClipArea): InkStroke[] {
     if (area === "selection") return this.selectedStrokesSnapshot();
+    if (area === "page" && this.infinite) return [];
     if (area === "page") return this.visible();
     const viewport = selectionBox(this.world({ x: 0, y: 0 }), this.world({ x: this.width, y: this.height }));
-    return this.visible().filter(stroke => lassoSelects(stroke.points, viewport));
+    return this.viewportStrokes().filter(stroke => lassoSelects(stroke.points, viewport));
   }
 
   /** Bounding box of the current selection in host CSS pixels (including 10px frame padding). */
@@ -307,6 +338,7 @@ export class InkCanvas {
     const top = bounds.minY * this.scale + this.offset.y - pad;
     const right = bounds.maxX * this.scale + this.offset.x + pad;
     const bottom = bounds.maxY * this.scale + this.offset.y + pad;
+    if (this.infinite && (right < 0 || left > this.width || bottom < 0 || top > this.height)) return undefined;
     return { left, top, right, bottom, width: right - left, height: bottom - top };
   }
   private setActivePointer(id: number | undefined): void {
@@ -354,7 +386,7 @@ export class InkCanvas {
     this.clearBand();
     try {
       this.paste = new PastePlacement(strokes, this.options.page(), bounds, center,
-        () => this.confirmPaste(), () => this.cancelPaste());
+        () => this.confirmPaste(), () => this.cancelPaste(), this.infinite);
       this.setSelection([]);
       this.host.append(this.paste.bar);
       this.schedule();
@@ -396,16 +428,20 @@ export class InkCanvas {
   }
   fit(): void {
     if (this.activePointer !== undefined) return;
-    const page = this.options.page();
+    this.projection();
+    if (this.infinite) this.frameBounds(boundsFor(this.visible()));
+    else this.fitSheet(this.options.page());
+    this.refresh();
+  }
+  private fitSheet(page: InkPage): void {
     this.scale = Math.max(0.05, Math.min((this.width - 32) / page.width, (this.height - 32) / page.height));
     this.offset = { x: (this.width - page.width * this.scale) / 2, y: (this.height - page.height * this.scale) / 2 };
     // Before the first real size the fit is provisional; resized() will fit again.
     this.fitted = true;
-    this.refresh();
   }
   zoom(factor: number, center = { x: this.width / 2, y: this.height / 2 }): void {
     if (this.activePointer !== undefined) return;
-    const world = this.world(center), next = Math.max(0.05, Math.min(8, this.scale * factor));
+    const world = this.world(center), next = Math.max(this.infinite ? 0.0001 : 0.05, Math.min(8, this.scale * factor));
     this.offset = { x: center.x - world.x * next, y: center.y - world.y * next };
     this.scale = next;
     this.fitted = false;
@@ -419,24 +455,96 @@ export class InkCanvas {
   }
   private pageClip(ctx: CanvasRenderingContext2D, page: InkPage): void {
     ctx.save();
+    if (this.infinite) return;
     ctx.beginPath();
     ctx.rect(0, 0, page.width, page.height);
     ctx.clip();
   }
   private paper = lightPaper;
+  private infinite = false;
+  private viewKey = "";
+  private saveTimer?: number;
+  private pendingView?: {key: string; value: string};
+  private lastView = "";
+  private persistView = () => {
+    window.clearTimeout(this.saveTimer);
+    if (!this.pendingView) return;
+    const {key, value} = this.pendingView;
+    this.pendingView = undefined;
+    try { localStorage.setItem(key, value); } catch { /* optional device preference */ }
+  };
+
+  private worldView(): WorldRect {
+    return { ...this.world({x:0,y:0}), width:this.width/this.scale, height:this.height/this.scale };
+  }
+
+  private viewportStrokes(): InkStroke[] {
+    if (!this.infinite) return this.visible();
+    const v = this.worldView();
+    return this.index().query({ minX:v.x-80, minY:v.y-80, maxX:v.x+v.width+80, maxY:v.y+v.height+80 });
+  }
+
+  private frameBounds(bounds?: Bounds): void {
+    const page = this.options.page();
+    const b = bounds ?? {minX:0,minY:0,maxX:page.width,maxY:page.height};
+    const w = Math.max(1, b.maxX - b.minX), h = Math.max(1, b.maxY - b.minY);
+    this.scale = Math.max(0.0001, Math.min(1.5, (this.width-64)/w, (this.height-64)/h));
+    this.offset = {x:(this.width - (b.minX+b.maxX)*this.scale)/2, y:(this.height - (b.minY+b.maxY)*this.scale)/2};
+    this.fitted = false;
+  }
+
+  focusSelection(): void {
+    if (!this.infinite || !this.sized || !this.selected.size) return;
+    const bounds = this.boundsForSelection();
+    if (bounds) { this.frameBounds(bounds); this.refresh(); }
+  }
+
+  private syncView(): void {
+    if (!this.sized) return;
+    const doc = this.options.document(), page = this.options.page();
+    const key = this.infinite ? "mathscape:ink-view:" + JSON.stringify([doc.document_id,page.id]) : "";
+    if (key !== this.viewKey) {
+      this.persistView();
+      this.viewKey = key;
+      this.lastView = "";
+      if (!key) {
+        this.fitSheet(page);
+        return;
+      }
+      this.frameBounds(boundsFor(this.selected.size ? this.selectedStrokes() : this.visible()));
+      if (!this.options.readOnly) {
+        try {
+          const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+          if (saved && [saved.x,saved.y,saved.scale].every(Number.isFinite) &&
+              Math.abs(saved.x) <= 1e6 && Math.abs(saved.y) <= 1e6 && saved.scale >= 0.0001 && saved.scale <= 8) {
+            this.scale = saved.scale;
+            this.offset = { x:this.width/2 - saved.x*this.scale, y:this.height/2 - saved.y*this.scale };
+          }
+        } catch { /* Ignore invalid or unavailable storage. */ }
+      }
+    }
+    if (!key) return;
+    const center = this.world({x:this.width/2,y:this.height/2});
+    const x = Math.max(-1e6, Math.min(1e6,center.x)), y = Math.max(-1e6, Math.min(1e6,center.y));
+    if (x !== center.x || y !== center.y) this.offset = {x:this.width/2-x*this.scale,y:this.height/2-y*this.scale};
+    if (this.options.readOnly) return;
+    const value = JSON.stringify({x,y,scale:this.scale});
+    if (value === this.lastView) return;
+    this.lastView = value;
+    this.pendingView = {key,value};
+    window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(this.persistView, 180);
+  }
+
   refresh(): void {
-    this.paper = paperOf(this.options.document());
+    this.projection();
+    this.syncView();
     if (this.paste && (!this.canPaste() || this.paste.page.id !== this.options.page().id)) this.cancelPaste();
     const page = this.options.page();
-    const visible = this.visible();
+    const visible = this.viewportStrokes();
     const settled = this.setup(this.settledCanvas, true);
-    settled.fillStyle = paperColor(this.paper);
-    settled.fillRect(0, 0, page.width, page.height);
-    settled.strokeStyle = this.paper.dark ? "#343943" : "#e8edf4";
-    settled.lineWidth = 1 / this.scale;
-    settled.beginPath();
-    for (let y = 40; y < page.height; y += 40) { settled.moveTo(0, y); settled.lineTo(page.width, y); }
-    settled.stroke();
+    const area = this.infinite ? this.worldView() : { x:0, y:0, width:page.width, height:page.height };
+    paintPaper(settled, this.paper, area, this.scale);
     this.pageClip(settled, page);
     const selected = this.transform && !this.dragOverDropTarget ? this.selected : new Set<string>();
     for (const stroke of visible) {
@@ -474,7 +582,7 @@ export class InkCanvas {
     preview.restore();
   }
   private refreshPreviewOnly(): void {
-    this.drawPreviewLayer(this.options.page(), this.visible());
+    this.drawPreviewLayer(this.options.page(), this.viewportStrokes());
     this.schedule();
   }
   private schedule(): void {
@@ -516,8 +624,9 @@ export class InkCanvas {
         ctx.strokeStyle = "#2c8976";
         ctx.lineWidth = 2 / this.scale;
         ctx.beginPath();
-        ctx.moveTo(0, this.bandStart.y);
-        ctx.lineTo(this.options.page().width, this.bandStart.y);
+        const v = this.worldView();
+        ctx.moveTo(this.infinite ? v.x : 0, this.bandStart.y);
+        ctx.lineTo(this.infinite ? v.x + v.width : this.options.page().width, this.bandStart.y);
         ctx.stroke();
         ctx.restore();
       }
@@ -547,7 +656,7 @@ export class InkCanvas {
   }
   /** M4: halo around every stroke the lasso would select if released now. */
   private drawLassoPreview(ctx: CanvasRenderingContext2D): void {
-    for (const stroke of this.visible()) {
+    for (const stroke of this.viewportStrokes()) {
       if (!this.lassoPreview.has(stroke.id)) continue;
       let cached = this.halos.get(stroke);
       if (!cached || cached.scale !== this.scale) {
@@ -622,8 +731,8 @@ export class InkCanvas {
       this.touches.set(e.pointerId, position);
       const page = this.options.page();
       if (this.touches.size === 1 && this.canPaste() && this.options.clipboard?.contents.length &&
-          world.x >= 0 && world.y >= 0 && world.x <= page.width && world.y <= page.height &&
-          !this.visible().some(s => {
+          (this.infinite || (world.x >= 0 && world.y >= 0 && world.x <= page.width && world.y <= page.height)) &&
+          !this.viewportStrokes().some(s => {
             const b = strokeBounds(s);
             return b && world.x >= b.minX && world.x <= b.maxX && world.y >= b.minY && world.y <= b.maxY;
           })) {
@@ -639,7 +748,8 @@ export class InkCanvas {
     if (this.options.pan?.()) { this.beginNavigation(e, position); return; }
     if (this.options.readOnly && this.options.tool() !== "select") return;
     const page = this.options.page();
-    if (world.x < 0 || world.y < 0 || world.x > page.width || world.y > page.height) return;
+    if (!this.infinite && (world.x < 0 || world.y < 0 || world.x > page.width || world.y > page.height)) return;
+    if (Math.max(Math.abs(world.x), Math.abs(world.y)) > 1e6) { this.options.onMessage(t("ink.layout.worldLimit")); return; }
     if (!this.options.readOnly && this.options.document().operations.length >= 19_990) { this.options.onMessage("操作接近实验上限，请先导出并新建画板。"); return; }
     this.input.setPointerCapture(e.pointerId);
     this.setActivePointer(e.pointerId);
@@ -696,8 +806,9 @@ export class InkCanvas {
   private updateBox(point: Point): void {
     const start = this.lasso[0];
     const band = this.options.selectionShape?.() === "band";
+    const v = this.worldView();
     this.lasso = band
-      ? selectionBox({ x: -1, y: this.bandStart?.y ?? start.y }, { x: this.options.page().width + 1, y: point.y })
+      ? selectionBox({ x: this.infinite ? v.x : -1, y: this.bandStart?.y ?? start.y }, { x: this.infinite ? v.x + v.width : this.options.page().width + 1, y: point.y })
       : selectionBox(start, point);
     this.lassoDirty = true;
   }
@@ -759,7 +870,7 @@ export class InkCanvas {
       const center = (list: Point[]) => ({ x: (list[0].x + list[1].x) / 2, y: (list[0].y + list[1].y) / 2 });
       const length = (list: Point[]) => Math.hypot(list[1].x - list[0].x, list[1].y - list[0].y);
       const previous = center(before), next = center(after), world = this.world(previous);
-      this.scale = Math.max(0.05, Math.min(8, this.scale * length(after) / Math.max(1, length(before))));
+      this.scale = Math.max(this.infinite ? 0.0001 : 0.05, Math.min(8, this.scale * length(after) / Math.max(1, length(before))));
       this.offset = { x: next.x - world.x * this.scale, y: next.y - world.y * this.scale };
     }
     this.fitted = false;
@@ -795,37 +906,22 @@ export class InkCanvas {
       if (!this.active) break;
       if (this.active.points.length >= 100_000 || this.active.points.length + this.committedPoints >= MAX_INK_POINTS) { this.finish("interrupted"); this.options.onMessage("采样达到实验上限；已保留当前笔迹，请导出。"); break; }
       const point = this.world(this.local(sample.clientX, sample.clientY)), pen = this.active.pointer_type === "pen";
+      if (Math.max(Math.abs(point.x), Math.abs(point.y)) > 1e6) continue;
       const next: InkPoint = { ...point, t_us: Math.max(0, Math.round(sample.timeStamp * 1000)), pressure: pen && Number.isFinite(sample.pressure) ? sample.pressure : null, tilt_x_deg: pen && Number.isFinite(sample.tiltX) ? sample.tiltX : null, tilt_y_deg: pen && Number.isFinite(sample.tiltY) ? sample.tiltY : null, buttons: sample.buttons };
       const previous = this.active.points.at(-1);
       if (previous && next.t_us < previous.t_us) { this.finish("interrupted"); this.options.onMessage("采样时间倒退，当前笔迹已标记为中断。"); break; }
       if (!previous || Object.keys(next).some(key => next[key as keyof InkPoint] !== previous[key as keyof InkPoint])) this.active.points.push(next);
     }
   }
-  private ensureIndex(): StrokeIndex {
-    const key = `${this.cachedOperationCount}:${this.cachedPageId}`;
-    if (this.spatialIndex?.key === key) return this.spatialIndex;
-    const strokes = new Map(this.visible().map(stroke => [stroke.id, stroke]));
-    const bounds = new Map<string, Bounds>(), cells = new Map<string, Set<string>>(), cellSize = 160;
-    const add = (cell: string, id: string) => { const ids = cells.get(cell) ?? new Set<string>(); ids.add(id); cells.set(cell, ids); };
-    for (const stroke of strokes.values()) {
-      const box = strokeBounds(stroke); if (!box) continue;
-      bounds.set(stroke.id, box);
-      for (let x = Math.floor(box.minX / cellSize); x <= Math.floor(box.maxX / cellSize); x++) for (let y = Math.floor(box.minY / cellSize); y <= Math.floor(box.maxY / cellSize); y++) add(`${x}:${y}`, stroke.id);
-    }
-    this.spatialIndex = { key, strokes, bounds, cells };
-    return this.spatialIndex;
+  private index(): PageIndex {
+    this.projection();
+    return this.spatialIndex ??= new PageIndex(this.visible());
   }
+
   private candidates(path: Point[], radius: number): InkStroke[] {
-    if (!path.length) return [];
-    const index = this.ensureIndex(), cellSize = 160;
-    const minX = Math.min(...path.map(point => point.x)) - radius, maxX = Math.max(...path.map(point => point.x)) + radius;
-    const minY = Math.min(...path.map(point => point.y)) - radius, maxY = Math.max(...path.map(point => point.y)) + radius;
-    const query = { minX, minY, maxX, maxY }, ids = new Set<string>();
-    for (let x = Math.floor(minX / cellSize); x <= Math.floor(maxX / cellSize); x++) for (let y = Math.floor(minY / cellSize); y <= Math.floor(maxY / cellSize); y++) for (const id of index.cells.get(`${x}:${y}`) ?? []) ids.add(id);
-    const result: InkStroke[] = [];
-    for (const id of ids) { const box = index.bounds.get(id); const stroke = index.strokes.get(id); if (stroke && box && intersects(box, query)) result.push(stroke); }
-    this.metrics.candidateStrokes = result.length;
-    return result;
+    const strokes = path.length ? this.index().query(boxOf(path, radius)) : [];
+    this.metrics.candidateStrokes = strokes.length;
+    return strokes;
   }
   private distanceToErasePath(point: Point): number {
     let best = Number.POSITIVE_INFINITY;
@@ -866,8 +962,7 @@ export class InkCanvas {
   /** M4: strokes with most of their samples inside the lasso, in page order. */
   private lassoHits(): string[] {
     if (this.lasso.length < 3) return [];
-    const hits = new Set(this.candidates(this.lasso, 0).filter(stroke => lassoSelects(stroke.points, this.lasso)).map(stroke => stroke.id));
-    return this.visible().filter(stroke => hits.has(stroke.id)).map(stroke => stroke.id);
+    return this.candidates(this.lasso, 0).filter(stroke => lassoSelects(stroke.points, this.lasso)).map(stroke => stroke.id);
   }
   private updateLassoPreview(): void {
     this.lassoDirty = false;
@@ -920,7 +1015,12 @@ export class InkCanvas {
           // Dropped on Xiao-Pi's magnetic corner target: keep original strokes untouched in place.
           this.dragOverDropTarget = false;
         } else if (!this.options.readOnly && !sameMatrix(this.transform.matrix, identity)) {
-          this.options.onTransform(ids, this.transform.matrix);
+          const matrix = this.transform.matrix;
+          const moved = transformedBounds(this.selectedStrokes(), matrix);
+          if (Object.values(matrix).some(v => !Number.isFinite(v) || Math.abs(v) > 1e6) ||
+              (moved && Object.values(moved).some(v => !Number.isFinite(v) || Math.abs(v) > 1e6))) {
+            this.options.onMessage(t("ink.layout.worldLimit"));
+          } else this.options.onTransform(ids, matrix);
         }
       } else this.selectLasso();
     } else if (tool === "erase" && this.wholeErase.size) this.options.onErase([...this.wholeErase]);
@@ -985,15 +1085,32 @@ export class InkCanvas {
     else if (erased.length) this.options.onErase(erased);
     this.refresh();
   }
-  png(): HTMLCanvasElement {
+  png(options?: ExportOptions): HTMLCanvasElement {
     this.finish();
-    const page = this.options.page(), canvas = document.createElement("canvas"), width = Math.min(2400, Math.round(page.width)), height = Math.max(1, Math.round(page.height * width / page.width));
-    if (height > 4800) throw new Error("页面尺寸过大，无法生成 PNG；请导出 Ink JSON。");
-    canvas.width = width; canvas.height = height;
+    const page = this.options.page();
+    const area = options?.area ?? (this.infinite ? "viewport" : "page");
+    const strokes = area === "selection" ? this.selectedStrokesSnapshot() :
+      area === "viewport" ? this.viewportStrokes() : this.visible();
+    let box = area === "page" && !this.infinite ? {x:0,y:0,width:page.width,height:page.height} : this.worldView();
+    if (area === "selection") {
+      const b = boundsFor(strokes);
+      if (!b) throw new Error(t("ink.layout.changed"));
+      const pad = strokes.reduce((m,s) => Math.max(m,s.brush.width), 16);
+      box = { x:b.minX-pad, y:b.minY-pad, width:b.maxX-b.minX+2*pad, height:b.maxY-b.minY+2*pad };
+    }
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(area === "page" ? 1 : 2, 3200 / Math.max(box.width, box.height));
+    canvas.width = Math.max(1, Math.ceil(box.width * scale));
+    canvas.height = Math.max(1, Math.ceil(box.height * scale));
     const ctx = canvas.getContext("2d")!;
-    ctx.scale(canvas.width / page.width, canvas.height / page.height);
-    ctx.fillStyle = paperColor(this.paper); ctx.fillRect(0, 0, page.width, page.height);
-    for (const stroke of this.visible()) drawInkStroke(ctx, stroke, true, this.paper);
+    ctx.scale(scale,scale); ctx.translate(-box.x,-box.y);
+    const paper = options?.clean ? {dark:false,adapt:true} : this.paper;
+    if (options?.clean || !paper.layout) {
+      ctx.fillStyle = paperColor(paper); ctx.fillRect(box.x,box.y,box.width,box.height);
+    } else paintPaper(ctx, paper, box, scale);
+    this.pageClip(ctx,page);
+    for (const stroke of strokes) drawInkStroke(ctx, stroke, true, paper);
+    ctx.restore();
     return canvas;
   }
   dispose(): void {
@@ -1002,6 +1119,8 @@ export class InkCanvas {
     this.cancelPaste();
     this.observer.disconnect();
     window.removeEventListener("blur", this.blur);
+    window.removeEventListener("pagehide", this.persistView);
+    this.persistView();
     document.removeEventListener("visibilitychange", this.visibility);
     cancelAnimationFrame(this.frame);
     this.settledCanvas.remove();

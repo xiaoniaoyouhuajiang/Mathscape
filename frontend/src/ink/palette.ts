@@ -1,5 +1,5 @@
 import { t } from "../i18n/core";
-import { lightPaper, type InkPaper } from "./paper";
+import { paperColor, lightPaper, type InkPaper } from "./paper";
 /**
  * N3.0 shared ink palette for the tablet and the desktop: six preset swatches
  * plus a custom colour. Each side remembers its own last choice; colours are
@@ -59,7 +59,7 @@ export interface InkPalette {
 }
 
 /** Swatch buttons (aria-pressed) and a custom `<input type=color>`. */
-export function createInkPalette(options: { storageKey: string; idPrefix: string; onPaper?: (paper: InkPaper) => void; onChange?: (color: string) => void }): InkPalette {
+export function createInkPalette(options: { storageKey: string; idPrefix: string; onPaper?: () => void; onChange?: (color: string) => void }): InkPalette {
   const root = document.createElement("div");
   root.className = "ink-palette";
   root.setAttribute("role", "group");
@@ -84,23 +84,16 @@ export function createInkPalette(options: { storageKey: string; idPrefix: string
   custom.title = "自定义颜色";
   root.append(custom);
   let paper = lightPaper;
-  const key = () => options.storageKey + (paper.dark ? ":dark" : "");
+  const key = () => options.storageKey + (paper.layout?.color === "#eedbb6" ? ":scroll" : paper.dark ? ":dark" : "");
   let current = loadInkColor(key());
-  const toggle = (action: "dark" | "adapt") => {
-    const label = document.createElement("label");
-    label.className = "ink-check-control";
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.dataset.paper = action;
-    input.disabled = true;
-    label.append(input, t(action === "dark" ? "ink.edit.dark" : "ink.edit.adapt"));
-    if (action === "adapt") label.title = t("ink.edit.adaptHint");
-    if (options.onPaper) root.append(label);
-    return input;
-  };
-  const dark = toggle("dark"), adapt = toggle("adapt");
-  dark.onchange = () => options.onPaper?.({ dark: dark.checked, adapt: true });
-  adapt.onchange = () => options.onPaper?.({ dark: paper.dark, adapt: adapt.checked });
+  const choose = document.createElement("button");
+  choose.type = "button";
+  choose.className = "ink-paper-open";
+  choose.dataset.action = "paper";
+  choose.textContent = t("ink.layout.paper");
+  choose.disabled = true;
+  choose.onclick = () => options.onPaper?.();
+  if (options.onPaper) root.append(choose);
   const render = () => {
     for (const button of swatches) button.setAttribute("aria-pressed", String(button.dataset.color === current));
     custom.value = current;
@@ -123,13 +116,15 @@ export function createInkPalette(options: { storageKey: string; idPrefix: string
     value: () => current,
     set: color => set(color),
     setPaper(next, disabled) {
-      dark.checked = next.dark;
-      adapt.checked = next.adapt;
-      dark.disabled = adapt.disabled = disabled;
-      const changed = paper.dark !== next.dark;
+      choose.disabled = disabled;
+      choose.style.setProperty("--paper", paperColor(next));
+      choose.dataset.dark = String(next.dark);
+      choose.dataset.adapt = String(next.adapt);
+      const changed = paper.dark !== next.dark || paperColor(next) !== paperColor(paper);
       paper = next;
       if (!changed) return;
-      const colors = presets(paper.dark);
+      const colors = [...presets(paper.dark)];
+      if (paper.layout?.color === "#eedbb6") colors[0] = {color:"#593d26", name:t("ink.layout.ink")};
       swatches.forEach((button, i) => {
         const preset = colors[i];
         button.style.setProperty("--swatch", preset.color);
