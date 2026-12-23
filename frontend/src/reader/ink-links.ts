@@ -52,6 +52,13 @@ export class ReaderInkLinks {
     /** Present when this snapshot belongs to a 「规范解析正文」 view. */
     private readonly onContinueInCanonical?: (range: { first: number; last: number }) => void,
     private readonly getActiveErrata?: () => readonly MarkdownBlockErrata[],
+    private readonly onCreateUnit?: (
+      range: { first: number; last: number },
+      x: number,
+      y: number,
+      overlappingInkCount: number,
+      excerptText: string,
+    ) => void,
   ) {
     this.unitMarkers = initialUnitMarkers;
     this.hint.className = "ink-patch-hint";
@@ -265,6 +272,27 @@ export class ReaderInkLinks {
     };
     pill.append(linkBtn);
 
+    if (this.onCreateUnit) {
+      const unitBtn = document.createElement("button");
+      unitBtn.type = "button";
+      unitBtn.className = "block-pill-btn block-pill-unit";
+      unitBtn.textContent = t("reader.createUnit.pill");
+      unitBtn.title = t("reader.createUnit.pillTitle");
+      unitBtn.onclick = (event) => {
+        event.stopPropagation();
+        const bounds = unitBtn.getBoundingClientRect();
+        this.highlight(range);
+        this.onCreateUnit!(
+          range,
+          bounds.left,
+          bounds.bottom + 6,
+          this.overlappingBlockInkCount(range),
+          this.rangeText(range),
+        );
+      };
+      pill.append(unitBtn);
+    }
+
     if (this.onEditErrata) {
       const rangeBlocks = this.data.blocks.slice(range.first, range.last + 1);
       const crossesMarker = rangeBlocks.some(b => b.kind === "page_marker");
@@ -302,6 +330,18 @@ export class ReaderInkLinks {
 
   private blockIds(range: { first: number; last: number }): string[] {
     return this.data.blocks.slice(range.first, range.last + 1).map(block => block.id);
+  }
+
+  private overlappingBlockInkCount(range: { first: number; last: number }): number {
+    const selected = new Set(this.blockIds(range));
+    const docs = new Set<string>();
+    for (const entry of this.links?.links ?? []) {
+      if (entry.link.state !== "active" || entry.link.target.kind !== "markdown") continue;
+      if (entry.link.target.block_ids.some(id => selected.has(id))) {
+        docs.add(entry.note.document_id);
+      }
+    }
+    return docs.size;
   }
 
   private highlight(range: { first: number; last: number } | null): void {
@@ -456,6 +496,15 @@ export class ReaderInkLinks {
           openLinkExistingPopover({ x, y, target: this.target(range), targetLabel: label, onClose: () => this.highlight(null) });
         },
       },
+      ...(this.onCreateUnit
+        ? [{
+            label: t("reader.createUnit.menu"),
+            onSelect: () => {
+              this.highlight(range);
+              this.onCreateUnit!(range, x, y, this.overlappingBlockInkCount(range), this.rangeText(range));
+            },
+          }]
+        : []),
       {
         label: `查看相关手稿（${related.length}）`,
         disabled: related.length === 0,

@@ -1343,6 +1343,7 @@ pub fn run() {
             map_edit::get_map_object_edit_context,
             map_edit::plan_map_change,
             map_edit::commit_map_change,
+            map_edit::create_source_unit_from_blocks,
             map_edit::recheck_mathlib_baselines,
             semantic::get_semantic_object,
             semantic::semantic_learning_view,

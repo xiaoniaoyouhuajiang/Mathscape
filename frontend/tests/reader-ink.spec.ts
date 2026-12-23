@@ -40,7 +40,7 @@ test("N2 right-click menu targets the block under the cursor, or the selection w
   await openMarkdown(page);
   await page.getByLabel("原文块 3", { exact: true }).click({ button: "right" });
   const menu = page.locator(".graph-context-menu");
-  await expect(menu.getByRole("menuitem").or(menu.locator("button"))).toHaveText(["复制此块 Markdown", "校对此块 OCR 正文…", "定位对应 PDF 原页", "新建关联手稿…", "关联到已有手稿…", "查看相关手稿（0）"]);
+  await expect(menu.getByRole("menuitem").or(menu.locator("button"))).toHaveText(["复制此块 Markdown", "校对此块 OCR 正文…", "定位对应 PDF 原页", "新建关联手稿…", "关联到已有手稿…", "建立内容单元…", "查看相关手稿（0）"]);
   await expect(page.getByLabel("原文块 3", { exact: true })).toHaveClass(/is-ink-menu-target/);
   await menu.locator("button", { hasText: "新建关联手稿…" }).click();
   const popover = page.locator(".ink-create-popover");
@@ -299,4 +299,69 @@ test("Canonical Markdown renders ✎ badges, TOC + ◈ map unit badges, direct b
   await expect(page.locator(".canonical-status-hint")).toContainText("自动截断至当前分段边界");
   await expect(page.locator("[data-canonical-key='1:sb-b1']")).not.toHaveClass(/is-selected-block/);
   await expect(page.locator("[data-canonical-key='0:sa-b2']")).toHaveClass(/is-selected-block/);
+
+  // 6. Manual source-unit creation directly from Canonical Markdown block pill
+  await page.locator("[data-canonical-key='0:sa-b2']").click();
+  await page.locator(".block-action-pill .block-pill-unit").click();
+  const canonicalPop = page.locator(".reader-create-unit-popover");
+  await expect(canonicalPop).toBeVisible();
+  await canonicalPop.locator("input[type='text']").fill("定理 1 的证明");
+  await canonicalPop.getByRole("radio", { name: "证明" }).click();
+  await canonicalPop.getByRole("button", { name: "建立内容单元" }).click();
+  await expect(canonicalPop).toHaveCount(0);
+  const createdCanonical = await page.evaluate(() => (window as any).harness.createdManualUnits);
+  expect(createdCanonical.at(-1)).toMatchObject({
+    artifact_id: "seg-a",
+    first_block_id: "sa-b2",
+    last_block_id: "sa-b2",
+    kind: "proof",
+    display_title: "定理 1 的证明",
+  });
+  await expect(page.locator(".canonical-status-hint")).toContainText("已建立内容单元「定理 1 的证明」");
+});
+
+test("manual source-unit creation from Markdown blocks syncs overlapping ink notes and detects duplicates", async ({ page }) => {
+  await page.goto("/tests/reader.html");
+  await page.waitForFunction(() => "harness" in window);
+  await page.evaluate(async ([existingLink]) => {
+    const h = (window as any).harness;
+    h.ink.links = [existingLink];
+    await h.reader.open("md", "数学笔记");
+  }, [link("note-ex4", "尝试 · 第 4 题", ["test-block-1"])]);
+
+  const block2 = page.getByLabel("原文块 2", { exact: true });
+  await block2.click();
+  const unitBtn = page.locator(".block-action-pill .block-pill-unit");
+  await expect(unitBtn).toBeVisible();
+  await unitBtn.click();
+
+  const popover = page.locator(".reader-create-unit-popover");
+  await expect(popover).toBeVisible();
+  // Pre-existing ink note on this block is detected and checked by default.
+  await expect(popover).toContainText("同时将此段已关联的 1 份手稿挂到新内容单元");
+  await expect(popover.locator("input[type='checkbox']")).toBeChecked();
+
+  await popover.getByRole("radio", { name: "习题" }).click();
+  await popover.locator("input[type='text']").fill("习题 10.3 第 4 题");
+  await popover.getByRole("button", { name: "建立内容单元" }).click();
+  await expect(popover).toHaveCount(0);
+
+  const created = await page.evaluate(() => (window as any).harness.createdManualUnits);
+  expect(created).toHaveLength(1);
+  expect(created[0]).toMatchObject({
+    artifact_id: "md",
+    first_block_id: "test-block-1",
+    last_block_id: "test-block-1",
+    kind: "problem",
+    display_title: "习题 10.3 第 4 题",
+    sync_linked_ink_notes: true,
+  });
+
+  // Reopening on the same block immediately surfaces the existing unit notice & locate action.
+  await block2.click();
+  await page.locator(".block-action-pill .block-pill-unit").click();
+  await expect(popover.locator(".reader-create-unit-existing")).toContainText("习题 10.3 第 4 题");
+  await popover.getByRole("button", { name: "在地图中定位" }).click();
+  await expect(popover).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).harness.locatedObjects)).toContain("mathscape:source-unit/manual-1");
 });
