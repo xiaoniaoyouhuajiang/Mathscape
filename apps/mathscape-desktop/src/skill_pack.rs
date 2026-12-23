@@ -133,7 +133,7 @@ impl SkillPack {
         let tools = self.tool_schema_version.as_deref().unwrap_or("unknown");
         let dir = self.dir.display();
         format!(
-            "工具/skill 已更新到 {name} {version}（tool_schema_version {tools}，sha256 {hash}；本对话上一轮用的是 {prev} / {prev_tools}）。请先重读 {dir}/SKILL.md §1（普通问答也适用），再按任务读相关章节与 references/runtime-capabilities.md 中变化的部分；之前轮次里关于工具的结论以新版本为准。",
+            "工具/skill 已更新到 {name} {version}（tool_schema_version {tools}，sha256 {hash}；本对话上一轮用的是 {prev} / {prev_tools}）。请先重读 {dir}/SKILL.md §1（普通问答也适用），再按任务读相关章节与 references/runtime-capabilities.md 中变化的部分；新增或变更的 `mathscape` MCP 工具已挂载到当前会话，若工具延迟加载未展开请先通过工具搜索/发现加载后再调用，勿沿用旧轮次关于工具不可用的结论。",
             name = self.name,
             hash = self.short_hash(),
             prev = previous_version.unwrap_or("未知版本"),

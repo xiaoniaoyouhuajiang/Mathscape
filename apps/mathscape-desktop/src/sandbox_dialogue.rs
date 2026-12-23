@@ -45,9 +45,10 @@ use std::{
 
 use futures::StreamExt;
 use mathscape_agent::{
-    AgentBackend, AgentEffort, AgentExecutor, AgentModel, CapabilityProbe, CodexConfig,
-    CodexExecutor, ContextNote, EventPayload, HarnessContext, LoadThread, OpenCodeConfig,
-    OpenCodeExecutor, Prompt, RoundId, SessionSpec, ThreadBinding, ThreadContinuity, TurnOutcome,
+    AgentBackend, AgentEffort, AgentExecutor, AgentModel, CODEX_PREFIX_VERSION, CapabilityProbe,
+    CodexConfig, CodexExecutor, ContextNote, EventPayload, HarnessContext, LoadThread,
+    OpenCodeConfig, OpenCodeExecutor, Prompt, RoundId, SessionSpec, ThreadBinding,
+    ThreadContinuity, TurnOutcome,
 };
 use mathscape_sandbox::{
     DialogueThread, HarnessThreadBinding, MAX_MESSAGE_CHARS, SandboxError, SandboxHome,
@@ -1107,7 +1108,7 @@ fn working_claim_note(
         "recent_history": recent_history,
         "parked_count": parked_count,
     });
-    let intro = "当前聚焦问题下有一张正在打磨的「共识状态卡」（`mathscape.working_claim`，C1 草稿层，尚未入图）。请顺着用户的最新主张、纠正或问号推进唯一最关键的 1 处检验，用 `claim.upsert` 更新此草稿；达成双向收敛时将状态设为 `converged` 并停下来等用户决定是否点「沉淀进地图」，不要擅自调用 `propose_changes`：";
+    let intro = "当前聚焦问题下有一张正在打磨的「共识状态卡」（`mathscape.working_claim`，C1 草稿层，尚未入图）。请顺着用户的最新主张、纠正或问号推进唯一最关键的 1 处检验，调用 `mathscape` MCP 服务器的 `claim.upsert` 更新此草稿（若该工具处于延迟加载未展开状态，请先通过工具搜索/发现加载 `claim.upsert` 再调用）；达成双向收敛时将状态设为 `converged` 并停下来等用户决定是否点「沉淀进地图」，不要擅自调用 `propose_changes`：";
     ContextNote {
         key: "mathscape.working_claim".to_owned(),
         text: format!(
@@ -2430,6 +2431,20 @@ impl SandboxDialogueState {
     ) -> Result<(RoundId, HarnessThreadBinding, ThreadContinuity), String> {
         let backend = prepared.backend;
         let executor = self.executor(backend);
+        let previous = prepared
+            .dialogue_thread
+            .as_ref()
+            .and_then(|thread| thread.harness.clone())
+            .filter(|binding| binding.backend == backend.as_str());
+        // Legacy Codex threads created before `CODEX_PREFIX_VERSION` froze a
+        // closed tool allow-list into `developerInstructions` (which Codex
+        // ignores on `thread/resume`). Rebuild those threads once in place so
+        // newly added MCP tools (such as `claim.upsert`) become usable while
+        // preserving recent dialogue context.
+        let stale_codex_prefix = backend == AgentBackend::Codex
+            && previous
+                .as_ref()
+                .is_some_and(|binding| binding.prefix_version.unwrap_or(0) < CODEX_PREFIX_VERSION);
         // Skill or tool schema changed since the thread's last turn: restart
         // the app-server (and its MCP) so the new tools are listed; the
         // thread is resumed by id below and told what changed.
@@ -2446,7 +2461,8 @@ impl SandboxDialogueState {
             .opened_read_roots()
             .get(session_id)
             .is_some_and(|prev| prev != &prepared.harness.read_roots);
-        if (stale_tools || stale_roots) && self.opened().contains(session_id) {
+        if (stale_tools || stale_roots || stale_codex_prefix) && self.opened().contains(session_id)
+        {
             self.close_harness_session(session_id).await;
         }
         executor
@@ -2465,11 +2481,6 @@ impl SandboxDialogueState {
         self.opened_read_roots()
             .insert(session_id.to_owned(), prepared.harness.read_roots.clone());
 
-        let previous = prepared
-            .dialogue_thread
-            .as_ref()
-            .and_then(|thread| thread.harness.clone())
-            .filter(|binding| binding.backend == backend.as_str());
         // A dialogue that already has replies but no harness thread predates
         // persistent threads.
         let earlier_replies = prepared
@@ -2482,6 +2493,13 @@ impl SandboxDialogueState {
             .and_then(|thread| thread.harness.as_ref())
             .is_some_and(|binding| binding.backend != backend.as_str());
         let (bound, degraded): (ThreadBinding, Option<String>) = match &previous {
+            Some(_) if stale_codex_prefix => (
+                executor
+                    .new_thread(session_id)
+                    .await
+                    .map_err(|error| error.to_string())?,
+                Some("旧对话前缀锁定了早期 MCP 工具列表（需升级线程以启用新增工具）".to_owned()),
+            ),
             Some(previous) => {
                 let state_copy = previous
                     .rollout_file
@@ -2544,8 +2562,9 @@ impl SandboxDialogueState {
                 });
             }
         }
-        let same_thread = previous
-            .as_ref()
+        let same_thread = (bound.continuity != ThreadContinuity::Started)
+            .then_some(())
+            .and(previous.as_ref())
             .filter(|previous| previous.thread_id == bound.thread_id);
         let mut notes = context_notes(&NoteInputs {
             continuity: bound.continuity,
@@ -2579,6 +2598,7 @@ impl SandboxDialogueState {
                 .as_ref()
                 .and_then(|skill| skill.version.clone()),
             skill_sha256: prepared.skill.as_ref().map(|skill| skill.sha256.clone()),
+            prefix_version: (backend == AgentBackend::Codex).then_some(CODEX_PREFIX_VERSION),
             last_turn_at: same_thread.and_then(|previous| previous.last_turn_at.clone()),
         };
         let round = executor
@@ -4141,6 +4161,79 @@ mod tests {
         let input = turns.last().unwrap()["params"]["input"].to_string();
         assert!(input.contains("工具/skill 已更新到"), "{input}");
         assert!(input.contains("0.0.1"), "{input}");
+        assert!(input.contains("工具搜索/发现"), "{input}");
+        state.close_all();
+    }
+
+    #[test]
+    fn legacy_codex_prefix_rebuilds_thread_once_and_resumes_thereafter() {
+        let fx = fixture("legacy-codex-prefix");
+        let state = dialogue(&fx, &["app-server"]);
+        send_and_wait(&state, &fx, "先记住正交分解的两个例子");
+        assert_eq!(logged(&fx, "codex-home", "thread/start").len(), 1);
+        assert_eq!(logged(&fx, "codex-home", "thread/resume").len(), 0);
+        // Simulate a legacy Codex thread (e.g. created before C1) whose frozen
+        // `developerInstructions` predates `CODEX_PREFIX_VERSION`.
+        {
+            let home = fx.home.lock().unwrap();
+            let threads = home.dialogue_threads(&fx.session_id).unwrap();
+            let active = threads
+                .threads
+                .iter()
+                .find(|t| t.thread_id == threads.active_thread_id)
+                .unwrap();
+            let mut binding = active.harness.clone().expect("bound after turn 1");
+            assert_eq!(binding.prefix_version, Some(CODEX_PREFIX_VERSION));
+            binding.prefix_version = None;
+            home.set_thread_harness(&fx.session_id, &active.thread_id, Some(binding))
+                .unwrap();
+        }
+
+        // Turn 2: rotates to a fresh Codex thread in place, rebuilds recent
+        // transcript lines into the prompt, and stamps `CODEX_PREFIX_VERSION`.
+        send_and_wait(&state, &fx, "接下来把共识写进状态卡");
+        assert_eq!(logged(&fx, "codex-home", "initialize").len(), 2);
+        assert_eq!(logged(&fx, "codex-home", "thread/start").len(), 2);
+        assert_eq!(logged(&fx, "codex-home", "thread/resume").len(), 0);
+        let turns = logged(&fx, "codex-home", "turn/start");
+        let turn2_input = turns.last().unwrap()["params"]["input"].to_string();
+        assert!(
+            turn2_input.contains("先记住正交分解的两个例子"),
+            "rebuilt prompt must keep recent dialogue history: {turn2_input}"
+        );
+        {
+            let home = fx.home.lock().unwrap();
+            let transcript = home.read_transcript(&fx.session_id).unwrap();
+            assert!(
+                transcript.iter().any(|entry| {
+                    entry.role == TranscriptRole::System
+                        && entry.text.contains("旧对话前缀锁定了早期 MCP 工具列表")
+                }),
+                "expected legacy prefix upgrade notice in transcript"
+            );
+            let threads = home.dialogue_threads(&fx.session_id).unwrap();
+            let active = threads
+                .threads
+                .iter()
+                .find(|t| t.thread_id == threads.active_thread_id)
+                .unwrap();
+            assert_eq!(
+                active.harness.as_ref().and_then(|b| b.prefix_version),
+                Some(CODEX_PREFIX_VERSION)
+            );
+        }
+
+        // Turn 3: now that `prefix_version` is upgraded, resumes natively
+        // without rebuilding again.
+        send_and_wait(&state, &fx, "继续讨论第三步");
+        assert_eq!(logged(&fx, "codex-home", "thread/start").len(), 2);
+        assert_eq!(logged(&fx, "codex-home", "thread/resume").len(), 0);
+        assert_eq!(logged(&fx, "codex-home", "turn/start").len(), 3);
+        // Closing and reopening the app-server also resumes cleanly via `thread/resume`.
+        tauri::async_runtime::block_on(state.close_harness_session(&fx.session_id));
+        send_and_wait(&state, &fx, "重连后第四步");
+        assert_eq!(logged(&fx, "codex-home", "thread/start").len(), 2);
+        assert_eq!(logged(&fx, "codex-home", "thread/resume").len(), 1);
         state.close_all();
     }
 

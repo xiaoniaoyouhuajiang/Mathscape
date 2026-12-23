@@ -41,8 +41,24 @@ fn claim_upsert_requires_round_persists_drafts_and_never_touches_map() {
         .unwrap();
     drop(store);
 
-    // 1. Without a bound round, claim.upsert is rejected.
+    // 1. Initialize advertises R14 claim.upsert in MCP server instructions so
+    // deferred-tool harnesses surface it in the mathscape namespace summary.
     let no_round = McpServer::new(McpWorkspace::open(&root).unwrap());
+    let init = no_round
+        .handle_message(json!({
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-11-25" }
+        }))
+        .unwrap();
+    let instructions = init["result"]["instructions"].as_str().unwrap_or("");
+    assert!(
+        instructions.contains("R14") && instructions.contains("claim.upsert"),
+        "initialize instructions must advertise R14 claim.upsert: {instructions}"
+    );
+
+    // 2. Without a bound round, claim.upsert is rejected.
     let (err_val, is_err) = call_tool(
         &no_round,
         tools::CLAIM_UPSERT,

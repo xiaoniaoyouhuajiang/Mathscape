@@ -71,4 +71,4 @@ pub use fixture::{
     CodexFixtureMcp, CodexFixtureMode, CodexFixtureOptions, serve_codex_app_server_fixture,
     serve_codex_app_server_fixture_with,
 };
-pub use session::{CodexConfig, CodexExecutor};
+pub use session::{CODEX_PREFIX_VERSION, CodexConfig, CodexExecutor};

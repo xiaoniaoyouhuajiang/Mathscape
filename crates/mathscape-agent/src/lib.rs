@@ -27,8 +27,8 @@ pub use capability::{
     SystemCommandRunner, locate_marker_executable, probe_all, probe_capability, probe_program,
 };
 pub use codex::{
-    CodexConfig, CodexExecutor, CodexFixtureMcp, CodexFixtureMode, CodexFixtureOptions,
-    serve_codex_app_server_fixture, serve_codex_app_server_fixture_with,
+    CODEX_PREFIX_VERSION, CodexConfig, CodexExecutor, CodexFixtureMcp, CodexFixtureMode,
+    CodexFixtureOptions, serve_codex_app_server_fixture, serve_codex_app_server_fixture_with,
 };
 pub use envelope::{
     Locator, MCP_ENVELOPE_VERSION, Scope, ToolError, ToolErrorCode, ToolErrorResponse, ToolStatus,

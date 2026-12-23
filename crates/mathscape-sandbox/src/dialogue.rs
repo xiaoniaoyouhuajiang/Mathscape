@@ -93,6 +93,11 @@ pub struct HarnessThreadBinding {
     pub skill_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_sha256: Option<String>,
+    /// Version of the frozen `developerInstructions` prefix on this harness
+    /// thread (`None` / `0` = legacy hardcoded tool allow-list; `>= 2` =
+    /// dynamic MCP server tool inventory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_version: Option<u32>,
     /// When the last turn on this thread ended (RFC3339). The next turn's
     /// 「自上轮以来工作区变化」summary compares the workspace digest saved
     /// at that point (`harness/<backend>/<thread>.workspace.json`).

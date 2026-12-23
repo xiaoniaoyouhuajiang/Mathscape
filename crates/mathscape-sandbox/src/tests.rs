@@ -765,6 +765,7 @@ fn harness_binding_round_trips_through_session_json() {
         tool_schema_version: Some("mathscape-mcp/16".into()),
         skill_version: Some("0.6.5".into()),
         skill_sha256: Some("ab".into()),
+        prefix_version: Some(2),
         last_turn_at: None,
     };
     let threads = home
@@ -792,6 +793,13 @@ fn harness_binding_round_trips_through_session_json() {
         threads.threads[0].harnesses
     );
     assert!(home.set_thread_harness(&id, "d9", None).is_err());
+    // Legacy session.json bindings created before `prefix_version` existed must
+    // still deserialize cleanly with `prefix_version: None`.
+    let legacy: HarnessThreadBinding = serde_json::from_str(
+        r#"{"backend":"codex","thread_id":"thr-legacy","workspace":"/tmp/ws","tool_schema_version":"mathscape-mcp/28"}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy.prefix_version, None);
     let dir = home.ensure_harness_state_dir(&id, "codex").unwrap();
     assert!(dir.ends_with("harness/codex"));
     assert!(home.ensure_harness_state_dir(&id, "../x").is_err());
