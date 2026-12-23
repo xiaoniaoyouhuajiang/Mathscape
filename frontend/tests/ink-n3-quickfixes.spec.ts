@@ -22,6 +22,12 @@ async function operations(page: Page): Promise<Array<{ kind: string; stroke?: { 
   return page.evaluate(() => [...window.inkDesktopHarness.storedDocuments.values()].flatMap(document => document.operations).map(operation => structuredClone(operation)) as never);
 }
 
+async function chooseStyle(page: Page, style: string): Promise<void> {
+  await page.locator('[data-action="paper"]').click();
+  await page.locator('.ink-paper-dialog [data-action="' + style + '"]').click();
+  await page.locator('[data-action="apply-paper"]').click();
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto("/tests/ink-desktop.html");
   await expect(page.locator("#ink-session-list .ink-session-item")).toHaveCount(2);
@@ -204,16 +210,15 @@ test("N3a mirror mode still allows push to tablet", async ({ page }) => {
 });
 
 test("dark paper and the clipboard preserve brush data, cancel safely and undo a whole paste", async ({ page }) => {
-  const paper = page.locator('[data-paper="dark"]');
   const palette = page.locator(".ink-palette");
-  await paper.check();
+  await chooseStyle(page,"night");
   await expect(palette).toHaveAttribute("data-color", "#f4f1e9");
   await writeLine(page, -40);
   await palette.locator('[data-color="#ff8680"]').click();
   await writeLine(page, 40);
-  await paper.uncheck();
+  await chooseStyle(page,"white");
   await expect(palette).toHaveAttribute("data-color", "#193a66");
-  await paper.check();
+  await chooseStyle(page,"night");
   await expect(palette).toHaveAttribute("data-color", "#ff8680");
   await page.locator("#desktop-ink-select").click();
   await lassoAll(page);
@@ -253,7 +258,7 @@ test("dark paper and the clipboard preserve brush data, cancel safely and undo a
 });
 
 test("copy from a read-only snapshot to a different manuscript retains source and targets a new segment", async ({page}) => {
-  await page.locator('[data-paper="dark"]').check();
+  await chooseStyle(page,"night");
   await writeLine(page);
   await expect(page.locator("#ink-save-badge")).toContainText("head 2");
   await page.getByRole("button", { name: "保存快照" }).click();
@@ -268,7 +273,7 @@ test("copy from a read-only snapshot to a different manuscript retains source an
   await expect(page.locator(".ink-paste-bar")).toBeHidden();
   await page.getByRole("button", { name: /手稿 B/ }).click();
   await expect(page.locator("#ink-editability-badge")).toHaveText("可编辑");
-  await expect(page.locator('[data-paper="dark"]')).not.toBeChecked();
+  await expect(page.locator('[data-action="paper"]')).toHaveAttribute("data-dark", "false");
   await page.locator("#desktop-ink-title").focus();
   await page.keyboard.press("Control+v");
   await expect(page.locator(".ink-paste-bar")).toBeHidden();
@@ -276,13 +281,91 @@ test("copy from a read-only snapshot to a different manuscript retains source an
   await page.locator(".ink-input").click({ button: "right" });
   await page.locator('[data-action="place"]').click();
   await expect(page.locator("#ink-save-badge")).toContainText("head 1");
-  await expect(page.locator('[data-paper="adapt"]')).toBeChecked();
+  await expect(page.locator('[data-action="paper"]')).toHaveAttribute("data-adapt", "true");
   const docs = await page.evaluate(() => [...window.inkDesktopHarness.storedDocuments.values()]);
-  const source = docs.find(d => d.operations[0]?.kind === "paper")!;
+  const source = docs.find(d => d.operations[0]?.kind === "layout")!;
   const target = docs.find(d => d.operations[0]?.kind === "paste")!;
   const first = source.operations[1], paste = target.operations[0];
   if (first.kind !== "stroke" || paste.kind !== "paste") throw Error("unexpected history");
   expect(source.operations).toHaveLength(2);
   expect(paste.strokes[0].capture_segment_id).not.toBe(first.stroke.capture_segment_id);
   expect(paste.strokes[0].brush).toEqual(first.stroke.brush);
+});
+
+test("infinite paper keeps a distant selection, inverse page toggle and bounded PNG", async ({page}) => {
+  const open = page.locator('[data-action="paper"]');
+  const apply = page.locator('[data-action="apply-paper"]');
+  const infinite = page.locator('[data-paper="infinite"]');
+  const board = page.locator("#desktop-ink-board");
+  const view = () => page.evaluate(() => window.inkDesktopHarness.workspace.viewport()!);
+  await open.click();
+  await page.locator('[data-action="scroll"]').click();
+  await page.locator('[data-paper="ruling"]').selectOption("grid");
+  await infinite.check();
+  await apply.click();
+  await expect(board).toHaveAttribute("data-infinite","true");
+  await expect(page.locator("#desktop-ink-fit")).toHaveText("返回内容");
+  await board.locator(".ink-input").dispatchEvent("wheel", {deltaX:-2400,deltaY:-1700});
+  const distant = await view();
+  await writeLine(page, -30); await writeLine(page, 30);
+  await expect(page.locator("#ink-save-badge")).toContainText("head 4");
+  const ops = await page.evaluate(() => [...window.inkDesktopHarness.storedDocuments.values()].flatMap(d => d.operations));
+  expect(ops[0]).toMatchObject({kind:"layout",color:"#eedbb6",grain:true,ruling:"grid"});
+  if (ops[2].kind !== "stroke") throw Error("missing stroke");
+  expect(ops[2].stroke.points[0].x).toBeLessThan(0);
+  expect(ops[2].stroke.points[0].y).toBeLessThan(0);
+  await page.locator("#desktop-ink-select").click();
+  await lassoAll(page);
+  await expect(board.locator('[data-action="copy"]')).toBeVisible();
+  await page.locator("#desktop-ink-export-png").click();
+  const scope = page.locator(".ink-paper-dialog select");
+  await expect(scope).toHaveValue("selection");
+  await expect(scope.locator("option")).toHaveCount(2);
+  await page.locator('[data-paper="clean"]').check();
+  await page.locator('[data-action="save-png"]').click();
+  await expect.poll(() => page.evaluate(() => window.inkDesktopHarness.exports.length)).toBe(1);
+  const pixels = await page.evaluate(async () => {
+    const data = new Uint8Array(JSON.parse(window.inkDesktopHarness.exports[0].contents));
+    const img = new Image();
+    img.src = URL.createObjectURL(new Blob([data],{type:"image/png"}));
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width=img.width; c.height=img.height;
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(img,0,0);
+    URL.revokeObjectURL(img.src);
+    const rgb = ctx.getImageData(0,0,c.width,c.height).data;
+    return {width:c.width,height:c.height,bg:Array.from(rgb.slice(0,4)),ink:rgb.some(v => v<120)};
+  });
+  expect(pixels.bg).toEqual([255,255,255,255]);
+  expect(pixels.ink).toBe(true);
+  expect(Math.max(pixels.width, pixels.height)).toBeLessThanOrEqual(3200);
+  await page.keyboard.press("Escape");
+  await open.click(); await infinite.uncheck(); await apply.click();
+  await expect(board).toHaveAttribute("data-infinite","false");
+  await open.click(); await infinite.check(); await apply.click();
+  expect((await view()).offsetX).toBeCloseTo(distant.offsetX, 0);
+  await page.locator("#desktop-ink-add-page").click();
+  await expect(board).toHaveAttribute("data-infinite","false");
+  await page.locator("#desktop-ink-page").selectOption({index:0});
+  await expect(board).toHaveAttribute("data-infinite","true");
+  expect((await view()).offsetY).toBeCloseTo(distant.offsetY, 0);
+  await page.locator("#desktop-ink-fit").click();
+  expect((await view()).scale).toBeGreaterThan(distant.scale);
+  await expect(page.locator("#ink-save-badge")).toContainText("head 7");
+});
+
+test("paper preview cancels cleanly and prior snapshots retain their own style", async ({page}) => {
+  const open = page.locator('[data-action="paper"]');
+  await open.click(); await page.locator('[data-action="math"]').click();
+  await page.locator('[data-action="dismiss"]').click();
+  expect(await operations(page)).toHaveLength(0);
+  await chooseStyle(page,"night");
+  await page.getByRole("button",{name:"保存快照"}).click();
+  await page.locator("#ink-dialog [data-choice=ok]").click();
+  await chooseStyle(page,"plain");
+  await expect(open).toHaveAttribute("data-dark","false");
+  await page.locator("#ink-snapshot-list .ink-session-item").click();
+  await expect(open).toHaveAttribute("data-dark","true");
+  await expect(open).toBeDisabled();
 });
