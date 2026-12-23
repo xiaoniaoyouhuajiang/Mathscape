@@ -376,6 +376,22 @@ pub enum InkLabOperation {
         command_id: String,
         strokes: Vec<InkLabStroke>,
     },
+    Layout {
+        seq: u32,
+        command_id: String,
+        color: String,
+        ruling: String,
+        spacing: u8,
+        intensity: u8,
+        grain: bool,
+        adapt: bool,
+    },
+    Canvas {
+        seq: u32,
+        command_id: String,
+        page_id: String,
+        infinite: bool,
+    },
     Paper {
         seq: u32,
         command_id: String,
@@ -450,6 +466,12 @@ impl InkLabOperation {
                 seq, command_id, ..
             }
             | Self::Paste {
+                seq, command_id, ..
+            }
+            | Self::Canvas {
+                seq, command_id, ..
+            }
+            | Self::Layout {
                 seq, command_id, ..
             }
             | Self::Paper {
@@ -702,7 +724,9 @@ impl InkLabDocument {
                         }
                     }
                 }
-                InkLabOperation::Paper { .. }
+                InkLabOperation::Canvas { .. }
+                | InkLabOperation::Layout { .. }
+                | InkLabOperation::Paper { .. }
                 | InkLabOperation::PageAdd { .. }
                 | InkLabOperation::Undo { .. }
                 | InkLabOperation::Redo { .. } => {}
@@ -857,6 +881,31 @@ impl InkLabDocument {
                     undo.push(command_id.to_owned());
                     redo.clear();
                 }
+                InkLabOperation::Canvas { page_id, .. } => {
+                    require(pages.contains(page_id.as_str()), "canvas.page_id")?;
+                }
+                InkLabOperation::Layout {
+                    color,
+                    ruling,
+                    spacing,
+                    intensity,
+                    ..
+                } => {
+                    require(
+                        color.len() == 7
+                            && color.starts_with('#')
+                            && color[1..].bytes().all(|b| b.is_ascii_hexdigit()),
+                        "layout.color",
+                    )?;
+                    require(
+                        matches!(ruling.as_str(), "blank" | "lines" | "grid" | "dots"),
+                        "layout.ruling",
+                    )?;
+                    require(
+                        (16..=96).contains(spacing) && *intensity <= 100,
+                        "layout.ranges",
+                    )?;
+                }
                 InkLabOperation::Paper { .. } => {}
                 InkLabOperation::Paste { strokes: group, .. } => {
                     require(
@@ -938,11 +987,31 @@ fn insert_visible<'a>(
 }
 
 impl InkLabDocument {
+    pub fn infinite_page(&self, page: &str) -> bool {
+        self.operations
+            .iter()
+            .rev()
+            .find_map(|op| match op {
+                InkLabOperation::Canvas {
+                    page_id, infinite, ..
+                } if page_id == page => Some(*infinite),
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+
     /// Paper at this history head (dark background, automatic contrast).
     pub fn paper(&self) -> (bool, bool) {
         let mut has_paste = false;
         for op in self.operations.iter().rev() {
             match op {
+                // Agent images use a plain high-contrast ground without ruling or grain.
+                InkLabOperation::Layout { color, adapt, .. } => {
+                    let rgb =
+                        u32::from_str_radix(color.trim_start_matches('#'), 16).unwrap_or(0xffffff);
+                    let light = (rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114;
+                    return (light < 145_000, *adapt);
+                }
                 InkLabOperation::Paper { dark, adapt, .. } => return (*dark, *adapt),
                 InkLabOperation::Paste { .. } => has_paste = true,
                 _ => {}

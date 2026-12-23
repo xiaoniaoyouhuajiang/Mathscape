@@ -3,7 +3,7 @@ import type { InkOutboxItem } from "./outbox";
 
 export interface PadLease { document_id:string;session_id:string;writer_id:string;writer_epoch:number;expires_at:number;device:unknown }
 export interface PadBinding { key:string;credential:string;lease:PadLease }
-export interface PadDraft { paper_clipboard?:boolean;key:string;binding:PadBinding;document:InkDocument;confirmed_head:number;page_id:string;updated_at:string }
+export interface PadDraft { layout?:boolean;paper_clipboard?:boolean;key:string;binding:PadBinding;document:InkDocument;confirmed_head:number;page_id:string;updated_at:string }
 export interface PadPairing { token:string;credential:string }
 const QUEUE_LIMIT=64*1024*1024;
 export function hasHistoryConflict(reason: unknown): boolean {

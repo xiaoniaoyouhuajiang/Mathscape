@@ -24,9 +24,22 @@ export interface InkStroke {
   brush: InkBrush; points: InkPoint[];
 }
 export interface InkTransform { a: number; b: number; c: number; d: number; e: number; f: number }
+export interface PaperLayout {
+  color: string; ruling: "blank" | "lines" | "grid" | "dots";
+  spacing: number; intensity: number; grain: boolean; adapt: boolean;
+}
+export function isInfinite(doc: InkDocument, page: string): boolean {
+  for (let i = doc.operations.length - 1; i >= 0; i--) {
+    const op = doc.operations[i];
+    if (op.kind === "canvas" && op.page_id === page) return op.infinite;
+  }
+  return false;
+}
 type Command = { seq: number; command_id: string };
 export type InkOperation = Command & (
   { kind: "paste"; strokes: InkStroke[] } |
+  ({ kind: "layout" } & PaperLayout) |
+  { kind: "canvas"; page_id: string; infinite: boolean } |
   { kind: "paper"; dark: boolean; adapt: boolean } |
   { kind: "stroke"; stroke: InkStroke } |
   { kind: "erase"; stroke_ids: string[] } |
@@ -39,6 +52,8 @@ export type InkOperation = Command & (
 );
 export type InkAppendCommand =
   | { kind: "paste"; strokes: InkStroke[] }
+  | ({ kind: "layout" } & PaperLayout)
+  | { kind: "canvas"; page_id: string; infinite: boolean }
   | { kind: "paper"; dark: boolean; adapt: boolean }
   | { kind: "stroke"; stroke: InkStroke }
   | { kind: "erase"; stroke_ids: string[] }
@@ -189,11 +204,25 @@ export function parseInkDocument(input: unknown): InkDocument {
   for (const [index, value] of d.operations.entries()) {
     if (value === null || typeof value !== "object") fail("operation 必须是对象");
     const kind = (value as Record<string, unknown>).kind;
-    if (typeof kind !== "string" || !["paper", "paste", "stroke", "erase", "partial_erase", "transform", "restyle", "page_add", "undo", "redo"].includes(kind)) fail("未知 operation kind");
+    if (typeof kind !== "string" || !["canvas", "layout", "paper", "paste", "stroke", "erase", "partial_erase", "transform", "restyle", "page_add", "undo", "redo"].includes(kind)) fail("未知 operation kind");
     const restyleKeys = "width" in (value as object) ? ["kind", "seq", "command_id", "stroke_ids", "color", "width"] : ["kind", "seq", "command_id", "stroke_ids", "color"];
-    const operationKeys = kind === "paste" ? ["kind", "seq", "command_id", "strokes"] : kind === "paper" ? ["kind", "seq", "command_id", "dark", "adapt"] : kind === "stroke" ? ["kind", "seq", "command_id", "stroke"] : kind === "erase" ? ["kind", "seq", "command_id", "stroke_ids"] : kind === "partial_erase" ? ["kind", "seq", "command_id", "source_stroke_id", "fragments"] : kind === "transform" ? ["kind", "seq", "command_id", "stroke_ids", "matrix"] : kind === "restyle" ? restyleKeys : kind === "page_add" ? ["kind", "seq", "command_id", "page"] : ["kind", "seq", "command_id", "target_command_id"];
+    const operationKeys = kind === "layout" ? ["kind", "seq", "command_id", "color", "ruling", "spacing", "intensity", "grain", "adapt"]
+      : kind === "canvas" ? ["kind", "seq", "command_id", "page_id", "infinite"]
+      : kind === "paste" ? ["kind", "seq", "command_id", "strokes"] : kind === "paper" ? ["kind", "seq", "command_id", "dark", "adapt"] : kind === "stroke" ? ["kind", "seq", "command_id", "stroke"] : kind === "erase" ? ["kind", "seq", "command_id", "stroke_ids"] : kind === "partial_erase" ? ["kind", "seq", "command_id", "source_stroke_id", "fragments"] : kind === "transform" ? ["kind", "seq", "command_id", "stroke_ids", "matrix"] : kind === "restyle" ? restyleKeys : kind === "page_add" ? ["kind", "seq", "command_id", "page"] : ["kind", "seq", "command_id", "target_command_id"];
     const op = object(value, operationKeys, "operation");
     integer(op.seq, index + 1, index + 1, "operation.seq"); uniqueId(op.command_id, commands, "command_id");
+    if (kind === "canvas") {
+      if (typeof op.page_id !== "string" || !pages.has(op.page_id) || typeof op.infinite !== "boolean") fail("canvas");
+      continue;
+    }
+    if (kind === "layout") {
+      if (typeof op.color !== "string" || !/^#[a-f0-9]{6}$/i.test(op.color) ||
+          typeof op.ruling !== "string" || !["blank","lines","grid","dots"].includes(op.ruling) ||
+          typeof op.grain !== "boolean" || typeof op.adapt !== "boolean") fail("layout");
+      integer(op.spacing, 16, 96, "layout.spacing");
+      integer(op.intensity, 0, 100, "layout.intensity");
+      continue;
+    }
     if (kind === "paper") {
       if (typeof op.dark !== "boolean" || typeof op.adapt !== "boolean") fail("paper");
       continue;
@@ -273,7 +302,7 @@ export function projectInk(document: InkDocument): InkProjection {
   const knownStrokes = new Set<string>();
   let pointCount = 0;
   for (const op of document.operations) {
-    if (op.kind === "paper") continue;
+    if (op.kind === "paper" || op.kind === "layout" || op.kind === "canvas") continue;
     if (op.kind === "paste" || op.kind === "stroke" || op.kind === "erase" || op.kind === "partial_erase" || op.kind === "transform" || op.kind === "restyle" || op.kind === "page_add") {
       if (op.kind === "page_add") { base.push(op); active.set(op.command_id, true); continue; }
       if (op.kind === "stroke") { knownStrokes.add(op.stroke.id); pointCount += op.stroke.points.length; }

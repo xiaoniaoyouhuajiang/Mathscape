@@ -261,3 +261,43 @@ fn paste_is_atomic_and_paper_follows_snapshot_head() {
     }
     assert!(doc.validate().is_err());
 }
+
+#[test]
+fn layout_and_infinite_pages_are_structural_and_historical() {
+    let mut doc: InkLabDocument = serde_json::from_str(TRACE).unwrap();
+    doc.operations.truncate(2);
+    doc.operations.push(InkLabOperation::Layout {
+        seq: 3,
+        command_id: "style".into(),
+        color: "#154438".into(),
+        ruling: "dots".into(),
+        spacing: 40,
+        intensity: 22,
+        grain: true,
+        adapt: true,
+    });
+    doc.operations.push(InkLabOperation::Canvas {
+        seq: 4,
+        command_id: "expand".into(),
+        page_id: "page-a".into(),
+        infinite: true,
+    });
+    let snap = InkSnapshotManifest::from_document(&doc, 3).unwrap();
+    assert!(!snap.document.infinite_page("page-a"));
+    assert!(doc.infinite_page("page-a"));
+    assert!(!doc.infinite_page("page-b"));
+    assert_eq!(doc.paper(), (true, true));
+    assert_eq!(
+        doc.validate().unwrap().undo,
+        snap.document.validate().unwrap().undo
+    );
+    if let InkLabOperation::Canvas { page_id, .. } = &mut doc.operations[3] {
+        *page_id = "missing".into();
+    }
+    assert!(doc.validate().is_err());
+    doc.operations.pop();
+    if let InkLabOperation::Layout { spacing, .. } = &mut doc.operations[2] {
+        *spacing = 0;
+    }
+    assert!(doc.validate().is_err());
+}
