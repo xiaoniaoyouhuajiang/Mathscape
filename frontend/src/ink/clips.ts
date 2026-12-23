@@ -1,6 +1,7 @@
 import { lightPaper, paperOf, paperColor, type InkPaper } from "./paper";
 import { t, type MessageKey } from "../i18n/core";
 import { drawInkStroke } from "./canvas";
+import { paintPaper } from "./paper-render";
 import { inkId, projectInk, type InkDocument, type InkStroke } from "./model";
 import { normalizeInkColor } from "./palette";
 
@@ -234,6 +235,9 @@ export function renderInkClipThumbnail(
     ctx.save();
     ctx.translate(tx, ty);
     ctx.scale(scale, scale);
+    if (paper.layout) paintPaper(ctx, paper, {
+      x:-tx/scale, y:-ty/scale, width:cssWidth/scale, height:cssHeight/scale,
+    }, scale);
     for (const stroke of strokes) {
       drawInkStroke(ctx, stroke, true, paper);
     }
