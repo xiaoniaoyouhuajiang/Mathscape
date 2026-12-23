@@ -210,6 +210,90 @@
             "adapt": {
               "type": "boolean"
             },
+            "color": {
+              "type": "string"
+            },
+            "command_id": {
+              "type": "string"
+            },
+            "grain": {
+              "type": "boolean"
+            },
+            "intensity": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "layout"
+            },
+            "ruling": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "spacing": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "seq",
+            "command_id",
+            "color",
+            "ruling",
+            "spacing",
+            "intensity",
+            "grain",
+            "adapt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command_id": {
+              "type": "string"
+            },
+            "infinite": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "canvas"
+            },
+            "page_id": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "seq",
+            "command_id",
+            "page_id",
+            "infinite"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "adapt": {
+              "type": "boolean"
+            },
             "command_id": {
               "type": "string"
             },

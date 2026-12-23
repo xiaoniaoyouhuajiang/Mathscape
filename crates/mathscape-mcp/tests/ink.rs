@@ -796,3 +796,40 @@ fn tampered_manifest_is_internal_integrity_failed() {
 fn error_for_span(f: &Fixture) -> Value {
     error(&f.server, json!({ "node_id": span_id("pair") }))
 }
+
+#[test]
+fn infinite_page_and_manual_crop_include_negative_coordinates() {
+    let f = fixture();
+    let id = "a133a133a133a133a133a133a133a133";
+    let mut store = SqliteArtifactStore::open(&f.root.join("mathscape.sqlite3")).unwrap();
+    write_note(
+        &mut store,
+        empty_document(
+            id,
+            "world",
+            json!([{"id":"world", "width":1200, "height":1600}]),
+        ),
+        vec![
+            json!({"kind":"canvas","command_id":"mode","seq":1,"page_id":"world","infinite":true}),
+            stroke(
+                2,
+                "outside",
+                "world",
+                "#193a66",
+                6.0,
+                &line((-3800., -4400.), (-3650., -4300.), 20),
+            ),
+        ],
+    );
+    drop(store);
+    let (meta, png) = image(&f.server, json!({"node_id":id}));
+    assert!(png.is_some());
+    assert_eq!(meta["strokes"]["rendered"], 1);
+    assert!(meta["crop"]["bounds"]["x"].as_f64().unwrap() < -3800.);
+    let (cropped, _) = image(
+        &f.server,
+        json!({"node_id":id,"bounds":{"x":-3900,"y":-4500,"width":300,"height":300}}),
+    );
+    assert_eq!(cropped["crop"]["bounds"]["x"], -3900.);
+    assert_eq!(cropped["strokes"]["rendered"], 1);
+}

@@ -2,6 +2,12 @@ import { expect,test,type Browser,type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { control, writeLine, lassoAll } from "./support/ink-pad";
 
+async function chooseStyle(page: Page, style: string): Promise<void> {
+  await page.locator('[data-action="paper"]').click();
+  await page.locator('.ink-paper-dialog [data-action="' + style + '"]').click();
+  await page.locator('[data-action="apply-paper"]').click();
+}
+
 test.beforeEach(async({page})=>{const fixture=await control("fresh");await page.goto(fixture.url);await expect(page.locator("#pad-connection")).toContainText("电脑已连接");});
 test.afterEach(async()=>{await control("resume");});
 
@@ -570,7 +576,7 @@ test("Slice 1a drag-to-Pi captures clip without moving original strokes and Xiao
 
 test("tablet paper and cut/paste survive LAN replay, reload and snapshot", async ({ page, context }) => {
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
-  await page.locator('[data-paper="dark"]').check();
+  await chooseStyle(page,"night");
   await writeLine(page, -45);
   await writeLine(page, 45);
   await page.locator("#pad-select").click();
@@ -590,17 +596,51 @@ test("tablet paper and cut/paste survive LAN replay, reload and snapshot", async
   await expect(page.locator("#pad-local-status")).toContainText("待同步 2");
   await page.reload();
   await expect(page.locator("#pad-local-status")).toContainText("待同步 2");
-  await expect(page.locator('[data-paper="dark"]')).toBeChecked();
+  await expect(page.locator('[data-action="paper"]')).toHaveAttribute("data-dark", "true");
   await control("resume");
   await context.setOffline(false);
   await expect(page.locator("#pad-desktop-status")).toContainText("head 5", { timeout: 15000 });
   const ops = (await control("status")).document.document.operations;
-  expect(ops.map((op: {kind: string}) => op.kind)).toEqual(["paper", "stroke", "stroke", "erase", "paste"]);
+  expect(ops.map((op: {kind: string}) => op.kind)).toEqual(["layout", "stroke", "stroke", "erase", "paste"]);
   expect(ops[4].strokes).toHaveLength(2);
   expect(ops[4].strokes[0].brush.color).toBe("#f4f1e9");
   await page.reload();
   await expect(page.locator("#pad-connection")).toContainText("电脑已连接");
-  await expect(page.locator('[data-paper="dark"]')).toBeChecked();
+  await expect(page.locator('[data-action="paper"]')).toHaveAttribute("data-dark", "true");
   await page.getByRole("button",{name:"保存快照",exact:true}).click();
   await expect(page.locator("#pad-status")).toContainText("电脑已保存快照");
+});
+
+test("infinite tablet keeps negative world coordinates, texture and local view on offline reload", async ({page,context}) => {
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await page.locator('[data-action="paper"]').click();
+  await page.locator('[data-action="chalk"]').click();
+  await page.locator('[data-paper="infinite"]').check();
+  await page.locator('[data-paper="ruling"]').selectOption("dots");
+  await page.locator('[data-action="apply-paper"]').click();
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 2");
+  const board = page.locator("#pad-board");
+  await expect(board).toHaveAttribute("data-infinite", "true");
+  await expect(page.locator("#pad-fit")).toHaveText("返回内容");
+  const canvas = board.locator(".ink-input");
+  await canvas.dispatchEvent("wheel", {deltaX:-1900, deltaY:-1700, deltaMode:0});
+  await control("pause");
+  await context.setOffline(true);
+  await writeLine(page);
+  await expect(page.locator("#pad-local-status")).toContainText("待同步 1");
+  await page.reload();
+  await expect(board).toHaveAttribute("data-infinite", "true");
+  await expect(page.locator("#pad-local-status")).toContainText("待同步 1");
+  await writeLine(page, 35);
+  await expect(page.locator("#pad-local-status")).toContainText("待同步 2");
+  await control("resume"); await context.setOffline(false);
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 4", {timeout:15000});
+  const ops = (await control("status")).document.document.operations;
+  expect(ops[0]).toMatchObject({ kind:"layout", grain:true, ruling:"dots", color:"#143e35" });
+  expect(ops[1]).toMatchObject({ kind:"canvas", infinite:true });
+  expect(ops[2].stroke.points[0].x).toBeLessThan(0);
+  expect(ops[2].stroke.points[0].y).toBeLessThan(0);
+  expect(ops[3].stroke.points[0].x).toBeCloseTo(ops[2].stroke.points[0].x, 0);
+  await page.locator("#pad-fit").click();
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 4");
 });

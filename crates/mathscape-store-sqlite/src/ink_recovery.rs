@@ -55,6 +55,8 @@ fn set_seq(operation: &mut InkLabOperation, value: u32) {
         | InkLabOperation::PartialErase { seq, .. }
         | InkLabOperation::Transform { seq, .. }
         | InkLabOperation::Restyle { seq, .. }
+        | InkLabOperation::Layout { seq, .. }
+        | InkLabOperation::Canvas { seq, .. }
         | InkLabOperation::Paper { seq, .. }
         | InkLabOperation::Paste { seq, .. }
         | InkLabOperation::PageAdd { seq, .. }

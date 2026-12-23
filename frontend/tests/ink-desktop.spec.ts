@@ -18,6 +18,7 @@ test("JSON and PNG exports report the selected full path", async ({ page }) => {
   await page.locator("#desktop-ink-export-json").click();
   await expect(page.locator("#desktop-ink-status")).toHaveText(`当前手稿 Ink JSON 已保存到 /tmp/mathscape-ink-${id}-current.json。`);
   await page.locator("#desktop-ink-export-png").click();
+  await page.locator('[data-action="save-png"]').click();
   await expect(page.locator("#desktop-ink-status")).toHaveText(`当前页面 PNG 预览已保存到 /tmp/mathscape-ink-${id}-current.png；完整编辑历史请使用 Ink JSON。`);
   const files = await page.evaluate(() => window.inkDesktopHarness.exports);
   expect(JSON.parse(files[0].contents).document_id).toBe(id);

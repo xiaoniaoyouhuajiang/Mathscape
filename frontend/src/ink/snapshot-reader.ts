@@ -41,6 +41,7 @@ export function mountInkSnapshotReader(host: HTMLElement, snapshot: StoredInkSna
     page: () => manifest.document.pages.find(page => page.id === pageId)!,
     segmentId: () => { throw new Error("只读快照不能采集笔迹"); },
     brush: () => ({ renderer: "perfect-freehand@1.2.3",color:"#193a66",width:4,smoothing:0.35,streamline:0.15,thinning:0.4,simulate_pressure:false }),
+    fitButton: fit,
     tool: () => "select", fingerWriting: () => false, readOnly: true,
     onStroke: () => {}, onErase: () => {}, onPartialErase: () => {}, onTransform: () => {},
     onSelection: selected => { ids = selected; selectionMode = "lasso"; panel?.update(); },
@@ -48,7 +49,7 @@ export function mountInkSnapshotReader(host: HTMLElement, snapshot: StoredInkSna
   });
   const choose = (selection: InkSelection) => {
     board.resetTransientInteraction(); pageId = selection.page_id; select.value = pageId;
-    board.fit(); board.setSelection(selection.stroke_ids); selectionMode = selection.selection_mode; panel?.update();
+    board.fit(); board.setSelection(selection.stroke_ids); board.focusSelection(); selectionMode = selection.selection_mode; panel?.update();
   };
   panel = new InkEvidencePanel(evidence,snapshot,() => ({page_id:pageId,stroke_ids:ids,selection_mode:selectionMode}),choose);
   select.onchange = () => choose({page_id:select.value,stroke_ids:[],selection_mode:"lasso"});
