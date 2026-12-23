@@ -1,3 +1,4 @@
+import { lightPaper, paperOf, paperColor, type InkPaper } from "./paper";
 import { t, type MessageKey } from "../i18n/core";
 import { drawInkStroke } from "./canvas";
 import { inkId, projectInk, type InkDocument, type InkStroke } from "./model";
@@ -204,6 +205,7 @@ export function renderInkClipThumbnail(
   bbox: InkClipBbox,
   maxWidth = 184,
   maxHeight = 96,
+  paper = lightPaper,
 ): string | undefined {
   if (typeof document === "undefined" || !strokes.length) return undefined;
   try {
@@ -217,7 +219,7 @@ export function renderInkClipThumbnail(
     if (!ctx) return undefined;
 
     ctx.scale(dpr, dpr);
-    ctx.fillStyle = "#fffdf9";
+    ctx.fillStyle = paperColor(paper);
     ctx.fillRect(0, 0, cssWidth, cssHeight);
 
     const pad = 8;
@@ -233,7 +235,7 @@ export function renderInkClipThumbnail(
     ctx.translate(tx, ty);
     ctx.scale(scale, scale);
     for (const stroke of strokes) {
-      drawInkStroke(ctx, stroke, true);
+      drawInkStroke(ctx, stroke, true, paper);
     }
     ctx.restore();
     return canvas.toDataURL("image/png");
@@ -243,6 +245,7 @@ export function renderInkClipThumbnail(
 }
 
 export interface BuildInkClipParams {
+  paper?: InkPaper;
   documentId: string;
   documentTitle: string;
   pageId: string;
@@ -260,7 +263,7 @@ export function buildInkClip(params: BuildInkClipParams): InkClip | undefined {
   const label = normalizeClipLabel(params.label ?? "") || t("ink.pi.clipDefaultLabel", { index: params.defaultIndex ?? 1 });
   const thumbnail = params.thumbnailDataUrl !== undefined
     ? params.thumbnailDataUrl
-    : renderInkClipThumbnail(params.strokes, bbox);
+    : renderInkClipThumbnail(params.strokes, bbox, undefined, undefined, params.paper);
   return {
     clip_id: inkId(),
     document_id: params.documentId,
@@ -363,7 +366,7 @@ function fromHistory(doc: InkDocument, ref: SharedClip, existing?: InkClip): Ink
     preview = buildInkClip({
       documentId: doc.document_id, documentTitle: doc.title,
       pageId: ref.page_id, pageIndex: doc.pages.findIndex(page => page.id === ref.page_id) + 1,
-      capturedHeadSeq: ref.captured_head_seq, strokes, label: ref.label,
+      paper: paperOf(prefix), capturedHeadSeq: ref.captured_head_seq, strokes, label: ref.label,
     });
   }
   if (!preview) return undefined;

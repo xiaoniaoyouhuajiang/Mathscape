@@ -1,3 +1,5 @@
+import { InkClipboard } from "./clipboard";
+import { paperOf, preferredPaper, rememberPaper } from "./paper";
 import { listInquiries, updateInquiry, type InquiryView } from "../inquiry/api";
 import { getLastFocusedInquiryId } from "../inquiry/inline";
 import { openAskFromInkPopover } from "../inquiry/ink-popover";
@@ -170,6 +172,7 @@ export class DesktopInkWorkspace {
   private persistenceState: PersistenceState = "loading";
   private pendingCount = 0;
   private brushColor = loadInkColor(DESKTOP_COLOR_KEY);
+  private readonly clipboard = new InkClipboard(() => this.board);
   private palette?: InkPalette;
   private readonly clipStore = new InkClipTrayStore(DESKTOP_CLIPS_KEY);
   private piDock: InkPiDock | undefined;
@@ -382,7 +385,7 @@ export class DesktopInkWorkspace {
       '<div id="ink-undo-bar" class="ink-undo-bar" role="status" hidden><span id="ink-undo-text"></span><button id="ink-undo-trash" class="secondary-button" type="button">撤销</button></div><div class="ink-desktop-actions"><div class="ink-command-group" role="group" aria-label="手稿管理"><button id="ink-list-toggle" class="secondary-button" type="button" aria-expanded="true" aria-controls="ink-session-panel" title="收起或展开手稿列表（最近手稿、回收站、历史快照）">手稿列表</button><button id="ink-new-document-compact" class="secondary-button" type="button" title="新建手稿" hidden>＋ 新建</button></div><div class="ink-command-group" role="group" aria-label="保存"><button id="ink-save-now" class="secondary-button" type="button">立即保存</button><button id="ink-snapshot" class="secondary-button" type="button">保存快照</button><button id="ink-continue-current" class="secondary-button" type="button" hidden>继续编辑当前手稿</button></div><div class="ink-command-group" role="group" aria-label="平板连接"><button id="ink-lan" class="secondary-button" type="button">平板书写</button><button id="ink-push-tablet" class="secondary-button" type="button" title="把这份手稿推送到已连接的平板">推送到平板</button></div><span id="ink-persistence-status" class="ink-persistence-status">正在加载本地手稿…</span></div></header>',
       '<div class="ink-desktop-body"><aside id="ink-session-panel" class="ink-session-panel" aria-label="手稿列表"><div class="ink-session-heading"><strong>手稿</strong><button id="ink-new-document" class="secondary-button" type="button">新建</button></div><div class="ink-session-tabs" role="tablist" aria-label="手稿列表"><button id="ink-tab-active" role="tab" type="button" aria-selected="true">最近手稿</button><button id="ink-tab-trash" role="tab" type="button" aria-selected="false">回收站</button></div><div class="ink-session-tools"><button id="ink-import-recovery" class="secondary-button" type="button">导入恢复草稿</button><button id="ink-clean-blank" class="secondary-button" type="button">清理空白稿</button></div><div id="ink-session-list" class="ink-session-list"><p>正在读取…</p></div><div class="ink-snapshot-heading"><strong>历史快照</strong></div><div id="ink-snapshot-list" class="ink-session-list"><p>请选择手稿。</p></div></aside>',
       '<main class="ink-desktop-main"><nav class="ink-desktop-toolbar" aria-label="手稿工具"><div class="ink-tool-buttons"><div class="ink-tool-group" role="group" aria-label="书写与选择">',
-      '<button id="desktop-ink-pen" class="is-active" type="button" title="笔（P）">笔</button><button id="desktop-ink-erase" type="button" title="整笔擦除（E）">整笔擦除</button><button id="desktop-ink-partial_erase" type="button" title="局部擦除（Shift+E）">局部擦除</button><button id="desktop-ink-select" type="button" title="套索选择（L）；Esc 取消选择">套索选择</button><button id="desktop-ink-pan" type="button" aria-pressed="false" title="手形工具（H）：拖动平移视图，不改动笔迹（也可按住空格临时平移）">平移</button></div><div class="ink-tool-group" role="group" aria-label="修改所选笔迹"><button id="desktop-ink-delete-selection" type="button" disabled title="删除套索选中的笔迹（Delete / Backspace），可撤销">删除所选</button><button id="desktop-ink-restyle" type="button" disabled title="把选中笔迹改成当前颜色，可撤销">改颜色</button></div><div class="ink-tool-group" role="group" aria-label="编辑历史"><button id="desktop-ink-undo" type="button" disabled title="撤销（Ctrl/⌘+Z）">撤销</button><button id="desktop-ink-redo" type="button" disabled title="重做（Ctrl/⌘+Shift+Z 或 Ctrl+Y）">重做</button>',
+      '<button id="desktop-ink-pen" class="is-active" type="button" title="笔（P）">笔</button><button id="desktop-ink-erase" type="button" title="整笔擦除（E）">整笔擦除</button><button id="desktop-ink-partial_erase" type="button" title="局部擦除（Shift+E）">局部擦除</button><button id="desktop-ink-select" type="button" title="套索选择（L）；Esc 取消选择">套索选择</button><button id="desktop-ink-pan" type="button" aria-pressed="false" title="手形工具（H）：拖动平移视图，不改动笔迹（也可按住空格临时平移）">平移</button></div><div class="ink-tool-group" role="group" aria-label="编辑历史"><button id="desktop-ink-undo" type="button" disabled title="撤销（Ctrl/⌘+Z）">撤销</button><button id="desktop-ink-redo" type="button" disabled title="重做（Ctrl/⌘+Shift+Z 或 Ctrl+Y）">重做</button>',
       '</div></div><div class="ink-brush-controls"><span id="desktop-ink-palette-host"></span><label title="之后创建的笔迹使用此笔宽">笔宽<input id="desktop-ink-width" type="range" min="1" max="16" step="0.5" value="4" aria-label="笔迹宽度"><output id="desktop-ink-width-value">4</output></label><label class="ink-check-control"><input id="desktop-ink-finger" type="checkbox">手指书写</label></div><div class="ink-page-controls"><label id="desktop-ink-follow-label" hidden><input id="desktop-ink-follow-pad" type="checkbox" checked>跟随平板页</label><select id="desktop-ink-page" aria-label="手稿页面"></select><button id="desktop-ink-add-page" class="secondary-button" type="button">新增页面</button><button id="desktop-ink-zoom-out" class="secondary-button" type="button" aria-label="缩小" title="缩小（Ctrl/⌘+−）">−</button><button id="desktop-ink-fit" class="secondary-button" type="button" title="整页（Ctrl/⌘+0）">整页</button><button id="desktop-ink-zoom-in" class="secondary-button" type="button" aria-label="放大" title="放大（Ctrl/⌘+＋）">＋</button></div></nav>',
       '<div id="ink-trash-banner" class="ink-trash-banner" role="status" hidden><span>这份手稿在回收站中，只能查看和导出。</span><button id="ink-trash-restore" class="secondary-button" type="button">恢复手稿</button></div><div id="ink-link-bar" class="ink-link-bar" aria-label="手稿关联" hidden></div><div id="desktop-ink-evidence" hidden></div><div id="ink-empty-state" class="ink-empty-state" hidden><p>还没有打开的手稿。</p><button id="ink-empty-create" class="secondary-button" type="button">新建手稿</button></div><div id="desktop-ink-board" class="ink-desktop-board" aria-label="手稿画板"></div><footer class="ink-desktop-footer"><input id="desktop-ink-title" class="ink-desktop-title" maxlength="'+INK_TITLE_MAX+'" value="" placeholder="留空恢复自动标题" aria-label="手稿标题" title="点击改名；回车保存，Esc 取消" readonly><span id="desktop-ink-status">请选择一个手稿或新建手稿。</span><span id="desktop-ink-summary">—</span><div class="ink-export-actions"><button id="desktop-ink-export-json" class="secondary-button" type="button">导出 Ink JSON</button><button id="desktop-ink-export-png" class="secondary-button" type="button">导出 PNG</button></div></footer></main></div><section id="ink-lan-panel" hidden></section><div id="ink-dialog" class="ink-dialog" role="dialog" aria-modal="true" aria-labelledby="ink-dialog-text" hidden><div class="ink-dialog-box"><p id="ink-dialog-text"></p><div id="ink-dialog-extra" class="ink-dialog-extra"></div><div id="ink-dialog-actions" class="ink-dialog-actions"></div></div></div></div>',
     ].join("");
@@ -435,9 +438,15 @@ export class DesktopInkWorkspace {
     });
     element<HTMLInputElement>(this.host,"#desktop-ink-follow-pad").onchange=event=>{this.followPadPage=(event.target as HTMLInputElement).checked;};
     // N3.0: shared presets + custom colour; the desktop remembers its own choice.
-    this.palette = createInkPalette({ storageKey: DESKTOP_COLOR_KEY, idPrefix: "desktop-ink", onChange: color => { this.brushColor = color; } });
+    this.palette = createInkPalette({ storageKey: DESKTOP_COLOR_KEY, idPrefix: "desktop-ink", onPaper: paper => {
+      if (this.readOnly || !this.documentState) return;
+      this.commit({ kind: "paper", ...paper });
+      rememberPaper(paperOf(this.documentState));
+      this.renderSummary();
+    }, onChange: color => { this.brushColor = color; } });
     this.brushColor = this.palette.value();
     element(this.host, "#desktop-ink-palette-host").replaceWith(this.palette.element);
+    element(this.host, "#desktop-ink-redo").after(this.clipboard.button);
     this.initPiWidgets();
     element<HTMLInputElement>(this.host, "#desktop-ink-width").addEventListener("input", event => {
       this.brushWidth = Number((event.target as HTMLInputElement).value);
@@ -479,8 +488,6 @@ export class DesktopInkWorkspace {
     });
     window.addEventListener("blur", () => { if (this.spaceHeld) { this.spaceHeld = false; this.renderPanState(); } });
     // N3.0: delete the lasso selection with one multi-stroke erase (one undo restores it).
-    element<HTMLButtonElement>(this.host, "#desktop-ink-delete-selection").addEventListener("click", () => this.deleteSelection());
-    element<HTMLButtonElement>(this.host, "#desktop-ink-restyle").addEventListener("click", () => this.restyleSelection());
     // M1: canvas shortcuts. Capture phase so the split reader's own Ctrl/⌘ zoom
     // (which checks defaultPrevented) does not also fire for the ink pane.
     window.addEventListener("keydown", event => this.onShortcut(event), true);
@@ -1290,6 +1297,9 @@ export class DesktopInkWorkspace {
       this.note = receipt.note;
       this.listView = "active";
       await this.mountDocument(documentState, receipt, 0, false, undefined, revision);
+      if (revision !== this.navigationRevision) return;
+      const paper = preferredPaper();
+      if (paper.dark || paper.adapt) this.commit({ kind: "paper", dark: paper.dark, adapt: paper.adapt });
       this.status("手稿已创建，书写后会自动保存。", false);
       await this.refreshDocuments();
       this.notesChanged();
@@ -1386,10 +1396,18 @@ export class DesktopInkWorkspace {
     this.renderSessionList(this.sessionSummaries);
     element<HTMLInputElement>(this.host, "#desktop-ink-title").value = documentState.title;
     this.renderPages();
+    this.clipboard.bind(this.workspaceScope());
     this.board = new InkCanvas(element(this.host, "#desktop-ink-board"), {
       document: () => this.documentState!,
       page: () => this.documentState!.pages.find(page => page.id === this.currentPage)!,
       segmentId: () => this.segmentId(),
+      clipboard: this.clipboard,
+      writable: () => !this.readOnly && !!this.currentSession && !!this.outbox,
+      onPaste: strokes => {
+        this.panTool = false;
+        this.setTool("select");
+        this.commit({ kind: "paste", strokes });
+      },
       brush: () => this.brush(),
       tool: () => this.tool,
       fingerWriting: () => this.fingerWriting,
@@ -1757,6 +1775,8 @@ export class DesktopInkWorkspace {
       getSelectionCount: () => this.board?.selectionCount() ?? 0,
       isReadOnly: () => this.readOnly,
       isVisible: () => Boolean(this.documentState && this.board && this.tool === "select" && !this.panning() && !this.gestureActive),
+      onCopy: cut => this.clipboard.copy(cut),
+      isDark: () => !!this.documentState && paperOf(this.documentState).dark,
       getCurrentColor: () => this.brushColor,
       getSendPostureLabel: () => postureLabel(this.piDock?.getPosture() ?? "feynman_align"),
       onStageToPi: () => { this.stageSelectionToPi(); },
@@ -1820,6 +1840,7 @@ export class DesktopInkWorkspace {
     }
     const pageIndex = Math.max(1, this.documentState.pages.findIndex(page => page.id === this.currentPage) + 1);
     const clip = buildInkClip({
+      paper: paperOf(this.documentState),
       documentId: this.documentState.document_id,
       documentTitle: this.documentState.title,
       pageId: this.currentPage,
@@ -1949,8 +1970,10 @@ export class DesktopInkWorkspace {
    */
   private onShortcut(event: KeyboardEvent): void {
     if (event.defaultPrevented) return;
+    if (!this.shortcutsAllowed(event)) return;
+    if (this.clipboard.shortcut(event)) { event.preventDefault(); return; }
     const shortcut = inkShortcut(event);
-    if (!shortcut || !this.shortcutsAllowed(event)) return;
+    if (!shortcut) return;
     if (this.readOnly && EDITING_SHORTCUTS.has(shortcut)) return;
     const board = this.board;
     if (!board) return;
@@ -2095,11 +2118,11 @@ export class DesktopInkWorkspace {
 
   private renderSummary(): void {
     if (!this.documentState) return;
+    this.clipboard.refresh();
+    this.palette?.setPaper(paperOf(this.documentState), this.readOnly);
     const projection = projectInk(this.documentState);
     element<HTMLButtonElement>(this.host, "#desktop-ink-undo").disabled = this.readOnly || !projection.undo.length;
     element<HTMLButtonElement>(this.host, "#desktop-ink-redo").disabled = this.readOnly || !projection.redo.length;
-    element<HTMLButtonElement>(this.host, "#desktop-ink-delete-selection").disabled = !this.canDeleteSelection();
-    element<HTMLButtonElement>(this.host, "#desktop-ink-restyle").disabled = !this.canDeleteSelection();
     this.lassoMenu?.update();
     this.renderPushButtonState();
     element(this.host, "#desktop-ink-summary").textContent = projection.visible.length + " 笔 · " + (projection.pointCount + this.metrics.activePoints) + " 点 · head " + this.logicalHead;

@@ -40,7 +40,7 @@ export async function installProbe(page: Page) {
     window.WebSocket = class extends WebSocket {
       constructor(url: string | URL, protocols?: string | string[]) {
         super(url, protocols);
-        if (!this.url.endsWith("/api/ws")) return;
+        if (new URL(this.url).pathname !== "/api/ws") return;
         probe.sockets++;
         this.addEventListener("message", event => {
           const reply = JSON.parse(event.data);
@@ -54,7 +54,7 @@ export async function installProbe(page: Page) {
         }, true);
       }
       override send(data: Parameters<WebSocket["send"]>[0]) {
-        if (typeof data !== "string" || !this.url.endsWith("/api/ws")) return super.send(data);
+        if (typeof data !== "string" || new URL(this.url).pathname !== "/api/ws") return super.send(data);
         const frame = JSON.parse(data);
         if (probe.silence && !dead) dead = this;
         if (dead === this) {

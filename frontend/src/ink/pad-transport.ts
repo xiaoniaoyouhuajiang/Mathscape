@@ -8,7 +8,7 @@ export class PadTransportError extends Error { constructor(readonly code:string,
 /** N1 note metadata; older desktops omit it and the document title is used. */
 export interface PadNote { document_id:string;title:string;title_mode:"auto"|"manual";title_revision:number;lifecycle:"active"|"trashed";lifecycle_revision:number }
 export const TRASHED_REASON="document_trashed";
-export interface PadContext { type:"session_context";protocol_version:string;lease:PadLease;note?:PadNote;document:InkDocument;head_seq:number;limits:{operation_bytes:number;document_bytes:number;queue_bytes:number};problem_card?:PadProblemCard|null;standby_token?:string;capabilities?:{pi_turn?:boolean;clip_heads?:boolean;clip_tray?:boolean};pi_target_available?:boolean }
+export interface PadContext { type:"session_context";protocol_version:string;lease:PadLease;note?:PadNote;document:InkDocument;head_seq:number;limits:{operation_bytes:number;document_bytes:number;queue_bytes:number};problem_card?:PadProblemCard|null;standby_token?:string;capabilities?:{pi_turn?:boolean;clip_heads?:boolean;clip_tray?:boolean;paper_clipboard?:boolean};pi_target_available?:boolean }
 /** N3a: desktop push-switch offer. */
 export interface PadSwitchOffer { type:"switch_offer";offer_id:string;document_id:string;title:string;pairing_token:string;expires_at:number;requires_takeover:boolean;message:string }
 /** N3b: primary-link excerpt. Markdown is rendered locally with the shared math renderer. */
@@ -76,7 +76,7 @@ export class InkPadTransport {
   connect():void {
     if(this.closed||!this.binding()||this.socket?.readyState===WebSocket.OPEN||this.socket?.readyState===WebSocket.CONNECTING)return;
     if(this.retry){clearTimeout(this.retry);this.retry=undefined;}
-    const url=new URL("/api/ws",location.href);url.protocol="wss:";
+    const url=new URL("/api/ws?paper_clipboard=1",location.href);url.protocol="wss:";
     this.status("connecting","正在连接电脑…");
     const socket=new WebSocket(url);this.socket=socket;
     socket.onopen=()=>socket.send(JSON.stringify({type:"hello",protocol_version:INK_LAN_PROTOCOL,credential:this.binding()!.credential,client_id:this.clientId}));

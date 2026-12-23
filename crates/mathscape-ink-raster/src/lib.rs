@@ -203,6 +203,28 @@ pub fn render_png(
     crop: &Rect,
     max_edge_px: u32,
 ) -> Result<RenderedPng, RasterError> {
+    render_on_paper(outlines, crop, max_edge_px, (false, false))
+}
+
+// Keep in sync with frontend/src/ink/paper.ts. Preserve the stored RGB.
+fn display_color(color: [u8; 3], (dark, adapt): (bool, bool)) -> [u8; 3] {
+    let [r, g, b] = color.map(u32::from);
+    let light = 299 * r + 587 * g + 114 * b;
+    if adapt && dark && light < 125_000 {
+        color.map(|v| 140 + (u16::from(v) * 45 / 100) as u8)
+    } else if adapt && !dark && light > 170_000 {
+        color.map(|v| (u16::from(v) * 52 / 100) as u8)
+    } else {
+        color
+    }
+}
+
+fn render_on_paper(
+    outlines: &[Outline],
+    crop: &Rect,
+    max_edge_px: u32,
+    paper: (bool, bool),
+) -> Result<RenderedPng, RasterError> {
     let finite = [crop.x, crop.y, crop.width, crop.height]
         .iter()
         .all(|value| value.is_finite());
@@ -217,7 +239,11 @@ pub fn render_png(
     let (width, height, scale) = image_size(crop, max_edge_px);
     let mut pixmap = tiny_skia::Pixmap::new(width, height)
         .ok_or_else(|| RasterError::InvalidSize(format!("{width}x{height}")))?;
-    pixmap.fill(tiny_skia::Color::WHITE);
+    pixmap.fill(if paper.0 {
+        tiny_skia::Color::from_rgba8(29, 32, 38, 255)
+    } else {
+        tiny_skia::Color::WHITE
+    });
     let sx = f64::from(width) / crop.width;
     let sy = f64::from(height) / crop.height;
     let mut rendered = 0;
@@ -229,7 +255,7 @@ pub fn render_png(
             continue;
         };
         let mut paint = tiny_skia::Paint::default();
-        let [r, g, b] = outline.color;
+        let [r, g, b] = display_color(outline.color, paper);
         let alpha = (outline.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
         paint.set_color_rgba8(r, g, b, alpha);
         paint.anti_alias = true;
@@ -327,12 +353,22 @@ pub fn render_png_within(
     max_edge_px: u32,
     max_bytes: usize,
 ) -> Result<FittedPng, RasterError> {
+    render_png_within_on_paper(outlines, crop, max_edge_px, max_bytes, (false, false))
+}
+
+pub fn render_png_within_on_paper(
+    outlines: &[Outline],
+    crop: &Rect,
+    max_edge_px: u32,
+    max_bytes: usize,
+    paper: (bool, bool),
+) -> Result<FittedPng, RasterError> {
     let mut edge = max_edge_px;
-    let mut attempt = render_png(outlines, crop, edge)?;
+    let mut attempt = render_on_paper(outlines, crop, edge, paper)?;
     let mut steps = 0;
     while attempt.png.len() > max_bytes && steps < MAX_DOWNSCALE_STEPS && edge > MIN_EDGE_PX {
         edge = ((f64::from(edge) * DOWNSCALE_FACTOR).floor() as u32).max(MIN_EDGE_PX);
-        attempt = render_png(outlines, crop, edge)?;
+        attempt = render_on_paper(outlines, crop, edge, paper)?;
         steps += 1;
     }
     let last_bytes = attempt.png.len();

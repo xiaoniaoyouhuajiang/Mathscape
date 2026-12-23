@@ -1,3 +1,5 @@
+import { PastePlacement, type InkClipboard } from "./clipboard";
+import { paperOf, displayColor, paperColor, lightPaper } from "./paper";
 import { getStroke } from "perfect-freehand";
 import { inkId, MAX_INK_POINTS, projectInk, type InkBrush, type InkDocument, type InkPage, type InkPoint, type InkProjection, type InkStroke, type InkTransform } from "./model";
 import { cornerDirections, cornerScale } from "./transform-math";
@@ -10,6 +12,9 @@ export interface InkCanvasOptions {
   document: () => InkDocument;
   page: () => InkPage;
   segmentId: () => string;
+  clipboard?: InkClipboard;
+  writable?: () => boolean;
+  onPaste?: (strokes: InkStroke[]) => void;
   brush: () => InkBrush;
   tool: () => InkTool;
   fingerWriting: () => boolean;
@@ -49,10 +54,10 @@ export interface CanvasMetrics {
 }
 
 const paths = new WeakMap<InkStroke, Path2D>();
-export function drawInkStroke(ctx: CanvasRenderingContext2D, stroke: InkStroke, complete = true): void {
+export function drawInkStroke(ctx: CanvasRenderingContext2D, stroke: InkStroke, complete = true, paper = lightPaper): void {
   const cached = complete ? paths.get(stroke) : undefined;
   if (cached) {
-    ctx.fillStyle = stroke.brush.color;
+    ctx.fillStyle = displayColor(stroke.brush.color, paper);
     ctx.fill(cached);
     return;
   }
@@ -69,7 +74,7 @@ export function drawInkStroke(ctx: CanvasRenderingContext2D, stroke: InkStroke, 
   path.moveTo(outline[0][0], outline[0][1]);
   for (let i = 1; i < outline.length; i++) path.lineTo(outline[i][0], outline[i][1]);
   path.closePath();
-  ctx.fillStyle = stroke.brush.color;
+  ctx.fillStyle = displayColor(stroke.brush.color, paper);
   ctx.fill(path);
   if (complete) paths.set(stroke, path);
 }
@@ -93,9 +98,12 @@ const pointSegmentDistance = (p: Point, a: Point, b: Point) => {
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
 };
 function boundsFor(strokes: InkStroke[]): Bounds | undefined {
-  const points = strokes.flatMap(s => s.points);
-  if (!points.length) return undefined;
-  return { minX: Math.min(...points.map(p => p.x)), minY: Math.min(...points.map(p => p.y)), maxX: Math.max(...points.map(p => p.x)), maxY: Math.max(...points.map(p => p.y)) };
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const stroke of strokes) for (const { x, y } of stroke.points) {
+    minX = Math.min(minX, x); minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+  }
+  return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : undefined;
 }
 function strokeBounds(stroke: InkStroke): Bounds | undefined {
   const bounds = boundsFor([stroke]);
@@ -119,6 +127,8 @@ export class InkCanvas {
   private width = 1;
   private height = 1;
   private dpr = 1;
+  private paste?: PastePlacement;
+  private hold?: { timer: number; id: number; origin: Point };
   private active: InkStroke | undefined;
   private activePointer: number | undefined;
   private erasePath: Point[] = [];
@@ -155,6 +165,7 @@ export class InkCanvas {
   private readonly input = document.createElement("canvas");
   private readonly observer: ResizeObserver;
   private readonly blur = () => {
+    this.stopHold();
     if (this.active) this.finish("interrupted");
     else this.cancelTransientInteraction();
   };
@@ -176,10 +187,15 @@ export class InkCanvas {
         if (this.active) this.finish("interrupted");
         else this.cancelTransientInteraction();
       }
+      this.paste?.up(e.pointerId);
+      this.stopHold(e.pointerId);
       this.touches.delete(e.pointerId);
       if (this.navigation?.id === e.pointerId) { this.navigation = undefined; this.setCursor(this.hoverTarget); }
     });
-    this.input.addEventListener("contextmenu", e => e.preventDefault());
+    this.input.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      this.startPaste(this.world(this.local(e.clientX, e.clientY)));
+    });
     this.input.addEventListener("wheel", e => {
       e.preventDefault();
       if (this.activePointer !== undefined) return;
@@ -321,7 +337,59 @@ export class InkCanvas {
     this.schedule();
   }
 
+  canCopy(): boolean {
+    return this.options.tool() === "select" && !this.options.pan?.() && !this.gestureActive();
+  }
+
+  canPaste(): boolean {
+    return !this.options.readOnly && !!this.options.onPaste && !!this.options.writable?.();
+  }
+
+  startPaste(center = this.world({ x: this.width / 2, y: this.height / 2 })): boolean {
+    const strokes = this.options.clipboard?.contents;
+    if (!strokes?.length || !this.canPaste() || this.gestureActive() || this.paste) return false;
+    const bounds = boundsFor(strokes);
+    if (!bounds) return false;
+    this.stopHold();
+    this.clearBand();
+    try {
+      this.paste = new PastePlacement(strokes, this.options.page(), bounds, center,
+        () => this.confirmPaste(), () => this.cancelPaste());
+      this.setSelection([]);
+      this.host.append(this.paste.bar);
+      this.schedule();
+    } catch (error) { this.options.onMessage(String(error)); }
+    return true;
+  }
+
+  cancelPaste(): boolean {
+    if (!this.paste) return false;
+    this.paste.bar.remove();
+    this.paste = undefined;
+    this.schedule();
+    return true;
+  }
+
+  private confirmPaste(): void {
+    const placement = this.paste;
+    this.cancelPaste();
+    if (!placement || !this.canPaste() || placement.page.id !== this.options.page().id) return;
+    try {
+      const strokes = placement.materialize(this.options.document(), this.options.segmentId, this.projection().pointCount);
+      this.options.onPaste?.(strokes);
+      this.setSelection(strokes.map(s => s.id));
+    } catch (error) { this.options.onMessage(String(error)); }
+  }
+
+  private stopHold(id?: number): void {
+    if (!this.hold || (id !== undefined && id !== this.hold.id)) return;
+    window.clearTimeout(this.hold.timer);
+    this.hold = undefined;
+  }
+
   resetTransientInteraction(): void {
+    this.stopHold();
+    this.cancelPaste();
     this.clearBand();
     if (this.active) this.finish("interrupted");
     else this.cancelTransientInteraction();
@@ -355,13 +423,16 @@ export class InkCanvas {
     ctx.rect(0, 0, page.width, page.height);
     ctx.clip();
   }
+  private paper = lightPaper;
   refresh(): void {
+    this.paper = paperOf(this.options.document());
+    if (this.paste && (!this.canPaste() || this.paste.page.id !== this.options.page().id)) this.cancelPaste();
     const page = this.options.page();
     const visible = this.visible();
     const settled = this.setup(this.settledCanvas, true);
-    settled.fillStyle = "#fff";
+    settled.fillStyle = paperColor(this.paper);
     settled.fillRect(0, 0, page.width, page.height);
-    settled.strokeStyle = "#e8edf4";
+    settled.strokeStyle = this.paper.dark ? "#343943" : "#e8edf4";
     settled.lineWidth = 1 / this.scale;
     settled.beginPath();
     for (let y = 40; y < page.height; y += 40) { settled.moveTo(0, y); settled.lineTo(page.width, y); }
@@ -370,7 +441,7 @@ export class InkCanvas {
     const selected = this.transform && !this.dragOverDropTarget ? this.selected : new Set<string>();
     for (const stroke of visible) {
       if (this.wholeErase.has(stroke.id) || this.partialPreview.has(stroke.id) || selected.has(stroke.id)) continue;
-      drawInkStroke(settled, stroke);
+      drawInkStroke(settled, stroke, true, this.paper);
     }
     settled.restore();
 
@@ -386,17 +457,17 @@ export class InkCanvas {
       if (this.wholeErase.has(stroke.id)) continue;
       const fragments = this.partialPreview.get(stroke.id);
       if (fragments) {
-        for (const fragment of fragments) drawInkStroke(preview, fragment);
+        for (const fragment of fragments) drawInkStroke(preview, fragment, true, this.paper);
         continue;
       }
       if (this.transform && this.selected.has(stroke.id)) {
         if (this.dragOverDropTarget) {
           preview.save();
           preview.globalAlpha = 0.35;
-          drawInkStroke(preview, transformedStroke(stroke, this.transform.matrix));
+          drawInkStroke(preview, transformedStroke(stroke, this.transform.matrix), true, this.paper);
           preview.restore();
         } else {
-          drawInkStroke(preview, transformedStroke(stroke, this.transform.matrix));
+          drawInkStroke(preview, transformedStroke(stroke, this.transform.matrix), true, this.paper);
         }
       }
     }
@@ -414,10 +485,14 @@ export class InkCanvas {
       if (this.lassoDirty) this.updateLassoPreview();
       const ctx = this.setup(this.input, true), page = this.options.page();
       this.pageClip(ctx, page);
-      if (this.active) drawInkStroke(ctx, this.active, false);
+      if (this.active) drawInkStroke(ctx, this.active, false, this.paper);
       const external = this.options.externalPreview?.();
-      if (external && external.page_id === page.id) drawInkStroke(ctx, external, false);
-      this.drawOverlay(ctx);
+      if (external && external.page_id === page.id) drawInkStroke(ctx, external, false, this.paper);
+      if (this.paste) {
+        const paper = paperOf(this.options.document(), true);
+        this.paste.draw(ctx, this.scale, stroke => drawInkStroke(ctx, stroke, true, paper));
+      }
+      else this.drawOverlay(ctx);
       ctx.restore();
       this.metrics.activePoints = this.active?.points.length ?? 0;
       this.metrics.previewStrokes = this.partialPreview.size + (this.transform ? this.selected.size : 0);
@@ -433,7 +508,7 @@ export class InkCanvas {
         ctx.save();
         ctx.shadowColor = "#2c8976";
         ctx.shadowBlur = 8;
-        for (const stroke of this.selectedStrokes()) drawInkStroke(ctx, stroke);
+        for (const stroke of this.selectedStrokes()) drawInkStroke(ctx, stroke, true, this.paper);
         ctx.restore();
       }
       if (this.bandStart && this.bandStart.page === this.options.page().id) {
@@ -480,7 +555,7 @@ export class InkCanvas {
         this.halos.set(stroke, cached);
       }
       drawInkStroke(ctx, cached.halo);
-      drawInkStroke(ctx, stroke);
+      drawInkStroke(ctx, stroke, true, this.paper);
     }
   }
   private drawSelectionOverlay(ctx: CanvasRenderingContext2D, bounds: Bounds): void {
@@ -535,7 +610,30 @@ export class InkCanvas {
     e.preventDefault();
     if (this.activePointer !== undefined) return;
     const position = this.local(e.clientX, e.clientY), world = this.world(position);
-    if (e.pointerType === "touch" && !this.options.fingerWriting()) { this.touches.set(e.pointerId, position); return; }
+    this.stopHold();
+    if (this.paste) {
+      if (e.button === 0) {
+        this.input.setPointerCapture(e.pointerId);
+        this.paste.down(e.pointerId, world);
+      }
+      return;
+    }
+    if (e.pointerType === "touch" && !this.options.fingerWriting()) {
+      this.touches.set(e.pointerId, position);
+      const page = this.options.page();
+      if (this.touches.size === 1 && this.canPaste() && this.options.clipboard?.contents.length &&
+          world.x >= 0 && world.y >= 0 && world.x <= page.width && world.y <= page.height &&
+          !this.visible().some(s => {
+            const b = strokeBounds(s);
+            return b && world.x >= b.minX && world.x <= b.maxX && world.y >= b.minY && world.y <= b.maxY;
+          })) {
+        this.hold = { id: e.pointerId, origin: position, timer: window.setTimeout(() => {
+          this.touches.delete(e.pointerId);
+          this.startPaste(world);
+        }, 500) };
+      }
+      return;
+    }
     if (e.pointerType === "mouse" && e.button !== 0) { if (e.button === 1) this.beginNavigation(e, position); return; }
     // Hand tool: works anywhere (also outside the page) and in read-only views.
     if (this.options.pan?.()) { this.beginNavigation(e, position); return; }
@@ -606,6 +704,8 @@ export class InkCanvas {
 
   private move(e: PointerEvent): void {
     const position = this.local(e.clientX, e.clientY);
+    if (this.paste) { this.paste.move(e.pointerId, this.world(position)); this.schedule(); return; }
+    if (this.hold && Math.hypot(position.x - this.hold.origin.x, position.y - this.hold.origin.y) > 7) this.stopHold(e.pointerId);
     if (e.pointerId === this.activePointer) {
       e.preventDefault();
       const world = this.world(position), tool = this.options.tool();
@@ -828,6 +928,8 @@ export class InkCanvas {
     this.clearTransient();
   }
   private up(e: PointerEvent, status: InkStroke["status"]): void {
+    this.stopHold(e.pointerId);
+    if (this.paste) { this.paste.up(e.pointerId); this.touches.delete(e.pointerId); return; }
     if (e.pointerId === this.activePointer) {
       if (status === "completed" && this.transform?.mode === "drag") {
         this.lastDragClient = { x: e.clientX, y: e.clientY };
@@ -890,12 +992,14 @@ export class InkCanvas {
     canvas.width = width; canvas.height = height;
     const ctx = canvas.getContext("2d")!;
     ctx.scale(canvas.width / page.width, canvas.height / page.height);
-    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, page.width, page.height);
-    for (const stroke of this.visible()) drawInkStroke(ctx, stroke);
+    ctx.fillStyle = paperColor(this.paper); ctx.fillRect(0, 0, page.width, page.height);
+    for (const stroke of this.visible()) drawInkStroke(ctx, stroke, true, this.paper);
     return canvas;
   }
   dispose(): void {
     this.clearBand();
+    this.stopHold();
+    this.cancelPaste();
     this.observer.disconnect();
     window.removeEventListener("blur", this.blur);
     document.removeEventListener("visibilitychange", this.visibility);

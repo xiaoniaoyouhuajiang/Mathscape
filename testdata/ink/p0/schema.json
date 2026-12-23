@@ -182,6 +182,67 @@
             },
             "kind": {
               "type": "string",
+              "const": "paste"
+            },
+            "seq": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "strokes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InkLabStroke"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "seq",
+            "command_id",
+            "strokes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "adapt": {
+              "type": "boolean"
+            },
+            "command_id": {
+              "type": "string"
+            },
+            "dark": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "paper"
+            },
+            "seq": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "seq",
+            "command_id",
+            "dark",
+            "adapt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command_id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
               "const": "erase"
             },
             "seq": {

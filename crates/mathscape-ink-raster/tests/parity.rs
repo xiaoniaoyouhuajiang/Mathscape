@@ -206,3 +206,31 @@ fn budget_downscales_then_gives_up() {
     assert!(floor.image.is_none());
     assert_eq!(floor.returned_edge_px, 256);
 }
+
+#[test]
+fn dark_paper_keeps_white_ink_visible_and_adapts_dark_strokes() {
+    let mut outlines = page_outlines("page-a");
+    let render = |lines: &[mathscape_ink_raster::Outline], adapt| {
+        mathscape_ink_raster::render_png_within_on_paper(
+            lines,
+            &page_a(),
+            512,
+            usize::MAX,
+            (true, adapt),
+        )
+        .unwrap()
+        .image
+        .unwrap()
+        .png
+    };
+    for line in &mut outlines {
+        line.color = [255; 3];
+    }
+    let white = render(&outlines, true);
+    assert_ne!(white, render(&[], true));
+    assert_eq!(white, render(&outlines, false));
+    for line in &mut outlines {
+        line.color = [0; 3];
+    }
+    assert_ne!(render(&outlines, true), render(&outlines, false));
+}

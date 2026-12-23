@@ -1,5 +1,5 @@
 import { t } from "../i18n/core";
-import { INK_PRESET_COLORS, normalizeInkColor } from "./palette";
+import { presets, INK_PRESET_COLORS, normalizeInkColor } from "./palette";
 
 export interface LassoAnchorRect {
   left: number;
@@ -22,6 +22,8 @@ export interface InkLassoMenuOptions {
   onSendToPi: () => void;
   onRecolor: (color: string) => void;
   onDelete: () => void;
+  onCopy: (cut: boolean) => void;
+  isDark: () => boolean;
 }
 
 /**
@@ -41,6 +43,10 @@ export class InkLassoMenu {
   private readonly recolorBtn: HTMLButtonElement;
   private readonly recolorDot: HTMLSpanElement;
   private readonly recolorLabel: HTMLSpanElement;
+  private readonly copyBtn = document.createElement("button");
+  private readonly cutBtn = document.createElement("button");
+  private readonly currentBtn = document.createElement("button");
+  private readonly custom = document.createElement("input");
   private readonly deleteBtn: HTMLButtonElement;
   private readonly sepEl: HTMLSpanElement;
   private readonly swatchBar: HTMLDivElement;
@@ -111,7 +117,13 @@ export class InkLassoMenu {
       this.options.onDelete();
     });
 
-    row.append(this.stageBtn, this.sendBtn, this.sepEl, this.recolorBtn, this.deleteBtn);
+    for (const [btn, action] of [[this.copyBtn, "copy"], [this.cutBtn, "cut"]] as const) {
+      btn.type = "button";
+      btn.className = "ink-lasso-btn";
+      btn.dataset.action = action;
+      btn.onclick = () => { this.setSwatchesOpen(false); options.onCopy(action === "cut"); };
+    }
+    row.append(this.stageBtn, this.sendBtn, this.sepEl, this.copyBtn, this.cutBtn, this.recolorBtn, this.deleteBtn);
 
     this.swatchBar = document.createElement("div");
     this.swatchBar.className = "ink-lasso-swatches";
@@ -128,12 +140,25 @@ export class InkLassoMenu {
       btn.title = preset.name;
       btn.addEventListener("click", () => {
         this.setSwatchesOpen(false);
-        this.options.onRecolor(preset.color);
+        this.options.onRecolor(btn.dataset.recolorSwatch!);
       });
       this.swatchBar.append(btn);
       this.swatchButtons.push(btn);
     }
 
+    this.currentBtn.type = "button";
+    this.currentBtn.className = "ink-lasso-btn";
+    this.currentBtn.dataset.action = "current-color";
+    this.currentBtn.onclick = () => {
+      this.setSwatchesOpen(false);
+      options.onRecolor(options.getCurrentColor());
+    };
+    this.custom.type = "color";
+    this.custom.onchange = () => {
+      this.setSwatchesOpen(false);
+      options.onRecolor(this.custom.value);
+    };
+    this.swatchBar.append(this.custom, this.currentBtn);
     this.element.append(row, this.swatchBar);
     this.refreshCopy();
     options.host.append(this.element);
@@ -149,6 +174,10 @@ export class InkLassoMenu {
     this.recolorLabel.textContent = t("ink.lasso.recolor");
     this.recolorBtn.title = t("ink.lasso.recolorTitle");
     this.swatchBar.setAttribute("aria-label", t("ink.lasso.recolorPaletteAria"));
+    this.copyBtn.textContent = t("ink.edit.copy");
+    this.cutBtn.textContent = t("ink.edit.cut");
+    this.currentBtn.textContent = t("ink.edit.current");
+    this.custom.setAttribute("aria-label", t("ink.edit.custom"));
     this.deleteBtn.textContent = t("ink.lasso.delete");
     this.deleteBtn.title = t("ink.lasso.deleteTitle");
   }
@@ -179,12 +208,22 @@ export class InkLassoMenu {
     const readOnly = this.options.isReadOnly();
     this.sepEl.hidden = readOnly;
     this.recolorBtn.hidden = readOnly;
+    this.cutBtn.hidden = readOnly;
     this.deleteBtn.hidden = readOnly;
     if (readOnly) this.setSwatchesOpen(false);
 
     const currentColor = normalizeInkColor(this.options.getCurrentColor()) ?? INK_PRESET_COLORS[0].color;
     this.recolorDot.style.background = currentColor;
-    for (const btn of this.swatchButtons) {
+    if (!this.swatchesOpen) this.custom.value = currentColor;
+    const colors = presets(this.options.isDark());
+    for (const [i, btn] of this.swatchButtons.entries()) {
+      const preset = colors[i];
+      if (btn.dataset.recolorSwatch !== preset.color) {
+        btn.dataset.recolorSwatch = preset.color;
+        btn.style.setProperty("--swatch", preset.color);
+        btn.setAttribute("aria-label", preset.name);
+        btn.title = preset.name;
+      }
       btn.setAttribute("aria-pressed", String(btn.dataset.recolorSwatch === currentColor));
     }
 

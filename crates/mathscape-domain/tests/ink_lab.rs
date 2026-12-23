@@ -217,3 +217,47 @@ fn lan_protocol_version_is_v2() {
         "mathscape-ink-lan-2"
     );
 }
+
+#[test]
+fn paste_is_atomic_and_paper_follows_snapshot_head() {
+    let mut doc: InkLabDocument = serde_json::from_str(TRACE).unwrap();
+    doc.operations.truncate(2);
+    let mut a = doc.project_visible_strokes().unwrap()[0].clone();
+    let page = a.page_id.clone();
+    a.id = "copy-a".into();
+    let mut b = a.clone();
+    b.id = "copy-b".into();
+    doc.operations.push(InkLabOperation::Paste {
+        seq: 3,
+        command_id: "paste".into(),
+        strokes: vec![a, b],
+    });
+    doc.operations.push(InkLabOperation::Paper {
+        seq: 4,
+        command_id: "dark".into(),
+        dark: true,
+        adapt: true,
+    });
+    let snapshot = InkSnapshotManifest::from_document(&doc, 3).unwrap();
+    assert_eq!(snapshot.document.paper(), (false, true));
+    snapshot
+        .validate_selection(&page, &["copy-a".into(), "copy-b".into()])
+        .unwrap();
+    doc.operations.push(InkLabOperation::Undo {
+        seq: 5,
+        command_id: "undo".into(),
+        target_command_id: "paste".into(),
+    });
+    assert_eq!(doc.paper(), (true, true));
+    assert_eq!(doc.project_visible_strokes().unwrap().len(), 2);
+    doc.operations.push(InkLabOperation::Redo {
+        seq: 6,
+        command_id: "redo".into(),
+        target_command_id: "paste".into(),
+    });
+    assert_eq!(doc.project_visible_strokes().unwrap().len(), 4);
+    if let InkLabOperation::Paste { strokes, .. } = &mut doc.operations[2] {
+        strokes[1].id = "copy-a".into();
+    }
+    assert!(doc.validate().is_err());
+}

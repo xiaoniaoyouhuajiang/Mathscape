@@ -101,3 +101,38 @@ describe("N3a restyle", () => {
     expect(() => projectInk(fourth)).toThrow(/restyle/);
   });
 });
+
+describe("paper and clipboard history", () => {
+  it("round-trips modified fragments and undoes a whole paste independently of paper", () => {
+    const doc = parseInkSnapshotManifest(structuredClone(legacy)).document;
+    const [fragment] = projectInk(doc).visible;
+    appendInk(doc, { kind: "transform", stroke_ids: [fragment.id], matrix: { a: 1, b: 0, c: 0, d: 1, e: 16, f: 8 } });
+    appendInk(doc, { kind: "restyle", stroke_ids: [fragment.id], color: "#ff8680" });
+    const [visible] = projectInk(doc).visible;
+    const strokes = ["copy1", "copy2"].map(id => ({ ...structuredClone(visible), id }));
+    appendInk(doc, { kind: "paste", strokes });
+    const target_command_id = doc.operations.at(-1)!.command_id;
+    appendInk(doc, { kind: "paper", dark: true, adapt: true });
+    const restored = parseInkDocument(JSON.parse(JSON.stringify(doc)));
+    expect(projectInk(restored).visible.map(s => s.id)).toEqual([fragment.id, "copy1", "copy2"]);
+    appendInk(restored, { kind: "undo", target_command_id });
+    expect(projectInk(restored).visible).toEqual([visible]);
+    appendInk(restored, { kind: "redo", target_command_id });
+    appendInk(restored, { kind: "restyle", stroke_ids: ["copy1"], color: "#123456" });
+    const result = projectInk(restored).visible;
+    expect(result.map(s => s.brush.color)).toEqual(["#ff8680", "#123456", "#ff8680"]);
+    expect(result[2].points[0].x).toBe(fragment.points[0].x + 16);
+    expect(result[2].points).toEqual(visible.points);
+    expect(() => parseInkDocument(restored)).not.toThrow();
+  });
+
+  it("rejects malformed paper or duplicate paste ids", () => {
+    const doc = parseInkDocument(structuredClone(snapshot.document));
+    const [first] = projectInk(doc).visible;
+    appendInk(doc, { kind: "paper", dark: true, adapt: false });
+    const invalidPaper = { ...doc.operations.at(-1), dark: "true" };
+    expect(() => parseInkDocument({ ...doc, operations: [...doc.operations.slice(0,-1), invalidPaper] })).toThrow();
+    appendInk(doc, { kind: "paste", strokes: [first] });
+    expect(() => parseInkDocument(doc)).toThrow();
+  });
+});
