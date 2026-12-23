@@ -24,6 +24,7 @@ import {
 } from "./markdown-errata";
 import { mountPdfViewer, type MountedPdfViewer } from "./pdf-viewer";
 import { showContextMenu } from "../graph/context-menu";
+import { closeCreateSourceUnitPopover, openCreateSourceUnitPopover } from "./create-unit-popover";
 import { eventBus } from "../core/events";
 import { errorMessage } from "../core/ipc";
 import {
@@ -1698,6 +1699,45 @@ export class ArtifactReader {
           });
         },
         onOpenPdfRange: openCanonicalPdfForItems,
+        onCreateUnit: (contentItems, x, y, overlappingInkCount, excerptText) => {
+          if (!contentItems.length) return;
+          const first = contentItems[0];
+          const last = contentItems[contentItems.length - 1];
+          openCreateSourceUnitPopover({
+            x,
+            y,
+            artifactId: first.artifactId,
+            conversionId: first.conversionId,
+            firstBlockId: first.block.id,
+            lastBlockId: last.block.id,
+            blockCount: contentItems.length,
+            byteStart: first.block.range.start,
+            byteEnd: last.block.range.end,
+            excerptText,
+            unitMarkers: loadedUnitMarkers,
+            overlappingInkCount,
+            onCreated: async (receipt) => {
+              const segArtifacts = [...new Set(segments.map((s) => s.segment.artifact_id))];
+              loadedUnitMarkers = await getMarkdownUnitMarkers(segArtifacts);
+              if (generation === this.generation) {
+                outlineHandle.update(outlineBlocks, loadedUnitMarkers);
+                canonicalInk?.setUnitMarkers(loadedUnitMarkers);
+              }
+              eventBus.emit("source-map-changed", { reason: "manual-source-unit", preserveReader: true });
+              if (receipt.linked_ink_count > 0) eventBus.emit("ink-links-changed");
+              setStatusHint(
+                receipt.existing
+                  ? t("reader.createUnit.existingToast", { title: receipt.display_title })
+                  : receipt.linked_ink_count > 0
+                    ? t("reader.createUnit.createdWithInkToast", { title: receipt.display_title, count: receipt.linked_ink_count })
+                    : t("reader.createUnit.createdToast", { title: receipt.display_title }),
+              );
+            },
+            onClose: () => {
+              article.querySelectorAll<HTMLElement>(".is-ink-menu-target").forEach(el => el.classList.remove("is-ink-menu-target"));
+            },
+          });
+        },
       });
     };
     if (canonicalItems.length > 0) {
@@ -1986,6 +2026,7 @@ export class ArtifactReader {
     this.disposeDocument = () => {
       errataEditor.close();
       closeErrataDiffPopover();
+      closeCreateSourceUnitPopover();
       canonicalInk?.dispose();
       outlineHandle.dispose();
       pin?.dispose();
@@ -2069,12 +2110,14 @@ export class ArtifactReader {
     notice?: string,
     noticeDetail?: string,
   ): Promise<void> {
-    const [initialDoc, unitMarkers, initialErrata] = await Promise.all([
+    const [initialDoc, initialUnitMarkers, initialErrata] = await Promise.all([
       markdownDocument(info.artifact_id, conversionId ?? info.contexts[0]?.conversion_id ?? null),
       getMarkdownUnitMarkers([info.artifact_id]),
       listMarkdownErrata(info.artifact_id),
     ]);
     let document = initialDoc;
+    let unitMarkers = initialUnitMarkers;
+    let latestOutlineBlocks: OutlineBlockDescriptor[] = [];
     let activeErrata: MarkdownBlockErrata[] = initialErrata.filter((e) => e.status === "active");
     if (generation !== this.generation) return;
     const controls = element("div"); controls.className = "reader-controls";
@@ -2426,6 +2469,45 @@ export class ArtifactReader {
           }
         : undefined,
       () => activeErrata,
+      (range, x, y, overlappingInkCount, excerptText) => {
+        const contentBlocks = document.blocks.slice(range.first, range.last + 1).filter(b => b.kind !== "page_marker");
+        if (!contentBlocks.length) return;
+        const first = contentBlocks[0];
+        const last = contentBlocks[contentBlocks.length - 1];
+        openCreateSourceUnitPopover({
+          x,
+          y,
+          artifactId: document.snapshot.artifact_id,
+          conversionId: document.snapshot.conversion_id,
+          firstBlockId: first.id,
+          lastBlockId: last.id,
+          blockCount: contentBlocks.length,
+          byteStart: first.range.start,
+          byteEnd: last.range.end,
+          excerptText,
+          unitMarkers,
+          overlappingInkCount,
+          onCreated: async (receipt) => {
+            unitMarkers = await getMarkdownUnitMarkers([info.artifact_id]);
+            if (generation === this.generation) {
+              outlineHandle.update(latestOutlineBlocks, unitMarkers);
+              inkLinks?.setUnitMarkers(unitMarkers);
+            }
+            eventBus.emit("source-map-changed", { reason: "manual-source-unit", preserveReader: true });
+            if (receipt.linked_ink_count > 0) eventBus.emit("ink-links-changed");
+            selection.notifyFeedback(
+              receipt.existing
+                ? t("reader.createUnit.existingToast", { title: receipt.display_title })
+                : receipt.linked_ink_count > 0
+                  ? t("reader.createUnit.createdWithInkToast", { title: receipt.display_title, count: receipt.linked_ink_count })
+                  : t("reader.createUnit.createdToast", { title: receipt.display_title }),
+            );
+          },
+          onClose: () => {
+            article.querySelectorAll<HTMLElement>(".is-ink-menu-target").forEach(el => el.classList.remove("is-ink-menu-target"));
+          },
+        });
+      },
     );
     selection.setOnSelectionChange(() => inkLinks?.syncActionPill());
     selection.setOnEditErrata((range) => openErrataForRange(range));
@@ -2433,6 +2515,7 @@ export class ArtifactReader {
     this.disposeDocument = () => {
       errataEditor.close();
       closeErrataDiffPopover();
+      closeCreateSourceUnitPopover();
       selection.dispose();
       inkLinks?.dispose();
       outlineHandle.dispose();
@@ -2552,6 +2635,7 @@ export class ArtifactReader {
           kind: block.kind,
         });
       });
+      latestOutlineBlocks = outlineBlocks;
       outlineHandle.update(outlineBlocks, unitMarkers);
       if (focus && !initialFocusScrolled) {
         initialFocusScrolled = true;

@@ -48,6 +48,13 @@ export interface CanonicalInkCallbacks {
   coveredBlockIdsFor?: (artifactId: string, blockId: string) => string[];
   hasPageMarkerBetween?: (firstItem: CanonicalBlockItem, lastItem: CanonicalBlockItem) => boolean;
   onStatusHint?: (message: string | null) => void;
+  onCreateUnit?: (
+    contentItems: readonly CanonicalBlockItem[],
+    x: number,
+    y: number,
+    overlappingInkCount: number,
+    excerptText: string,
+  ) => void;
 }
 
 const MENU_TARGET_CLASS = "is-ink-menu-target";
@@ -360,6 +367,20 @@ export class CanonicalInkController {
     });
   };
 
+  private overlappingBlockInkCount(contentItems: readonly CanonicalBlockItem[]): number {
+    if (!contentItems.length) return 0;
+    const artifactId = contentItems[0].artifactId;
+    const selected = new Set(contentItems.map(i => i.block.id));
+    const docs = new Set<string>();
+    for (const entry of this.linksByArtifact.get(artifactId)?.links ?? []) {
+      if (entry.link.state !== "active" || entry.link.target.kind !== "markdown") continue;
+      if (entry.link.target.block_ids.some(id => selected.has(id))) {
+        docs.add(entry.note.document_id);
+      }
+    }
+    return docs.size;
+  }
+
   private highlightMenuTarget(range: { first: number; last: number } | null): void {
     const wanted = new Set<string>();
     if (range) {
@@ -474,6 +495,27 @@ export class CanonicalInkController {
       });
     };
     pill.append(linkBtn);
+
+    if (this.callbacks.onCreateUnit) {
+      const unitBtn = document.createElement("button");
+      unitBtn.type = "button";
+      unitBtn.className = "block-pill-btn block-pill-unit";
+      unitBtn.textContent = t("reader.createUnit.pill");
+      unitBtn.title = t("reader.createUnit.pillTitle");
+      unitBtn.onclick = (e) => {
+        e.stopPropagation();
+        const bounds = unitBtn.getBoundingClientRect();
+        this.highlightMenuTarget(range);
+        this.callbacks.onCreateUnit!(
+          contentItems,
+          bounds.left,
+          bounds.bottom + 6,
+          this.overlappingBlockInkCount(contentItems),
+          this.rangeText(contentItems),
+        );
+      };
+      pill.append(unitBtn);
+    }
 
     if (this.callbacks.onEditErrata) {
       const firstItem = contentItems[0];
@@ -667,6 +709,21 @@ export class CanonicalInkController {
             });
           },
         },
+        ...(this.callbacks.onCreateUnit
+          ? [{
+              label: t("reader.createUnit.menu"),
+              onSelect: () => {
+                this.highlightMenuTarget(range);
+                this.callbacks.onCreateUnit!(
+                  contentItems,
+                  x,
+                  y,
+                  this.overlappingBlockInkCount(contentItems),
+                  this.rangeText(contentItems),
+                );
+              },
+            }]
+          : []),
         {
           label: `查看相关手稿（${related.length}）`,
           disabled: related.length === 0,

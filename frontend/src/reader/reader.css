@@ -751,3 +751,55 @@
   font-size: 12px;
   color: var(--ms-text-secondary);
 }
+
+/* Manual source-unit creation popover from selected Markdown blocks */
+.reader-create-unit-popover {
+  width: min(390px, calc(100vw - 16px));
+}
+.reader-create-unit-field {
+  display: grid;
+  gap: 6px;
+}
+.reader-create-unit-label {
+  font-size: 12px;
+  color: var(--ms-text-secondary);
+}
+.reader-create-unit-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.reader-create-unit-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ms-control-border);
+  background: var(--ms-control);
+  color: var(--ms-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.reader-create-unit-pill:hover {
+  color: var(--ms-text);
+  border-color: color-mix(in srgb, var(--ms-accent) 55%, var(--ms-control-border));
+}
+.reader-create-unit-pill.is-selected {
+  border-color: var(--ms-accent);
+  background: color-mix(in srgb, var(--ms-accent) 16%, var(--ms-panel));
+  color: var(--ms-text);
+  font-weight: 600;
+}
+.reader-create-unit-existing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--ms-accent) 40%, var(--ms-border));
+  background: color-mix(in srgb, var(--ms-accent) 9%, var(--ms-panel));
+  font-size: 11.5px;
+}
+.block-pill-btn.block-pill-unit {
+  border-color: color-mix(in srgb, var(--ms-accent) 42%, var(--ms-control-border));
+}
