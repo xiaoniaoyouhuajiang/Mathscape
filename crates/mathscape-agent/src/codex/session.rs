@@ -27,6 +27,16 @@ use crate::{
 
 /// `serviceName` / `threadSource` on threads Mathscape starts.
 pub(crate) const SERVICE_NAME: &str = "mathscape";
+/// Version of the frozen `developerInstructions` prefix emitted on Codex
+/// `thread/start`.
+///
+/// - `0` / absent: legacy threads whose prefix hardcoded `"Call only these
+///   mathscape tools in this session: ..."`, blocking newly added MCP tools on
+///   `thread/resume`.
+/// - `2`: dynamic prefix that delegates tool authorization to the live mounted
+///   `mathscape` MCP server (`mcp_servers.mathscape.enabled_tools`) and notes
+///   deferred tool discovery/search.
+pub const CODEX_PREFIX_VERSION: u32 = 2;
 /// How long `close_all` waits for each session to stop.
 const CLOSE_WAIT: Duration = Duration::from_secs(6);
 
@@ -701,14 +711,17 @@ pub(crate) fn initialize_message(id: u64) -> Value {
 
 /// Stable per-thread prefix: no round id or other per-turn values (those
 /// go into the turn context item), so the prompt cache survives turns.
+///
+/// Crucially, this prefix never hardcodes a closed list of MCP tool names:
+/// Codex ignores `developerInstructions` on `thread/resume`, so freezing tool
+/// names here would permanently blind resumed threads to newly added tools.
+/// Runtime tool gating is enforced by `mcp_servers.mathscape.enabled_tools`
+/// and `approval.rs`.
 fn developer_instructions(tools_allow: &[String], harness: &HarnessContext) -> String {
     let tools = if tools_allow.is_empty() {
-        "The mathscape MCP server exposes a fixed read-only tool list; call those tools when they help.".to_owned()
+        "The mathscape MCP server exposes a fixed read-only tool list; call those tools when they help. If mathscape MCP tools are deferred in your harness, load them via tool discovery/search before assuming they are unavailable."
     } else {
-        format!(
-            "Call only these mathscape tools in this session: {}.",
-            tools_allow.join(", ")
-        )
+        "Use the tools currently exposed by the mounted mathscape MCP server (enforced by server configuration). The mathscape tool catalog may expand across resumed turns, so treat the live MCP server inventory—not earlier turns—as authoritative; if a needed mathscape tool is deferred and not yet expanded, load it via tool discovery/search before assuming it is unavailable."
     };
     let mut text = format!(
         "This is a Mathscape session. {tools} Mathscape does not provide model credentials; use this Codex process's existing local login. Do not ask the user for an API key."
@@ -992,8 +1005,14 @@ mod tests {
         assert!(!text.contains("account/login"));
         assert!(!text.contains("bearer"));
         let instructions = params["developerInstructions"].as_str().unwrap();
-        assert!(instructions.contains("workspace.search"));
-        assert!(instructions.contains("material.read"));
+        // Tool allow-listing lives in `mcp_servers.mathscape.enabled_tools`
+        // (checked above), not frozen into the permanent thread prefix, so
+        // resumed threads remain open to newly added MCP tools.
+        assert!(!instructions.contains("Call only these"));
+        assert!(!instructions.contains("workspace.search"));
+        assert!(!instructions.contains("material.read"));
+        assert!(instructions.contains("mounted mathscape MCP server"));
+        assert!(instructions.contains("tool discovery/search"));
         assert!(instructions.contains("existing local login"));
         // Stable prefix: no per-round values in developer instructions.
         assert!(!instructions.contains("round"));
