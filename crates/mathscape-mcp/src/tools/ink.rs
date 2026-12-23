@@ -813,9 +813,26 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<ToolOut
         }
     }
 
+    // The nominal sheet is only a starting view for infinite pages. Never
+    // intersect an explicit world-space crop with the old positive rectangle.
+    let infinite = document.infinite_page(&page.id);
+    let page_rect = if infinite {
+        page_ink
+            .map(|ink| ink.inflate(CROP_MARGIN))
+            .unwrap_or(page_rect)
+    } else {
+        page_rect
+    };
+    let clip = |bounds: Rect| {
+        if infinite {
+            Some(bounds)
+        } else {
+            bounds.intersect(&page_rect)
+        }
+    };
     // Crop rectangle.
     let (mode_name, crop) = if let Some(bounds) = applied.bounds {
-        let Some(crop) = bounds.intersect(&page_rect) else {
+        let Some(crop) = clip(bounds) else {
             return Err(invalid(
                 "bounds do not intersect the page",
                 json!({ "field": "bounds", "page": { "width": page.width, "height": page.height } }),
@@ -828,13 +845,13 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<ToolOut
             CropMode::Strokes => (
                 "strokes",
                 page_ink
-                    .and_then(|ink| ink.inflate(CROP_MARGIN).intersect(&page_rect))
+                    .and_then(|ink| clip(ink.inflate(CROP_MARGIN)))
                     .unwrap_or(page_rect),
             ),
             CropMode::Selection => (
                 "selection",
                 ink_bounds(&selected_outlines)
-                    .and_then(|ink| ink.inflate(CROP_MARGIN).intersect(&page_rect))
+                    .and_then(|ink| clip(ink.inflate(CROP_MARGIN)))
                     .unwrap_or(page_rect),
             ),
         }
