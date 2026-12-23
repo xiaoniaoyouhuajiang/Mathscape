@@ -93,6 +93,7 @@ const errataStore = {
   seq: 1,
 };
 const unitMarkers: any[] = [];
+const createdManualUnits: any[] = [];
 let canonicalProjection: any = null;
 // Extra physical Markdown snapshots (e.g. the segments of a canonical view).
 const markdownSnapshots: Record<string, AnchoredMarkdown> = {};
@@ -148,6 +149,70 @@ function handle(command: string, payload: any): any {
   if (command === "get_markdown_unit_markers") {
     const wanted = new Set<string>(payload.artifactIds ?? []);
     return structuredClone(unitMarkers.filter(m => wanted.has(m.artifact_id)));
+  }
+  if (command === "create_source_unit_from_blocks") {
+    const req = payload.request as {
+      artifact_id: string;
+      first_block_id: string;
+      last_block_id: string;
+      kind: string;
+      display_title: string;
+      parent_unit_id?: string | null;
+      sync_linked_ink_notes?: boolean;
+    };
+    createdManualUnits.push(structuredClone(req));
+    const doc = markdownSnapshots[req.artifact_id] ?? anchored("conversion");
+    const first = doc.blocks.find(b => b.id === req.first_block_id) ?? doc.blocks[0];
+    const last = doc.blocks.find(b => b.id === req.last_block_id) ?? first;
+    const firstIdx = Math.max(0, doc.blocks.indexOf(first));
+    const lastIdx = Math.max(firstIdx, doc.blocks.indexOf(last));
+    const blockIds = doc.blocks
+      .slice(firstIdx, lastIdx + 1)
+      .filter(b => b.kind !== "page_marker")
+      .map(b => b.id);
+    const existing = unitMarkers.find(
+      m => m.artifact_id === req.artifact_id
+        && m.byte_range.start === first.range.start
+        && m.byte_range.end === last.range.end
+        && m.unit_kind === req.kind,
+    );
+    if (existing) {
+      return {
+        unit_id: existing.unit_id,
+        span_id: `mathscape:source-span/manual-${existing.unit_id}`,
+        display_title: existing.title,
+        kind: req.kind,
+        byte_start: first.range.start,
+        byte_end: last.range.end,
+        existing: true,
+        linked_ink_count: 0,
+      };
+    }
+    const unitId = `mathscape:source-unit/manual-${unitMarkers.length + 1}`;
+    unitMarkers.push({
+      unit_id: unitId,
+      title: req.display_title,
+      unit_kind: req.kind,
+      artifact_id: req.artifact_id,
+      byte_range: { start: first.range.start, end: last.range.end },
+      block_ids: blockIds,
+    });
+    const overlapping = req.sync_linked_ink_notes
+      ? (ink.linksByArtifact[req.artifact_id] ?? ink.links).filter(
+          (e: any) => e.link?.state === "active" && e.link?.target?.kind === "markdown"
+            && e.link.target.block_ids?.some((id: string) => blockIds.includes(id)),
+        ).length
+      : 0;
+    return {
+      unit_id: unitId,
+      span_id: `mathscape:source-span/manual-${unitMarkers.length}`,
+      display_title: req.display_title,
+      kind: req.kind,
+      byte_start: first.range.start,
+      byte_end: last.range.end,
+      existing: false,
+      linked_ink_count: overlapping,
+    };
   }
   if (command === "get_canonical_parse_leases") {
     return { now_ms: Date.now(), leases: structuredClone(gapParse.leases) };
@@ -460,5 +525,5 @@ window.addEventListener("mathscape:open-source", event => {
   });
 });
 Object.assign(window, {
-  harness: { ink, lastCopiedText: () => getLastReaderCopiedText(), locatedObjects, mapSyncs, errataStore, errataEvents, unitMarkers, setCanonicalProjection: (p: any) => { canonicalProjection = p; }, gapParse, setMarkdownSnapshot, backlinkRequests, overlappingNotes, markdownPreviewLabel, ArtifactPdfTransport, reader, reads, resolveProductPath, readRange, selectionRequests, discoveryRequests, acceptanceRequests, dispositionRequests, prepareRecovery, setRestoreFailure:(value:boolean)=>restoreFailure=value,setRestoreLostResponse:(value:boolean)=>restoreLostResponse=value,patchDecisions, resumeRequests, behavior, discoveryOutcome, fragment, render: (source: string) => markdownRenderer().render(source) },
+  harness: { ink, lastCopiedText: () => getLastReaderCopiedText(), locatedObjects, mapSyncs, errataStore, errataEvents, unitMarkers, createdManualUnits, setCanonicalProjection: (p: any) => { canonicalProjection = p; }, gapParse, setMarkdownSnapshot, backlinkRequests, overlappingNotes, markdownPreviewLabel, ArtifactPdfTransport, reader, reads, resolveProductPath, readRange, selectionRequests, discoveryRequests, acceptanceRequests, dispositionRequests, prepareRecovery, setRestoreFailure:(value:boolean)=>restoreFailure=value,setRestoreLostResponse:(value:boolean)=>restoreLostResponse=value,patchDecisions, resumeRequests, behavior, discoveryOutcome, fragment, render: (source: string) => markdownRenderer().render(source) },
 });
