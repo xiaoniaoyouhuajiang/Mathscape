@@ -398,6 +398,9 @@ export class AppShell {
     sourceToggle.onclick = () => {
       if (compact) {
         drawerOpen = !drawerOpen;
+        // WebKit does not focus a button on pointer click. Route Escape to
+        // this shell even when the previous focus was in a floating dock.
+        if (drawerOpen) sourceToggle.focus({ preventScroll: true });
       } else {
         preferredCollapsed = !preferredCollapsed;
         try {

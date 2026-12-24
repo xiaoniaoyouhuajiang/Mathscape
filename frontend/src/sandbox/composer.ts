@@ -240,6 +240,8 @@ export interface ChipComposerOptions {
   onJump?: (nodeId: string) => void;
   /** Enter without Shift (not while composing). */
   onSubmit: () => void;
+  /** Fired whenever the logical text / chip content changes. */
+  onChange?: () => void;
   /** Landscape nodes the `@` menu offers (omit to disable mentions). */
   mentions?: () => readonly CiteTarget[];
 }
@@ -479,6 +481,7 @@ export class ChipComposer {
 
   private syncEmpty(): void {
     this.element.classList.toggle("is-empty", this.value === "");
+    this.options.onChange?.();
   }
 
   private insertText(raw: string): void {

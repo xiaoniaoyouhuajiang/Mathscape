@@ -527,7 +527,7 @@ let activeDialogueSessionId: string | null = null;
 void mountSandboxChrome(el.shell, { toast: sandboxToast, openDialogue: (id) => void sandboxDock.open(id) })
   .then(status => {
     activeDialogueSessionId = status?.dialogueSessionId ?? status?.sandbox?.sandboxSessionId ?? null;
-    sandboxDock.bindWindowSession(activeDialogueSessionId);
+    sandboxDock.bindWindowSession(activeDialogueSessionId, status?.currentWorkspaceRoot ?? "");
   });
 
 const discoveryLedger = new DiscoveryLedgerController(

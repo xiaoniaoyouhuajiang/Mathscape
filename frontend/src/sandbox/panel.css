@@ -602,7 +602,6 @@
 
 .sandbox-dock-backend-select,
 .sandbox-dock-model-select,
-.sandbox-dock-thread-select,
 .sandbox-dock-effort-select {
   flex: 1 1 auto;
   min-width: 0;
@@ -632,7 +631,6 @@
 
 .sandbox-dock-model,
 .sandbox-dock-model-select,
-.sandbox-dock-thread-select,
 .sandbox-dock-effort-select {
   cursor: pointer;
 }
@@ -851,18 +849,6 @@
   transform-box: fill-box;
   transform-origin: center;
   animation: ms-pibot-pulse 1.5s ease-in-out infinite;
-}
-
-.sandbox-dock-float.has-question::after {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 11px;
-  height: 11px;
-  border: 2px solid var(--ms-panel-raised);
-  border-radius: 999px;
-  background: var(--ms-warning);
-  content: "";
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1591,12 +1577,6 @@ button.sandbox-cite:focus-visible {
   white-space: nowrap;
 }
 
-.sandbox-dock.is-running .sandbox-dock-heading strong::after {
-  content: " · 进行中";
-  color: var(--ms-text-secondary);
-  font-weight: 400;
-}
-
 /* Map Scene Player replay controls (process card). */
 .sandbox-process-head {
   display: flex;
@@ -1658,11 +1638,6 @@ button.sandbox-cite:focus-visible {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-}
-
-.sandbox-dock-threads > .sandbox-dock-model {
-  flex: 1 1 auto;
-  min-width: 0;
 }
 
 .sandbox-dock-new-thread,
