@@ -647,9 +647,286 @@ pub(super) fn precheck(object: &ProposedObject, snapshot: &MapEditSnapshot) -> V
         } else {
             "invalid_arg"
         };
-        out.push(error(code, format!("{} payload: {msg}", object.kind), lr));
+        let enriched = enrich_payload_error(&object.kind, &object.op, &msg, body);
+        out.push(error(code, enriched, lr));
     }
     out
+}
+
+const SEMANTIC_ENTITY_NESTED_FIELDS: &[&str] = &[
+    "declaration_kind",
+    "binders",
+    "assumptions",
+    "statement",
+    "definiens",
+    "guards",
+    "guard_partition",
+    "branches",
+    "exclusions",
+    "concept",
+    "parameters",
+    "task",
+    "known_instances",
+    "canonical_type",
+    "defining_declaration",
+    "defining_properties",
+    "target_declaration",
+    "root_state",
+    "outline_steps",
+    "transition_refs",
+    "terminal_state_refs",
+    "method_patterns_used",
+    "formal_evidence_refs",
+    "inference_refs",
+    "applicability_guards",
+    "input_contract",
+    "output_contract",
+    "skeleton_steps",
+    "instance_refs",
+    "trigger_cues",
+    "uses_representations",
+    "macro_refs",
+];
+
+const CONVENTION_KEYS: &[&str] = &[
+    "sequence_index_origin",
+    "notation",
+    "terminology",
+    "baseline",
+    "other",
+];
+
+/// Preserves the exact `"{kind} payload: {msg}"` prefix while appending
+/// actionable JSON shape hints for untagged enums, wrapper structs, and common
+/// sibling mistakes on the failing object so agents do not burn multiple rounds
+/// guessing field names.
+fn enrich_payload_error(kind: &str, op: &str, msg: &str, body: &Value) -> String {
+    let mut hints: Vec<&'static str> = Vec::new();
+    let mut push_hint = |hint: &'static str| {
+        if !hints.contains(&hint) {
+            hints.push(hint);
+        }
+    };
+
+    // 1. Direct hints keyed off the serde error message itself.
+    if msg.contains("untagged enum SourceContext") {
+        push_hint(
+            "source_context must be {\"dialect_scope\":\"<id|$new:...>\"}, {\"home_theory\":\"<id|$new:...>\"} (semantic_entity source only), or {\"binding\":\"uncontextualized\",\"reason\":\"...\"}",
+        );
+    }
+    if msg.contains("untagged enum AlignmentSource") {
+        push_hint(
+            "alignment.source must be \"<id|$new:...>\" or {\"dialect_scope\":\"<id|$new:...>\",\"symbol_id\":\"<symbol_id>\"}",
+        );
+    }
+    if msg.contains("untagged enum ConventionValue") {
+        push_hint("conventions[].value must be a JSON bool, integer, or string");
+    }
+    if msg.contains("struct StructuredText") {
+        push_hint(
+            "StructuredText must be an object {\"text\":\"...\",\"format\":\"markdown+tex\"} (format optional)",
+        );
+    }
+    if msg.contains("struct GuardPartition")
+        || (msg.contains("unknown field") && msg.contains("expected `status` or `note`"))
+    {
+        push_hint(
+            "guard_partition must be {\"status\":\"partition|disjoint_partial|overlapping|unspecified\",\"note\":\"...\"} (note optional)",
+        );
+    }
+    if msg.contains("unknown field") && msg.contains("expected `lang` or `label`") {
+        push_hint(
+            "preferred_labels[] uses {\"lang\":\"zh\"|\"en\",\"label\":\"...\"} (field is \"label\", not \"text\")",
+        );
+    }
+    if msg.contains("unknown field `binder_type`") {
+        push_hint(
+            "Binder uses {\"name\":\"...\",\"type\":\"...\",\"role\":\"universal|index|parameter\"}",
+        );
+    }
+    if kind == "debt" && msg.contains("unknown field") && msg.contains("expected `ref` or `note`") {
+        push_hint("paid_by[] uses {\"ref\":\"<id|$new:...>\",\"note\":\"...\"} (note optional)");
+    }
+    if kind == "macro"
+        && (msg.contains("struct MacroExpansionRef")
+            || (msg.contains("unknown field") && msg.contains("expected `kind` or `id`")))
+    {
+        push_hint(
+            "expansion_refs[] uses {\"kind\":\"proof|proof_transition|inference|transport|evidence\",\"id\":\"<id|$new:...>\"}",
+        );
+    }
+    if msg.contains("struct RequiredAssumption") {
+        push_hint(
+            "required_assumptions[] uses {\"text\":\"...\",\"debt\":\"<optional id|$new:...>\"}",
+        );
+    }
+    if msg.contains("struct LostInformation") {
+        push_hint(
+            "lost_information[] uses {\"short\":\"...\",\"claim\":\"...\",\"direction\":\"target_has_source_lacks|source_has_target_lacks|both\"}",
+        );
+    }
+    if op == "edit"
+        && (msg.contains("FieldChange")
+            || msg.contains("missing field `action`")
+            || (msg.contains("unknown variant")
+                && msg.contains("`keep`")
+                && msg.contains("`set`")
+                && msg.contains("`clear`")))
+    {
+        push_hint(
+            "nullable fields in changes use {\"action\":\"set\",\"value\":...} or {\"action\":\"clear\"} (omit to keep)",
+        );
+    }
+
+    // 2. Sibling structural scan on the failing object so co-occurring schema
+    // mistakes are surfaced in the same round instead of one round per field.
+    if let Some(map) = body.as_object() {
+        if matches!(kind, "semantic_entity" | "representation_core")
+            && map
+                .get("preferred_labels")
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    items.iter().any(|item| {
+                        item.as_object().is_some_and(|obj| {
+                            obj.contains_key("text") && !obj.contains_key("label")
+                        })
+                    })
+                })
+        {
+            push_hint(
+                "preferred_labels[] uses {\"lang\":\"zh\"|\"en\",\"label\":\"...\"} (field is \"label\", not \"text\")",
+            );
+        }
+
+        if kind == "semantic_entity" && op == "create" {
+            if map
+                .keys()
+                .any(|key| SEMANTIC_ENTITY_NESTED_FIELDS.contains(&key.as_str()))
+            {
+                push_hint(
+                    "nest kind-specific fields under semantic_entity.declaration / problem_schema / mathematical_object / proof / method_pattern",
+                );
+            }
+            for container in ["declaration", "problem_schema"] {
+                if let Some(sub) = map.get(container).and_then(Value::as_object)
+                    && let Some(gp) = sub.get("guard_partition")
+                    && !gp.is_null()
+                    && !gp
+                        .as_object()
+                        .is_some_and(|obj| obj.get("status").is_some_and(Value::is_string))
+                {
+                    push_hint(
+                        "guard_partition must be {\"status\":\"partition|disjoint_partial|overlapping|unspecified\",\"note\":\"...\"} (note optional)",
+                    );
+                }
+            }
+            if let Some(decl) = map.get("declaration").and_then(Value::as_object) {
+                match decl.get("declaration_kind").and_then(Value::as_str) {
+                    Some("definition") if decl.get("definiens").is_none_or(Value::is_null) => {
+                        push_hint(
+                            "declaration_kind \"definition\" requires declaration.definiens (StructuredText: {\"text\":\"...\"})",
+                        );
+                    }
+                    Some("axiom" | "theorem" | "lemma" | "proposition" | "conjecture")
+                        if decl.get("statement").is_none_or(Value::is_null) =>
+                    {
+                        push_hint(
+                            "non-definition declaration requires declaration.statement (StructuredText: {\"text\":\"...\"})",
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if kind == "alignment" {
+            if let Some(ctx) = map.get("source_context")
+                && (op == "create" || !ctx.is_null())
+                && !is_valid_source_context_shape(ctx)
+            {
+                push_hint(
+                    "source_context must be {\"dialect_scope\":\"<id|$new:...>\"}, {\"home_theory\":\"<id|$new:...>\"} (semantic_entity source only), or {\"binding\":\"uncontextualized\",\"reason\":\"...\"}",
+                );
+            }
+            if op == "create"
+                && let Some(src) = map.get("source")
+                && !is_valid_alignment_source_shape(src)
+            {
+                push_hint(
+                    "alignment.source must be \"<id|$new:...>\" or {\"dialect_scope\":\"<id|$new:...>\",\"symbol_id\":\"<symbol_id>\"}",
+                );
+            }
+        }
+
+        if kind == "dialect_scope"
+            && let Some(conventions) = map.get("conventions").and_then(Value::as_array)
+        {
+            if conventions.iter().any(|c| {
+                c.get("key")
+                    .and_then(Value::as_str)
+                    .is_some_and(|k| !CONVENTION_KEYS.contains(&k))
+            }) {
+                push_hint(
+                    "conventions[].key must be one of sequence_index_origin|notation|terminology|baseline|other",
+                );
+            }
+            if conventions.iter().any(|c| {
+                c.get("value")
+                    .is_some_and(|v| !(v.is_boolean() || v.is_i64() || v.is_u64() || v.is_string()))
+            }) {
+                push_hint("conventions[].value must be a JSON bool, integer, or string");
+            }
+        }
+
+        if kind == "representation_core" {
+            let bare_carrier = map.get("carrier").is_some_and(Value::is_string);
+            let bare_sig = map
+                .get("operations")
+                .and_then(Value::as_array)
+                .is_some_and(|ops| {
+                    ops.iter()
+                        .any(|op_entry| op_entry.get("signature").is_some_and(Value::is_string))
+                });
+            let bare_inv = map
+                .get("invariants_and_domain")
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.iter().any(Value::is_string));
+            if bare_carrier || bare_sig || bare_inv {
+                push_hint(
+                    "StructuredText must be an object {\"text\":\"...\",\"format\":\"markdown+tex\"} (format optional)",
+                );
+            }
+        }
+    }
+
+    if hints.is_empty() {
+        format!("{kind} payload: {msg}")
+    } else {
+        format!("{kind} payload: {msg} | hints: {}", hints.join("; "))
+    }
+}
+
+fn is_valid_source_context_shape(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    let scoped = map.len() == 1 && map.get("dialect_scope").is_some_and(Value::is_string);
+    let theory = map.len() == 1 && map.get("home_theory").is_some_and(Value::is_string);
+    let uncontextualized = map.len() == 2
+        && map.get("binding").and_then(Value::as_str) == Some("uncontextualized")
+        && map.get("reason").is_some_and(Value::is_string);
+    scoped || theory || uncontextualized
+}
+
+fn is_valid_alignment_source_shape(value: &Value) -> bool {
+    if value.is_string() {
+        return true;
+    }
+    value.as_object().is_some_and(|map| {
+        map.len() == 2
+            && map.get("dialect_scope").is_some_and(Value::is_string)
+            && map.get("symbol_id").is_some_and(Value::is_string)
+    })
 }
 
 /// Replace `$new:` references by a syntactically valid placeholder so the
@@ -912,4 +1189,186 @@ pub(super) fn review_diagnostics(
             d
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn empty_snapshot() -> MapEditSnapshot {
+        MapEditSnapshot {
+            base_commit: None,
+            objects: vec![],
+            adopted_by: BTreeMap::new(),
+        }
+    }
+
+    fn proposed(kind: &str, op: &str, body: Value) -> ProposedObject {
+        ProposedObject {
+            local_ref: "item".into(),
+            kind: kind.into(),
+            op: op.into(),
+            payload: (op == "create").then_some(body.clone()),
+            target_id: (op == "edit").then(|| "mathscape:semantic-entity/1".into()),
+            expected_revision: (op == "edit").then(|| "sha256:rev".into()),
+            changes: (op == "edit").then_some(body),
+            evidence: vec![],
+            debts: vec![],
+        }
+    }
+
+    #[test]
+    fn alignment_untagged_source_context_error_includes_all_three_valid_shapes() {
+        let obj = proposed(
+            "alignment",
+            "create",
+            json!({
+                "source": "mathscape:source-unit/u1",
+                "target": "$new:family",
+                "relation": "instance_of",
+                "source_context": {"uncontextualized": true, "reason": "自含"},
+                "evidence_spans": ["mathscape:source-span/s1"],
+                "status": "partially_aligned"
+            }),
+        );
+        let diags = precheck(&obj, &empty_snapshot());
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].code, "invalid_arg");
+        let msg = &diags[0].message;
+        assert!(msg.starts_with("alignment payload:"), "{msg}");
+        assert!(msg.contains("{\"dialect_scope\":"), "{msg}");
+        assert!(msg.contains("{\"home_theory\":"), "{msg}");
+        assert!(msg.contains("\"binding\":\"uncontextualized\""), "{msg}");
+    }
+
+    #[test]
+    fn alignment_untagged_source_error_mentions_local_symbol_ref_shape() {
+        let obj = proposed(
+            "alignment",
+            "create",
+            json!({
+                "source": {"unit": "mathscape:source-unit/u1"},
+                "target": "$new:family",
+                "relation": "instance_of",
+                "source_context": {"binding": "uncontextualized", "reason": "自含"},
+                "evidence_spans": ["mathscape:source-span/s1"],
+                "status": "partially_aligned"
+            }),
+        );
+        let diags = precheck(&obj, &empty_snapshot());
+        assert_eq!(diags.len(), 1);
+        let msg = &diags[0].message;
+        assert!(msg.contains("symbol_id"), "{msg}");
+        assert!(msg.contains("alignment.source"), "{msg}");
+    }
+
+    #[test]
+    fn semantic_entity_surfaces_cooccurring_sibling_shape_hints_in_one_round() {
+        let obj = proposed(
+            "semantic_entity",
+            "create",
+            json!({
+                "semantic_kind": "declaration",
+                "home_theory": "$new:theory",
+                "preferred_labels": [{"lang": "zh", "text": "算子族"}],
+                "assumptions": [{"text": "V 为实内积空间"}],
+                "declaration": {
+                    "declaration_kind": "definition",
+                    "guard_partition": "disjoint_partial"
+                }
+            }),
+        );
+        let diags = precheck(&obj, &empty_snapshot());
+        assert_eq!(diags.len(), 1);
+        let msg = &diags[0].message;
+        assert!(msg.starts_with("semantic_entity payload:"), "{msg}");
+        assert!(msg.contains("preferred_labels[]"), "{msg}");
+        assert!(
+            msg.contains("nest kind-specific fields under semantic_entity.declaration"),
+            "{msg}"
+        );
+        assert!(msg.contains("guard_partition must be"), "{msg}");
+        assert!(msg.contains("declaration.definiens"), "{msg}");
+    }
+
+    #[test]
+    fn representation_core_bare_string_structured_text_gets_object_hint() {
+        let obj = proposed(
+            "representation_core",
+            "create",
+            json!({
+                "home_theory": "$new:theory",
+                "preferred_labels": [{"lang": "zh", "label": "几何表示"}],
+                "carrier": "x ↦ (P_U x, P_{U⊥} x)",
+                "operations": []
+            }),
+        );
+        let diags = precheck(&obj, &empty_snapshot());
+        assert_eq!(diags.len(), 1);
+        let msg = &diags[0].message;
+        assert!(msg.contains("StructuredText must be an object"), "{msg}");
+        assert!(msg.contains("markdown+tex"), "{msg}");
+    }
+
+    #[test]
+    fn dialect_scope_bad_convention_key_and_non_scalar_value_get_hints() {
+        let obj = proposed(
+            "dialect_scope",
+            "create",
+            json!({
+                "label": "标准内积",
+                "anchor_unit": "mathscape:source-unit/u1",
+                "applies_to": "anchor_subtree",
+                "conventions": [{
+                    "key": "inner_product",
+                    "subject": "R^3",
+                    "value": {"nested": true},
+                    "text": "标准内积"
+                }]
+            }),
+        );
+        let diags = precheck(&obj, &empty_snapshot());
+        assert_eq!(diags.len(), 1);
+        let msg = &diags[0].message;
+        assert!(
+            msg.contains("sequence_index_origin|notation|terminology|baseline|other"),
+            "{msg}"
+        );
+        assert!(msg.contains("bool, integer, or string"), "{msg}");
+    }
+
+    #[test]
+    fn edit_nullable_field_without_field_change_wrapper_gets_action_hint() {
+        let obj = proposed(
+            "semantic_entity",
+            "edit",
+            json!({
+                "plain_label": "直接传字符串"
+            }),
+        );
+        let diags = precheck(&obj, &empty_snapshot());
+        assert_eq!(diags.len(), 1);
+        let msg = &diags[0].message;
+        assert!(msg.contains("{\"action\":\"set\",\"value\":...}"), "{msg}");
+        assert!(msg.contains("{\"action\":\"clear\"}"), "{msg}");
+    }
+
+    #[test]
+    fn valid_uncontextualized_alignment_passes_precheck_cleanly() {
+        let obj = proposed(
+            "alignment",
+            "create",
+            json!({
+                "source": "mathscape:source-unit/u1",
+                "target": "$new:family",
+                "relation": "instance_of",
+                "source_context": {"binding": "uncontextualized", "reason": "自含"},
+                "evidence_spans": ["mathscape:source-span/s1"],
+                "status": "partially_aligned"
+            }),
+        );
+        let diags = precheck(&obj, &empty_snapshot());
+        assert!(diags.is_empty(), "{diags:?}");
+    }
 }

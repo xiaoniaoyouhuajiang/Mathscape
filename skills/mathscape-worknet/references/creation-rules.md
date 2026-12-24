@@ -160,6 +160,43 @@
 
 - **边界**：`TrustRecord` 的全部轴（`provenance`、`parse`、`segmentation`、`typing`、`proof`、`alignment`、`curation`）以及 `structural_completeness`、`promotion_status`、`certification_status`、`verification_status`、`validity` 均由服务端校验管线或用户在 Desktop 显式审核时写入；提案中严禁夹带 `trust` 或上述保留字段（触发 `forbidden_trust_claim` / `forbidden_server_field`）。
 
+## 高频复合字段 JSON 骨架速查（`propose_changes` 零试错对照）
+
+提交语义/表示/证明局部/演绎层 `propose_changes` 前，核对以下易踩坑字段形状（服务端均开 `deny_unknown_fields`）：
+
+- **`preferred_labels`（`semantic_entity` / `representation_core`）**：键名是 `label`（不是 `text`），`lang` 写 `"zh"` / `"en"`：
+  ```json
+  [{"lang": "zh", "label": "正交分解"}, {"lang": "en", "label": "Orthogonal decomposition"}]
+  ```
+- **`StructuredText`**（对象而非裸字符串；`format` 默认 `"markdown+tex"`，可选 `evidence_spans` / `note`）：
+  - 适用于 `declaration.{assumptions[], statement, definiens}`、`guards[].predicate`、`branches[].{assumptions[], constraints[], conclusion, task}`、`exclusions[].case`、`representation_core.{carrier, operations[].signature, invariants_and_domain[]}`、`transport.{forward_map, reverse_map}`、`macro.contract`、`method_pattern.{input_contract, output_contract, trigger_cues[]}`、`representation_binding.{symbol_map[].target_expr, index_and_domain_adaptations[]}` 等：
+  ```json
+  {"text": "$F_{U,t}(x) = x_U + (1-t)x_{U^\\perp}$", "format": "markdown+tex"}
+  ```
+- **`semantic_entity` 嵌套主体与 `guard_partition`**：
+  - `declaration_kind` / `assumptions` / `definiens` / `statement` / `guards` / `guard_partition` / `branches` / `exclusions` 必须嵌套在 `declaration: {...}`（或 `problem_schema: {...}`）内，不能放在 `semantic_entity` 顶层；
+  - `declaration_kind: "definition"` 必填 `declaration.definiens`；`axiom | theorem | lemma | proposition | conjecture` 必填 `declaration.statement`；
+  - `guard_partition` 是对象（键名 `status`，不是裸字符串也不是 `kind`）：
+  ```json
+  {"status": "disjoint_partial", "note": "仅列出代表性参数分支"}
+  ```
+- **`alignment.source` 与 `alignment.source_context`（`SourceContext` 三选一）**：
+  - `source` 为字符串 ID（`source_unit` / `expression_candidate` / `semantic_entity` / `$new:...`），或局部符号对象 `{"dialect_scope": "<id|$new:...>", "symbol_id": "<symbol_id>"}`；
+  - `source_context` 必须严格符合以下三者之一（无约定卡时键名是 `"binding": "uncontextualized"`，不是 `"uncontextualized": true`）：
+  ```json
+  {"dialect_scope": "$new:exScope"}
+  {"home_theory": "$new:theory"}
+  {"binding": "uncontextualized", "reason": "来源片段自含约定，无需额外方言卡"}
+  ```
+- **`dialect_scope.conventions[]`**：`key` 仅允许 `"sequence_index_origin" | "notation" | "terminology" | "baseline" | "other"`；`value` 必须是标量 `bool | integer | string`；`explicitness` 为 `"explicit" | "inherited" | "conventional" | "inferred"`。
+- **其他高频嵌套结构**：
+  - `Binder`：`{"name": "t", "type": "ℝ", "role": "parameter"}`（键名 `type`，`role`: `universal | index | parameter`）；
+  - `required_assumptions[]`：`{"text": "...", "debt": "<可选 id|$new:...>"}`；
+  - `lost_information[]`：`{"short": "...", "claim": "...", "direction": "target_has_source_lacks | source_has_target_lacks | both"}`；
+  - `debt.paid_by[]`：`{"ref": "<id|$new:...>", "note": "..."}`；
+  - `macro.expansion_refs[]`：`{"kind": "proof | proof_transition | inference | transport | evidence", "id": "<id|$new:...>"}`；
+  - `edit` 的 `changes` 中可空字段（`FieldChange`）：`{"action": "set", "value": ...}` 或 `{"action": "clear"}`（省略该键即保持不变）。
+
 ## E1–E4 场景选型速查（先轻后重，按问题模式克制）
 
 | 数学场景 | 推荐最小对象组合 | 刻意不做的事 |
