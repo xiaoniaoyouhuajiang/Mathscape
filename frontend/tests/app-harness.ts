@@ -2216,6 +2216,7 @@ const appHarness = {
   mapChanged: () => eventBus.emit("source-map-changed", { reason: "change-set-accepted" }),
   harnessBackends,
   sandboxRound,
+  dialogueFixture: {emitDialogue, transcript, dialogueThreads, pendingQuestions},
   canonicalGap,
   proposalReview,
   contentFailures, contentRequests, detailRequests, sourceDetailBehavior, searchBehavior, snapshots, snapshotLabelCalls,
