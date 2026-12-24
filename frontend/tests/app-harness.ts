@@ -689,8 +689,20 @@ const workspaceStatus = () => {
   };
 };
 const transcript: Array<Record<string, unknown>> = [];
+type HarnessThreadRecord = {
+  thread_id: string;
+  created_at: string;
+  title?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  trashed_at?: string | null;
+};
 // Dialogue threads share the one sandbox copy; only the active one takes messages.
-const dialogueThreads = { threads: [{ thread_id: "d1", created_at: "2026-10-31T09:00:00+08:00" }], active: "d1", rounds: 0 };
+const dialogueThreads: { threads: HarnessThreadRecord[]; active: string; rounds: number } = {
+  threads: [{ thread_id: "d1", created_at: "2026-10-31T09:00:00+08:00" }],
+  active: "d1",
+  rounds: 0,
+};
 const sandboxEvents: Array<Record<string, unknown>> = [];
 const emitDialogue = (payload: Record<string, unknown>) => {
   const internals = (window as unknown as { __TAURI_INTERNALS__: { runCallback: (id: number, data: unknown) => void } }).__TAURI_INTERNALS__;
@@ -868,15 +880,31 @@ const sessionDialogue = (args: Record<string, unknown>) => ({
   inkSnapshots: activeInkSnapshots(),
 });
 extraCommands.set("sandbox_session_dialogue", sessionDialogue);
+const nextHarnessThreadId = () => {
+  const max = dialogueThreads.threads.reduce((acc, item) => {
+    const n = Number(/^d(\d+)$/.exec(item.thread_id)?.[1] ?? 0);
+    return Math.max(acc, n);
+  }, 1);
+  return `d${max + 1}`;
+};
 extraCommands.set("sandbox_new_dialogue_thread", (args) => {
   sandboxCalls.push({ command: "new_thread", args });
-  const used = transcript.some((entry) => entry.thread_id === dialogueThreads.active && entry.role === "user");
-  if (used) {
+  const activeMeta = dialogueThreads.threads.find((t) => t.thread_id === dialogueThreads.active);
+  const reusable = activeMeta && !activeMeta.trashed_at && !activeMeta.archived && !activeMeta.title;
+  const used = transcript.some((entry) => (entry.thread_id ?? "d1") === dialogueThreads.active && entry.role === "user");
+  if (!reusable || used) {
     const last = dialogueThreads.threads.at(-1);
-    if (last && last.thread_id !== dialogueThreads.active && !transcript.some((entry) => entry.thread_id === last.thread_id)) {
+    if (
+      last &&
+      last.thread_id !== dialogueThreads.active &&
+      !last.trashed_at &&
+      !last.archived &&
+      !last.title &&
+      !transcript.some((entry) => (entry.thread_id ?? "d1") === last.thread_id)
+    ) {
       dialogueThreads.active = last.thread_id;
     } else {
-      const id = `d${dialogueThreads.threads.length + 1}`;
+      const id = nextHarnessThreadId();
       dialogueThreads.threads.push({ thread_id: id, created_at: new Date().toISOString() });
       dialogueThreads.active = id;
     }
@@ -886,10 +914,63 @@ extraCommands.set("sandbox_new_dialogue_thread", (args) => {
 extraCommands.set("sandbox_activate_dialogue_thread", (args) => {
   sandboxCalls.push({ command: "activate_thread", args });
   const target = String(args.threadId);
-  if (!dialogueThreads.threads.some((t) => t.thread_id === target)) {
+  const found = dialogueThreads.threads.find((t) => t.thread_id === target);
+  if (!found) {
     throw new Error(`未知对话：${target}`);
   }
+  if (found.trashed_at) {
+    throw new Error(`对话 ${target} 已在回收站中，请先恢复后再继续此对话`);
+  }
+  found.archived = false;
   dialogueThreads.active = target;
+  return sessionDialogue(args);
+});
+extraCommands.set("sandbox_update_dialogue_thread", (args) => {
+  sandboxCalls.push({ command: "update_thread", args });
+  const target = String(args.threadId);
+  const patch = (args.patch ?? {}) as {
+    title?: string;
+    pinned?: boolean;
+    archived?: boolean;
+    trashed?: boolean;
+  };
+  const found = dialogueThreads.threads.find((t) => t.thread_id === target);
+  if (!found) throw new Error(`未知对话：${target}`);
+  const hiding = patch.trashed === true || patch.archived === true;
+  if (hiding && pendingQuestions.some((q) => q.state === "pending" && (q.threadId || "d1") === target)) {
+    throw new Error("该对话还有待回答的问题，请先回答或取消后再操作");
+  }
+  if (patch.trashed === true) {
+    if (!found.trashed_at) found.trashed_at = new Date().toISOString();
+    found.pinned = false;
+    found.archived = false;
+  } else if (patch.trashed === false) {
+    found.trashed_at = null;
+  }
+  if (typeof patch.title === "string") {
+    const trimmed = patch.title.trim();
+    found.title = trimmed.length > 0 ? trimmed.slice(0, 120) : null;
+  }
+  if (typeof patch.pinned === "boolean") {
+    if (patch.pinned && found.trashed_at) throw new Error("回收站中的对话请先恢复后再置顶");
+    found.pinned = patch.pinned;
+  }
+  if (typeof patch.archived === "boolean") {
+    if (patch.archived && found.trashed_at) throw new Error("回收站中的对话请先恢复后再归档");
+    found.archived = patch.archived;
+  }
+  if ((found.trashed_at || found.archived) && dialogueThreads.active === target) {
+    const candidate =
+      [...dialogueThreads.threads].reverse().find((t) => !t.trashed_at && !t.archived && t.thread_id !== target) ??
+      [...dialogueThreads.threads].reverse().find((t) => !t.trashed_at && t.thread_id !== target);
+    if (candidate) {
+      dialogueThreads.active = candidate.thread_id;
+    } else if (found.trashed_at) {
+      const id = nextHarnessThreadId();
+      dialogueThreads.threads.push({ thread_id: id, created_at: new Date().toISOString() });
+      dialogueThreads.active = id;
+    }
+  }
   return sessionDialogue(args);
 });
 // "讲给小π听": one listening round; the reply is copied into the receipt
@@ -2216,6 +2297,7 @@ const appHarness = {
   mapChanged: () => eventBus.emit("source-map-changed", { reason: "change-set-accepted" }),
   harnessBackends,
   sandboxRound,
+  dialogueFixture: { emitDialogue, transcript, dialogueThreads, pendingQuestions },
   canonicalGap,
   proposalReview,
   contentFailures, contentRequests, detailRequests, sourceDetailBehavior, searchBehavior, snapshots, snapshotLabelCalls,

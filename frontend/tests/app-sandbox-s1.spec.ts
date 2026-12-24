@@ -18,6 +18,7 @@ test.describe("S1 sandbox shell", () => {
     await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
     await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
     const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    await dock.locator(".pi-runtime-trigger").click();
     const selector = dock.getByRole("combobox", { name: "选择执行器" });
     await expect(selector).toHaveValue("codex");
     const warning = dock.locator(".sandbox-dock-backend-warning");
@@ -51,6 +52,7 @@ test.describe("S1 sandbox shell", () => {
       backend.probes[0].state = "missing";
     });
     await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
+    await page.locator(".sandbox-dock .pi-runtime-trigger").click();
     const selector = page.getByRole("combobox", { name: "选择执行器" });
     await expect(selector).toHaveValue("codex");
     const option = selector.locator('option[value="opencode"]');
@@ -87,11 +89,16 @@ test.describe("S1 sandbox shell", () => {
     const dock = page.getByRole("complementary", { name: "沙箱对话" });
     await expect(dock).toBeVisible();
     await expect(dock.locator(".sandbox-dock-status")).toHaveText("本机 Codex 0.124.0 · 8 个 Mathscape 工具");
+    const runtimeTrigger = dock.locator(".pi-runtime-trigger");
+    await expect(runtimeTrigger).toContainText("gpt-test");
+    await runtimeTrigger.click();
     const modelSelect = dock.locator(".sandbox-dock-model-select");
     await expect(modelSelect).toBeVisible();
     await expect(modelSelect).toHaveValue("gpt-test");
     await modelSelect.selectOption("gpt-alt");
     await expect(modelSelect).toHaveValue("gpt-alt");
+    await expect(runtimeTrigger).toContainText("gpt-alt");
+    await runtimeTrigger.click();
     await expect.poll(async () => {
       const calls = await page.evaluate(() => window.appHarness.sandboxCalls.map((c) => c.command));
       return calls;
@@ -178,17 +185,23 @@ test.describe("S1 sandbox shell", () => {
       window.appHarness.sandboxRound.delayMs = 20;
       window.appHarness.sandboxRound.gapMs = 0;
     });
-    const threadSelect = dock.locator(".sandbox-dock-thread-select");
-    await expect(threadSelect).toBeDisabled();
-    await expect(threadSelect.locator("option")).toHaveText(["对话 1（当前）"]);
+    const picker = dock.locator(".pi-thread-trigger");
+    const view = async (id: string) => {
+      await picker.click();
+      await dock.locator(`.pi-thread-item[data-thread-id="${id}"]`).click();
+    };
+    await expect(picker).toHaveText("对话 1");
+    await picker.click();
+    await expect(dock.locator(".pi-thread-item")).toHaveCount(1);
+    await dock.locator(".pi-thread-search").press("Escape");
 
     await dock.locator(".sandbox-dock-input").fill("调试旧功能");
     await dock.getByRole("button", { name: "发送" }).click();
     await expect(dock.locator(".sandbox-line.role-agent .sandbox-turn-status")).toHaveText("已完成");
 
     await dock.getByRole("button", { name: "新对话" }).click();
-    await expect(threadSelect.locator("option")).toHaveText(["对话 1", "对话 2（当前）"]);
-    await expect(threadSelect).toHaveValue("d2");
+    await expect(picker).toHaveText("对话 2");
+    await expect(picker).toHaveAttribute("data-thread-id", "d2");
     await expect(dock.locator(".sandbox-line")).toHaveCount(0);
     await expect(dock.locator(".sandbox-empty")).toContainText("沙箱副本里的状态都还在");
 
@@ -198,21 +211,21 @@ test.describe("S1 sandbox shell", () => {
     await expect(dock.locator(".sandbox-line.role-user")).toHaveText([/新问题/]);
 
     // Inactive thread preview: offers both "继续此对话" and "回到当前对话".
-    await threadSelect.selectOption("d1");
+    await view("d1");
     await expect(dock.locator(".sandbox-line.role-user")).toHaveText([/调试旧功能/]);
     await expect(dock.locator(".sandbox-dock-readonly")).toBeVisible();
     await expect(dock.getByRole("button", { name: "继续此对话" })).toBeEnabled();
     await expect(dock.getByRole("button", { name: "发送" })).toBeDisabled();
     await dock.getByRole("button", { name: "回到当前对话" }).click();
-    await expect(threadSelect).toHaveValue("d2");
+    await expect(picker).toHaveAttribute("data-thread-id", "d2");
     await expect(dock.locator(".sandbox-dock-readonly")).toBeHidden();
     await expect(dock.getByRole("button", { name: "发送" })).toBeEnabled();
 
     // Reactivate earlier thread d1 and continue chatting on d1 without mixing into d2.
-    await threadSelect.selectOption("d1");
+    await view("d1");
     await dock.getByRole("button", { name: "继续此对话" }).click();
-    await expect(threadSelect.locator("option")).toHaveText(["对话 1（当前）", "对话 2"]);
-    await expect(threadSelect).toHaveValue("d1");
+    await expect(picker).toHaveText("调试旧功能");
+    await expect(picker).toHaveAttribute("data-thread-id", "d1");
     await expect(dock.locator(".sandbox-dock-readonly")).toBeHidden();
     await expect(dock.getByRole("button", { name: "发送" })).toBeEnabled();
 
@@ -222,7 +235,7 @@ test.describe("S1 sandbox shell", () => {
     await expect(dock.locator(".sandbox-line.role-user")).toHaveText([/调试旧功能/, /回到对话1追问/]);
 
     // Switching view back to d2 shows d2's isolated messages and is now inactive until switched.
-    await threadSelect.selectOption("d2");
+    await view("d2");
     await expect(dock.locator(".sandbox-line.role-user")).toHaveText([/新问题/]);
     await expect(dock.locator(".sandbox-dock-readonly")).toBeVisible();
 
@@ -436,6 +449,7 @@ test.describe("S1 sandbox shell", () => {
     await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
     await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
     const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    await dock.locator(".pi-runtime-trigger").click();
     const modelSelect = dock.locator(".sandbox-dock-model-select");
     await expect(modelSelect).toBeEnabled();
     await expect(modelSelect.locator("option")).toHaveCount(2);
@@ -465,6 +479,7 @@ test.describe("S1 sandbox shell", () => {
     await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
     await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
     const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    await dock.locator(".pi-runtime-trigger").click();
     const modelSelect = dock.locator(".sandbox-dock-model-select");
     const effortSelect = dock.locator(".sandbox-dock-effort-select");
     await expect(effortSelect).toBeVisible();

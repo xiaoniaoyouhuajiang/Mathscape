@@ -93,12 +93,13 @@ test("the picker ignores user text and clears a quoted answer on thread changes"
   await toggle.click();
   await expect(panel.locator("blockquote")).toHaveCount(1);
   await dock.locator(".sandbox-dock-new-thread").click();
-  await expect(dock.locator(".sandbox-dock-thread-select")).toHaveValue("d2");
+  await expect(dock.locator(".pi-thread-trigger")).toHaveAttribute("data-thread-id", "d2");
   await toggle.click();
   await expect(panel.locator("blockquote")).toHaveCount(0);
   await panel.getByRole("button").last().click();
   await expect(input).not.toContainText("定理 3.2");
-  await dock.locator(".sandbox-dock-thread-select").selectOption("d1");
+  await dock.locator(".pi-thread-trigger").click();
+  await dock.locator('.pi-thread-item[data-thread-id="d1"]').click();
   await expect(toggle).toBeHidden();
 });
 
