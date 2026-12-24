@@ -107,3 +107,9 @@
 - 同步学习路线阅读流与活主干闭环（工具表不变，仍为 `mathscape-mcp/34`）：
   - 修订 `references/study-route-guide.md`：明确 `pin` 优先级（已接受 `source` 单元 > `markdown` 精准块级 `md_byte_range` > 未解析时的 `pdf` 页序），停用 `minutes` 打卡估时并鼓励精炼行动指引；
   - 接入每轮只读上下文 `[mathscape.active_route]`，让 Agent 能感知用户当前聚焦问题下已保存的活跃路线、当前步、已完成状态与步骤笔记，顺着用户的真实调整推进主干。
+
+## 仓库版变更（v0.10.22）
+
+- 提升 `propose_changes` 编译一次通过率（工具表不变，仍为 `mathscape-mcp/34`）：
+  - 在 `references/creation-rules.md` 新增「高频复合字段 JSON 骨架速查」（覆盖 `preferred_labels`、`StructuredText`、`semantic_entity` 嵌套主体与 `guard_partition`、`SourceContext` 三种合法形态、`dialect_scope.conventions[]` 枚举、`Binder`/`PaidByRef`/`MacroExpansionRef`/`FieldChange`）；
+  - 配套服务端语义载荷校验错误提示增强（对 untagged enum 与同对象并存的常见结构误写一次给出可操作 `hints`）。
