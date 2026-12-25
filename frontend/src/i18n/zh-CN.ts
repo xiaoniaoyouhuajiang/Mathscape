@@ -1524,6 +1524,21 @@ export const zhCN = {
   "sandbox.runtime.effortAria": "选择推理强度",
   "sandbox.runtime.detectingShort": "检测模型…",
   "sandbox.runtime.unavailableShort": "未连接执行器",
+  "sandbox.formula.copyAria": "复制公式 LaTeX",
+  "sandbox.formula.copyTitle": "复制 LaTeX 源码",
+  "sandbox.formula.copied": "已复制公式 LaTeX",
+  "sandbox.msg.copy": "复制",
+  "sandbox.msg.copied": "已复制",
+  "sandbox.msg.copyTitle": "复制原始 Markdown / LaTeX",
+  "sandbox.msg.quote": "引用追问",
+  "sandbox.msg.quoteTitle": "引用此条（或已选片段）继续追问",
+  "sandbox.msg.retry": "重试",
+  "sandbox.msg.retryTitle": "作为新一轮重新发送上一条提问（不改写历史）",
+  "sandbox.msg.editResend": "改写重发",
+  "sandbox.msg.editResendTitle": "带回输入框修改后作为新一轮发送",
+  "sandbox.msg.streaming": "正在生成回复…",
+  "sandbox.process.collapse": "收起步骤",
+  "sandbox.process.expand": "展开步骤",
 } satisfies Record<string, string>;
 
 export type MessageKey = keyof typeof zhCN;

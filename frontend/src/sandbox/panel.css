@@ -1111,66 +1111,198 @@ button.sandbox-cite:focus-visible {
 }
 
 .sandbox-process-summary {
-  width: 100%;
-  padding: 4px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 6px 3px 2px;
   border: 0;
+  border-radius: 6px;
   color: var(--ms-text-secondary);
   font-size: 12px;
+  line-height: 1.35;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sandbox-process-summary:hover {
+  background: color-mix(in srgb, var(--ms-control) 65%, transparent);
+  color: var(--ms-text);
+}
+
+.sandbox-process-summary:focus-visible,
+.sandbox-step-head:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}
+
+.pi-process-chevron,
+.pi-step-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--ms-text-muted);
+  transition: transform 160ms ease, opacity 120ms ease;
+}
+
+.pi-process-chevron .pi-svg-icon,
+.pi-step-chevron .pi-svg-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.sandbox-process[data-open="false"] .pi-process-chevron {
+  transform: rotate(-90deg);
+}
+
+.pi-process-summary-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pi-process-elapsed {
+  flex: none;
+  color: var(--ms-text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .sandbox-process-live {
-  margin: 4px 0 0;
+  margin: 4px 0 0 20px;
   color: var(--ms-text-muted);
   font-size: 12px;
 }
 
 .sandbox-process-usage {
-  margin: 4px 0 0;
+  margin: 4px 0 0 22px;
   color: var(--ms-text-muted);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   cursor: help;
 }
 
+/* Kettu-inspired 30px vertical-rail step timeline: borderless single-line rows
+   at rest that expand into subtle cards only when opened. */
 .sandbox-steps {
+  --pi-rail-x: 8px;
+  --pi-gutter: 22px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 4px 0 0;
+  gap: 1px;
+  margin: 3px 0 0;
   padding: 0;
   list-style: none;
 }
 
 .sandbox-step {
+  position: relative;
+  padding-left: var(--pi-gutter);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.sandbox-steps > .sandbox-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 15px;
+  bottom: -15px;
+  left: calc(var(--pi-rail-x) - 0.75px);
+  width: 1.5px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--ms-control-border) 88%, transparent);
+  pointer-events: none;
+}
+
+.pi-step-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  border-radius: 7px;
+  transition: background-color 120ms ease;
+}
+
+.pi-step-row::before {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  top: 11px;
+  left: calc(var(--pi-rail-x) - var(--pi-gutter) - 3.5px);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ms-text-muted) 65%, transparent);
+  box-shadow: 0 0 0 2px var(--ms-panel-deep);
+  pointer-events: none;
+}
+
+.sandbox-step.is-running > .pi-step-row::before,
+.sandbox-step.is-awaiting-approval > .pi-step-row::before {
+  top: 10px;
+  left: calc(var(--pi-rail-x) - var(--pi-gutter) - 4.5px);
+  width: 9px;
+  height: 9px;
+  background: var(--ms-warning);
+  animation: sandbox-pulse 1.2s steps(12, end) infinite;
+}
+
+.sandbox-step.is-error > .pi-step-row::before,
+.sandbox-step.is-denied > .pi-step-row::before {
+  background: var(--ms-error);
+}
+
+.sandbox-step[data-open="false"] > .pi-step-row:hover {
+  background: color-mix(in srgb, var(--ms-control) 55%, transparent);
+}
+
+.sandbox-step[data-open="true"] {
+  padding-bottom: 4px;
+}
+
+.sandbox-step[data-open="true"] > .pi-step-row {
   border: 1px solid var(--ms-control-border);
-  border-radius: 8px;
-  background: var(--ms-panel-deep);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: var(--ms-panel-raised);
 }
 
-.sandbox-step.is-running,
-.sandbox-step.is-awaiting-approval {
-  border-color: var(--ms-control-border);
-}
-
-.sandbox-step.is-error,
-.sandbox-step.is-denied {
+.sandbox-step[data-open="true"].is-error > .pi-step-row,
+.sandbox-step[data-open="true"].is-denied > .pi-step-row {
   border-color: var(--ms-error-border);
 }
 
 .sandbox-step-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
+  gap: 7px;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 8px;
   border: 0;
+  border-radius: 7px;
 }
 
 .sandbox-step-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 1.4em;
-  color: var(--ms-text);
-  font-size: 12px;
-  text-align: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ms-panel-raised) 85%, transparent);
+  color: var(--ms-text-secondary);
+}
+
+.sandbox-step-kind .pi-svg-icon {
+  width: 12px;
+  height: 12px;
 }
 
 .sandbox-step-title {
@@ -1178,33 +1310,68 @@ button.sandbox-cite:focus-visible {
   min-width: 0;
   overflow: hidden;
   font-size: 12px;
+  line-height: 1.35;
+  color: var(--ms-text);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .sandbox-step-badge {
   flex: none;
-  padding: 1px 6px;
-  border: 1px solid currentColor;
+  padding: 0 5px;
   border-radius: 999px;
   font-size: 10px;
   line-height: 16px;
 }
 
-.sandbox-step.is-running .sandbox-step-badge,
-.sandbox-step.is-awaiting-approval .sandbox-step-badge {
-  animation: sandbox-pulse 1.1s ease-in-out infinite;
-}
-
 .sandbox-step-badge.tone-running,
 .sandbox-step-badge.tone-awaiting-approval,
-.sandbox-step-badge.tone-pending { color: var(--ms-warning); }
-.sandbox-step-badge.tone-completed { color: var(--ms-text-secondary); }
+.sandbox-step-badge.tone-pending {
+  color: var(--ms-warning);
+  background: color-mix(in srgb, var(--ms-warning) 12%, transparent);
+}
+
+.sandbox-step-badge.tone-completed {
+  color: var(--ms-text-muted);
+}
+
 .sandbox-step-badge.tone-error,
-.sandbox-step-badge.tone-denied { color: var(--ms-error); }
+.sandbox-step-badge.tone-denied {
+  color: var(--ms-error);
+  background: color-mix(in srgb, var(--ms-error) 12%, transparent);
+}
+
+.sandbox-step.is-running .sandbox-step-badge,
+.sandbox-step.is-awaiting-approval .sandbox-step-badge {
+  animation: sandbox-pulse 1.2s steps(12, end) infinite;
+}
+
+.pi-step-chevron {
+  opacity: 0;
+  transform: rotate(-90deg);
+}
+
+.pi-step-row:hover .pi-step-chevron,
+.pi-step-row:focus-within .pi-step-chevron,
+.sandbox-step[data-open="true"] .pi-step-chevron {
+  opacity: 1;
+}
+
+.sandbox-step[data-open="true"] .pi-step-chevron {
+  transform: rotate(0deg);
+}
 
 .sandbox-step-detail {
-  padding: 0 8px 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ms-control-border);
+  border-top: 1px solid color-mix(in srgb, var(--ms-border) 75%, transparent);
+  border-radius: 0 0 8px 8px;
+  background: var(--ms-panel-raised);
+}
+
+.sandbox-step.is-error > .sandbox-step-detail,
+.sandbox-step.is-denied > .sandbox-step-detail {
+  border-color: var(--ms-error-border);
 }
 
 .sandbox-step-label {
@@ -1219,6 +1386,247 @@ button.sandbox-cite:focus-visible {
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* PI-2: Streaming Markdown chunks, unclosed TeX protection, and 10fps caret. */
+.pi-md-chunk {
+  min-width: 0;
+}
+
+.pi-md-chunk + .pi-md-chunk {
+  margin-top: 6px;
+}
+
+.pi-md-chunk > :first-child {
+  margin-top: 0;
+}
+
+.pi-md-chunk > :last-child {
+  margin-bottom: 0;
+}
+
+.pi-math-pending {
+  display: inline;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ms-control) 60%, transparent);
+  color: var(--ms-text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pi-math-pending-block {
+  display: block;
+  margin: 6px 0;
+  padding: 6px 10px;
+  border: 1px dashed var(--ms-control-border);
+  border-radius: 6px;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.sandbox-line-text.is-streaming
+  .pi-md-chunk[data-chunk-last]
+  > :is(p, h1, h2, h3, h4, h5, h6, .pi-math-pending-block):last-child::after,
+.sandbox-line-text.is-streaming
+  .pi-md-chunk[data-chunk-last]
+  > :is(ul, ol):last-child
+  > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 2px;
+  background: var(--ms-accent);
+  vertical-align: 0.1em;
+  animation: pi-stream-caret 1s steps(10, end) infinite;
+}
+
+@keyframes pi-stream-caret {
+  50% { opacity: 0.25; }
+}
+
+/* PI-2: Display formula safe horizontal scroll + hover TeX copy button. */
+.pi-math-block {
+  position: relative;
+  display: block;
+  max-width: 100%;
+  margin: 6px 0;
+}
+
+.pi-math-scroll {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 28px 2px 2px;
+  scrollbar-width: thin;
+}
+
+.sandbox-line-text .pi-math-scroll .katex-display {
+  margin: 4px 0;
+  overflow: visible;
+  width: max-content;
+  min-width: 100%;
+}
+
+.pi-math-copy-btn {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 6px;
+  background: var(--ms-panel-raised);
+  color: var(--ms-text-muted);
+  cursor: pointer;
+  opacity: 0;
+  user-select: none;
+  transition: opacity 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.pi-math-block:hover .pi-math-copy-btn,
+.pi-math-block:focus-within .pi-math-copy-btn,
+.pi-math-copy-btn.is-copied {
+  opacity: 1;
+}
+
+.pi-math-copy-btn:hover,
+.pi-math-copy-btn:focus-visible {
+  border-color: var(--ms-accent);
+  color: var(--ms-text);
+  outline: none;
+}
+
+.pi-math-copy-btn.is-copied {
+  border-color: var(--ms-accent);
+  color: var(--ms-accent);
+}
+
+/* PI-2: Fixed-height zero-layout-shift hover message action footer. */
+.pi-msg-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 26px;
+  min-height: 26px;
+  margin-top: 4px;
+}
+
+.pi-msg-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.sandbox-line:hover .pi-msg-foot-actions,
+.sandbox-line:focus-within .pi-msg-foot-actions {
+  opacity: 1;
+}
+
+.pi-msg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ms-text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.pi-msg-btn .pi-svg-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.pi-msg-btn:hover:not(:disabled) {
+  background: var(--ms-control);
+  color: var(--ms-text);
+}
+
+.pi-msg-btn:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}
+
+.pi-msg-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pi-msg-btn[hidden] {
+  display: none;
+}
+
+.pi-msg-btn.is-copied {
+  color: var(--ms-accent);
+}
+
+.pi-msg-meta {
+  flex: none;
+  color: var(--ms-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sandbox-turn-status.is-running::before,
+  .sandbox-step.is-running > .pi-step-row::before,
+  .sandbox-step.is-awaiting-approval > .pi-step-row::before,
+  .sandbox-step.is-running .sandbox-step-badge,
+  .sandbox-step.is-awaiting-approval .sandbox-step-badge,
+  .sandbox-line-text.is-streaming
+    .pi-md-chunk[data-chunk-last]
+    > :is(p, h1, h2, h3, h4, h5, h6, .pi-math-pending-block):last-child::after,
+  .sandbox-line-text.is-streaming
+    .pi-md-chunk[data-chunk-last]
+    > :is(ul, ol):last-child
+    > li:last-child::after {
+    animation: none;
+  }
+  .pi-process-chevron,
+  .pi-step-chevron,
+  .pi-math-copy-btn,
+  .pi-msg-foot-actions,
+  .pi-msg-btn,
+  .pi-step-row,
+  .sandbox-process-summary {
+    transition: none;
+  }
+}
+
+html.reduce-motion .sandbox-line-text.is-streaming
+  .pi-md-chunk[data-chunk-last]
+  > :is(p, h1, h2, h3, h4, h5, h6, .pi-math-pending-block):last-child::after,
+html.reduce-motion .sandbox-line-text.is-streaming
+  .pi-md-chunk[data-chunk-last]
+  > :is(ul, ol):last-child
+  > li:last-child::after,
+html.reduce-motion .sandbox-step.is-running > .pi-step-row::before,
+html.reduce-motion .sandbox-step.is-awaiting-approval > .pi-step-row::before {
+  animation: none;
 }
 
 @keyframes sandbox-pulse {
@@ -1608,8 +2016,8 @@ button.sandbox-cite:focus-visible {
 
 .sandbox-step-replay {
   align-self: center;
-  margin-right: 6px;
-  padding: 1px 7px;
+  margin-right: 4px;
+  padding: 1px 6px;
 }
 
 .sandbox-process-replay:hover:not(:disabled),
@@ -1622,15 +2030,6 @@ button.sandbox-cite:focus-visible {
 .sandbox-step-replay:disabled {
   opacity: 0.4;
   cursor: default;
-}
-
-.sandbox-step.has-replay {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.sandbox-step.has-replay > .sandbox-step-detail {
-  grid-column: 1 / -1;
 }
 
 /* Dialogue threads (docs/sandbox-flow.md §3.5): one copy, fresh agent context. */
