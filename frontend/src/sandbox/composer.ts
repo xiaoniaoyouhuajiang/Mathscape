@@ -61,6 +61,12 @@ import {
   type MentionTrigger,
   spaceAfterChip,
 } from "./composer-chips";
+import {
+  slashSuggestions,
+  slashTrigger,
+  type SlashCommandItem,
+  type SlashTrigger,
+} from "./math-intents";
 
 const CHIP_SELECTOR = "[data-cite-id]";
 const TAIL_ATTR = "data-composer-tail";
@@ -244,22 +250,24 @@ export interface ChipComposerOptions {
   onChange?: () => void;
   /** Landscape nodes the `@` menu offers (omit to disable mentions). */
   mentions?: () => readonly CiteTarget[];
+  /** Math active-learning `/` commands offered in the composer palette. */
+  slashCommands?: () => readonly SlashCommandItem[];
+  /** Optional hook returning a selected answer excerpt to quote before a picked `/` prompt. */
+  selectedExcerpt?: () => string;
 }
 
-interface MentionState {
-  trigger: MentionTrigger;
-  items: MentionSuggestion[];
-  active: number;
-}
+type PaletteState =
+  | { kind: "mention"; trigger: MentionTrigger; items: MentionSuggestion[]; active: number }
+  | { kind: "slash"; trigger: SlashTrigger; items: SlashCommandItem[]; active: number };
 
 let menuSeq = 0;
 
 export class ChipComposer {
   readonly element: HTMLDivElement;
-  /** `@` suggestion list (fixed overlay, attached to body while open). */
+  /** `@` / `/` suggestion list (fixed overlay, attached to body while open). */
   readonly menu: HTMLDivElement;
-  private mention: MentionState | null = null;
-  /** `@` offset the user dismissed with Esc (stays closed until retyped). */
+  private mention: PaletteState | null = null;
+  /** `@` or `/` offset the user dismissed with Esc (stays closed until retyped). */
   private dismissedAt: number | null = null;
   private composing = false;
 
@@ -293,7 +301,7 @@ export class ChipComposer {
       const option = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-mention-index]") : null;
       if (option && this.mention) this.setActive(Number(option.dataset.mentionIndex), false);
     });
-    if (options.mentions) {
+    if (options.mentions || options.slashCommands) {
       root.setAttribute("aria-autocomplete", "list");
       root.setAttribute("aria-controls", menu.id);
       root.setAttribute("aria-expanded", "false");
@@ -323,9 +331,9 @@ export class ChipComposer {
     // Caret moves (arrows, clicks) re-evaluate the selected chip and the `@` under the caret.
     doc.addEventListener("selectionchange", () => {
       this.syncSelectedChip();
-      if (options.mentions && doc.activeElement === root) this.updateMention();
+      if ((options.mentions || options.slashCommands) && doc.activeElement === root) this.updateMention();
     });
-    if (options.mentions) {
+    if (options.mentions || options.slashCommands) {
       doc.addEventListener("mousedown", (event) => {
         const target = event.target instanceof Node ? event.target : null;
         if (this.mention && target && !menu.contains(target) && !root.contains(target)) this.closeMention();
@@ -652,63 +660,127 @@ export class ChipComposer {
     return this.chipEntries().map((item) => [item.start, item.end]);
   }
 
-  /** Open, refilter or close the menu for the `@` before the caret. */
+  /** Open, refilter or close the `@`/`＠` or `/`/`／` palette before the caret. */
   private updateMention(): void {
-    const source = this.options.mentions;
+    const mentionSource = this.options.mentions;
+    const slashSource = this.options.slashCommands;
     const selection = this.element.ownerDocument.getSelection();
-    if (!source || this.composing || this.element.ownerDocument.activeElement !== this.element || !selection?.isCollapsed) {
+    if ((!mentionSource && !slashSource) || this.composing || this.element.ownerDocument.activeElement !== this.element || !selection?.isCollapsed) {
       this.closeMention();
       return;
     }
     const caret = this.caret();
-    const trigger = caret === null ? null : mentionTrigger(this.value, caret, this.chipRanges());
-    if (!trigger) {
+    if (caret === null) {
       this.dismissedAt = null;
       this.closeMention();
       return;
     }
-    if (this.dismissedAt !== null && this.dismissedAt !== trigger.start) this.dismissedAt = null;
-    if (this.dismissedAt === trigger.start) {
+    const text = this.value;
+    const ranges = this.chipRanges();
+    const mTrigger = mentionSource ? mentionTrigger(text, caret, ranges) : null;
+    const sTrigger = !mTrigger && slashSource ? slashTrigger(text, caret, ranges) : null;
+    const triggerStart = mTrigger?.start ?? sTrigger?.start ?? null;
+    if (triggerStart === null) {
+      this.dismissedAt = null;
+      this.closeMention();
+      return;
+    }
+    if (this.dismissedAt !== null && this.dismissedAt !== triggerStart) this.dismissedAt = null;
+    if (this.dismissedAt === triggerStart) {
       this.closeMention();
       return;
     }
     const previous = this.mention;
-    if (previous && previous.trigger.start === trigger.start && previous.trigger.query === trigger.query) {
-      this.positionMenu();
+    if (mTrigger && mentionSource) {
+      if (
+        previous?.kind === "mention" &&
+        previous.trigger.start === mTrigger.start &&
+        previous.trigger.query === mTrigger.query
+      ) {
+        this.positionMenu();
+        return;
+      }
+      const items = mentionSuggestions(mentionSource(), mTrigger.query);
+      if (!items.length) {
+        this.closeMention();
+        return;
+      }
+      this.mention = { kind: "mention", trigger: mTrigger, items, active: 0 };
+      this.renderMenu();
       return;
     }
-    const items = mentionSuggestions(source(), trigger.query);
-    if (!items.length) {
-      this.closeMention();
-      return;
+    if (sTrigger && slashSource) {
+      if (
+        previous?.kind === "slash" &&
+        previous.trigger.start === sTrigger.start &&
+        previous.trigger.query === sTrigger.query
+      ) {
+        this.positionMenu();
+        return;
+      }
+      const items = slashSuggestions(slashSource(), sTrigger.query);
+      if (!items.length) {
+        this.closeMention();
+        return;
+      }
+      this.mention = { kind: "slash", trigger: sTrigger, items, active: 0 };
+      this.renderMenu();
     }
-    this.mention = { trigger, items, active: 0 };
-    this.renderMenu();
   }
 
   private renderMenu(): void {
     const state = this.mention;
     if (!state) return;
     const menu = this.menu;
-    menu.replaceChildren(
-      ...state.items.map((item, i) => {
-        const option = document.createElement("div");
-        option.className = "sandbox-composer-menu-item";
-        option.id = `${menu.id}-${i}`;
-        option.setAttribute("role", "option");
-        option.dataset.mentionIndex = String(i);
-        option.dataset.domainId = item.target.domainId;
-        option.title = item.target.domainId;
-        const label = document.createElement("span");
-        label.className = "sandbox-composer-menu-label";
-        label.textContent = item.label;
-        const meta = document.createElement("span");
-        meta.className = "sandbox-composer-menu-meta";
-        meta.textContent = [item.kind, item.shortId].filter(Boolean).join(" · ");
-        option.append(label, meta);
-        return option;
-      }),
-    );
+    menu.dataset.paletteKind = state.kind;
+    if (state.kind === "mention") {
+      menu.setAttribute("aria-label", "引用地图节点或手稿");
+      menu.replaceChildren(
+        ...state.items.map((item, i) => {
+          const option = document.createElement("div");
+          option.className = "sandbox-composer-menu-item";
+          option.id = `${menu.id}-${i}`;
+          option.setAttribute("role", "option");
+          option.dataset.mentionIndex = String(i);
+          option.dataset.domainId = item.target.domainId;
+          option.title = item.target.domainId;
+          const label = document.createElement("span");
+          label.className = "sandbox-composer-menu-label";
+          label.textContent = item.label;
+          const meta = document.createElement("span");
+          meta.className = "sandbox-composer-menu-meta";
+          meta.textContent = [item.kind, item.shortId].filter(Boolean).join(" · ");
+          option.append(label, meta);
+          return option;
+        }),
+      );
+    } else {
+      menu.setAttribute("aria-label", "数学学习指令");
+      menu.replaceChildren(
+        ...state.items.map((item, i) => {
+          const option = document.createElement("div");
+          option.className = "sandbox-composer-menu-item is-slash-item";
+          option.id = `${menu.id}-${i}`;
+          option.setAttribute("role", "option");
+          option.dataset.mentionIndex = String(i);
+          option.dataset.slashId = item.id;
+          option.title = item.prompt;
+          const head = document.createElement("span");
+          head.className = "sandbox-composer-menu-label is-slash-head";
+          const cmd = document.createElement("code");
+          cmd.className = "pi-slash-cmd";
+          cmd.textContent = item.command;
+          const title = document.createElement("span");
+          title.textContent = item.title;
+          head.append(cmd, title);
+          const meta = document.createElement("span");
+          meta.className = "sandbox-composer-menu-meta";
+          meta.textContent = item.prompt;
+          option.append(head, meta);
+          return option;
+        }),
+      );
+    }
     if (!menu.isConnected) this.element.ownerDocument.body.append(menu);
     menu.hidden = false;
     this.element.setAttribute("aria-expanded", "true");
@@ -752,7 +824,9 @@ export class ChipComposer {
     this.menu.replaceChildren();
     this.menu.remove();
     this.element.removeAttribute("aria-activedescendant");
-    if (this.options.mentions) this.element.setAttribute("aria-expanded", "false");
+    if (this.options.mentions || this.options.slashCommands) {
+      this.element.setAttribute("aria-expanded", "false");
+    }
   }
 
   /** Menu keys; true when the key was consumed. */
@@ -782,11 +856,32 @@ export class ChipComposer {
     }
   }
 
-  /** Replace `@query` with the node's full id (+ a space) and chip it. */
+  /** Replace `@query` with the node's full id, or `/query` with an editable prompt draft. */
   private pickMention(index: number): void {
     const state = this.mention;
-    const item = state?.items[index];
-    if (!state || !item) return;
+    if (!state) return;
+    if (state.kind === "slash") {
+      const item = state.items[index];
+      if (!item) return;
+      const { start, query } = state.trigger;
+      const text = this.value;
+      const excerpt = this.options.selectedExcerpt?.().trim() ?? "";
+      const quoted = excerpt ? `${excerpt.replace(/^/gm, "> ")}\n\n` : "";
+      const before = text.slice(0, start);
+      const after = text.slice(start + 1 + query.length);
+      const inserted = `${quoted}${item.prompt}`;
+      const joined = `${before}${inserted}${after}`;
+      const nextCaret = before.length + inserted.length;
+      const resolver = this.options.resolver();
+      this.closeMention();
+      this.dismissedAt = null;
+      this.render(tokenizeComposer(joined, resolver), null);
+      this.element.focus();
+      this.setCaret(nextCaret);
+      return;
+    }
+    const item = state.items[index];
+    if (!item) return;
     const { start, query } = state.trigger;
     const text = this.value;
     const id = item.target.domainId;

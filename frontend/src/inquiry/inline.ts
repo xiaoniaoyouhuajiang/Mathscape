@@ -351,6 +351,14 @@ export class InquiryDock {
     return this.focused;
   }
 
+  /** Short human label of the currently focused inquiry, if any. */
+  focusedInquiryLabel(): string | null {
+    const view = this.focusedView();
+    if (!view) return null;
+    const raw = questionText(view).trim();
+    return raw ? summary(raw) : null;
+  }
+
   /** Programmatically focuses a question (e.g. curation handoff to 小π). */
   focusInquiry(inquiryId: string | null, pulse = false): void {
     this.setFocus(inquiryId, pulse);

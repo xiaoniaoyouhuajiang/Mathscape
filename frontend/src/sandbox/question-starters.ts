@@ -1,7 +1,7 @@
 import { LOCALE_CHANGED, t } from "../i18n/core";
 import { fragmentToTexMarkdown } from "../reader/markdown-copy";
+import { STARTER_INTENTS } from "./math-intents";
 
-const intents = ["source", "route", "try", "experiment"] as const;
 let nextId = 0;
 
 function containingElement(node: Node): Element | null {
@@ -111,7 +111,7 @@ export class QuestionStarters {
       preview.textContent = excerpt;
       this.panel.append(preview);
     }
-    for (const intent of intents) {
+    for (const intent of STARTER_INTENTS) {
       const option = document.createElement("button");
       option.type = "button";
       const label = document.createElement("strong");

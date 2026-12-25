@@ -139,7 +139,11 @@ export interface MentionSuggestion {
  * prefix hits rank first, then label substring, type, id; ties by label.
  */
 export function mentionSuggestions(targets: readonly CiteTarget[], query: string, limit = 20): MentionSuggestion[] {
-  const keywords = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const keywords = query
+    .normalize("NFKC")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
   const scored: { item: MentionSuggestion; score: number }[] = [];
   for (const target of targets) {
     const item: MentionSuggestion = {
@@ -148,9 +152,9 @@ export function mentionSuggestions(targets: readonly CiteTarget[], query: string
       kind: target.domainKind ? domainKindLabel(target.domainKind) : "",
       shortId: shortCite(target.domainId),
     };
-    const label = item.label.toLowerCase();
-    const kinds = `${target.domainKind ?? ""} ${item.kind}`.toLowerCase();
-    const ids = `${item.shortId} ${target.domainId}`.toLowerCase();
+    const label = item.label.normalize("NFKC").toLowerCase();
+    const kinds = `${target.domainKind ?? ""} ${item.kind}`.normalize("NFKC").toLowerCase();
+    const ids = `${item.shortId} ${target.domainId}`.normalize("NFKC").toLowerCase();
     let score = 0;
     let ok = true;
     for (const word of keywords) {
@@ -178,19 +182,28 @@ export interface MentionTrigger {
 const MENTION_QUERY_MAX = 40;
 
 /**
- * The `@` mention the caret is in, given the composer's expanded text and
- * caret offset. The `@` must start the text or follow a character that is
- * not part of an email-ish word (so `a@b.com` does not open the menu; `看看@`
- * does). The query runs to the caret, stays on one line, has no other `@`,
- * does not span a chip (`blocked` = expanded ranges of chips) and is short.
+ * The `@` (or full-width `＠`) mention the caret is in, given the composer's
+ * expanded text and caret offset. The trigger must start the text or follow a
+ * character that is not part of an email-ish ASCII word (so `a@b.com` does not
+ * open the menu; `看看@`, `关于＠正交`, and `（@引理` all do). The query runs
+ * to the caret, stays on one line, has no other `@`/`＠`, does not span a chip
+ * (`blocked` = expanded ranges of chips), and is short.
  */
 export function mentionTrigger(text: string, caret: number, blocked: readonly [number, number][] = []): MentionTrigger | null {
   if (caret < 1 || caret > text.length) return null;
   const from = Math.max(0, caret - MENTION_QUERY_MAX - 1);
-  const start = text.lastIndexOf("@", caret - 1);
-  if (start < from || start < 0) return null;
+  let start = -1;
+  for (let i = caret - 1; i >= from; i -= 1) {
+    const ch = text[i];
+    if (ch === "@" || ch === "\uFF20") {
+      start = i;
+      break;
+    }
+    if (ch === "\n") return null;
+  }
+  if (start < 0) return null;
   const query = text.slice(start + 1, caret);
-  if (/[\n@]/.test(query) || /\s\s/.test(query)) return null;
+  if (/[\n@\uFF20]/.test(query) || /[\s\u3000]{2}/.test(query)) return null;
   const before = start > 0 ? text[start - 1] : "";
   if (before && /[A-Za-z0-9._%+-]/.test(before)) return null;
   if (blocked.some(([a, b]) => a < caret && b > start)) return null;
