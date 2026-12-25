@@ -19,6 +19,7 @@ mod outline;
 mod pdf_image;
 mod propose;
 mod read;
+mod review;
 mod sage;
 mod scene;
 mod search;
@@ -79,6 +80,7 @@ pub const INGEST_PROPOSE: &str = "ingest.propose";
 pub const SKETCH_PROPOSE: &str = "sketch.propose";
 pub const SKETCH_GET: &str = "sketch.get";
 pub const CLAIM_UPSERT: &str = "claim.upsert";
+pub const REVIEW_RECORD_VERDICT: &str = "review.record_verdict";
 
 /// Version of the `tools/list` table (names, descriptions, input schemas)
 /// that the bundled `mathscape-worknet` skill is written against; the skill
@@ -174,7 +176,13 @@ pub const CLAIM_UPSERT: &str = "claim.upsert";
 /// adds round-bound draft-only `claim.upsert` (26 tools) for creating and updating
 /// the single active `WorkingClaim` per inquiry (`sketching | probing | agreed_gap | converged`)
 /// without touching formal `map_objects`.
-pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/34";
+/// `/35`: C2 claim provenance & R4 async review loop (`docs/proposals/participatory-subgraph-v0.1.md` §4.5–4.6):
+/// `propose_changes` accepts optional top-level `origin_draft_id` linking compiled proposals
+/// back to a participatory `WorkingClaim` (auto-promoting on accept/partial-accept);
+/// adds round-bound metadata-only `review.record_verdict` (27 tools) for recording
+/// asynchronous `confirmed` or `counterexample_warning` verdicts on accepted map objects
+/// after substantive user amendments (D18 / V7).
+pub const TOOL_SCHEMA_VERSION: &str = "mathscape-mcp/35";
 
 /// sha256 of the serialized [`tool_definitions`] with object keys sorted (so
 /// the value does not depend on serde_json's `preserve_order` feature), for
@@ -206,7 +214,7 @@ pub fn tool_table_fingerprint() -> String {
 }
 
 /// Stable `tools/list` order. New tools are appended; existing entries stay put.
-pub const TOOL_NAMES: [&str; 26] = [
+pub const TOOL_NAMES: [&str; 27] = [
     WORKSPACE_SEARCH,
     MATERIAL_READ,
     MATERIAL_GREP,
@@ -233,6 +241,7 @@ pub const TOOL_NAMES: [&str; 26] = [
     SKETCH_PROPOSE,
     SKETCH_GET,
     CLAIM_UPSERT,
+    REVIEW_RECORD_VERDICT,
 ];
 
 /// MCP `annotations` for the read-only tools.
@@ -278,6 +287,7 @@ fn with_annotations(mut definition: Value) -> Value {
         Some(USER_ASK) => ask::annotations(),
         Some(CURATION_REQUEST) | Some(INGEST_PROPOSE) => curation::annotations(),
         Some(CLAIM_UPSERT) => claim::annotations(),
+        Some(REVIEW_RECORD_VERDICT) => review::annotations(),
         _ => read_only_annotations(),
     };
     if let Some(object) = definition.as_object_mut() {
@@ -315,6 +325,7 @@ pub fn tool_definitions() -> Vec<Value> {
         sketch::propose_definition(),
         sketch::get_definition(),
         claim::definition(),
+        review::definition(),
     ]
     .into_iter()
     .map(with_annotations)
@@ -375,6 +386,7 @@ pub fn call(
         SKETCH_PROPOSE => structured(sketch::propose(workspace, arguments)),
         SKETCH_GET => structured(sketch::get(workspace, arguments)),
         CLAIM_UPSERT => structured(claim::call(workspace, arguments)),
+        REVIEW_RECORD_VERDICT => structured(review::call(workspace, arguments)),
         _ => None,
     }
 }
@@ -428,8 +440,8 @@ mod schema_version_tests {
     /// tool name, description or schema changes the fingerprint: bump
     /// `TOOL_SCHEMA_VERSION` (and the skill frontmatter) and re-pin.
     const PINNED: (&str, &str) = (
-        "mathscape-mcp/34",
-        "2c00f8df40344bbd8dea091506055e2b1028a03229e059a1db2f1178913b20bf",
+        "mathscape-mcp/35",
+        "15fd2b718e36c98341f9184956e24911cd7daec8da7fa399959c7feea2fa80b0",
     );
 
     #[test]
