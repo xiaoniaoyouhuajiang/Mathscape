@@ -267,3 +267,11 @@
 .review-amend-footer button { border: 1px solid var(--ms-control-border); border-radius: 6px; background: var(--ms-control); color: var(--ms-text); padding: 5px 12px; font-size: 12px; cursor: pointer; }
 .review-amend-footer button.review-accept { border-color: var(--ms-accent); background: var(--ms-accent); color: #fff; font-weight: 600; }
 .review-amend-footer button:disabled { opacity: 0.45; cursor: default; }
+
+/* C2: Origin working claim provenance & non-blocking "Ask Xiao-Pi first" button */
+.review-origin-draft-card { margin: 8px 0; padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, #245282 35%, var(--review-border)); background: color-mix(in srgb, #245282 7%, var(--review-panel)); display: grid; gap: 4px; font-size: 12px; line-height: 1.45; }
+.review-origin-draft-heading { font-size: 11.5px; font-weight: 600; color: #245282; }
+.review-origin-draft-line { margin: 0; word-break: break-word; color: var(--ms-text); }
+.review-origin-draft-meta { margin: 0; font-size: 11px; color: var(--review-muted); }
+.review-ask-pi-review-btn { border: 1px solid color-mix(in srgb, var(--ms-accent) 45%, var(--review-border-strong)); background: color-mix(in srgb, var(--ms-accent) 10%, var(--ms-control)); color: var(--ms-accent); font-weight: 500; }
+.review-ask-pi-review-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ms-accent) 18%, var(--ms-control)); }

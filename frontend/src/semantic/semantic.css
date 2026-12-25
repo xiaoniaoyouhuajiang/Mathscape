@@ -214,9 +214,27 @@
 .semantic-claim-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; align-items: start; padding-top: 8px; border-top: 1px solid var(--ms-control-border); }
 .semantic-claim-text, .semantic-claim-source { display: grid; gap: 4px; min-width: 0; }
 
-/* Accepted map object ownership provenance badge (R4) */
-.ownership-badge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+/* Accepted map object ownership provenance badge & C2 async review states (R4 / C2) */
+.ownership-section { display: grid; gap: 6px; margin-bottom: 8px; }
+.ownership-badge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 0; }
 .ownership-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 9px; font-size: 11px; line-height: 1.35; border: 1px solid var(--ms-control-border); background: var(--ms-panel-raised); color: var(--ms-text-secondary); }
 .ownership-badge.is-confirmed { border-color: var(--ms-success-border); background: var(--ms-success-bg); color: var(--ms-success); }
 .ownership-badge.is-amended { border-color: color-mix(in srgb, var(--ms-accent) 55%, var(--ms-control-border)); background: var(--ms-selected); color: var(--ms-accent); font-weight: 600; }
 .ownership-badge.is-batch { border-style: dashed; color: var(--ms-text-secondary); }
+.ownership-badge.is-origin-draft { border-color: color-mix(in srgb, #245282 40%, var(--ms-control-border)); background: rgba(48, 98, 148, 0.1); color: #245282; }
+.ownership-badge.is-pending-review { border-color: rgba(182, 96, 48, 0.45); background: rgba(182, 96, 48, 0.12); color: #9e471a; font-weight: 600; }
+.ownership-badge.is-counterexample { border-color: color-mix(in srgb, var(--ms-danger, #c43d39) 60%, var(--ms-control-border)); background: rgba(196, 61, 57, 0.12); color: var(--ms-danger, #b42c28); font-weight: 600; }
+.ownership-review-card { display: grid; gap: 5px; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.45; }
+.ownership-review-card.is-pending { border: 1px solid rgba(182, 96, 48, 0.35); background: rgba(182, 96, 48, 0.06); }
+.ownership-review-card.is-counterexample { border: 1px solid color-mix(in srgb, var(--ms-danger, #c43d39) 55%, var(--ms-control-border)); background: rgba(196, 61, 57, 0.08); }
+.ownership-review-heading { font-size: 12px; font-weight: 600; color: var(--ms-danger, #b42c28); }
+.ownership-review-text { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.ownership-review-meta { margin: 0; font-size: 11px; font-family: var(--font-mono, ui-monospace, monospace); color: var(--ms-text-secondary); }
+.ownership-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 2px; }
+.ownership-review-btn { font-size: 11.5px; padding: 3px 9px; }
+.ownership-review-acked { font-size: 11.5px; color: var(--ms-text-secondary); }
+.ownership-origin-draft { border: 1px solid var(--ms-control-border); border-radius: 8px; padding: 6px 9px; background: var(--ms-panel-raised); font-size: 12px; }
+.ownership-origin-draft summary { cursor: pointer; font-weight: 500; color: var(--ms-text-secondary); }
+.ownership-origin-draft-body { display: grid; gap: 4px; padding-top: 6px; }
+.ownership-origin-draft-line { margin: 0; line-height: 1.45; word-break: break-word; }
+.ownership-origin-draft-meta { margin: 0; font-size: 11px; color: var(--ms-text-secondary); }
