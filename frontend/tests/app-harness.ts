@@ -5,6 +5,7 @@ import type { Core } from "cytoscape";
 import type { InvestigationSnapshot } from "../src/artifact/types";
 import { mockWindows } from "@tauri-apps/api/mocks";
 import { eventBus } from "../src/core/events";
+import { getLastReaderCopiedText } from "../src/reader/markdown-copy";
 import { a, b, behavior, documents, extraCommands, links, noteCalls, notes, snapshots, snapshotLabelCalls, sourceLabels } from "./ink-mock-store";
 
 const mdSource = "# 正确表述\n\n设 $a_n$ 为数列。\n";
@@ -797,7 +798,7 @@ type SandboxAct = "" | "search" | "outline" | "outline_empty" | "page_image" | "
 /** `script` (fourth slice): the round replays real tool steps (from
  * tests/fixtures/scene-tool-events.json) with their own call / result times. */
 interface ScriptStep { id: string; tool: string; args: unknown; result?: unknown; status?: string; callAt: number; resultAt?: number }
-const sandboxRound: { delayMs: number; gapMs: number; cite: boolean; act: SandboxAct; parsingNow: boolean; script: ScriptStep[] | null; replyText?: string } = { delayMs: 30, gapMs: 0, cite: false, act: "", parsingNow: false, script: null };
+const sandboxRound: { delayMs: number; gapMs: number; cite: boolean; act: SandboxAct; parsingNow: boolean; script: ScriptStep[] | null; replyText?: string; holdFinish?: boolean } = { delayMs: 30, gapMs: 0, cite: false, act: "", parsingNow: false, script: null };
 /** 1×1 PNG for the page-image window. */
 const tinyPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 function actStep(act: Exclude<SandboxAct, "">): { tool: string; args: Record<string, unknown>; result: Record<string, unknown> } {
@@ -1239,7 +1240,19 @@ extraCommands.set("sandbox_send_message", (args) => {
     } else {
       event(3, "tool_call", { call_id: "c1", tool: "workspace.search", server: "mathscape", args_summary: "query=紧集" });
     }
+    if (sandboxRound.holdFinish) {
+      return;
+    }
   }, sandboxRound.delayMs);
+  if (sandboxRound.holdFinish) {
+    return {
+      roundId: rid,
+      userEntry,
+      activeThreadId: thread,
+      pendingQuestions: activePendingQuestions(),
+      inkSnapshots: activeInkSnapshots(),
+    };
+  }
   setTimeout(() => {
     if (sandboxRound.act) {
       const { tool, args, result } = actStep(sandboxRound.act);
@@ -2297,7 +2310,8 @@ const appHarness = {
   mapChanged: () => eventBus.emit("source-map-changed", { reason: "change-set-accepted" }),
   harnessBackends,
   sandboxRound,
-  dialogueFixture: { emitDialogue, transcript, dialogueThreads, pendingQuestions },
+  lastCopiedText: () => getLastReaderCopiedText(),
+  dialogueFixture: { emitDialogue, transcript, sandboxEvents, dialogueThreads, pendingQuestions },
   canonicalGap,
   proposalReview,
   contentFailures, contentRequests, detailRequests, sourceDetailBehavior, searchBehavior, snapshots, snapshotLabelCalls,

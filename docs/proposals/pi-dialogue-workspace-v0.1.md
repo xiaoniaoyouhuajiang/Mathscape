@@ -48,3 +48,29 @@
 1. **顶栏留白与模型胶囊**：打开小π侧栏，确认顶部仅保留清爽标题、单行工具就绪状态、分栏标签与当前对话条；点击输入框左下角「模型与执行器设置」胶囊（如 `gpt-test · high`），在浮层内切换模型、推理强度或执行器，`Esc` 或点外部收起。
 2. **列表检索、固定侧轨与生命周期管理**：点当前对话标题展开抽屉，试搜标题词、`d1`、`Ｄ１` 或 `对话 1`；将侧栏拉宽至 `740px` 以上点击「固定列表」并排浏览；打开任意对话行末 `⋯` 菜单，依次验证重命名（留空恢复首问标题）、置顶、归档筛选、移入回收站及顶部「撤销」恢复。
 3. **跨端静默、草稿芯片与阅读位置恢复**：在对话 1 输入带 `@` 芯片的半截草稿并上翻阅读长证明中段；模拟或从平板发起一轮新对话手稿检查，确认桌面不抢页、不丢选区、不滚底；切去对话 2 查看后再切回对话 1，确认原先的阅读段落位置与未发送的 `@` 芯片草稿完整保留。
+
+---
+
+## 4. PI-2 实施细节与走查入口
+
+### 协议与架构边界
+
+- **瞬态流式分片（不改 `agent_events v0` JSONL 契约）**：
+  - [`AgentExecutor::text_deltas`](../../crates/mathscape-agent/src/executor.rs) 为可选瞬态流接口，Codex 经 [`CodexEventMapper`](../../crates/mathscape-agent/src/codex/map.rs) 捕获 `item/agentMessage/delta`（同轮切换新消息时发送 `reset: true`），OpenCode / ACP 经 [`acp::map::Mapper`](../../crates/mathscape-agent/src/acp/map.rs) 捕获 `agent_message_chunk`。
+  - [`sandbox_dialogue.rs`](../../apps/mathscape-desktop/src/sandbox_dialogue.rs) 在单一事件泵内按 30ms 合并推送 `DialogueUpdate::TextDelta`，绝不写入 `events.jsonl`；规范 `turn_end` 到来前先强制刷出未发分片，确保终稿 `Transcript` 始终严格落盘于流式片段之后。
+- **消息级稳定 DOM 与零重挂载（[`message-list.ts`](../../frontend/src/sandbox/message-list.ts)）**：
+  - 每条消息与进行中的轮次按稳定 `data-message-key`（运行轮与终稿共用 `turn:<roundId>`）就地更新，同一 `<li>` 贯穿流式到落盘全过程。
+  - 每轮内的 `Sage`、`Math Scene` 与 `Math Sketch` 交互卡片按对象 ID 缓存节点，切换工具步骤、后台流式增量或收到 `turn_end` 均不重建 `iframe` 或画布，也不打断正文选区。
+  - 已完结的用户/小π消息底栏使用固定 `26px` 高度（悬停或聚焦显隐，零垂直位移），提供复制原始 Markdown/LaTeX、引用追问、编辑重发与重试为新轮次（绝不改写历史轮次）。
+- **流式公式排版与选区保真（[`stream-markdown.ts`](../../frontend/src/sandbox/stream-markdown.ts)、[`formula-copy.ts`](../../frontend/src/sandbox/formula-copy.ts)）**：
+  - 按约 31fps 平滑步进并对齐段落/换行/完整词边界（开启 `prefers-reduced-motion` 或切后台时零缓冲直出）；已闭合的前置段落与公式块以 `.pi-md-chunk` 冻结不重跑 KaTeX；未闭合的 `\$`、`\$\$`、`\[`、`\\(` 暂显等宽源码块而不炸 KaTeX 报错，闭合后局部排版，终稿与规范文本完整对账。
+  - 独立公式由 `.pi-math-block` / `.pi-math-scroll` 承载横向滚动（覆盖 `.markdown-body .katex-display` 内部滚动避免双滚动条与左裁切）并悬停提供复制 TeX 按钮；框选复制时自动还原行内/独立公式源码与引用芯片 ID。
+- **视口像素锚定与竖轨时间轴（[`scroll-steady.ts`](../../frontend/src/sandbox/scroll-steady.ts)、[`process-timeline.ts`](../../frontend/src/sandbox/process-timeline.ts)）**：
+  - 上翻离底阅读时关闭浏览器默认 `overflow-anchor`，通过 `ResizeObserver` 与 16 层锚点栈精确抵消上方折叠区展开、公式排版或底部流式增长引起的像素偏移。
+  - 30px 细竖轨工具链在运行期仅刷新独立跳秒文本节点，完结自动折叠为单行摘要（折叠态不挂载 `.sandbox-step` 节点，保持零步骤 DOM 契约）。
+
+### 手工走查路径
+
+1. **真流式与未闭合公式保护**：发起一段含多段推导与行间公式的提问，观察流式逐段出现、前置已闭合公式不闪动且选中文字不被清空、未闭合公式平滑过渡为 KaTeX 排版，以及 10fps 呼吸尾光标；开启系统「减少动态效果」确认动效立即静止。
+2. **工具竖轨与交互卡片零重挂载**：在包含 `Sage` / `Scene` / `Sketch` 卡片的轮次中展开/收起工具链与单步详情，确认卡片状态与交互 `iframe` 均未刷新，同时已选中的正文选区保持完好。
+3. **上翻阅读锚定、公式横滚与零位移底栏**：在多轮长证明中上翻阅读中段，展开上方历史步骤或让底部继续流式输出，确认视野段落像素不跳动；悬停超宽独立公式验证单层横滚与复制 `\$\$...\$\$`；悬停消息验证 26px 底栏零抖动以及复制、引用追问、编辑重发和重试为新轮次。
