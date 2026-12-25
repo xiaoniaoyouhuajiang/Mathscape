@@ -54,8 +54,14 @@ pub const MAX_MESSAGE_CHARS: usize = 20_000;
 /// Implicit thread of every session (and of legacy untagged lines).
 pub const FIRST_THREAD_ID: &str = "d1";
 const THREAD_ID_PREFIX: &str = "d";
-/// Safety bound; a debugging session should never need this many threads.
+/// Safety bound; a debugging session should never need this many live threads.
 const MAX_THREADS: usize = 200;
+const MAX_TRASHED_THREADS: usize = 200;
+const MAX_THREAD_TITLE_CHARS: usize = 120;
+
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
 
 /// One dialogue thread inside a sandbox session.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -63,6 +69,21 @@ const MAX_THREADS: usize = 200;
 pub struct DialogueThread {
     pub thread_id: String,
     pub created_at: String,
+    /// Optional learner-assigned title; empty/blank strings normalize to `None`
+    /// so the UI falls back to the automatic first-question title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Pinned to the top of the conversation list.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
+    /// Tucked away from the default active list while remaining searchable.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub archived: bool,
+    /// Soft-deleted into the session recycle bin (RFC3339). Trashed threads
+    /// keep their `transcript.jsonl` lines and IDs immutable so study routes,
+    /// receipts, and ink links never dangle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trashed_at: Option<String>,
     /// The harness thread this dialogue continues (docs/codex-session-persistence.md §3).
     /// `None` until the first turn ran on a persistent harness thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,6 +91,37 @@ pub struct DialogueThread {
     /// Latest binding for each backend; `harness` remains the last-used binding.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub harnesses: BTreeMap<String, HarnessThreadBinding>,
+}
+
+impl DialogueThread {
+    pub fn new(thread_id: impl Into<String>, created_at: impl Into<String>) -> Self {
+        Self {
+            thread_id: thread_id.into(),
+            created_at: created_at.into(),
+            title: None,
+            pinned: false,
+            archived: false,
+            trashed_at: None,
+            harness: None,
+            harnesses: BTreeMap::new(),
+        }
+    }
+
+    pub fn is_trashed(&self) -> bool {
+        self.trashed_at.is_some()
+    }
+}
+
+/// Atomic metadata update on one [`DialogueThread`].
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct DialogueThreadPatch {
+    /// `Some("")` clears custom title back to auto-title; `Some("...")` sets trimmed title.
+    pub title: Option<String>,
+    pub pinned: Option<bool>,
+    pub archived: Option<bool>,
+    /// `Some(true)` moves to recycle bin; `Some(false)` restores from recycle bin.
+    pub trashed: Option<bool>,
 }
 
 /// Which harness thread a dialogue thread is bound to, and what it was
@@ -112,23 +164,54 @@ pub struct DialogueThreads {
     pub active_thread_id: String,
 }
 
+fn next_thread_number(threads: &[DialogueThread]) -> u32 {
+    threads
+        .iter()
+        .filter_map(|t| {
+            t.thread_id
+                .strip_prefix(THREAD_ID_PREFIX)?
+                .parse::<u32>()
+                .ok()
+        })
+        .max()
+        .unwrap_or(1)
+        + 1
+}
+
+fn fallback_active_thread_id(threads: &[DialogueThread], exclude: Option<&str>) -> Option<String> {
+    threads
+        .iter()
+        .rev()
+        .find(|t| !t.is_trashed() && !t.archived && Some(t.thread_id.as_str()) != exclude)
+        .or_else(|| {
+            threads
+                .iter()
+                .rev()
+                .find(|t| !t.is_trashed() && Some(t.thread_id.as_str()) != exclude)
+        })
+        .map(|t| t.thread_id.clone())
+}
+
 /// Threads as recorded, with the implicit first thread filled in for
 /// sessions created before threads existed.
 pub(crate) fn effective_threads(record: &SessionRecord) -> DialogueThreads {
     let threads = if record.dialogue_threads.is_empty() {
-        vec![DialogueThread {
-            thread_id: FIRST_THREAD_ID.to_owned(),
-            created_at: record.created_at.clone(),
-            harness: None,
-            harnesses: BTreeMap::new(),
-        }]
+        vec![DialogueThread::new(
+            FIRST_THREAD_ID,
+            record.created_at.clone(),
+        )]
     } else {
         record.dialogue_threads.clone()
     };
     let active_thread_id = record
         .active_thread_id
         .clone()
-        .filter(|id| threads.iter().any(|t| &t.thread_id == id))
+        .filter(|id| {
+            threads
+                .iter()
+                .any(|t| &t.thread_id == id && !t.is_trashed())
+        })
+        .or_else(|| fallback_active_thread_id(&threads, None))
         .unwrap_or_else(|| {
             threads
                 .last()
@@ -265,15 +348,24 @@ impl SandboxHome {
     pub fn start_dialogue_thread(&self, session_id: &str) -> Result<DialogueThreads> {
         let mut record = self.session(session_id)?;
         let current = effective_threads(&record);
+        let active_meta = current
+            .threads
+            .iter()
+            .find(|t| t.thread_id == current.active_thread_id);
+        let active_is_reusable =
+            active_meta.is_some_and(|t| !t.is_trashed() && !t.archived && t.title.is_none());
         let active_has_messages = self
             .read_thread_transcript(session_id, &current.active_thread_id)?
             .iter()
             .any(|entry| entry.role == TranscriptRole::User);
-        if !active_has_messages {
+        if active_is_reusable && !active_has_messages {
             return Ok(current);
         }
         if let Some(last) = current.threads.last()
             && last.thread_id != current.active_thread_id
+            && !last.is_trashed()
+            && !last.archived
+            && last.title.is_none()
             && last.harness.is_none()
             && self
                 .read_thread_transcript(session_id, &last.thread_id)?
@@ -284,29 +376,14 @@ impl SandboxHome {
             write_json_atomic(&self.session_dir(session_id).join(SESSION_FILE), &record)?;
             return Ok(effective_threads(&record));
         }
-        if current.threads.len() >= MAX_THREADS {
+        let live_count = current.threads.iter().filter(|t| !t.is_trashed()).count();
+        if live_count >= MAX_THREADS {
             return Err(SandboxError::Invalid(format!(
-                "单个沙箱会话最多 {MAX_THREADS} 条对话"
+                "单个沙箱会话最多 {MAX_THREADS} 条活跃对话"
             )));
         }
-        let next = current
-            .threads
-            .iter()
-            .filter_map(|t| {
-                t.thread_id
-                    .strip_prefix(THREAD_ID_PREFIX)?
-                    .parse::<u32>()
-                    .ok()
-            })
-            .max()
-            .unwrap_or(1)
-            + 1;
-        let thread = DialogueThread {
-            thread_id: format!("{THREAD_ID_PREFIX}{next}"),
-            created_at: now_rfc3339(),
-            harness: None,
-            harnesses: BTreeMap::new(),
-        };
+        let next = next_thread_number(&current.threads);
+        let thread = DialogueThread::new(format!("{THREAD_ID_PREFIX}{next}"), now_rfc3339());
         record.active_thread_id = Some(thread.thread_id.clone());
         record.dialogue_threads = current.threads;
         record.dialogue_threads.push(thread);
@@ -317,7 +394,8 @@ impl SandboxHome {
     /// Switch the session's active dialogue thread back to an existing thread
     /// (`d1`..`dN`). Workspace bytes and every thread's transcript/harness
     /// binding stay intact; only `active_thread_id` moves so subsequent rounds
-    /// continue on `thread_id`.
+    /// continue on `thread_id`. Activating an archived thread automatically
+    /// unarchives it; trashed threads must be restored first.
     ///
     /// Callers must refuse switching while a round is streaming.
     pub fn activate_dialogue_thread(
@@ -326,11 +404,23 @@ impl SandboxHome {
         thread_id: &str,
     ) -> Result<DialogueThreads> {
         let mut record = self.session(session_id)?;
-        let current = effective_threads(&record);
-        if !current.threads.iter().any(|t| t.thread_id == thread_id) {
+        let mut current = effective_threads(&record);
+        let Some(target) = current
+            .threads
+            .iter_mut()
+            .find(|t| t.thread_id == thread_id)
+        else {
             return Err(SandboxError::Invalid(format!("未知对话：{thread_id}")));
+        };
+        if target.is_trashed() {
+            return Err(SandboxError::Invalid(format!(
+                "对话 {thread_id} 已在回收站中，请先恢复后再继续此对话"
+            )));
         }
-        if current.active_thread_id == thread_id
+        let was_archived = target.archived;
+        target.archived = false;
+        if !was_archived
+            && current.active_thread_id == thread_id
             && !record.dialogue_threads.is_empty()
             && record.active_thread_id.as_deref() == Some(thread_id)
         {
@@ -338,6 +428,109 @@ impl SandboxHome {
         }
         record.dialogue_threads = current.threads;
         record.active_thread_id = Some(thread_id.to_owned());
+        write_json_atomic(&self.session_dir(session_id).join(SESSION_FILE), &record)?;
+        Ok(effective_threads(&record))
+    }
+
+    /// Update learner-facing metadata (`title`, `pinned`, `archived`, `trashed`)
+    /// on one dialogue thread without rewriting `transcript.jsonl` or reusing
+    /// deleted IDs. When the active thread is moved to the recycle bin,
+    /// `active_thread_id` atomically rotates to the latest remaining live thread
+    /// (or spawns a fresh empty thread if none remain).
+    pub fn update_dialogue_thread(
+        &self,
+        session_id: &str,
+        thread_id: &str,
+        patch: &DialogueThreadPatch,
+    ) -> Result<DialogueThreads> {
+        let mut record = self.session(session_id)?;
+        let mut current = effective_threads(&record);
+        let live_excluding = current
+            .threads
+            .iter()
+            .filter(|t| !t.is_trashed() && t.thread_id != thread_id)
+            .count();
+        let trashed_excluding = current
+            .threads
+            .iter()
+            .filter(|t| t.is_trashed() && t.thread_id != thread_id)
+            .count();
+        let Some(idx) = current
+            .threads
+            .iter()
+            .position(|t| t.thread_id == thread_id)
+        else {
+            return Err(SandboxError::Invalid(format!("未知对话：{thread_id}")));
+        };
+
+        if let Some(trashed) = patch.trashed {
+            if trashed {
+                if !current.threads[idx].is_trashed() && trashed_excluding >= MAX_TRASHED_THREADS {
+                    return Err(SandboxError::Invalid(format!(
+                        "回收站最多保留 {MAX_TRASHED_THREADS} 条对话"
+                    )));
+                }
+                if !current.threads[idx].is_trashed() {
+                    current.threads[idx].trashed_at = Some(now_rfc3339());
+                }
+                current.threads[idx].pinned = false;
+                current.threads[idx].archived = false;
+            } else if current.threads[idx].is_trashed() {
+                if live_excluding >= MAX_THREADS {
+                    return Err(SandboxError::Invalid(format!(
+                        "活跃对话已达上限（{MAX_THREADS} 条），请先整理后再从回收站恢复"
+                    )));
+                }
+                current.threads[idx].trashed_at = None;
+            }
+        }
+
+        if let Some(raw_title) = &patch.title {
+            let trimmed = raw_title.trim();
+            current.threads[idx].title = if trimmed.is_empty() {
+                None
+            } else {
+                Some(truncate_chars(trimmed, MAX_THREAD_TITLE_CHARS))
+            };
+        }
+
+        if let Some(pinned) = patch.pinned {
+            if pinned && current.threads[idx].is_trashed() {
+                return Err(SandboxError::Invalid(
+                    "回收站中的对话请先恢复后再置顶".into(),
+                ));
+            }
+            current.threads[idx].pinned = pinned;
+        }
+
+        if let Some(archived) = patch.archived {
+            if archived && current.threads[idx].is_trashed() {
+                return Err(SandboxError::Invalid(
+                    "回收站中的对话请先恢复后再归档".into(),
+                ));
+            }
+            current.threads[idx].archived = archived;
+        }
+
+        let mut next_active = current.active_thread_id.clone();
+        if current.threads[idx].is_trashed() && next_active == thread_id {
+            if let Some(candidate) = fallback_active_thread_id(&current.threads, Some(thread_id)) {
+                next_active = candidate;
+            } else {
+                let next = next_thread_number(&current.threads);
+                let fresh = DialogueThread::new(format!("{THREAD_ID_PREFIX}{next}"), now_rfc3339());
+                next_active = fresh.thread_id.clone();
+                current.threads.push(fresh);
+            }
+        } else if current.threads[idx].archived
+            && next_active == thread_id
+            && let Some(candidate) = fallback_active_thread_id(&current.threads, Some(thread_id))
+        {
+            next_active = candidate;
+        }
+
+        record.dialogue_threads = current.threads;
+        record.active_thread_id = Some(next_active);
         write_json_atomic(&self.session_dir(session_id).join(SESSION_FILE), &record)?;
         Ok(effective_threads(&record))
     }

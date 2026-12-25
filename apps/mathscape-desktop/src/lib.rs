@@ -1425,6 +1425,7 @@ pub fn run() {
             sandbox_dialogue::sandbox_session_dialogue,
             sandbox_dialogue::sandbox_new_dialogue_thread,
             sandbox_dialogue::sandbox_activate_dialogue_thread,
+            sandbox_dialogue::sandbox_update_dialogue_thread,
             sandbox_dialogue::sandbox_send_message,
             sandbox_dialogue::sandbox_listen_receipt,
             sandbox_dialogue::sandbox_set_inquiry_focus,

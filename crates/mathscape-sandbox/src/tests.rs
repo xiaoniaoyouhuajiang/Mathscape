@@ -861,3 +861,132 @@ fn workspace_native_dialogue_persists_outside_sandbox_and_is_excluded_from_copie
     assert!(!copy_ws.join(WORKSPACE_DIALOGUE_DIR).exists());
     assert!(!copy_ws.join(WORKSPACE_SANDBOX_DIR).exists());
 }
+
+#[test]
+fn dialogue_thread_metadata_and_recycle_bin_preserve_ids_and_rotate_active() {
+    let (_tmp, home, ckpt_root) = setup();
+    let ckpt = home.register_checkpoint(&ckpt_root, None).unwrap();
+    let id = home
+        .start_session(&ckpt.checkpoint_id)
+        .unwrap()
+        .sandbox_session_id;
+
+    home.append_transcript(&id, TranscriptRole::User, "正交投影第一问", None, None)
+        .unwrap();
+    let opened = home.start_dialogue_thread(&id).unwrap();
+    assert_eq!(opened.active_thread_id, "d2");
+    home.append_transcript(&id, TranscriptRole::User, "第二条推导", None, None)
+        .unwrap();
+
+    // Rename, pin, and archive d1; blank title resets back to `None`.
+    let renamed = home
+        .update_dialogue_thread(
+            &id,
+            "d1",
+            &DialogueThreadPatch {
+                title: Some("  正交补与干预  ".into()),
+                pinned: Some(true),
+                archived: Some(true),
+                trashed: None,
+            },
+        )
+        .unwrap();
+    let d1 = renamed
+        .threads
+        .iter()
+        .find(|t| t.thread_id == "d1")
+        .unwrap();
+    assert_eq!(d1.title.as_deref(), Some("正交补与干预"));
+    assert!(d1.pinned);
+    assert!(d1.archived);
+
+    let cleared = home
+        .update_dialogue_thread(
+            &id,
+            "d1",
+            &DialogueThreadPatch {
+                title: Some("   ".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        cleared
+            .threads
+            .iter()
+            .find(|t| t.thread_id == "d1")
+            .unwrap()
+            .title,
+        None
+    );
+
+    // Activating an archived thread automatically unarchives it.
+    let reactivated = home.activate_dialogue_thread(&id, "d1").unwrap();
+    assert_eq!(reactivated.active_thread_id, "d1");
+    assert!(
+        !reactivated
+            .threads
+            .iter()
+            .find(|t| t.thread_id == "d1")
+            .unwrap()
+            .archived
+    );
+
+    // Trashing active d1 rotates active_thread_id to remaining live d2 and preserves transcript.
+    let trashed_d1 = home
+        .update_dialogue_thread(
+            &id,
+            "d1",
+            &DialogueThreadPatch {
+                trashed: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(trashed_d1.active_thread_id, "d2");
+    assert!(
+        trashed_d1
+            .threads
+            .iter()
+            .find(|t| t.thread_id == "d1")
+            .unwrap()
+            .is_trashed()
+    );
+    assert!(home.activate_dialogue_thread(&id, "d1").is_err());
+    assert_eq!(home.read_thread_transcript(&id, "d1").unwrap().len(), 1);
+
+    // Trashing the last live thread (d2) spawns a fresh empty d3 without reusing d1/d2.
+    let trashed_all = home
+        .update_dialogue_thread(
+            &id,
+            "d2",
+            &DialogueThreadPatch {
+                trashed: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(trashed_all.active_thread_id, "d3");
+    assert_eq!(trashed_all.threads.len(), 3);
+
+    // Restoring d1 from recycle bin does not hijack the active thread d3.
+    let restored = home
+        .update_dialogue_thread(
+            &id,
+            "d1",
+            &DialogueThreadPatch {
+                trashed: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(restored.active_thread_id, "d3");
+    assert!(
+        !restored
+            .threads
+            .iter()
+            .find(|t| t.thread_id == "d1")
+            .unwrap()
+            .is_trashed()
+    );
+}

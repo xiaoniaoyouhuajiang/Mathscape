@@ -9,6 +9,7 @@
 | 提案 | 当前边界 | 去向 |
 | --- | --- | --- |
 | [从问题出发的学习体验](learner-guided-study-v0.1.md) | 六批总提案。首批收尾 F0/C0，精简 Skill 并提供可编辑问法。后续接教材依据、短路线、手稿摘录、套索与纸色、虚拟化无边画布 | [六批进度](../backlog.md#学习体验) · [路线与摘录的定位](learner-guided-study-v0.1.md#3-路线与摘录共用的位置约定) |
+| [小π对话与学习工作区](pi-dialogue-workspace-v0.1.md) | 对标 Kettu 注意力与流式阅读体验，按 PI-1～PI-3 三批升级：顶栏减负与对话列表/回收站、消息级稳定 DOM 与真流式公式/时间轴工具轨、数学 `/` 指令与多段选区批注 | PI-1、PI-2、PI-3 |
 | [EMIR 核心写入](emir-proposal-coverage-v0.1.md) | E0 已裁决，按批次扩展写入与读回 | E0–E5 |
 | [扩图流程 v0.2](expansion-flow-v0.2.md) | V1–V5 已定，R3 已按 V1 实现（#130）。#128 试用六种场景、自由手稿和自验例题。读者决定是否梳理、提议入图和接受条目 | F0–F1、C0–C2 |
 | [扩图时机与流程](expansion-action-charter-draft-v0.1.md#preview-flow) | 原预案保留，§6 第 3 行由 v0.2 取代，其余仍有效 | F0–F1 |

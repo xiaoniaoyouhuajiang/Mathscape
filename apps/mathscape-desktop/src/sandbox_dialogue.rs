@@ -51,8 +51,8 @@ use mathscape_agent::{
     ThreadContinuity, TurnOutcome,
 };
 use mathscape_sandbox::{
-    DialogueThread, HarnessThreadBinding, MAX_MESSAGE_CHARS, SandboxError, SandboxHome,
-    TranscriptEntry, TranscriptRole, build_dialogue_prompt,
+    DialogueThread, DialogueThreadPatch, HarnessThreadBinding, MAX_MESSAGE_CHARS, SandboxError,
+    SandboxHome, TranscriptEntry, TranscriptRole, build_dialogue_prompt,
 };
 use mathscape_store_sqlite::{PendingQuestionAnswer, PendingQuestionRecord};
 use mathscape_tool_lean::{LEAN_PROFILE_ROOT_ENV, discover_profile_root};
@@ -2748,6 +2748,70 @@ impl SandboxDialogueState {
         self.dialogue(home, session_id).await
     }
 
+    /// Update learner-facing thread metadata (`title`, `pinned`, `archived`,
+    /// `trashed`). Renaming or pinning is allowed at any time; archiving or
+    /// moving to the recycle bin is refused when the target thread is currently
+    /// running a round or still has unanswered `user.ask` questions.
+    async fn update_thread(
+        &self,
+        home: &Arc<Mutex<SandboxHome>>,
+        session_id: String,
+        thread_id: String,
+        patch: DialogueThreadPatch,
+    ) -> Result<SessionDialogue, String> {
+        let hiding = patch.trashed == Some(true) || patch.archived == Some(true);
+        let session_running = self.active().contains_key(&session_id);
+        let sid = session_id.clone();
+        let updated = with_home(home, move |home| {
+            let before = home.dialogue_threads(&sid)?;
+            if hiding {
+                if session_running && before.active_thread_id == thread_id {
+                    return Err(SandboxError::Invalid(
+                        "该对话正在运行一轮回答，请先停止或等待结束后再操作".into(),
+                    ));
+                }
+                let transcript = home.read_transcript(&sid)?;
+                let (pending_questions, _) = read_session_questions_and_ink(
+                    home,
+                    &sid,
+                    &transcript,
+                    &before.active_thread_id,
+                );
+                if pending_questions
+                    .iter()
+                    .any(|q| q.state == "pending" && q.thread_id == thread_id)
+                {
+                    return Err(SandboxError::Invalid(
+                        "该对话还有待回答的问题，请先回答或取消后再操作".into(),
+                    ));
+                }
+            }
+            let after = home.update_dialogue_thread(&sid, &thread_id, &patch)?;
+            if after.active_thread_id != before.active_thread_id
+                && !before
+                    .threads
+                    .iter()
+                    .any(|t| t.thread_id == after.active_thread_id)
+            {
+                let workspace = home.session_workspace(&sid);
+                let investigation_id =
+                    mathscape_mcp::investigation::dialogue_investigation_id(&sid);
+                if let Ok(Some(store)) = open_or_upgrade_session_store(&workspace) {
+                    crate::review_delta::record_new_thread_baseline(
+                        &store,
+                        &investigation_id,
+                        &home.session_dir(&sid),
+                        &after.active_thread_id,
+                    );
+                }
+            }
+            Ok(after)
+        })
+        .await;
+        updated?;
+        self.dialogue(home, session_id).await
+    }
+
     async fn cancel(&self, session_id: &str) -> Result<bool, String> {
         match self.active_round(session_id) {
             None => Ok(false),
@@ -3042,6 +3106,20 @@ pub async fn sandbox_activate_dialogue_thread(
 ) -> Result<SessionDialogue, String> {
     dialogue
         .activate_thread(&sandbox.home(), sandbox_session_id, thread_id)
+        .await
+}
+
+/// Renames, pins, archives, soft-deletes, or restores a dialogue thread.
+#[tauri::command]
+pub async fn sandbox_update_dialogue_thread(
+    sandbox: State<'_, SandboxState>,
+    dialogue: State<'_, SandboxDialogueState>,
+    sandbox_session_id: String,
+    thread_id: String,
+    patch: DialogueThreadPatch,
+) -> Result<SessionDialogue, String> {
+    dialogue
+        .update_thread(&sandbox.home(), sandbox_session_id, thread_id, patch)
         .await
 }
 
@@ -6227,6 +6305,91 @@ mod tests {
             .to_string();
         assert!(d1_t2.contains("旧历史决定-不应回放"), "{d1_t2}");
         assert!(d1_t2.contains("新对话后的决定"), "{d1_t2}");
+
+        state.close_all();
+    }
+
+    #[test]
+    fn update_thread_blocks_trashing_pending_question_and_rotates_active() {
+        use mathscape_store_sqlite::CreatePendingQuestionInput;
+
+        let fx = fixture("thread-recycle-guard");
+        let state = dialogue(&fx, &["app-server"]);
+
+        let _ = send_and_wait(&state, &fx, "d1 正交分解");
+        let inv = mathscape_mcp::investigation::dialogue_investigation_id(&fx.session_id);
+        let ws = fx.home.lock().unwrap().session_workspace(&fx.session_id);
+        let mut store =
+            mathscape_store_sqlite::SqliteArtifactStore::prepare(&ws.join("mathscape.sqlite3"))
+                .unwrap();
+        let first_round = fx
+            .home
+            .lock()
+            .unwrap()
+            .read_transcript(&fx.session_id)
+            .unwrap()
+            .iter()
+            .find_map(|e| e.round_id.clone())
+            .unwrap();
+        store
+            .create_pending_question(&CreatePendingQuestionInput {
+                question_id: "q-block-trash".into(),
+                investigation_id: inv.clone(),
+                round_id: first_round,
+                origin: "mcp_user_ask".into(),
+                harness_ref: None,
+                question: "向量已归一化吗？".into(),
+                options: None,
+                ink_requested: false,
+                created_at: "2026-12-25T00:00:00Z".into(),
+            })
+            .unwrap();
+
+        // Renaming and pinning remain allowed while a question is pending.
+        let renamed = tauri::async_runtime::block_on(state.update_thread(
+            &fx.home,
+            fx.session_id.clone(),
+            "d1".into(),
+            DialogueThreadPatch {
+                title: Some("正交分解专题".into()),
+                pinned: Some(true),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+        assert_eq!(renamed.threads[0].title.as_deref(), Some("正交分解专题"));
+        assert!(renamed.threads[0].pinned);
+
+        // Trashing or archiving while a question is pending is refused with a clear explanation.
+        let err = tauri::async_runtime::block_on(state.update_thread(
+            &fx.home,
+            fx.session_id.clone(),
+            "d1".into(),
+            DialogueThreadPatch {
+                trashed: Some(true),
+                ..Default::default()
+            },
+        ))
+        .unwrap_err();
+        assert!(err.contains("待回答"), "{err}");
+
+        // Once the question is cancelled/answered, trashing the last live thread spawns fresh d2.
+        store
+            .cancel_pending_question(&inv, "q-block-trash", "2026-12-25T00:01:00Z")
+            .unwrap();
+        let trashed = tauri::async_runtime::block_on(state.update_thread(
+            &fx.home,
+            fx.session_id.clone(),
+            "d1".into(),
+            DialogueThreadPatch {
+                trashed: Some(true),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+        assert_eq!(trashed.active_thread_id, "d2");
+        assert!(trashed.threads[0].is_trashed());
+        assert!(!trashed.threads[1].is_trashed());
 
         state.close_all();
     }
