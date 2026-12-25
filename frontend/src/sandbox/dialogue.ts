@@ -103,6 +103,15 @@ import { WORKSPACE_DIALOGUE_ID, dialogueInvestigationId } from "./chrome";
 import { bindDialogueFormulaCopy } from "./formula-copy";
 import { attachScrollSteady, type ScrollSteady } from "./scroll-steady";
 import { DialogueMessageList } from "./message-list";
+import { mathSlashCommands } from "./math-intents";
+import { captureAssistantSelection, ProofAnnotations } from "./proof-annotations";
+import {
+  SendQueueModel,
+  SendQueueTray,
+  type QueueContext,
+  type QueuedPrompt,
+} from "./send-queue";
+import { ThreadNavigator } from "./thread-navigator";
 import "../review/change-sets.css";
 
 export const DIALOGUE_EVENT = "sandbox://dialogue";
@@ -111,6 +120,7 @@ export const DIALOGUE_POS_KEY = "mathscape:sandbox-dialogue-pos";
 export const DIALOGUE_FLOAT_POS_KEY = "mathscape:sandbox-float-pos";
 export const DIALOGUE_MODE_KEY = "mathscape:sandbox-dialogue-mode";
 export const DIALOGUE_SIDEBAR_WIDTH_KEY = "mathscape:sandbox-dialogue-sidebar-width";
+export const DIALOGUE_COMPOSER_HEIGHT_KEY = "mathscape:pi:composer-height";
 /** Set on `.shell` while the sidebar is showing; layout CSS reads the width var. */
 export const SIDEBAR_SHELL_CLASS = "has-sandbox-sidebar";
 const SIDEBAR_WIDTH_VAR = "--sandbox-sidebar-width";
@@ -370,6 +380,12 @@ export class SandboxDialogueDock {
   private readonly threadOrder = new ThreadOrder();
   private readonly scrollSteady: ScrollSteady;
   private readonly messageList: DialogueMessageList;
+  private readonly annotations: ProofAnnotations;
+  private readonly sendQueue = new SendQueueModel();
+  private readonly queueTray: SendQueueTray;
+  private readonly navigator: ThreadNavigator;
+  private readonly composerResizer: HTMLDivElement;
+  private composerHeight: number | null = null;
   private readonly liveText = new Map<string, string>();
   private readonly finishedRounds = new Set<string>();
   private workspaceScope = "";
@@ -609,6 +625,7 @@ export class SandboxDialogueDock {
         this.syncMessageListState();
       }
       this.syncInquiryFocus();
+      this.syncQueueTray();
     });
     this.threadRow.append(this.newThreadButton, this.reviewButton);
     heading.append(
@@ -673,6 +690,54 @@ export class SandboxDialogueDock {
     });
 
     const composer = el("form", "sandbox-dock-composer");
+    this.navigator = new ThreadNavigator({
+      log: this.log,
+      scrollSteady: this.scrollSteady,
+    });
+    this.threadRow.append(this.navigator.trigger);
+
+    this.annotations = new ProofAnnotations({
+      log: this.log,
+      dockBody: body,
+      isAvailable: () =>
+        !this.root.hidden &&
+        this.activeTab === "dialogue" &&
+        this.viewThreadId === this.activeThreadId &&
+        Boolean(this.sessionId),
+      onInsertDraft: (prompt) => this.insertDraftText(prompt),
+      onSendCombined: (prompt) => this.sendOrQueuePrompt(prompt),
+      onJumpMessage: (key) => this.navigator.jumpToMessage(key),
+      onQuoteSingle: (excerpt) => this.insertQuotedFollowUp(excerpt),
+      onToast: (message, tone) => this.toast(message, tone ?? "success"),
+    });
+
+    this.queueTray = new SendQueueTray({
+      threadLabel: (id) => threadLabel(id),
+      onEditItem: (item) => this.editQueuedItem(item),
+      onRemoveItem: (id) => {
+        this.sendQueue.remove(id);
+        this.syncQueueTray();
+      },
+      onMoveUpItem: (id) => {
+        if (this.sendQueue.moveUp(id)) this.syncQueueTray();
+      },
+      onClear: () => {
+        this.sendQueue.clear();
+        this.syncQueueTray();
+      },
+      onResumeHere: () => this.resumeQueueInCurrentContext(),
+      onRestoreOriginalContext: (ctx) => void this.restoreQueueContextAndResume(ctx),
+    });
+
+    this.composerResizer = el("div", "pi-composer-resizer");
+    this.composerResizer.setAttribute("role", "separator");
+    this.composerResizer.setAttribute("aria-orientation", "horizontal");
+    this.composerResizer.setAttribute("aria-label", t("sandbox.composer.resizeAria"));
+    this.composerResizer.title = t("sandbox.composer.resizeAria");
+    this.composerResizer.append(el("span", "pi-composer-resizer-grip"));
+    this.composerHeight = this.readComposerHeight();
+    this.bindComposerResize(this.composerResizer);
+
     this.input = new ChipComposer({
       placeholder: "向沙箱里的 Agent 提问（Enter 发送，Shift+Enter 换行）",
       ariaLabel: "向沙箱里的 Agent 提问",
@@ -681,7 +746,12 @@ export class SandboxDialogueDock {
       onSubmit: () => void this.send(),
       onChange: () => this.saveCurrentDraft(),
       mentions: () => this.mentionTargets(),
+      slashCommands: () => mathSlashCommands(),
+      selectedExcerpt: () => captureAssistantSelection(this.log)?.excerpt ?? "",
     });
+    if (this.composerHeight !== null) {
+      this.input.element.style.height = `${this.composerHeight}px`;
+    }
     const actions = el("div", "sandbox-actions");
     this.cancelButton = el("button", "sandbox-btn sandbox-btn-quiet", "取消本轮");
     this.cancelButton.type = "button";
@@ -724,13 +794,35 @@ export class SandboxDialogueDock {
     };
     readonlyActions.append(this.activateThreadButton, backToActive);
     this.readonlyNote.append(this.readonlyNoteText, readonlyActions);
-    composer.append(this.curation.bannerElement, this.questionDeck, this.readonlyNote, this.input.element, actions);
+    composer.append(
+      this.curation.bannerElement,
+      this.questionDeck,
+      this.readonlyNote,
+      this.annotations.tray,
+      this.queueTray.element,
+      this.composerResizer,
+      this.input.element,
+      actions,
+    );
     composer.addEventListener("submit", (event) => {
       event.preventDefault();
       void this.send();
     });
 
-    body.append(this.log, composer);
+    body.append(this.navigator.panel, this.navigator.returnPill, this.annotations.selectionPill, this.log, composer);
+    this.root.addEventListener("keydown", (event) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === "f" &&
+        !this.root.hidden &&
+        this.activeTab === "dialogue"
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.navigator.open(true);
+      }
+    });
 
     this.resizeHandle = el("div", "sandbox-dock-resize");
     this.resizeHandle.setAttribute("role", "separator");
@@ -990,6 +1082,10 @@ export class SandboxDialogueDock {
       this.cite?.scenes?.idle?.();
       this.finishedRounds.clear();
       this.liveText.clear();
+      this.annotations.clearAll();
+      this.sendQueue.clear();
+      this.navigator.close(false);
+      this.navigator.resetForThreadSwitch();
       this.inkRound = null;
       this.renderedThreadId = "";
       this.messageList.reset();
@@ -1043,6 +1139,7 @@ export class SandboxDialogueDock {
     this.saveCurrentDraft();
     this.runtime.close();
     this.threadList.close(false);
+    this.annotations.hideSelectionPill();
     this.root.hidden = true;
     this.floatHandle.hidden = false;
     if (!this.pinnedSessionId) {
@@ -1756,14 +1853,20 @@ export class SandboxDialogueDock {
         this.inkSnapshots = update.ink_snapshots ?? [];
         this.renderQuestionDeck();
         this.syncControls();
+        this.syncQueueTray();
         break;
       case "round_started":
         this.showExternalRound(update.round_id, update.thread_id, update.source);
         break;
-      case "round_finished":
+      case "round_finished": {
         this.finishedRounds.add(update.round_id);
         this.liveText.delete(update.round_id);
         if (this.activeRoundId && this.activeRoundId !== update.round_id) return;
+        const finishedEntry = [...this.transcript]
+          .reverse()
+          .find((entry) => entry.round_id === update.round_id && entry.role !== "user");
+        const previousFailed =
+          finishedEntry?.outcome === "failed" || finishedEntry?.outcome === "cancelled";
         this.activeRoundId = null;
         this.inkRound = null;
         this.cite?.scenes?.idle?.();
@@ -1776,7 +1879,9 @@ export class SandboxDialogueDock {
         // A listening round copies its reply into the receipt.
         this.inquiries.refresh();
         void this.curation.refresh();
+        this.maybeDispatchQueue(previousFailed);
         break;
+      }
       case "curation":
         this.curation.onUpdate(update);
         break;
@@ -1819,7 +1924,223 @@ export class SandboxDialogueDock {
     // Chips expand to their full ids: the agent gets the exact id strings.
     const text = this.input.value.trim();
     if (!text) return;
+    if (this.activeRoundId || this.sending) {
+      this.enqueuePrompt(text, true);
+      return;
+    }
     await this.sendText(text, true);
+  }
+
+  private currentQueueContext(): QueueContext | null {
+    if (!this.sessionId) return null;
+    return {
+      sessionId: this.sessionId,
+      threadId: this.activeThreadId,
+      inquiryId: this.inquiries.focusedInquiryId(),
+      inquiryLabel: this.inquiries.focusedInquiryLabel(),
+    };
+  }
+
+  private enqueuePrompt(text: string, clearComposer: boolean): boolean {
+    if (this.viewThreadId !== this.activeThreadId || this.switchingThread) return false;
+    const ctx = this.currentQueueContext();
+    if (!ctx) return false;
+    if (text.length > COMPOSER_MAX_LENGTH) {
+      this.toast(`消息过长（${text.length} / ${COMPOSER_MAX_LENGTH} 字符）`, "error");
+      return false;
+    }
+    const added = this.sendQueue.enqueue(text, ctx);
+    if (!added) {
+      this.toast(t("sandbox.queue.limitReached"), "error");
+      return false;
+    }
+    if (clearComposer) {
+      this.input.clear();
+      this.drafts.clear(this.activeThreadId);
+    }
+    this.toast(t("sandbox.queue.enqueuedToast", { count: this.sendQueue.length }), "success");
+    this.syncQueueTray();
+    return true;
+  }
+
+  private insertDraftText(prompt: string): boolean {
+    if (this.viewThreadId !== this.activeThreadId) return false;
+    const current = this.input.value.trimEnd();
+    const next = current ? `${current}\n\n${prompt}` : prompt;
+    if (next.length > COMPOSER_MAX_LENGTH) {
+      this.toast(t("sandbox.starters.tooLong", { limit: COMPOSER_MAX_LENGTH }), "error");
+      this.input.focus();
+      return false;
+    }
+    this.input.value = next;
+    this.saveCurrentDraft();
+    this.input.focusEnd();
+    return true;
+  }
+
+  private sendOrQueuePrompt(prompt: string): boolean {
+    if (this.viewThreadId !== this.activeThreadId || !this.sessionId) return false;
+    if (prompt.length > COMPOSER_MAX_LENGTH) {
+      this.toast(t("sandbox.starters.tooLong", { limit: COMPOSER_MAX_LENGTH }), "error");
+      return false;
+    }
+    if (this.activeRoundId || this.sending) {
+      return this.enqueuePrompt(prompt, false);
+    }
+    void this.sendText(prompt, false);
+    return true;
+  }
+
+  private editQueuedItem(item: QueuedPrompt): void {
+    const removed = this.sendQueue.remove(item.id);
+    if (!removed) return;
+    if (this.viewThreadId !== this.activeThreadId) {
+      this.showThread(this.activeThreadId, false);
+    }
+    const current = this.input.value.trimEnd();
+    this.input.value = current ? `${current}\n\n${removed.text}` : removed.text;
+    this.saveCurrentDraft();
+    this.input.focusEnd();
+    this.syncQueueTray();
+  }
+
+  private maybeDispatchQueue(previousFailed = false): void {
+    const ctx = this.currentQueueContext();
+    if (!ctx || this.sendQueue.length === 0) {
+      this.syncQueueTray();
+      return;
+    }
+    const hasPendingQuestions = this.pendingQuestions.some((q) => q.state === "pending");
+    const busy = this.activeRoundId !== null || this.sending || this.switchingThread;
+    const decision = this.sendQueue.evaluateDispatch({
+      current: ctx,
+      busy,
+      previousFailed,
+      hasPendingQuestions,
+    });
+    if (decision.action === "dispatch") {
+      const next = this.sendQueue.shift();
+      this.syncQueueTray();
+      if (next) {
+        if (this.viewThreadId !== this.activeThreadId) {
+          this.showThread(this.activeThreadId, false);
+        }
+        void this.sendText(next.text, false);
+      }
+      return;
+    }
+    this.syncQueueTray();
+  }
+
+  private resumeQueueInCurrentContext(): void {
+    const ctx = this.currentQueueContext();
+    if (!ctx || this.sendQueue.length === 0) return;
+    this.sendQueue.rebindHead(ctx);
+    this.maybeDispatchQueue(false);
+  }
+
+  private async restoreQueueContextAndResume(target: QueueContext): Promise<void> {
+    if (!this.sessionId || this.sessionId !== target.sessionId) return;
+    if (this.inquiries.focusedInquiryId() !== target.inquiryId) {
+      this.inquiries.focusInquiry(target.inquiryId, true);
+      this.syncInquiryFocus();
+    }
+    if (this.activeThreadId !== target.threadId) {
+      const exists = this.threads.some(
+        (th) => th.thread_id === target.threadId && !th.trashed_at,
+      );
+      if (exists && !this.activeRoundId && !this.sending && !this.switchingThread) {
+        this.viewThreadId = target.threadId;
+        await this.activateViewedThread();
+      }
+    }
+    this.sendQueue.resume();
+    this.maybeDispatchQueue(false);
+  }
+
+  private syncQueueTray(): void {
+    const ctx = this.currentQueueContext();
+    if (ctx && this.sendQueue.length > 0 && this.sendQueue.pauseReason === "none") {
+      const hasPending = this.pendingQuestions.some((q) => q.state === "pending");
+      const head = this.sendQueue.list()[0];
+      if (hasPending) {
+        this.sendQueue.pause("pending_question");
+      } else if (
+        head &&
+        (head.context.sessionId !== ctx.sessionId ||
+          head.context.threadId !== ctx.threadId ||
+          (head.context.inquiryId ?? null) !== (ctx.inquiryId ?? null))
+      ) {
+        this.sendQueue.pause("context_drift");
+      }
+    }
+    const canDispatch =
+      Boolean(this.sessionId) &&
+      !this.activeRoundId &&
+      !this.sending &&
+      !this.switchingThread &&
+      !this.pendingQuestions.some((q) => q.state === "pending");
+    this.queueTray.render(this.sendQueue.list(), this.sendQueue.pauseReason, ctx, canDispatch);
+  }
+
+  private readComposerHeight(): number | null {
+    const raw = readPref(DIALOGUE_COMPOSER_HEIGHT_KEY);
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 64 && n <= 360 ? Math.round(n) : null;
+  }
+
+  private bindComposerResize(handle: HTMLElement): void {
+    let dragging: number | undefined;
+    let startY = 0;
+    let originHeight = 64;
+
+    const maxComposerHeight = (): number => {
+      const bodyH = this.body.clientHeight || window.innerHeight * 0.6;
+      return Math.max(120, Math.min(360, Math.round(bodyH * 0.55)));
+    };
+
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      dragging = event.pointerId;
+      startY = event.clientY;
+      originHeight = Math.max(64, Math.round(this.input.element.getBoundingClientRect().height));
+      try {
+        handle.setPointerCapture(event.pointerId);
+      } catch {
+        /* Synthetic pointers. */
+      }
+      handle.classList.add("is-dragging");
+    });
+
+    handle.addEventListener("pointermove", (event) => {
+      if (event.pointerId !== dragging) return;
+      // Top handle: dragging UP (smaller clientY) increases composer height.
+      const next = clamp(originHeight + (startY - event.clientY), 64, maxComposerHeight());
+      this.composerHeight = Math.round(next);
+      this.input.element.style.height = `${this.composerHeight}px`;
+    });
+
+    const finish = (event: PointerEvent) => {
+      if (event.pointerId !== dragging) return;
+      dragging = undefined;
+      handle.classList.remove("is-dragging");
+      if (this.composerHeight !== null) {
+        writePref(DIALOGUE_COMPOSER_HEIGHT_KEY, String(this.composerHeight));
+      }
+    };
+    handle.addEventListener("pointerup", finish);
+    handle.addEventListener("pointercancel", finish);
+    handle.addEventListener("dblclick", () => {
+      this.composerHeight = null;
+      this.input.element.style.height = "";
+      try {
+        localStorage.removeItem(DIALOGUE_COMPOSER_HEIGHT_KEY);
+      } catch {
+        /* Storage optional. */
+      }
+    });
   }
 
   private async sendAutomatedPrompt(prompt: string, inquiryId: string | null): Promise<void> {
@@ -1982,6 +2303,7 @@ export class SandboxDialogueDock {
     if (tab !== "dialogue") {
       this.starters.close();
       this.runtime.close();
+      this.annotations.hideSelectionPill();
     }
     this.body.hidden = tab !== "dialogue";
     if (tab === "dialogue" && this.logPending) this.renderLog();
@@ -2531,6 +2853,7 @@ export class SandboxDialogueDock {
       this.renderedThreadId = this.viewThreadId;
       this.scrollSteady.pause();
       this.messageList.reset();
+      this.navigator.resetForThreadSwitch();
     }
     const view = threadView(this.transcript, this.events, this.viewThreadId, this.activeThreadId, this.activeRoundId);
     const rows = dialogueRows(view.transcript, view.events, view.activeRoundId, undefined, this.parsingCalls);
@@ -2545,6 +2868,8 @@ export class SandboxDialogueDock {
       canSaveReceipt: this.inquiries.canSaveMessage(),
       citeRevision: this.citeRevision,
     });
+    this.navigator.setRows(rows);
+    this.annotations.setThread(this.viewThreadId);
     if (threadSwitched) {
       if (!this.scrolls.restore(this.viewThreadId, this.log) && stick) {
         this.log.scrollTop = this.log.scrollHeight;
@@ -2657,17 +2982,21 @@ export class SandboxDialogueDock {
       running && readonly
         ? t("sandbox.threads.stop", { label: threadLabel(this.activeThreadId) })
         : t("sandbox.threads.cancel");
-    this.sendButton.disabled = running || this.sending || this.switchingThread || readonly || !this.sessionId;
-    this.starters.setAvailable(!this.sendButton.disabled && this.questionDeck.hidden && !this.root.hidden);
-    this.sendButton.textContent = running ? "进行中…" : "发送";
+    this.sendButton.disabled = this.switchingThread || readonly || !this.sessionId || (this.sending && !running);
+    this.starters.setAvailable(!running && !this.sending && !this.switchingThread && !readonly && Boolean(this.sessionId) && this.questionDeck.hidden && !this.root.hidden);
+    this.sendButton.textContent = running ? t("sandbox.queue.enqueueBtn") : "发送";
     this.cancelButton.hidden = !running;
     this.readonlyNote.hidden = !readonly;
     this.readonlyNoteText.textContent = running
       ? t("sandbox.thread.inactiveBusyNote")
       : t("sandbox.thread.inactiveNote");
     this.activateThreadButton.disabled = running || this.sending || this.switchingThread || !this.sessionId;
+    this.composerResizer.hidden = readonly;
     this.input.element.hidden = readonly;
     this.runtime.root.hidden = readonly;
+    this.annotations.setThread(this.viewThreadId);
+    this.annotations.syncAvailability();
+    this.syncQueueTray();
     if (readonly) this.runtime.close();
     this.renderThreadPicker();
     this.newThreadButton.disabled = running || this.sending || this.switchingThread || !this.sessionId;
