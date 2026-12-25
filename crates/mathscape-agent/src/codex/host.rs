@@ -590,6 +590,9 @@ impl Driver {
         }
         if let Some(active) = self.active.as_mut() {
             let events = active.mapper.on_notification(&message);
+            if let Some(delta) = active.mapper.take_text_delta() {
+                active.bus.publish_text_delta(delta);
+            }
             self.publish(events);
         }
     }

@@ -339,5 +339,14 @@ describe("sketch-card isolated iframe chrome, bridge clamping, error recovery, a
     expect(reply.id).toBe(7);
     expect(reply.results[0].key).toBe("k0");
     expect(reply.results[0].html).toContain("<math");
+
+    // 4. Stepper index persists across thread switches (remounts) via ms:stepper bridge
+    dom.dispatchMessage({
+      source: fakeWin,
+      data: { type: "ms:stepper", index: 2 },
+    });
+    const remounted = renderSketchCard(SAMPLE_SKETCH, { mode: "inline" }) as unknown as FakeEl;
+    const remountedIframe = findByClass(remounted, "sandbox-sketch-frame")[0];
+    expect(remountedIframe.srcdoc).toContain("var INITIAL_STEP = 2;");
   });
 });

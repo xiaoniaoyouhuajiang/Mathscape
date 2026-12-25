@@ -45,6 +45,7 @@ import {
   summarizeThreads,
   threadLabel,
   ThreadDrafts,
+  ThreadOrder,
   ThreadReads,
   ThreadScrolls,
   type ThreadRef,
@@ -55,7 +56,6 @@ import {
   effortOptions,
   modelCatalogHint,
   modelOptionLabel,
-  ROLE_LABEL,
   type AgentEventLike,
   type AgentStatusLike,
   type TranscriptRole,
@@ -66,7 +66,6 @@ import {
   buildCiteIndex,
   buildRoundCiteIndex,
   citeResolver,
-  citeTextHtml,
   INK_NOTE_CITE_PREFIX,
   type CiteIndex,
   type CiteResolver,
@@ -77,7 +76,6 @@ import { ChipComposer } from "./composer";
 import { mentionTargets } from "./composer-chips";
 import { createPiMascotSvg } from "./pi-mascot";
 import {
-  compileRoundScenes,
   compileToolScene,
   isParsingSummary,
   parsingScene,
@@ -88,45 +86,23 @@ import type { SceneDraft, SceneResolve, ToolScene } from "./scene/types";
 import {
   clampSidebarWidth,
   effectiveDockMode,
+  maxSidebarWidth,
   parseDockMode,
   parseSidebarWidth,
   type DockMode,
 } from "./layout";
-import {
-  KIND_ICON,
-  STATUS_LABEL,
-  dialogueRows,
-  type ToolStep,
-  type TurnUsage,
-  type TurnView,
-} from "./steps";
-import {
-  extractSageProbeCode,
-  isSageProbeTool,
-  parseSageProbeReceipt,
-  renderSageReceiptCard,
-} from "./sage-card";
-import { closePiLab, openPiLab, openPiLabSketch } from "./pi-lab";
-import {
-  isSceneGetTool,
-  isSceneProposeTool,
-  parseStoredMathScene,
-  renderMathScenePlayer,
-} from "./scene-card";
-import {
-  isSketchGetTool,
-  isSketchProposeTool,
-  parseStoredMathSketch,
-  renderSketchCard,
-  type StoredMathSketch,
-} from "./sketch-card";
+import { dialogueRows } from "./steps";
+import { closePiLab } from "./pi-lab";
+import type { StoredMathSketch } from "./sketch-card";
 import { createSandboxSideAskController } from "./side-ask-client";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
 import { INQUIRY_FOCUS_EVENT, InquiryDock } from "../inquiry/inline";
-import { routeOffer } from "../inquiry/study-route";
 import { CurationDeck, type CurationTabSummary } from "../curation/deck";
 import { createCuration, type CurationScope } from "../curation/api";
 import { WORKSPACE_DIALOGUE_ID, dialogueInvestigationId } from "./chrome";
+import { bindDialogueFormulaCopy } from "./formula-copy";
+import { attachScrollSteady, type ScrollSteady } from "./scroll-steady";
+import { DialogueMessageList } from "./message-list";
 import "../review/change-sets.css";
 
 export const DIALOGUE_EVENT = "sandbox://dialogue";
@@ -206,6 +182,14 @@ interface SendOutcome {
 
 type DialogueUpdate =
   | { kind: "agent_event"; sandbox_session_id: string; event: AgentEventLike }
+  | {
+      kind: "text_delta";
+      sandbox_session_id: string;
+      round_id: string;
+      thread_id: string;
+      delta: string;
+      reset?: boolean;
+    }
   | { kind: "transcript"; sandbox_session_id: string; entry: TranscriptEntry }
   | {
       kind: "pending_questions";
@@ -383,14 +367,18 @@ export class SandboxDialogueDock {
   private readonly reads = new ThreadReads();
   private readonly drafts = new ThreadDrafts();
   private readonly scrolls = new ThreadScrolls();
+  private readonly threadOrder = new ThreadOrder();
+  private readonly scrollSteady: ScrollSteady;
+  private readonly messageList: DialogueMessageList;
+  private readonly liveText = new Map<string, string>();
   private readonly finishedRounds = new Set<string>();
   private workspaceScope = "";
   private composerThreadId = "";
   private restoringDraft = false;
   private inkRound: string | null = null;
   private logPending = false;
-  private renderedEntries: TranscriptEntry[] = [];
-  private renderedRound: string | null = null;
+  private renderedThreadId = "";
+  private citeRevision = 0;
   private readFrame = 0;
   private readonly newThreadButton: HTMLButtonElement;
   private readonly reviewButton: HTMLButtonElement;
@@ -611,14 +599,14 @@ export class SandboxDialogueDock {
       }
     });
     // A background round also refreshes the capsule. Keep a reader's selection
-    // unless the availability of message receipt actions actually changed.
+    // and update user receipt buttons in place without rebuilding the log.
     let canSave = this.inquiries.canSaveMessage();
     this.inquiries.capsule.addEventListener(INQUIRY_FOCUS_EVENT, () => {
       if (!this.sessionId) return;
       const next = this.inquiries.canSaveMessage();
       if (next !== canSave) {
         canSave = next;
-        this.renderLog(false);
+        this.syncMessageListState();
       }
       this.syncInquiryFocus();
     });
@@ -660,6 +648,29 @@ export class SandboxDialogueDock {
     this.log = el("ol", "sandbox-dock-log");
     this.log.setAttribute("aria-live", "polite");
     this.log.addEventListener("click", (event) => this.onLogClick(event));
+    bindDialogueFormulaCopy(this.log, (message) => this.toast(message, "success"));
+    this.scrollSteady = attachScrollSteady({
+      viewport: this.log,
+      holds: () =>
+        !this.root.hidden &&
+        this.activeTab === "dialogue" &&
+        !this.isNearBottom(),
+    });
+    this.messageList = new DialogueMessageList({
+      log: this.log,
+      scrollSteady: this.scrollSteady,
+      inquiries: this.inquiries,
+      sideAsk: this.sideAsk,
+      processOpen: this.processOpen,
+      stepOpen: this.stepOpen,
+      hasScenes: () => Boolean(this.cite?.scenes),
+      onReplay: (drafts, resolve) => this.replay(drafts, resolve),
+      onRequestSketchFix: (sketch, errorText) => this.insertSketchFixPrompt(sketch, errorText),
+      onQuoteExcerpt: (excerpt) => this.insertQuotedFollowUp(excerpt),
+      onRetryPrompt: (prompt) => void this.retryPromptAsNewRound(prompt),
+      onEditResend: (prompt) => this.loadPromptIntoComposer(prompt),
+      onLayoutCommit: () => this.onLogLayoutChange(),
+    });
 
     const composer = el("form", "sandbox-dock-composer");
     this.input = new ChipComposer({
@@ -708,8 +719,7 @@ export class SandboxDialogueDock {
     const backToActive = el("button", "sandbox-btn sandbox-btn-quiet", t("sandbox.thread.backToActive"));
     backToActive.type = "button";
     backToActive.onclick = () => {
-      this.viewThreadId = this.activeThreadId;
-      this.renderAll();
+      this.showThread(this.activeThreadId, false);
       this.input.focus();
     };
     readonlyActions.append(this.activateThreadButton, backToActive);
@@ -768,10 +778,14 @@ export class SandboxDialogueDock {
       onView: (id, jump) => this.showThread(id, jump),
       onMutate: (id, patch) => this.mutateThread(id, patch),
       onVisibility: () => this.scheduleRead(),
+      onReorder: (orderedVisibleIds) => this.reorderThreads(orderedVisibleIds),
+      canRequestPinWidth: () => this.canWidenForPinnedRail(),
+      onRequestPinWidth: () => this.widenForPinnedRail(),
     });
     this.threadRow.prepend(this.threadList.trigger);
     heading.prepend(this.threadList.signal, this.threadList.caption);
     this.log.addEventListener("scroll", () => {
+      this.scrollSteady.scrolled();
       this.scheduleRead();
       if (!this.root.hidden && this.activeTab === "dialogue") {
         this.scrolls.capture(this.viewThreadId, this.log);
@@ -837,9 +851,56 @@ export class SandboxDialogueDock {
     this.reads.bind(this.workspaceScope, sessionId);
     this.drafts.bind(this.workspaceScope, sessionId);
     this.scrolls.bind(this.workspaceScope, sessionId);
+    this.threadOrder.bind(this.workspaceScope, sessionId);
     if (!this.composerThreadId) {
       this.bindComposerDraft(this.activeThreadId, true);
     }
+  }
+
+  private canWidenForPinnedRail(): boolean {
+    if (this.effectiveMode() === "sidebar") {
+      return maxSidebarWidth(window.innerWidth) >= 740;
+    }
+    return maxWidth() >= 740;
+  }
+
+  private widenForPinnedRail(): boolean {
+    if (this.root.clientWidth >= 740) return true;
+    if (this.effectiveMode() === "sidebar") {
+      if (maxSidebarWidth(window.innerWidth) < 740) return false;
+      this.sidebarWidth = clampSidebarWidth(Math.max(this.sidebarWidth, 760), window.innerWidth);
+      this.applyGeometry();
+      writePref(DIALOGUE_SIDEBAR_WIDTH_KEY, String(this.sidebarWidth));
+      return this.root.clientWidth >= 740;
+    }
+    if (maxWidth() < 740) return false;
+    this.size = {
+      ...this.size,
+      width: clamp(Math.max(this.size.width, 760), MIN_WIDTH, maxWidth()),
+    };
+    this.applyGeometry();
+    saveSize(this.size);
+    savePos(this.pos);
+    return this.root.clientWidth >= 740;
+  }
+
+  private reorderThreads(orderedVisibleIds: string[]): void {
+    if (!this.sessionId) return;
+    const allCurrentIds = summarizeThreads(
+      {
+        threads: this.threads,
+        transcript: this.transcript,
+        questions: this.pendingQuestions,
+        active: this.activeThreadId,
+        running: !!this.activeRoundId || this.sending,
+        ink: !!this.inkRound && this.inkRound === this.activeRoundId,
+        parsing: this.parsingCalls.size > 0,
+      },
+      this.reads.seen,
+      this.threadOrder.list(),
+    ).map((row) => row.id);
+    this.threadOrder.applyOrder(allCurrentIds, orderedVisibleIds);
+    this.renderThreadPicker();
   }
 
   private saveCurrentDraft(): void {
@@ -928,9 +989,10 @@ export class SandboxDialogueDock {
       this.parsingCalls.clear();
       this.cite?.scenes?.idle?.();
       this.finishedRounds.clear();
+      this.liveText.clear();
       this.inkRound = null;
-      this.renderedEntries = [];
-      this.renderedRound = null;
+      this.renderedThreadId = "";
+      this.messageList.reset();
       this.sessionId = sessionId;
       this.bindScopedStores(sessionId);
       this.transcript = [];
@@ -963,8 +1025,15 @@ export class SandboxDialogueDock {
     }
     this.renderAll();
     const viewed = this.threadList.viewed;
-    if (viewed && !viewed.unread && !viewed.waiting) {
-      this.scrolls.restore(this.viewThreadId, this.log);
+    if (viewed) {
+      this.scrollSteady.pause();
+      if (viewed.unread || viewed.waiting) {
+        this.log.scrollTop = this.log.scrollHeight;
+      } else {
+        this.scrolls.restore(this.viewThreadId, this.log);
+      }
+      this.scrollSteady.remark();
+      this.scrollSteady.resume();
     }
     this.input.focus();
     return true;
@@ -1496,6 +1565,7 @@ export class SandboxDialogueDock {
   refreshCites(): void {
     this.citeIndexCache = null;
     this.composerCache = null;
+    this.citeRevision += 1;
     this.input.refresh();
     if (!this.root.hidden && this.sessionId) {
       const selection = window.getSelection();
@@ -1662,7 +1732,19 @@ export class SandboxDialogueDock {
         if (this.viewThreadId === this.activeThreadId) this.renderIncoming();
         this.sceneEvent(update.event);
         break;
+      case "text_delta": {
+        const prev = update.reset ? "" : (this.liveText.get(update.round_id) ?? "");
+        const next = prev + update.delta;
+        this.liveText.set(update.round_id, next);
+        if (update.thread_id === this.viewThreadId) {
+          this.applyLiveTextDelta(update.round_id, next, Boolean(update.reset));
+        }
+        break;
+      }
       case "transcript":
+        if (update.entry.round_id) {
+          this.liveText.delete(update.entry.round_id);
+        }
         if (!this.transcript.some((entry) => sameEntry(entry, update.entry))) {
           this.transcript.push(update.entry);
           if (threadOf(update.entry) === this.viewThreadId) this.renderIncoming();
@@ -1680,6 +1762,7 @@ export class SandboxDialogueDock {
         break;
       case "round_finished":
         this.finishedRounds.add(update.round_id);
+        this.liveText.delete(update.round_id);
         if (this.activeRoundId && this.activeRoundId !== update.round_id) return;
         this.activeRoundId = null;
         this.inkRound = null;
@@ -1880,6 +1963,7 @@ export class SandboxDialogueDock {
         this.toast(t("inquiry.receipt.jumpNotFound"), "error");
         return;
       }
+      this.scrollSteady.pause();
       target.scrollIntoView({ behavior: "smooth", block: "center" });
       target.classList.remove("is-jump-highlight");
       void target.offsetWidth;
@@ -2098,6 +2182,9 @@ export class SandboxDialogueDock {
     if (!sessionId || this.sending || this.activeRoundId || this.switchingThread) return;
     // A thread is metadata of the session's investigation: switching threads
     // keeps proposals staged and is not a review trigger.
+    if (!this.root.hidden && this.activeTab === "dialogue") {
+      this.scrolls.capture(this.viewThreadId, this.log);
+    }
     this.saveCurrentDraft();
     this.switchingThread = true;
     this.syncControls();
@@ -2121,6 +2208,9 @@ export class SandboxDialogueDock {
     const targetThreadId = this.viewThreadId;
     if (!sessionId || targetThreadId === this.activeThreadId || this.sending || this.activeRoundId || this.switchingThread) {
       return;
+    }
+    if (!this.root.hidden && this.activeTab === "dialogue") {
+      this.scrolls.capture(this.viewThreadId, this.log);
     }
     this.saveCurrentDraft();
     this.switchingThread = true;
@@ -2333,314 +2423,139 @@ export class SandboxDialogueDock {
     );
   }
 
-  private renderLog(stick = true, incremental = false): void {
-    this.logPending = false;
-    this.scheduleRead();
-    const nearBottom = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 48;
-    const view = threadView(this.transcript, this.events, this.viewThreadId, this.activeThreadId, this.activeRoundId);
-    const rows = dialogueRows(view.transcript, view.events, view.activeRoundId, undefined, this.parsingCalls);
-    // Keep settled history attached, including its selection, expanded cards,
-    // and form state. Rebuild only the previous/current live tail. Snapshot
-    // replacement and explicit navigation still request a complete render.
-    let keep = 0;
-    if (incremental && !this.log.querySelector(".sandbox-empty")) {
-      while (keep < view.transcript.length && view.transcript[keep] === this.renderedEntries[keep]) {
-        const line = view.transcript[keep];
-        if (
-          line.role !== "user" &&
-          line.round_id &&
-          (line.round_id === this.renderedRound || line.round_id === view.activeRoundId)
-        ) {
-          break;
-        }
-        keep++;
-      }
+  private isNearBottom(): boolean {
+    return this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 48;
+  }
+
+  private hasSelectionInLog(): boolean {
+    const selection = window.getSelection();
+    return Boolean(selection && !selection.isCollapsed && this.log.contains(selection.anchorNode));
+  }
+
+  private onLogLayoutChange(): void {
+    if (this.root.hidden || this.activeTab !== "dialogue") return;
+    if (this.isNearBottom() && !this.hasSelectionInLog()) {
+      this.log.scrollTop = this.log.scrollHeight;
+    } else {
+      this.scrollSteady.settle();
     }
-    this.renderedEntries = view.transcript;
-    this.renderedRound = view.activeRoundId;
-    if (rows.length === 0) {
-      const continued = this.threads.length > 1 && this.viewThreadId !== FIRST_THREAD_ID;
-      const isWorkspace = this.sessionId === WORKSPACE_DIALOGUE_ID;
-      this.log.replaceChildren(
-        el(
-          "li",
-          "sandbox-empty",
-          isWorkspace
-            ? (continued
-              ? t("sandbox.dialogue.workspaceEmptyNew")
-              : t("sandbox.dialogue.workspaceEmpty"))
-            : (continued
-              ? "新对话：Agent 不会看到之前对话的内容，但沙箱副本里的状态都还在。"
-              : "还没有对话。Agent 只能读写这个沙箱的隔离副本；检查点不会被修改。"),
-        ),
-      );
+  }
+
+  private applyLiveTextDelta(roundId: string, fullText: string, reset: boolean): void {
+    if (this.root.hidden || this.activeTab !== "dialogue") {
+      this.logPending = true;
       return;
     }
-    const resolverFor = this.resolvers();
-    while (this.log.childElementCount > keep) this.log.lastElementChild?.remove();
-    this.log.append(
-      ...rows.slice(keep).map((row) => {
-        if (row.kind === "live") {
-          return this.renderTurn("agent", null, row.process, resolverFor(row.process.roundId), "正在生成回复…");
-        }
-        const entry = row.entry;
-        const resolve = resolverFor(row.process?.roundId ?? entry.round_id);
-        if (!row.process) {
-          const item = el("li", `sandbox-line role-${entry.role}`);
-          if (entry.round_id) item.dataset.roundId = entry.round_id;
-          item.append(el("span", "sandbox-line-role", ROLE_LABEL[entry.role] ?? entry.role), messageBody(entry.role, entry.text, resolve, this.inquiries));
-          if (entry.role === "user" && canKeepAsReceipt(entry.text) && this.inquiries.canSaveMessage()) {
-            const keepBtn = el("button", "sandbox-line-action", t("inquiry.receipt.fromMessage"));
-            keepBtn.type = "button";
-            keepBtn.title = t("inquiry.receipt.fromMessageTitle");
-            keepBtn.onclick = () => void this.inquiries.saveMessageReceipt(entry);
-            item.append(keepBtn);
-          }
-          return item;
-        }
-        return this.renderTurn(entry.role, entry.text, row.process, resolve);
-      }),
+    const nearBottom = this.isNearBottom();
+    const reading = this.hasSelectionInLog();
+    const updated = this.messageList.updateLiveText(
+      roundId,
+      fullText,
+      reset,
+      this.resolvers()(roundId),
     );
-    if (stick && nearBottom) this.log.scrollTop = this.log.scrollHeight;
-  }
-
-  private renderTurn(
-    role: TranscriptRole,
-    text: string | null,
-    process: TurnView,
-    resolve: CiteResolver | undefined,
-    pending?: string,
-  ): HTMLLIElement {
-    const item = el("li", `sandbox-line role-${role}${pending ? " is-live" : ""}`);
-    if (process.roundId) item.dataset.roundId = process.roundId;
-    item.append(el("span", "sandbox-line-role", ROLE_LABEL[role] ?? role));
-    const status = el("div", `sandbox-turn-status tone-${process.headerTone}`, process.header);
-    if (process.running) status.classList.add("is-running");
-    item.append(status);
-    item.append(this.renderProcess(process, resolve));
-    const sageDeck = this.renderSageDeck(process);
-    if (sageDeck) item.append(sageDeck);
-    const sceneDeck = this.renderSceneDeck(process);
-    if (sceneDeck) item.append(sceneDeck);
-    const sketchDeck = this.renderSketchDeck(process);
-    if (sketchDeck) item.append(sketchDeck);
-    if (text !== null) item.append(messageBody(role, text, resolve, this.inquiries));
-    else if (pending) item.append(el("div", "sandbox-line-pending", pending));
-    return item;
-  }
-
-  /** Interactive declarative Math Scene cards (`scene.propose` / `scene.get`, Slice 2a). */
-  private renderSceneDeck(process: TurnView): HTMLElement | null {
-    const cards: HTMLElement[] = [];
-    const seen = new Set<string>();
-    for (const step of process.steps) {
-      if (step.toolName && !isSceneProposeTool(step.toolName) && !isSceneGetTool(step.toolName)) {
-        continue;
-      }
-      const scene = parseStoredMathScene(step.rawOutput);
-      if (!scene || seen.has(scene.scene_id)) continue;
-      seen.add(scene.scene_id);
-      cards.push(
-        renderMathScenePlayer(scene, {
-          mode: "inline",
-          sideAsk: this.sideAsk,
-          onOpenLab: (target, stepIndex) =>
-            openPiLab(target, stepIndex, { sideAsk: this.sideAsk }),
-        }),
-      );
+    if (!updated) {
+      this.renderLog(!reading);
+      return;
     }
-    if (cards.length === 0) return null;
-    const deck = el("div", "sandbox-scene-deck");
-    deck.append(...cards);
-    return deck;
+    if (!reading && nearBottom) this.log.scrollTop = this.log.scrollHeight;
+    else this.scrollSteady.settle();
   }
 
-  /** Controlled sandboxed interactive sketch explainers (`sketch.propose` / `sketch.get`, Proposal 1 §9). */
-  private renderSketchDeck(process: TurnView): HTMLElement | null {
-    const cards: HTMLElement[] = [];
-    const seen = new Set<string>();
-    const onRequestFix = (sketch: StoredMathSketch, errorMessage: string) => {
-      const prompt = t("sandbox.sketch.fixPrompt", {
-        title: sketch.spec.title,
-        id: sketch.sketch_id,
-        error: errorMessage,
-      });
-      this.setTab("dialogue");
-      const current = this.input.value.trimEnd();
-      this.input.value = current ? `${current}\n\n${prompt}` : prompt;
+  private insertSketchFixPrompt(sketch: StoredMathSketch, errorText: string): void {
+    const prompt = t("sandbox.sketch.fixPrompt", {
+      title: sketch.spec.title,
+      id: sketch.sketch_id,
+      error: errorText,
+    });
+    this.setTab("dialogue");
+    const current = this.input.value.trimEnd();
+    this.input.value = current ? `${current}\n\n${prompt}` : prompt;
+    this.saveCurrentDraft();
+    this.input.focus();
+  }
+
+  private insertQuotedFollowUp(excerpt: string): void {
+    if (this.viewThreadId !== this.activeThreadId) return;
+    const draft = starterDraft(this.input.value, excerpt, "");
+    if (draft.length > COMPOSER_MAX_LENGTH) {
+      this.toast(t("sandbox.starters.tooLong", { limit: COMPOSER_MAX_LENGTH }), "error");
       this.input.focus();
-    };
-    for (const step of process.steps) {
-      if (step.toolName && !isSketchProposeTool(step.toolName) && !isSketchGetTool(step.toolName)) {
-        continue;
+      return;
+    }
+    this.input.value = draft;
+    this.saveCurrentDraft();
+    this.input.focusEnd();
+  }
+
+  private loadPromptIntoComposer(prompt: string): void {
+    if (this.viewThreadId !== this.activeThreadId || this.activeRoundId || this.sending) return;
+    this.input.value = prompt;
+    this.saveCurrentDraft();
+    this.input.focusEnd();
+  }
+
+  private async retryPromptAsNewRound(prompt: string): Promise<void> {
+    if (this.viewThreadId !== this.activeThreadId || this.activeRoundId || this.sending) return;
+    await this.sendText(prompt, false);
+  }
+
+  private emptyLogMessage(): string {
+    const continued = this.threads.length > 1 && this.viewThreadId !== FIRST_THREAD_ID;
+    const isWorkspace = this.sessionId === WORKSPACE_DIALOGUE_ID;
+    if (isWorkspace) {
+      return continued
+        ? t("sandbox.dialogue.workspaceEmptyNew")
+        : t("sandbox.dialogue.workspaceEmpty");
+    }
+    return continued
+      ? "新对话：Agent 不会看到之前对话的内容，但沙箱副本里的状态都还在。"
+      : "还没有对话。Agent 只能读写这个沙箱的隔离副本；检查点不会被修改。";
+  }
+
+  private syncMessageListState(): void {
+    const busy = this.activeRoundId !== null || this.sending || this.switchingThread;
+    this.messageList.syncInteractiveState({
+      busy,
+      readonly: this.viewThreadId !== this.activeThreadId,
+      canSaveReceipt: this.inquiries.canSaveMessage(),
+    });
+  }
+
+  private renderLog(stick = true): void {
+    this.logPending = false;
+    this.scheduleRead();
+    const threadSwitched = this.renderedThreadId !== this.viewThreadId;
+    const nearBottom = threadSwitched ? false : this.isNearBottom();
+    if (threadSwitched) {
+      this.renderedThreadId = this.viewThreadId;
+      this.scrollSteady.pause();
+      this.messageList.reset();
+    }
+    const view = threadView(this.transcript, this.events, this.viewThreadId, this.activeThreadId, this.activeRoundId);
+    const rows = dialogueRows(view.transcript, view.events, view.activeRoundId, undefined, this.parsingCalls);
+    this.messageList.render({
+      rows,
+      allEvents: this.events,
+      liveText: this.liveText,
+      resolverFor: this.resolvers(),
+      emptyMessage: this.emptyLogMessage(),
+      busy: this.activeRoundId !== null || this.sending || this.switchingThread,
+      readonly: this.viewThreadId !== this.activeThreadId,
+      canSaveReceipt: this.inquiries.canSaveMessage(),
+      citeRevision: this.citeRevision,
+    });
+    if (threadSwitched) {
+      if (!this.scrolls.restore(this.viewThreadId, this.log) && stick) {
+        this.log.scrollTop = this.log.scrollHeight;
       }
-      const sketch = parseStoredMathSketch(step.rawOutput);
-      if (!sketch || seen.has(sketch.sketch_id)) continue;
-      seen.add(sketch.sketch_id);
-      cards.push(
-        renderSketchCard(sketch, {
-          mode: "inline",
-          onOpenLab: (target) => openPiLabSketch(target, { onRequestFix }),
-          onRequestFix,
-        }),
-      );
-    }
-    if (cards.length === 0) return null;
-    const deck = el("div", "sandbox-sketch-deck");
-    deck.append(...cards);
-    return deck;
-  }
-
-  /** Default-collapsed KaTeX probe receipt badges directly in the turn bubble (Proposal 1 SP-D3). */
-  private renderSageDeck(process: TurnView): HTMLElement | null {
-    const cards: HTMLElement[] = [];
-    for (const step of process.steps) {
-      if (step.toolName && !isSageProbeTool(step.toolName)) continue;
-      const receipt = parseSageProbeReceipt(step.rawOutput);
-      if (!receipt) continue;
-      cards.push(
-        renderSageReceiptCard(receipt, {
-          code: extractSageProbeCode(step.rawInput),
-          collapsible: true,
-          defaultOpen: false,
-        }),
-      );
-    }
-    if (cards.length === 0) return null;
-    const deck = el("div", "sandbox-sage-deck");
-    deck.append(...cards);
-    return deck;
-  }
-
-  private renderProcess(process: TurnView, resolve: CiteResolver | undefined): HTMLElement {
-    const key = process.roundId ?? "live";
-    const open = this.processOpen.has(key) ? this.processOpen.get(key)! : process.expandedByDefault;
-    const section = el("section", "sandbox-process");
-    const toggle = el("button", "sandbox-process-summary", `${open ? "▾" : "▸"} ${process.summary}`);
-    toggle.type = "button";
-    toggle.setAttribute("aria-expanded", open ? "true" : "false");
-    toggle.onclick = () => {
-      this.processOpen.set(key, !open);
-      this.renderLog(false);
-    };
-    const drafts = this.cite?.scenes && process.roundId
-      ? compileRoundScenes(this.events.filter((event) => event.round_id === process.roundId), this.events)
-      : [];
-    if (drafts.length > 0) {
-      const head = el("div", "sandbox-process-head");
-      const all = el("button", "sandbox-process-replay", "▶ 回放全部");
-      all.type = "button";
-      all.title = `在地图上连续回放本轮 ${drafts.length} 步`;
-      all.disabled = process.running || this.activeRoundId !== null;
-      all.onclick = () => this.replay(drafts, resolve);
-      head.append(toggle, all);
-      section.append(head);
+      this.scrollSteady.remark();
+      this.scrollSteady.resume();
+    } else if (stick && nearBottom) {
+      this.log.scrollTop = this.log.scrollHeight;
     } else {
-      section.append(toggle);
+      this.scrollSteady.settle();
     }
-    if (!open) return section;
-    if (process.steps.length === 0) {
-      section.append(el("p", "sandbox-process-live", process.running ? "正在处理…" : "这一轮没有工具步骤"));
-    } else {
-      const list = el("ol", "sandbox-steps");
-      const byCall = new Map(drafts.map((draft) => [draft.callId, draft] as const));
-      const locked = process.running || this.activeRoundId !== null;
-      for (const step of process.steps) {
-        const item = this.renderStep(key, step, resolve);
-        const draft = byCall.get(step.id);
-        if (draft) {
-          const replay = el("button", "sandbox-step-replay", "▶");
-          replay.type = "button";
-          replay.title = "在地图上回放这一步";
-          replay.setAttribute("aria-label", `回放 ${step.title}`);
-          replay.disabled = locked;
-          replay.onclick = () => this.replay([draft], resolve);
-          item.classList.add("has-replay");
-          item.firstElementChild?.after(replay);
-        }
-        list.append(item);
-      }
-      section.append(list);
-    }
-    if (process.usage) section.append(this.renderUsage(process.usage));
-    return section;
-  }
-
-  private renderUsage(usage: TurnUsage): HTMLElement {
-    const cached = usage.cachedInputTokens ? `（缓存 ${usage.cachedInputTokens}）` : "";
-    const line = el(
-      "p",
-      "sandbox-process-usage",
-      `用量：输入 ${usage.inputTokens}${cached} · 输出 ${usage.outputTokens}`,
-    );
-    line.title = usage.raw;
-    return line;
-  }
-
-  private renderStep(roundKey: string, step: ToolStep, resolve: CiteResolver | undefined): HTMLLIElement {
-    const openKey = `${roundKey}:${step.id}`;
-    const open = this.stepOpen.has(openKey);
-    const item = el("li", `sandbox-step is-${step.status}`);
-    const head = el("button", "sandbox-step-head");
-    head.type = "button";
-    head.setAttribute("aria-expanded", open ? "true" : "false");
-    head.append(
-      el("span", "sandbox-step-kind", KIND_ICON[step.kind]),
-      el("span", "sandbox-step-title", step.title),
-      el("span", `sandbox-step-badge tone-${step.status}`, STATUS_LABEL[step.status]),
-    );
-    head.onclick = () => {
-      if (open) this.stepOpen.delete(openKey);
-      else this.stepOpen.add(openKey);
-      this.renderLog(false);
-    };
-    item.append(head);
-    if (open) item.append(this.renderStepDetail(step, resolve));
-    return item;
-  }
-
-  private renderStepDetail(step: ToolStep, resolve: CiteResolver | undefined): HTMLElement {
-    const detail = el("div", "sandbox-step-detail");
-    const sageReceipt =
-      !step.toolName || isSageProbeTool(step.toolName)
-        ? parseSageProbeReceipt(step.rawOutput)
-        : null;
-    if (sageReceipt) {
-      detail.append(
-        renderSageReceiptCard(sageReceipt, {
-          code: extractSageProbeCode(step.rawInput),
-          collapsible: false,
-        }),
-      );
-      return detail;
-    }
-    const mathScene =
-      !step.toolName || isSceneProposeTool(step.toolName) || isSceneGetTool(step.toolName)
-        ? parseStoredMathScene(step.rawOutput)
-        : null;
-    if (mathScene) {
-      detail.append(
-        renderMathScenePlayer(mathScene, {
-          mode: "inline",
-          sideAsk: this.sideAsk,
-          onOpenLab: (target, stepIndex) =>
-            openPiLab(target, stepIndex, { sideAsk: this.sideAsk }),
-        }),
-      );
-      return detail;
-    }
-    const block = (label: string, value: string | undefined) => {
-      if (!value) return;
-      const pre = el("pre", "sandbox-step-pre");
-      // citeTextHtml escapes every non-chip piece.
-      pre.innerHTML = citeTextHtml(value, resolve);
-      detail.append(el("div", "sandbox-step-label", label), pre);
-    };
-    block("参数", step.rawInput);
-    block("结果", step.rawOutput);
-    block("错误", step.error);
-    if (!detail.childElementCount) detail.append(el("div", "sandbox-step-label", "没有更多细节"));
-    return detail;
   }
 
   private renderThreadPicker(): void {
@@ -2656,6 +2571,7 @@ export class SandboxDialogueDock {
             parsing: this.parsingCalls.size > 0,
           },
           this.reads.seen,
+          this.threadOrder.list(),
         )
       : [];
     this.threadList.update(rows, this.viewThreadId);
@@ -2681,7 +2597,12 @@ export class SandboxDialogueDock {
       const answers = this.log.querySelectorAll<HTMLElement>(".role-agent, .role-system");
       const answer = Array.from(answers)
         .reverse()
-        .find((item) => item.dataset.roundId === row.resultRound && !item.querySelector(".sandbox-line-pending"));
+        .find(
+          (item) =>
+            item.dataset.roundId === row.resultRound &&
+            !item.classList.contains("is-live") &&
+            !item.querySelector(".sandbox-line-pending"),
+        );
       if (!answer) return;
       const viewport = this.log.getBoundingClientRect();
       const rect = answer.getBoundingClientRect();
@@ -2706,8 +2627,13 @@ export class SandboxDialogueDock {
       question.tabIndex = -1;
       question.focus({ preventScroll: true });
       this.questionDeck.scrollTop = 0;
-    } else if (jump || !this.scrolls.restore(id, this.log)) {
-      this.log.scrollTop = this.log.scrollHeight;
+    } else {
+      this.scrollSteady.pause();
+      if (jump || !this.scrolls.restore(id, this.log)) {
+        this.log.scrollTop = this.log.scrollHeight;
+      }
+      this.scrollSteady.remark();
+      this.scrollSteady.resume();
     }
     this.scheduleRead();
   }
@@ -2717,9 +2643,8 @@ export class SandboxDialogueDock {
       this.logPending = true;
       return;
     }
-    const selection = window.getSelection();
-    const reading = selection && !selection.isCollapsed && this.log.contains(selection.anchorNode);
-    this.renderLog(!reading, true);
+    const reading = this.hasSelectionInLog();
+    this.renderLog(!reading);
   }
 
   private syncControls(): void {
@@ -2727,9 +2652,7 @@ export class SandboxDialogueDock {
     const readonly = this.viewThreadId !== this.activeThreadId;
     this.root.classList.toggle("is-running", running || this.sending);
     this.root.classList.toggle("is-readonly-thread", readonly);
-    for (const replay of this.log.querySelectorAll<HTMLButtonElement>(".sandbox-step-replay, .sandbox-process-replay")) {
-      replay.disabled = running;
-    }
+    this.syncMessageListState();
     this.cancelButton.textContent =
       running && readonly
         ? t("sandbox.threads.stop", { label: threadLabel(this.activeThreadId) })
@@ -2805,18 +2728,6 @@ export function threadView<E extends { round_id?: string }>(
   };
 }
 
-/** User/agent text as Markdown + KaTeX with cite chips; system lines and
- * process summaries stay plain text. */
-function messageBody(role: TranscriptRole, text: string, resolve: CiteResolver | undefined, dock: InquiryDock): HTMLElement {
-  if (role === "system") return el("div", "sandbox-line-text", text);
-  const body = el("div", "sandbox-line-text markdown-body");
-  const suggestion = role === "agent" ? routeOffer(text) : null;
-  const card = suggestion && dock.routeSuggestion(suggestion.offer);
-  body.innerHTML = renderBubbleHtml(suggestion && card ? suggestion.prose : text, resolve);
-  if (card) body.append(card);
-  return body;
-}
-
 /** Form controls that must not start a dock drag. */
 function isInteractive(target: EventTarget | null): boolean {
   return (
@@ -2824,11 +2735,6 @@ function isInteractive(target: EventTarget | null): boolean {
     target.closest("button, select, option, input, textarea, a, label, [contenteditable], [data-no-drag]") !==
       null
   );
-}
-
-/** Listening and handwritten turns (〔…〕 bubbles) are not the user's own words. */
-function canKeepAsReceipt(text: string): boolean {
-  return text.trim().length > 0 && !text.trimStart().startsWith("〔");
 }
 
 function sameEntry(a: TranscriptEntry, b: TranscriptEntry): boolean {

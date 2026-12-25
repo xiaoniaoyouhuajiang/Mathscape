@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   attention,
   filterThreads,
+  reorderThreadIds,
   summarizeThreads,
   ThreadDrafts,
   threadMatches,
+  ThreadOrder,
   ThreadReads,
   ThreadScrolls,
   type ThreadRef,
@@ -161,5 +163,48 @@ describe("PI-1 dialogue summaries, lifecycle filtering, and scoped local stores"
     const scrolls = new ThreadScrolls();
     scrolls.bind("/a", "workspace");
     expect(scrolls.get("d1")).toBeUndefined();
+  });
+
+  it("reorders threads within groups, persists ThreadOrder per workspace/session, and floats new threads to top", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+      removeItem: (key: string) => void store.delete(key),
+    });
+
+    expect(reorderThreadIds(["d3", "d2", "d1"], "d1", 0)).toEqual(["d1", "d3", "d2"]);
+    expect(reorderThreadIds(["d3", "d2", "d1"], "d3", 2)).toEqual(["d2", "d1", "d3"]);
+
+    const order = new ThreadOrder();
+    order.bind("/a", "workspace");
+    order.applyOrder(["d3", "d2", "d1"], ["d1", "d3", "d2"]);
+
+    const reloaded = new ThreadOrder();
+    reloaded.bind("/a", "workspace");
+    expect(reloaded.list()).toEqual(["d1", "d3", "d2"]);
+
+    const rows = summarizeThreads(
+      {
+        ...base,
+        threads: [
+          { thread_id: "d1", created_at: "" },
+          { thread_id: "d2", created_at: "" },
+          { thread_id: "d3", created_at: "" },
+          { thread_id: "d4", created_at: "" },
+        ],
+        transcript: [
+          line(1, { thread_id: "d1" }),
+          line(2, { thread_id: "d2" }),
+          line(3, { thread_id: "d3" }),
+          line(4, { thread_id: "d4" }),
+        ],
+        active: "d4",
+      },
+      new Map(),
+      reloaded.list(),
+    );
+    // Unranked new thread `d4` floats to top while dragged order `d1, d3, d2` holds.
+    expect(rows.map((r) => r.id)).toEqual(["d4", "d1", "d3", "d2"]);
   });
 });

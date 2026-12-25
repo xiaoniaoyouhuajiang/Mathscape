@@ -255,9 +255,14 @@
   padding: 0;
 }
 
-.pi-threads :is(.pi-thread-pin, .pi-thread-close):hover {
+.pi-threads :is(.pi-thread-pin, .pi-thread-close):hover:not(:disabled) {
   color: var(--ms-text);
   background: var(--ms-control);
+}
+
+.pi-threads .pi-thread-pin:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .pi-thread-search-wrap {
@@ -373,6 +378,47 @@
 .pi-thread-row {
   position: relative;
   margin-bottom: 3px;
+}
+
+.pi-thread-row.is-draggable .pi-thread-item {
+  cursor: grab;
+  user-select: none;
+}
+
+.pi-thread-list.is-reordering,
+.pi-thread-list.is-reordering .pi-thread-item {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+.pi-thread-row.is-dragging {
+  opacity: 0.52;
+}
+
+.pi-thread-row.is-dragging .pi-thread-item {
+  border-color: color-mix(in srgb, var(--ms-accent) 45%, var(--ms-control-border));
+  background: var(--ms-panel-raised);
+}
+
+.pi-thread-row.is-drop-before::before,
+.pi-thread-row.is-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ms-accent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.pi-thread-row.is-drop-before::before {
+  top: -2px;
+}
+
+.pi-thread-row.is-drop-after::after {
+  bottom: -2px;
 }
 
 .pi-threads .pi-thread-item {

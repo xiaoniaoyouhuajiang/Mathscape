@@ -2,6 +2,8 @@
 
 .working-claim-slot {
   display: block;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .working-claim-slot:empty {
@@ -10,6 +12,9 @@
 
 .working-claim-bar {
   margin-top: 6px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   border: 1px solid var(--border-subtle, #ddd5c7);
   border-radius: 10px;
   background: var(--surface-elevated, #faf7f2);
@@ -38,13 +43,20 @@
 .working-claim-bar-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
   padding: 6px 10px;
 }
 
+.working-claim-bar-head > .sandbox-btn {
+  flex: none;
+  white-space: nowrap;
+}
+
 .working-claim-bar-toggle {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 7px;

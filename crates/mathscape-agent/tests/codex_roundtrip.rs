@@ -94,11 +94,24 @@ fn fixture_round_trip_mirrors_mcp_calls_into_agent_events() {
         "app-server".into(),
     ]);
     let round = block_on(executor.start_round(request())).expect("start round");
+    let delta_stream = executor.text_deltas(&round).expect("codex text_deltas");
     let events = collect_until(
         executor.events(&round).unwrap(),
         Duration::from_secs(5),
         |event| event.type_name() == "turn_end",
     );
+    let streamed: String = block_on(async move {
+        let chunks: Vec<_> = delta_stream.collect().await;
+        let mut out = String::new();
+        for chunk in chunks {
+            if chunk.reset {
+                out.clear();
+            }
+            out.push_str(&chunk.delta);
+        }
+        out
+    });
+    assert_eq!(streamed, "explain 紧集");
     assert!(
         events
             .last()

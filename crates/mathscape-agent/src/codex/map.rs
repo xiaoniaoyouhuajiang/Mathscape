@@ -19,8 +19,8 @@ use sha2::{Digest, Sha256};
 
 use super::approval::explain_codex_error;
 use crate::{
-    AgentBackend, AgentEvent, CallId, ErrorCode, EventPayload, RoundId, ToolResultStatus, TurnId,
-    TurnOutcome,
+    AgentBackend, AgentEvent, CallId, ErrorCode, EventPayload, RoundId, TextDelta,
+    ToolResultStatus, TurnId, TurnOutcome,
     event::{Cancel, CancelRequester, ErrorEvent, ToolCall, ToolResult, TurnEnd, TurnStart, Usage},
 };
 
@@ -39,6 +39,9 @@ pub(crate) struct CodexEventMapper {
     seen_calls: BTreeSet<CallId>,
     agent_text: String,
     agent_text_final: bool,
+    has_streamed_message: bool,
+    pending_delta: String,
+    pending_delta_reset: bool,
     /// Message supplied by [`Self::force_stop`] when the process dies.
     pending_note: Option<(ErrorCode, String)>,
     /// When Codex reported `starting` for the mathscape MCP server.
@@ -110,6 +113,9 @@ impl CodexEventMapper {
             seen_calls: BTreeSet::new(),
             agent_text: String::new(),
             agent_text_final: false,
+            has_streamed_message: false,
+            pending_delta: String::new(),
+            pending_delta_reset: false,
             pending_note: None,
             mcp_started: None,
             mcp_reported: false,
@@ -121,6 +127,17 @@ impl CodexEventMapper {
     /// sha256 is `turn_end.final_text_ref`.
     pub(crate) fn agent_text(&self) -> Option<&str> {
         (!self.agent_text.is_empty()).then_some(self.agent_text.as_str())
+    }
+
+    /// Transient live text delta queued since the previous call, if any.
+    pub(crate) fn take_text_delta(&mut self) -> Option<TextDelta> {
+        if self.pending_delta.is_empty() && !self.pending_delta_reset {
+            return None;
+        }
+        Some(TextDelta {
+            delta: std::mem::take(&mut self.pending_delta),
+            reset: std::mem::take(&mut self.pending_delta_reset),
+        })
     }
 
     pub(crate) fn turn_closed(&self) -> bool {
@@ -178,8 +195,11 @@ impl CodexEventMapper {
             "item/agentMessage/delta" => {
                 if !self.agent_text_final
                     && let Some(delta) = params.get("delta").and_then(Value::as_str)
+                    && !delta.is_empty()
                 {
+                    self.has_streamed_message = true;
                     self.agent_text.push_str(delta);
+                    self.pending_delta.push_str(delta);
                 }
                 Vec::new()
             }
@@ -463,10 +483,20 @@ impl CodexEventMapper {
             "dynamicToolCall" => self.on_tool(phase, item, Some("dynamic")),
             "commandExecution" => self.on_side_effect(phase, item, "shell"),
             "fileChange" => self.on_side_effect(phase, item, "file_change"),
+            "agentMessage" if phase == ItemPhase::Started => {
+                if self.has_streamed_message || self.agent_text_final {
+                    self.agent_text.clear();
+                    self.agent_text_final = false;
+                    self.pending_delta.clear();
+                    self.pending_delta_reset = true;
+                }
+                Vec::new()
+            }
             "agentMessage" if phase == ItemPhase::Completed => {
                 if let Some(text) = item.get("text").and_then(Value::as_str) {
                     self.agent_text = text.to_owned();
                     self.agent_text_final = true;
+                    self.has_streamed_message = true;
                 }
                 Vec::new()
             }
@@ -1413,5 +1443,85 @@ mod tests {
             panic!("expected usage");
         };
         assert_eq!(usage.input_tokens, 1200);
+    }
+
+    #[test]
+    fn agent_message_deltas_stream_transiently_and_reset_on_new_message_item() {
+        let mut m = mapper();
+        let mut events = m.accept_turn("t1", &Value::Null);
+        assert!(m.take_text_delta().is_none());
+
+        // First assistant message streams in chunks without producing agent_events v0 entries.
+        assert!(
+            m.on_notification(&serde_json::json!({
+                "method": "item/started",
+                "params": { "item": { "type": "agentMessage", "id": "m1" } }
+            }))
+            .is_empty()
+        );
+        assert!(
+            m.on_notification(&serde_json::json!({
+                "method": "item/agentMessage/delta",
+                "params": { "itemId": "m1", "delta": "先查 " }
+            }))
+            .is_empty()
+        );
+        assert!(
+            m.on_notification(&serde_json::json!({
+                "method": "item/agentMessage/delta",
+                "params": { "itemId": "m1", "delta": "定义" }
+            }))
+            .is_empty()
+        );
+        assert_eq!(
+            m.take_text_delta(),
+            Some(TextDelta {
+                delta: "先查 定义".into(),
+                reset: false,
+            })
+        );
+        assert!(m.take_text_delta().is_none());
+        assert!(
+            m.on_notification(&serde_json::json!({
+                "method": "item/completed",
+                "params": { "item": { "type": "agentMessage", "id": "m1", "text": "先查 定义" } }
+            }))
+            .is_empty()
+        );
+
+        // Second assistant message in the same turn resets transient stream text cleanly.
+        assert!(
+            m.on_notification(&serde_json::json!({
+                "method": "item/started",
+                "params": { "item": { "type": "agentMessage", "id": "m2" } }
+            }))
+            .is_empty()
+        );
+        assert!(
+            m.on_notification(&serde_json::json!({
+                "method": "item/agentMessage/delta",
+                "params": { "itemId": "m2", "delta": "最终证明 $x^2 \\ge 0$" }
+            }))
+            .is_empty()
+        );
+        assert_eq!(
+            m.take_text_delta(),
+            Some(TextDelta {
+                delta: "最终证明 $x^2 \\ge 0$".into(),
+                reset: true,
+            })
+        );
+        assert!(
+            m.on_notification(&serde_json::json!({
+                "method": "item/completed",
+                "params": { "item": { "type": "agentMessage", "id": "m2", "text": "最终证明 $x^2 \\ge 0$" } }
+            }))
+            .is_empty()
+        );
+        events.extend(m.on_notification(&turn_completed()));
+        assert_eq!(validate_round(&events), vec![]);
+        let types: Vec<_> = events.iter().map(AgentEvent::type_name).collect();
+        assert_eq!(types, ["turn_start", "turn_end"]);
+        assert_eq!(m.agent_text(), Some("最终证明 $x^2 \\ge 0$"));
     }
 }

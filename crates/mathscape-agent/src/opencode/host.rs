@@ -344,7 +344,11 @@ impl Driver {
                     .expect("OpenCode catalog")
                     .update(update);
             }
-            active.bus.publish_all(active.mapper.update(update));
+            let events = active.mapper.update(update);
+            if let Some(delta) = active.mapper.take_text_delta() {
+                active.bus.publish_text_delta(delta);
+            }
+            active.bus.publish_all(events);
         } else if method == "session/request_permission"
             && let Some(id) = message.get("id")
         {
