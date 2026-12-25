@@ -21,6 +21,12 @@ mod study_routes;
 pub use study_routes::{ReadingPin, StudyReading, StudyRoute, StudyStep};
 mod ink_clips;
 pub use ink_clips::{InkClipEdit, InkClipTray};
+mod object_review;
+pub use object_review::{
+    AgentReviewVerdict, MAX_COUNTEREXAMPLE_CHARS, MAX_REVIEW_EVIDENCE_REF_CHARS,
+    MAX_REVIEW_NOTE_CHARS, MapObjectReviewRecord, REVIEW_STATUS_CONFIRMED,
+    REVIEW_STATUS_COUNTEREXAMPLE, REVIEW_STATUS_PENDING, RecordAgentVerdictInput,
+};
 mod working_claims;
 pub use working_claims::{
     MAX_EVIDENCE_REF_CHARS, MAX_GAP_CHARS, MAX_HISTORY_EVENTS, MAX_MIRROR_CHARS, MAX_PROBE_CHARS,
@@ -179,7 +185,8 @@ const RECEIPT_OBJECT_COVERS_MIGRATION: &str =
     include_str!("../../../migrations/0035_receipt_object_covers.sql");
 const STUDY_ROUTES_MIGRATION: &str = include_str!("../../../migrations/0036_study_routes.sql");
 const WORKING_CLAIMS_MIGRATION: &str = include_str!("../../../migrations/0037_working_claims.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 38;
+const C2_REVIEW_LOOP_MIGRATION: &str = include_str!("../../../migrations/0039_c2_review_loop.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 39;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -516,6 +523,7 @@ impl SqliteArtifactStore {
         study_routes::validate_schema(&connection)?;
         working_claims::validate_schema(&connection)?;
         ink_clips::validate_schema(&connection)?;
+        object_review::validate_schema(&connection)?;
         curation::validate_schema(&connection)?;
         Ok(Self { connection })
     }
@@ -1685,6 +1693,18 @@ impl SqliteArtifactStore {
                     .execute_batch(include_str!("../../../migrations/0038_ink_clip_trays.sql"))?;
             }
         }
+        if version < 39 {
+            let applied: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 39)",
+                [],
+                |row| row.get(0),
+            )?;
+            if applied {
+                connection.pragma_update(None, "user_version", 39)?;
+            } else {
+                connection.execute_batch(C2_REVIEW_LOOP_MIGRATION)?;
+            }
+        }
         validate_registration_schema(&connection)?;
         connection.prepare("SELECT request_id, request_json, plan_fingerprint, commit_id, receipt_json FROM map_change_requests LIMIT 0")?;
         connection.prepare("SELECT commit_id, object_id, previous_revision, current_revision, action, reason FROM map_edit_operations LIMIT 0")?;
@@ -1710,6 +1730,7 @@ impl SqliteArtifactStore {
         study_routes::validate_schema(&connection)?;
         working_claims::validate_schema(&connection)?;
         ink_clips::validate_schema(&connection)?;
+        object_review::validate_schema(&connection)?;
         curation::validate_schema(&connection)?;
         Ok(Self { connection })
     }
