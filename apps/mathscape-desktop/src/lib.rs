@@ -1341,6 +1341,7 @@ pub fn run() {
             markdown_patch::preview_markdown_patch,
             markdown_patch::submit_markdown_patch_decision,
             map_edit::get_map_object_edit_context,
+            map_edit::acknowledge_object_review_warning,
             map_edit::plan_map_change,
             map_edit::commit_map_change,
             map_edit::create_source_unit_from_blocks,

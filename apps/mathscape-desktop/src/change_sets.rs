@@ -117,6 +117,9 @@ pub struct PendingChangeSetView {
     /// The user's inquiries this version serves (declared `serves` plus the
     /// user's attachments), or an exploration.
     pub serves: crate::inquiries::ServesView,
+    /// Original participatory working claim (`origin_draft_id`) when compiled from C1/C2.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_draft: Option<mathscape_domain::OriginDraftProvenance>,
     /// Independently reviewable items derived deterministically from this version
     /// (excluding `source_span`, which rides along with its referencing atoms).
     pub atoms: Vec<ReviewAtom>,
@@ -471,6 +474,7 @@ fn view(
         base_objects,
         retire_cascades,
         serves: Default::default(),
+        origin_draft: None,
         atoms,
         change_set_id: item.record.change_set_id.clone(),
         version: item.record.version,
@@ -923,6 +927,12 @@ pub fn list_queue(
                 &inquiries,
                 &links,
             );
+            view.origin_draft = item
+                .record
+                .proposal
+                .get("origin_draft_id")
+                .and_then(Value::as_str)
+                .and_then(|claim_id| store.origin_draft_provenance(claim_id).ok().flatten());
             view
         })
         .collect();
@@ -1641,6 +1651,7 @@ pub struct AmendItemPreview {
     pub kind: String,
     pub op: String,
     pub identity_changed: bool,
+    pub substantive_changed: bool,
     pub diffs: Vec<AmendedFieldDiff>,
     pub diagnostics: Vec<Value>,
     /// Downstream pending proposals that will stay `staged` on `v + 1`.
@@ -1659,6 +1670,7 @@ pub struct AmendItemReceipt {
     pub local_ref: String,
     pub object_id: String,
     pub identity_changed: bool,
+    pub substantive_changed: bool,
     pub diffs: Vec<AmendedFieldDiff>,
     pub diagnostics: Vec<Value>,
     pub retargeted_dependents: Vec<DependencyView>,
@@ -1782,6 +1794,7 @@ pub fn preview_amend_item(
         kind: cls.kind,
         op: cls.op,
         identity_changed: cls.identity_changed,
+        substantive_changed: cls.substantive_changed,
         diffs: cls.diffs,
         diagnostics: validated.diagnostics,
         retargeted_dependents,
@@ -1865,6 +1878,7 @@ pub fn amend_item(
         kind: cls.kind.clone(),
         op: cls.op.clone(),
         identity_changed: cls.identity_changed,
+        substantive_changed: cls.substantive_changed,
         reason: trimmed_reason,
         diffs: cls.diffs.clone(),
         amended_at: now_ts.clone(),
@@ -1900,6 +1914,7 @@ pub fn amend_item(
         local_ref: cls.local_ref,
         object_id,
         identity_changed: cls.identity_changed,
+        substantive_changed: cls.substantive_changed,
         diffs: cls.diffs,
         diagnostics: validated.diagnostics,
         retargeted_dependents: outcome
@@ -6308,5 +6323,303 @@ mod tests {
         );
         crate::review_delta::save_cursor(&state_dir, "d1", &cursor1);
         assert!(crate::review_delta::build_note(&store, INV, &state_dir, "d1").is_none());
+    }
+
+    #[test]
+    fn c2_end_to_end_claim_promotion_substantive_review_delta_and_verdict() {
+        use mathscape_mcp::{McpServer, McpWorkspace, tools};
+        use mathscape_store_sqlite::{
+            InquiryMode, NewInquiry, REVIEW_STATUS_CONFIRMED, REVIEW_STATUS_COUNTEREXAMPLE,
+            REVIEW_STATUS_PENDING, UpsertWorkingClaimInput, WorkingClaimInkRef, WorkingClaimStatus,
+        };
+
+        let fx = fixture();
+        let inq_id = "mathscape:inquiry/c2-e2e";
+        let mut store = open_store(&fx.root).unwrap();
+        store
+            .create_inquiry(
+                inq_id,
+                &NewInquiry {
+                    text: "为什么 1/(1-2x) 不能直接代 x=1？".into(),
+                    refined_text: None,
+                    mode: InquiryMode::Unblock,
+                    parent_id: None,
+                    anchors: vec![],
+                },
+                ACTOR,
+                "2026-12-26T00:00:00Z",
+            )
+            .unwrap();
+        let claim = store
+            .upsert_working_claim(&UpsertWorkingClaimInput {
+                claim_id: None,
+                inquiry_id: inq_id.into(),
+                status: WorkingClaimStatus::Converged,
+                user_claim: Some("形式级数只对系数成立；实数求值需限定 |x|<1/2".into()),
+                agent_mirror: Some(Some("双方确认：形式环与实数求值域分离".into())),
+                active_probe: None,
+                probe_evidence_ref: None,
+                gap_note: Some(Some("绝对收敛证明暂记欠账".into())),
+                ink_ref: Some(Some(WorkingClaimInkRef {
+                    snapshot_id: "mathscape:ink-snapshot/c2-e2e-snap".into(),
+                    page_index: Some(0),
+                    label: Some("手稿 P1".into()),
+                })),
+                actor: "agent".into(),
+                action: "agent_converged".into(),
+                summary: Some("双向收敛".into()),
+                make_active: true,
+            })
+            .unwrap();
+        drop(store);
+
+        // 1. Agent compiles proposal linked to `origin_draft_id` with two items (theory + declaration + concept).
+        let prop = propose(
+            &fx,
+            json!({
+                "request_id": "c2-e2e-compile",
+                "rationale": "【共识编译】落地几何级数求值边界",
+                "target_object": "e.decl",
+                "serves": [inq_id],
+                "origin_draft_id": claim.claim_id,
+                "proposed_objects": [
+                    {
+                        "local_ref": "e.th",
+                        "kind": "semantic_entity",
+                        "op": "create",
+                        "payload": {
+                            "semantic_kind": "theory",
+                            "preferred_labels": [{ "lang": "zh", "label": "形式幂级数" }]
+                        }
+                    },
+                    {
+                        "local_ref": "e.decl",
+                        "kind": "semantic_entity",
+                        "op": "create",
+                        "payload": {
+                            "semantic_kind": "declaration",
+                            "home_theory": "$new:e.th",
+                            "preferred_labels": [{ "lang": "zh", "label": "1/(1-2x) 求值域" }],
+                            "plain_label": "原白话名",
+                            "declaration": {
+                                "declaration_kind": "theorem",
+                                "statement": { "text": "$\\sum_{n\\ge 0} (2x)^n = 1/(1-2x)$ for $|x|<1/2$" }
+                            }
+                        }
+                    },
+                    {
+                        "local_ref": "e.extra",
+                        "kind": "semantic_entity",
+                        "op": "create",
+                        "payload": {
+                            "semantic_kind": "concept",
+                            "home_theory": "$new:e.th",
+                            "preferred_labels": [{ "lang": "zh", "label": "收敛半径" }]
+                        }
+                    }
+                ]
+            }),
+        );
+        assert_eq!(prop["status"], "staged", "{prop}");
+        let cs_id = prop["change_set_id"].as_str().unwrap().to_owned();
+        let e_decl_id = staged_id(&prop, "e.decl");
+        let e_th_id = staged_id(&prop, "e.th");
+        let e_extra_id = staged_id(&prop, "e.extra");
+
+        // 2. Desktop review queue surfaces `origin_draft` provenance on the pending proposal.
+        let queue = list_queue(&fx.root, INV, mathscape_domain::DisplayLang::Zh).unwrap();
+        let pending_view = queue
+            .items
+            .iter()
+            .find(|item| item.change_set_id == cs_id)
+            .expect("proposal in queue");
+        assert_eq!(
+            pending_view.origin_draft.as_ref().unwrap().claim_id,
+            claim.claim_id
+        );
+
+        // 3. Learner directly amends a SUBSTANTIVE field (`declaration.statement`) on `e.decl`
+        //    and previews: `substantive_changed` is true.
+        let mut edited_decl = prop["staged_ids"]
+            .as_object()
+            .map(|_| {
+                pending_view.proposal["proposed_objects"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|o| o["local_ref"] == "e.decl")
+                    .unwrap()
+                    .clone()
+            })
+            .unwrap();
+        edited_decl["payload"]["declaration"]["statement"]["text"] =
+            json!("$\\sum_{n\\ge 0} (2x)^n = 1/(1-2x)$ for $x \\ne 1/2$");
+        let sel_v1 = ChangeSetSelection {
+            change_set_id: cs_id.clone(),
+            version: 1,
+            proposal_fingerprint: pending_view.proposal_fingerprint.clone(),
+        };
+        let prev = preview_amend_item(
+            &fx.root,
+            INV,
+            sel_v1.clone(),
+            "e.decl".into(),
+            edited_decl.clone(),
+        )
+        .unwrap();
+        assert_eq!(prev.status, "staged");
+        assert!(prev.substantive_changed);
+        let am_rcpt = amend_item(
+            &fx.root,
+            INV,
+            sel_v1,
+            "e.decl".into(),
+            edited_decl,
+            Some("我猜只要分母不为 0 就行".into()),
+        )
+        .unwrap();
+        assert_eq!(am_rcpt.version, 2);
+        assert!(am_rcpt.substantive_changed);
+
+        // 4. Learner partially accepts ONLY `e.decl` (+ required `e.th`), leaving `e.extra` split to v3.
+        let sel_v2 = ChangeSetSelection {
+            change_set_id: cs_id.clone(),
+            version: 2,
+            proposal_fingerprint: am_rcpt.proposal_fingerprint.clone(),
+        };
+        let item_plan = plan_items(&fx.root, INV, sel_v2.clone(), vec!["e.decl".into()]).unwrap();
+        let item_rcpt = accept_items(
+            &fx.root,
+            INV,
+            sel_v2,
+            vec!["e.decl".into()],
+            item_plan.base_commit,
+            item_plan.plan_fingerprint,
+        )
+        .unwrap();
+        assert_eq!(item_rcpt.split_version, Some(3));
+        let decl_rev = item_rcpt
+            .receipt
+            .objects
+            .iter()
+            .find(|o| o.object_id == e_decl_id)
+            .unwrap()
+            .current_revision
+            .clone();
+
+        // WorkingClaim promoted atomically with `e.th` + `e.decl` (NOT `e.extra` yet),
+        // and split v3 preserves `origin_draft` provenance!
+        let store = open_store(&fx.root).unwrap();
+        let promoted = store.get_working_claim(&claim.claim_id).unwrap().unwrap();
+        assert_eq!(promoted.status, WorkingClaimStatus::Promoted);
+        assert!(!promoted.is_active);
+        assert!(promoted.promoted_object_ids.contains(&e_th_id));
+        assert!(promoted.promoted_object_ids.contains(&e_decl_id));
+        assert!(!promoted.promoted_object_ids.contains(&e_extra_id));
+
+        let queue_after_split =
+            list_queue(&fx.root, INV, mathscape_domain::DisplayLang::Zh).unwrap();
+        let split_view = queue_after_split
+            .items
+            .iter()
+            .find(|item| item.change_set_id == cs_id && item.version == 3)
+            .expect("split v3 staged");
+        assert_eq!(
+            split_view.origin_draft.as_ref().unwrap().claim_id,
+            claim.claim_id
+        );
+
+        // 5. `e.decl` is marked `pending_agent_review` and surfaced once in `mathscape.review_delta`.
+        let state_dir = fx.root.join("review-delta-c2");
+        let (note, cursor) =
+            crate::review_delta::build_note(&store, INV, &state_dir, "d1").expect("delta expected");
+        let json_start = note.text.find('{').expect("review_delta json payload");
+        let delta_payload: Value = serde_json::from_str(&note.text[json_start..]).unwrap();
+        let pending_reviews = delta_payload["pending_agent_reviews"]
+            .as_array()
+            .expect("pending_agent_reviews array");
+        assert_eq!(pending_reviews.len(), 1, "{delta_payload}");
+        assert_eq!(pending_reviews[0]["object_id"], json!(e_decl_id));
+        assert_eq!(pending_reviews[0]["expected_revision"], json!(decl_rev));
+        assert!(note.text.contains(&claim.claim_id), "{}", note.text);
+        crate::review_delta::save_cursor(&state_dir, "d1", &cursor);
+        assert!(crate::review_delta::build_note(&store, INV, &state_dir, "d1").is_none());
+
+        // Map ownership on `e.decl` shows `origin_draft` + `pending_agent_review`.
+        let own1 = store.map_object_ownership(&e_decl_id).unwrap().unwrap();
+        assert_eq!(own1.origin_draft.as_ref().unwrap().claim_id, claim.claim_id);
+        assert_eq!(
+            own1.agent_review.as_ref().unwrap().status,
+            REVIEW_STATUS_PENDING
+        );
+        drop(store);
+
+        // 6. Agent runs MCP `review.record_verdict(counterexample_warning)` -> attaches warning without
+        //    mutating `map_objects`; learner acknowledges "keep with warning"; later `confirmed` clears it.
+        let mcp = McpServer::new(
+            McpWorkspace::open(&fx.root)
+                .unwrap()
+                .with_round(Some("r-c2-review".into()))
+                .with_investigation(Some(INV.into())),
+        );
+        let warn_resp = mcp
+            .handle_message(json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {
+                    "name": tools::REVIEW_RECORD_VERDICT,
+                    "arguments": {
+                        "object_id": e_decl_id,
+                        "expected_revision": decl_rev,
+                        "verdict": "counterexample_warning",
+                        "counterexample_summary": "取 x = 1 时左边 1+2+4+… 发散，而右边为 -1",
+                        "evidence_ref": "mathscape:sage-receipt/c2-e2e-ce"
+                    }
+                }
+            }))
+            .unwrap();
+        assert!(!warn_resp["result"]["isError"].as_bool().unwrap_or(true));
+        assert_eq!(
+            warn_resp["result"]["structuredContent"]["review"]["status"],
+            REVIEW_STATUS_COUNTEREXAMPLE
+        );
+
+        let mut store = open_store(&fx.root).unwrap();
+        let ack = store
+            .acknowledge_object_review_warning(&e_decl_id, ACTOR)
+            .unwrap();
+        assert!(ack.user_acknowledged);
+        let own2 = store.map_object_ownership(&e_decl_id).unwrap().unwrap();
+        assert_eq!(
+            own2.agent_review.as_ref().unwrap().status,
+            REVIEW_STATUS_COUNTEREXAMPLE
+        );
+        assert!(own2.agent_review.as_ref().unwrap().user_acknowledged);
+        drop(store);
+
+        let ok_resp = mcp
+            .handle_message(json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {
+                    "name": tools::REVIEW_RECORD_VERDICT,
+                    "arguments": {
+                        "object_id": e_decl_id,
+                        "expected_revision": decl_rev,
+                        "verdict": "confirmed",
+                        "note": "改回严格收敛域后通过复核"
+                    }
+                }
+            }))
+            .unwrap();
+        assert!(!ok_resp["result"]["isError"].as_bool().unwrap_or(true));
+        let store = open_store(&fx.root).unwrap();
+        let own3 = store.map_object_ownership(&e_decl_id).unwrap().unwrap();
+        assert_eq!(
+            own3.agent_review.as_ref().unwrap().status,
+            REVIEW_STATUS_CONFIRMED
+        );
     }
 }
