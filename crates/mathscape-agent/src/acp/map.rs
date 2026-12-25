@@ -6,8 +6,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     AgentBackend, AgentEvent, CallId, Cancel, CancelRequester, ErrorCode, ErrorEvent, EventPayload,
-    RoundId, ToolCall, ToolResult, ToolResultStatus, TurnEnd, TurnId, TurnOutcome, TurnStart,
-    Usage,
+    RoundId, TextDelta, ToolCall, ToolResult, ToolResultStatus, TurnEnd, TurnId, TurnOutcome,
+    TurnStart, Usage,
 };
 
 struct Call {
@@ -25,6 +25,7 @@ pub(crate) struct Mapper {
     calls: HashMap<String, Call>,
     finished: HashSet<String>,
     pub(crate) text: String,
+    pending_delta: String,
     pub(crate) saw_tool: bool,
     cancelling: Option<CancelRequester>,
 }
@@ -47,6 +48,7 @@ impl Mapper {
             calls: HashMap::new(),
             finished: HashSet::new(),
             text: String::new(),
+            pending_delta: String::new(),
             saw_tool: false,
             cancelling: None,
         }
@@ -71,16 +73,25 @@ impl Mapper {
         }))
     }
 
+    pub(crate) fn take_text_delta(&mut self) -> Option<TextDelta> {
+        if self.pending_delta.is_empty() {
+            return None;
+        }
+        Some(TextDelta {
+            delta: std::mem::take(&mut self.pending_delta),
+            reset: false,
+        })
+    }
+
     pub(crate) fn update(&mut self, update: &Value) -> Vec<AgentEvent> {
         let kind = update["sessionUpdate"].as_str().unwrap_or("");
         if kind == "agent_message_chunk" {
-            if update.pointer("/content/type").and_then(Value::as_str) == Some("text") {
-                self.text.push_str(
-                    update
-                        .pointer("/content/text")
-                        .and_then(Value::as_str)
-                        .unwrap_or(""),
-                );
+            if update.pointer("/content/type").and_then(Value::as_str) == Some("text")
+                && let Some(chunk) = update.pointer("/content/text").and_then(Value::as_str)
+                && !chunk.is_empty()
+            {
+                self.text.push_str(chunk);
+                self.pending_delta.push_str(chunk);
             }
             return Vec::new();
         }

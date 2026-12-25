@@ -162,6 +162,15 @@ pub enum DialogueUpdate {
         sandbox_session_id: String,
         event: Value,
     },
+    /// Transient assistant text delta (coalesced in memory; never persisted to `events.jsonl`).
+    TextDelta {
+        sandbox_session_id: String,
+        round_id: String,
+        thread_id: String,
+        delta: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+    },
     /// A transcript line was appended (user message, agent reply, system note).
     Transcript {
         sandbox_session_id: String,
@@ -2178,9 +2187,10 @@ impl SandboxDialogueState {
             .await
             .and_then(|(round, binding, continuity)| {
                 let stream = executor.events(&round).map_err(|error| error.to_string())?;
-                Ok((round, binding, continuity, stream))
+                let text_deltas = executor.text_deltas(&round);
+                Ok((round, binding, continuity, stream, text_deltas))
             });
-        let (round, binding, continuity, mut stream) = match started {
+        let (round, binding, continuity, mut stream, mut delta_stream) = match started {
             Ok(started) => started,
             Err(error) => {
                 self.release(&session_id, None);
@@ -2274,50 +2284,130 @@ impl SandboxDialogueState {
         let pump_state_dir = review_delta_state_dir;
         let pump_review_delta_cursor = review_delta_cursor;
         tauri::async_runtime::spawn(async move {
+            const TEXT_DELTA_COALESCE: std::time::Duration = std::time::Duration::from_millis(30);
             let (session_id, round) = (pump_session, pump_round);
             let mut recording = true;
             let mut last_error: Option<String> = None;
             let mut closing: Option<(TranscriptRole, String, &'static str)> = None;
-            while let Some(event) = stream.next().await {
-                let value = serde_json::to_value(&event).unwrap_or(Value::Null);
-                if recording {
-                    let (sid, line) = (session_id.clone(), value.clone());
-                    // Refused once the session is discarded: stop writing.
-                    recording = with_home(&home, move |home| home.append_event(&sid, &line))
-                        .await
-                        .is_ok();
-                }
-                sink(DialogueUpdate::AgentEvent {
-                    sandbox_session_id: session_id.clone(),
-                    event: value,
-                });
-                match &event.payload {
-                    EventPayload::Error(error) => last_error = Some(error.message.clone()),
-                    EventPayload::TurnEnd(end) => {
-                        closing = Some(match end.outcome {
-                            TurnOutcome::Completed => (
-                                TranscriptRole::Agent,
-                                executor
-                                    .final_text(&round)
-                                    .filter(|text| !text.trim().is_empty())
-                                    .unwrap_or_else(|| "（本轮没有可见回复文本）".into()),
-                                "completed",
-                            ),
-                            TurnOutcome::Cancelled => {
-                                (TranscriptRole::System, "本轮已取消。".into(), "cancelled")
-                            }
-                            TurnOutcome::Failed => (
-                                TranscriptRole::System,
-                                format!(
-                                    "本轮失败：{}",
-                                    last_error.clone().unwrap_or_else(|| "未知错误".into())
-                                ),
-                                "failed",
-                            ),
+            let mut pending_delta = String::new();
+            let mut pending_reset = false;
+            let mut flush_deadline: Option<tokio::time::Instant> = None;
+            let flush_delta =
+                |pending_delta: &mut String,
+                 pending_reset: &mut bool,
+                 flush_deadline: &mut Option<tokio::time::Instant>| {
+                    *flush_deadline = None;
+                    if !pending_delta.is_empty() || *pending_reset {
+                        sink(DialogueUpdate::TextDelta {
+                            sandbox_session_id: session_id.clone(),
+                            round_id: round.as_str().to_owned(),
+                            thread_id: pump_thread.clone(),
+                            delta: std::mem::take(pending_delta),
+                            reset: std::mem::take(pending_reset),
                         });
-                        break;
                     }
-                    _ => {}
+                };
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = async {
+                        match flush_deadline {
+                            Some(deadline) => tokio::time::sleep_until(deadline).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        flush_delta(&mut pending_delta, &mut pending_reset, &mut flush_deadline);
+                    }
+                    maybe_delta = async {
+                        match delta_stream.as_mut() {
+                            Some(deltas) => deltas.next().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        match maybe_delta {
+                            Some(chunk) => {
+                                if chunk.reset {
+                                    pending_delta.clear();
+                                    pending_reset = true;
+                                }
+                                pending_delta.push_str(&chunk.delta);
+                                let now = tokio::time::Instant::now();
+                                if let Some(deadline) = flush_deadline {
+                                    if now >= deadline {
+                                        flush_delta(
+                                            &mut pending_delta,
+                                            &mut pending_reset,
+                                            &mut flush_deadline,
+                                        );
+                                    }
+                                } else if !pending_delta.is_empty() || pending_reset {
+                                    flush_deadline = Some(now + TEXT_DELTA_COALESCE);
+                                }
+                            }
+                            None => {
+                                flush_delta(
+                                    &mut pending_delta,
+                                    &mut pending_reset,
+                                    &mut flush_deadline,
+                                );
+                                delta_stream = None;
+                            }
+                        }
+                    }
+                    maybe_event = stream.next() => {
+                        let Some(event) = maybe_event else {
+                            break;
+                        };
+                        let value = serde_json::to_value(&event).unwrap_or(Value::Null);
+                        if recording {
+                            let (sid, line) = (session_id.clone(), value.clone());
+                            // Refused once the session is discarded: stop writing.
+                            recording = with_home(&home, move |home| home.append_event(&sid, &line))
+                                .await
+                                .is_ok();
+                        }
+                        sink(DialogueUpdate::AgentEvent {
+                            sandbox_session_id: session_id.clone(),
+                            event: value,
+                        });
+                        match &event.payload {
+                            EventPayload::Error(error) => last_error = Some(error.message.clone()),
+                            EventPayload::TurnEnd(end) => {
+                                if end.outcome == TurnOutcome::Completed {
+                                    flush_delta(
+                                        &mut pending_delta,
+                                        &mut pending_reset,
+                                        &mut flush_deadline,
+                                    );
+                                } else {
+                                    pending_delta.clear();
+                                }
+                                closing = Some(match end.outcome {
+                                    TurnOutcome::Completed => (
+                                        TranscriptRole::Agent,
+                                        executor
+                                            .final_text(&round)
+                                            .filter(|text| !text.trim().is_empty())
+                                            .unwrap_or_else(|| "（本轮没有可见回复文本）".into()),
+                                        "completed",
+                                    ),
+                                    TurnOutcome::Cancelled => {
+                                        (TranscriptRole::System, "本轮已取消。".into(), "cancelled")
+                                    }
+                                    TurnOutcome::Failed => (
+                                        TranscriptRole::System,
+                                        format!(
+                                            "本轮失败：{}",
+                                            last_error.clone().unwrap_or_else(|| "未知错误".into())
+                                        ),
+                                        "failed",
+                                    ),
+                                });
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
                 }
             }
             let (role, text, outcome) = closing.unwrap_or_else(|| {
@@ -6390,6 +6480,58 @@ mod tests {
         assert_eq!(trashed.active_thread_id, "d2");
         assert!(trashed.threads[0].is_trashed());
         assert!(!trashed.threads[1].is_trashed());
+
+        state.close_all();
+    }
+
+    #[test]
+    fn transient_text_deltas_precede_transcript_and_never_enter_events_jsonl() {
+        let fx = fixture("pi2-text-delta");
+        let state = dialogue(&fx, &["app-server"]);
+        let (_outcome, updates) = send_and_wait(&state, &fx, "请证明正交分解存在且唯一");
+
+        let mut saw_delta = false;
+        let mut saw_agent_transcript = false;
+        let mut streamed = String::new();
+        for update in &updates {
+            match update {
+                DialogueUpdate::TextDelta {
+                    delta,
+                    reset,
+                    thread_id,
+                    ..
+                } => {
+                    assert_eq!(thread_id, "d1");
+                    assert!(
+                        !saw_agent_transcript,
+                        "TextDelta must never arrive after canonical Transcript"
+                    );
+                    saw_delta = true;
+                    if *reset {
+                        streamed.clear();
+                    }
+                    streamed.push_str(delta);
+                }
+                DialogueUpdate::Transcript { entry, .. } if entry.role == TranscriptRole::Agent => {
+                    saw_agent_transcript = true;
+                    assert_eq!(entry.text, "请证明正交分解存在且唯一");
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_delta, "expected at least one transient TextDelta");
+        assert!(saw_agent_transcript, "expected canonical agent Transcript");
+        assert_eq!(streamed, "请证明正交分解存在且唯一");
+
+        // Persisted events.jsonl must stay strictly valid `agent_events v0` (no text_delta lines).
+        let persisted = fx.home.lock().unwrap().read_events(&fx.session_id).unwrap();
+        assert!(!persisted.is_empty());
+        for raw in &persisted {
+            let line = serde_json::to_string(raw).unwrap();
+            let parsed = mathscape_agent::from_jsonl_line(&line)
+                .expect("every persisted event must remain valid agent_events v0");
+            assert_ne!(parsed.type_name(), "text_delta");
+        }
 
         state.close_all();
     }

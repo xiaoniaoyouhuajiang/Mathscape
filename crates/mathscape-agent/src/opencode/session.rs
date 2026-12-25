@@ -15,7 +15,7 @@ use crate::codex::session::{EventBus, absolute_path};
 use crate::{
     AgentBackend, AgentError, AgentEvent, AgentExecutor, AgentModel, ApprovalHandler, Capability,
     CapabilityProbe, CommandRunner, ErrorCode, LoadThread, PolicyApprovals, Prompt, RoundId,
-    SessionSpec, SystemCommandRunner, ThreadBinding, probe_program,
+    SessionSpec, SystemCommandRunner, TextDelta, ThreadBinding, probe_program,
 };
 
 pub(crate) fn error(message: impl Into<String>) -> AgentError {
@@ -342,6 +342,14 @@ impl AgentExecutor for OpenCodeExecutor {
             .get(round)
             .map(|s| s.bus.subscribe())
             .ok_or_else(|| AgentError::UnknownRound(round.clone()))
+    }
+    fn text_deltas(&self, round: &RoundId) -> Option<BoxStream<'static, TextDelta>> {
+        self.shared
+            .rounds
+            .lock()
+            .expect("opencode rounds")
+            .get(round)
+            .map(|s| s.bus.subscribe_text_deltas())
     }
     fn cancel(&self, round: &RoundId) -> BoxFuture<'_, Result<(), AgentError>> {
         let result = (|| {

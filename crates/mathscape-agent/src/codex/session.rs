@@ -21,7 +21,7 @@ use super::host::{HostCommand, HostHandle, PromptJob, spawn_host};
 use crate::{
     AgentBackend, AgentError, AgentEvent, AgentExecutor, ApprovalHandler, Capability,
     CapabilityProbe, CommandRunner, ContextNote, ErrorCode, HarnessContext, LoadThread,
-    PolicyApprovals, Prompt, RoundId, SessionSpec, SystemCommandRunner, ThreadBinding,
+    PolicyApprovals, Prompt, RoundId, SessionSpec, SystemCommandRunner, TextDelta, ThreadBinding,
     probe_program,
 };
 
@@ -383,6 +383,13 @@ impl AgentExecutor for CodexExecutor {
             .get(round_id)
             .ok_or_else(|| AgentError::UnknownRound(round_id.clone()))?;
         Ok(slot.bus.subscribe())
+    }
+
+    fn text_deltas(&self, round_id: &RoundId) -> Option<BoxStream<'static, TextDelta>> {
+        let rounds = self.shared.rounds.lock().expect("codex rounds");
+        rounds
+            .get(round_id)
+            .map(|slot| slot.bus.subscribe_text_deltas())
     }
 
     fn cancel(&self, round_id: &RoundId) -> BoxFuture<'_, Result<(), AgentError>> {
@@ -845,6 +852,8 @@ struct BusInner {
     events: Vec<AgentEvent>,
     final_text: Option<String>,
     senders: Vec<futures_mpsc::UnboundedSender<AgentEvent>>,
+    text_buffer: String,
+    text_senders: Vec<futures_mpsc::UnboundedSender<TextDelta>>,
     finished: bool,
 }
 
@@ -859,6 +868,8 @@ impl EventBus {
                 events: Vec::new(),
                 final_text: None,
                 senders: Vec::new(),
+                text_buffer: String::new(),
+                text_senders: Vec::new(),
                 finished: false,
             }),
         }
@@ -881,6 +892,23 @@ impl EventBus {
             .retain(|sender| sender.unbounded_send(event.clone()).is_ok());
     }
 
+    pub(crate) fn publish_text_delta(&self, chunk: TextDelta) {
+        let mut guard = self.inner.lock().expect("event bus");
+        if guard.finished {
+            return;
+        }
+        if !chunk.reset && chunk.delta.is_empty() {
+            return;
+        }
+        if chunk.reset {
+            guard.text_buffer.clear();
+        }
+        guard.text_buffer.push_str(&chunk.delta);
+        guard
+            .text_senders
+            .retain(|sender| sender.unbounded_send(chunk.clone()).is_ok());
+    }
+
     pub(crate) fn set_final_text(&self, text: Option<String>) {
         self.inner.lock().expect("event bus").final_text = text;
     }
@@ -893,6 +921,7 @@ impl EventBus {
         let mut guard = self.inner.lock().expect("event bus");
         guard.finished = true;
         guard.senders.clear();
+        guard.text_senders.clear();
     }
 
     pub(crate) fn subscribe(&self) -> BoxStream<'static, AgentEvent> {
@@ -905,6 +934,25 @@ impl EventBus {
             guard.events.clone()
         };
         Box::pin(futures::stream::iter(snapshot).chain(receiver))
+    }
+
+    pub(crate) fn subscribe_text_deltas(&self) -> BoxStream<'static, TextDelta> {
+        let (sender, receiver) = futures_mpsc::unbounded();
+        let initial = {
+            let mut guard = self.inner.lock().expect("event bus");
+            if !guard.finished {
+                guard.text_senders.push(sender);
+            }
+            if guard.text_buffer.is_empty() {
+                None
+            } else {
+                Some(TextDelta {
+                    delta: guard.text_buffer.clone(),
+                    reset: true,
+                })
+            }
+        };
+        Box::pin(futures::stream::iter(initial).chain(receiver))
     }
 }
 

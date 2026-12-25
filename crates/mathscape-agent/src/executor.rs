@@ -261,6 +261,19 @@ pub enum AgentError {
     },
 }
 
+/// One transient assistant text update during a live turn.
+///
+/// Never persisted to `events.jsonl` (`agent_events v0` stays untouched).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TextDelta {
+    /// Newly arrived assistant text fragment.
+    pub delta: String,
+    /// When `true`, clears any prior streamed text for this round before
+    /// appending `delta` (for example when a harness starts a new assistant
+    /// message after tool calls).
+    pub reset: bool,
+}
+
 /// Object-safe so Desktop can hold `Box<dyn AgentExecutor>` per backend.
 pub trait AgentExecutor: Send + Sync {
     fn backend(&self) -> AgentBackend;
@@ -344,6 +357,14 @@ pub trait AgentExecutor: Send + Sync {
 
     /// Event stream for a round, in `seq` order (`agent_events v0`).
     fn events(&self, round_id: &RoundId) -> Result<BoxStream<'static, AgentEvent>, AgentError>;
+
+    /// Transient in-memory assistant text deltas for live streaming UI.
+    ///
+    /// Never written to `events.jsonl`. Adapters that do not stream partial
+    /// assistant text return `None` (the default).
+    fn text_deltas(&self, _round_id: &RoundId) -> Option<BoxStream<'static, TextDelta>> {
+        None
+    }
 
     /// Requests cancellation; the stream reports `cancel(ack=false)` then
     /// `cancel(ack=true)` and `turn_end(cancelled)`.

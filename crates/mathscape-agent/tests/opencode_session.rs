@@ -146,7 +146,13 @@ fn roundtrip_mcp_mapping_usage_text_and_metadata_cache() {
         harness: env.spec().harness,
     }))
     .unwrap();
+    let delta_stream = executor.text_deltas(&round).expect("opencode text_deltas");
     let events = collect(&executor, &round);
+    let streamed: String = block_on(async move {
+        let chunks: Vec<_> = delta_stream.collect().await;
+        chunks.into_iter().map(|c| c.delta).collect()
+    });
+    assert_eq!(streamed, "fixture reply");
     assert_eq!(outcome(&events), TurnOutcome::Completed);
     assert!(events.iter().all(|e| e.backend == AgentBackend::OpenCode));
     let calls: Vec<_> = events

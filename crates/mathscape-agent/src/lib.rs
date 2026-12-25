@@ -40,7 +40,7 @@ pub use event::{
 pub use executor::{
     AgentEffort, AgentError, AgentExecutor, AgentModel, ApprovalDecision, ApprovalHandler,
     ApprovalRequest, ContextNote, HarnessContext, LoadThread, PolicyApprovals, Prompt, SessionSpec,
-    StartRoundRequest, ThreadBinding, ThreadContinuity, UnimplementedExecutor,
+    StartRoundRequest, TextDelta, ThreadBinding, ThreadContinuity, UnimplementedExecutor,
 };
 pub use fake::{FakeBackend, scripted_round};
 pub use id::{CallId, IdError, RoundId, TurnId};

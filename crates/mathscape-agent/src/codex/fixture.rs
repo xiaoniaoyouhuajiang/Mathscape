@@ -500,6 +500,29 @@ fn emit_script(
     } else {
         user_text
     };
+    let split = text
+        .char_indices()
+        .nth(text.chars().count() / 2)
+        .map(|(i, _)| i);
+    if let Some(mid) = split.filter(|&i| i > 0 && i < text.len()) {
+        for part in [&text[..mid], &text[mid..]] {
+            write_json(
+                writer,
+                &json!({
+                    "method": "item/agentMessage/delta",
+                    "params": { "threadId": thread_id, "turnId": turn_id, "itemId": "msg_1", "delta": part }
+                }),
+            )?;
+        }
+    } else {
+        write_json(
+            writer,
+            &json!({
+                "method": "item/agentMessage/delta",
+                "params": { "threadId": thread_id, "turnId": turn_id, "itemId": "msg_1", "delta": text }
+            }),
+        )?;
+    }
     write_json(
         writer,
         &json!({
