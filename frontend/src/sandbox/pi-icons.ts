@@ -40,7 +40,14 @@ export type PiIconName =
   | "step-approval"
   | "step-error"
   | "step-mcp"
-  | "step-tool";
+  | "step-tool"
+  | "outline"
+  | "annotate"
+  | "arrow-up"
+  | "arrow-down"
+  | "return-anchor"
+  | "pause"
+  | "slash";
 
 const PATHS: Record<PiIconName, readonly string[]> = {
   threads: [
@@ -181,6 +188,37 @@ const PATHS: Record<PiIconName, readonly string[]> = {
   ],
   "step-tool": [
     "M11.7 4.4a3 3 0 0 0-3.7 3.7L4.4 11.7a1.2 1.2 0 1 0 1.7 1.7l3.6-3.6a3 3 0 0 0 3.7-3.7l-1.5 1.5-1.7-1.7 1.5-1.5Z",
+  ],
+  outline: [
+    "M4 5.25h10",
+    "M6.5 9h7.5",
+    "M6.5 12.75h7.5",
+    "M4 9h.01",
+    "M4 12.75h.01",
+  ],
+  annotate: [
+    "M4.25 4.25h9.5a1 1 0 0 1 1 1v5.75a1 1 0 0 1-1 1H8.25L5.25 14.25V12h-1a1 1 0 0 1-1-1V5.25a1 1 0 0 1 1-1Z",
+    "M9 6.5v3.25",
+    "M7.375 8.125h3.25",
+  ],
+  "arrow-up": [
+    "M9 13.25V4.75",
+    "M5.5 8.25 9 4.75l3.5 3.5",
+  ],
+  "arrow-down": [
+    "M9 4.75v8.5",
+    "M5.5 9.75 9 13.25l3.5-3.5",
+  ],
+  "return-anchor": [
+    "M6.75 5.25 3.75 8.25l3 3",
+    "M4.25 8.25h6.5a3.25 3.25 0 1 1 0 6.5H8",
+  ],
+  pause: [
+    "M6.5 4.75v8.5",
+    "M11.5 4.75v8.5",
+  ],
+  slash: [
+    "M11.5 3.75 6.5 14.25",
   ],
 };
 
