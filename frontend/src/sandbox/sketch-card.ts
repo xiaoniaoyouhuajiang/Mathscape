@@ -73,10 +73,12 @@ export interface RenderSketchCardOptions {
 
 const persistedCollapsed = new Map<string, boolean>();
 const persistedHeight = new Map<string, number>();
+const persistedStepIndex = new Map<string, number>();
 
 export function resetSketchCardStates(): void {
   persistedCollapsed.clear();
   persistedHeight.clear();
+  persistedStepIndex.clear();
   activeBridges.clear();
   globalBridgeWired = false;
 }
@@ -601,14 +603,16 @@ math {
 }
 `;
 
-function buildSketchRuntimeScript(enableKatex: boolean): string {
+function buildSketchRuntimeScript(enableKatex: boolean, initialStepIndex = 0): string {
   // Runs strictly inside the zero-privilege opaque-origin iframe (`sandbox="allow-scripts"`).
   // Provides `window.ms.tex`, `window.ms.stepper`, auto-renders `[data-tex]`/`[data-tex-block]`,
   // syncs live theme tokens, reports clamped height via ResizeObserver, and forwards runtime errors to host.
   const playLabel = JSON.stringify(t("sandbox.sketch.play"));
   const pauseLabel = JSON.stringify(t("sandbox.sketch.pause"));
+  const safeInitialStep = Number.isInteger(initialStepIndex) && initialStepIndex > 0 ? initialStepIndex : 0;
   return `(function(){
   var katexOn = ${enableKatex ? "true" : "false"};
+  var INITIAL_STEP = ${safeInitialStep};
   var PLAY_LABEL = ${playLabel};
   var PAUSE_LABEL = ${pauseLabel};
   var seq = 1;
@@ -767,13 +771,14 @@ function buildSketchRuntimeScript(enableKatex: boolean): string {
         if (cur.caption) captionEl.appendChild(document.createTextNode(cur.caption));
       }
     }
-    function go(nextIdx){
+    function go(nextIdx, silent){
       if (!steps.length) return;
       idx = ((nextIdx % steps.length) + steps.length) % steps.length;
       syncUi();
       try { onStep(idx, steps[idx]); } catch(err) {
         post({ type: "ms:error", message: err && err.message ? String(err.message) : String(err) });
       }
+      if (!silent) post({ type: "ms:stepper", index: idx });
       scheduleResize();
     }
     function next(){
@@ -792,7 +797,8 @@ function buildSketchRuntimeScript(enableKatex: boolean): string {
       syncUi();
     }
     function toggle(){ if (timer) pause(); else play(); }
-    go(0);
+    var startIdx = (typeof INITIAL_STEP === "number" && INITIAL_STEP >= 0 && INITIAL_STEP < steps.length) ? INITIAL_STEP : 0;
+    go(startIdx, true);
     var reduceMotion = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (cfg.autoPlay && !reduceMotion) play();
     return {
@@ -834,7 +840,7 @@ function buildSketchRuntimeScript(enableKatex: boolean): string {
  * Builds the strict zero-network, theme-synced `srcdoc` document for a validated
  * `StoredMathSketch`. Exported for direct security & CSP unit testing.
  */
-export function buildSketchSrcdoc(spec: SketchSpec): string {
+export function buildSketchSrcdoc(spec: SketchSpec, initialStepIndex = 0): string {
   const snapshot = readHostThemeSnapshot();
   const varLines = Object.entries(snapshot.vars)
     .map(([k, v]) => `  ${k}: ${v};`)
@@ -856,7 +862,7 @@ ${varLines}
 ${SKETCH_KIT_CSS}
 </style>
 <script>
-${buildSketchRuntimeScript(enableKatex)}
+${buildSketchRuntimeScript(enableKatex, initialStepIndex)}
 </script>
 </head>
 <body>
@@ -877,6 +883,7 @@ interface FrameBridge {
   minHeight: number;
   maxHeight: number;
   onHeight: (height: number) => void;
+  onStepChange?: (index: number) => void;
   onError: (message: string, line?: number) => void;
 }
 
@@ -955,6 +962,11 @@ function ensureGlobalBridge(): void {
         Math.min(matched.maxHeight, Math.ceil(rawH)),
       );
       matched.onHeight(clamped);
+    } else if (data.type === "ms:stepper") {
+      const rawIdx = typeof data.index === "number" ? data.index : Number(data.index);
+      if (Number.isInteger(rawIdx) && rawIdx >= 0) {
+        matched.onStepChange?.(rawIdx);
+      }
     } else if (data.type === "ms:error") {
       const rawMsg = typeof data.message === "string" ? data.message.trim() : "";
       const msg = rawMsg.slice(0, 280) || "Unknown runtime error";
@@ -1166,7 +1178,8 @@ export function renderSketchCard(
   const initialHeight =
     persistedHeight.get(heightKey) ?? (mode === "lab" ? 440 : 280);
   iframe.style.height = `${Math.max(minHeight, Math.min(maxHeight, initialHeight))}px`;
-  iframe.srcdoc = buildSketchSrcdoc(spec);
+  const savedStep = persistedStepIndex.get(sketch.sketch_id) ?? 0;
+  iframe.srcdoc = buildSketchSrcdoc(spec, savedStep);
   stage.append(iframe);
   root.append(stage);
 
@@ -1178,6 +1191,9 @@ export function renderSketchCard(
     onHeight: (h) => {
       persistedHeight.set(heightKey, h);
       iframe.style.height = `${h}px`;
+    },
+    onStepChange: (index) => {
+      persistedStepIndex.set(sketch.sketch_id, index);
     },
     onError: (message, line) => {
       lastErrorMessage = line ? `line ${line}: ${message}` : message;

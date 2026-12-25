@@ -309,6 +309,12 @@ export interface RenderSageCardOptions {
 /**
  * Renders a KaTeX computational probe receipt card for Xiao-Pi's dialogue stream.
  */
+const persistedSageOpen = new Map<string, boolean>();
+
+export function resetSageCardStates(): void {
+  persistedSageOpen.clear();
+}
+
 export function renderSageReceiptCard(
   receipt: SageProbeReceipt,
   options: RenderSageCardOptions = {},
@@ -461,7 +467,11 @@ export function renderSageReceiptCard(
 
   const details = el("details", `sandbox-sage-card is-collapsible tone-${tone}`);
   details.dataset.receiptId = receipt.receipt_id;
-  if (options.defaultOpen) details.open = true;
+  const savedOpen = persistedSageOpen.get(receipt.receipt_id);
+  if (savedOpen ?? options.defaultOpen) details.open = true;
+  details.addEventListener?.("toggle", () => {
+    persistedSageOpen.set(receipt.receipt_id, details.open);
+  });
 
   const summary = el("summary", "sandbox-sage-summary");
   const icon = el("span", "sandbox-sage-sigil", "Σ");

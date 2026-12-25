@@ -81,6 +81,7 @@ export interface ThreadSource {
 export function summarizeThreads(
   source: ThreadSource,
   seen: ReadonlyMap<string, string>,
+  customOrder?: readonly string[],
 ): ThreadSummary[] {
   const byId = new Map<string, ThreadSummary>();
   const order = new Map<string, number>();
@@ -170,14 +171,44 @@ export function summarizeThreads(
     else if (row.unread) row.state = "unread";
   }
 
+  const rank = new Map<string, number>();
+  if (customOrder) {
+    customOrder.forEach((id, idx) => {
+      if (!rank.has(id)) rank.set(id, idx);
+    });
+  }
+
   return [...byId.values()].sort((a, b) => {
     if (a.trashed !== b.trashed) return a.trashed ? 1 : -1;
     if (!a.trashed && a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    if (!a.trashed && rank.size > 0) {
+      const ra = rank.get(a.id);
+      const rb = rank.get(b.id);
+      if (ra !== undefined && rb !== undefined && ra !== rb) return ra - rb;
+      if (ra === undefined && rb !== undefined) return -1;
+      if (ra !== undefined && rb === undefined) return 1;
+    }
     const ta = Date.parse(a.trashed ? a.trashedAt || a.timestamp : a.timestamp) || 0;
     const tb = Date.parse(b.trashed ? b.trashedAt || b.timestamp : b.timestamp) || 0;
     if (tb !== ta) return tb - ta;
     return (order.get(b.id) ?? 0) - (order.get(a.id) ?? 0);
   });
+}
+
+/** Moves `fromId` to `toIndex` within `ids`, returning a fresh ordered array. */
+export function reorderThreadIds(
+  ids: readonly string[],
+  fromId: string,
+  toIndex: number,
+): string[] {
+  const fromIdx = ids.indexOf(fromId);
+  if (fromIdx < 0) return [...ids];
+  const clamped = Math.max(0, Math.min(toIndex, ids.length - 1));
+  if (clamped === fromIdx) return [...ids];
+  const next = [...ids];
+  next.splice(fromIdx, 1);
+  next.splice(clamped, 0, fromId);
+  return next;
 }
 
 export function threadMatches(row: ThreadSummary, query: string): boolean {
@@ -474,6 +505,75 @@ export class ThreadScrolls {
     if (!this.key) return;
     try {
       localStorage.setItem(this.key, JSON.stringify(Object.fromEntries(this.anchors)));
+    } catch {
+      /* in-memory only */
+    }
+  }
+}
+
+/**
+ * Per-session user-dragged conversation order scoped by `[workspace, session]`.
+ * Stores thread IDs only — never message text.
+ */
+export class ThreadOrder {
+  private ids: string[] = [];
+  private key = "";
+
+  bind(workspace: string, session: string): void {
+    const key = scopedStorageKey("order", workspace, session);
+    if (this.key === key) return;
+    this.key = key;
+    this.ids = [];
+    try {
+      const saved = localStorage.getItem(key);
+      if (!saved) return;
+      const data: unknown = JSON.parse(saved);
+      if (Array.isArray(data)) {
+        const seen = new Set<string>();
+        for (const raw of data) {
+          if (typeof raw === "string" && raw && !seen.has(raw)) {
+            seen.add(raw);
+            this.ids.push(raw);
+          }
+        }
+      }
+    } catch {
+      /* Storage is optional. */
+    }
+  }
+
+  list(): readonly string[] {
+    return this.ids;
+  }
+
+  /**
+   * Merges a newly reordered slice (`orderedGroupIds`) back into the saved
+   * order while preserving IDs from other scopes (e.g. archived/pinned).
+   */
+  applyOrder(allCurrentIds: readonly string[], orderedVisibleIds: readonly string[]): void {
+    const visibleSet = new Set(orderedVisibleIds);
+    const merged: string[] = [];
+    const seen = new Set<string>();
+    let visCursor = 0;
+    for (const id of allCurrentIds) {
+      const pick = visibleSet.has(id) ? orderedVisibleIds[visCursor++] : id;
+      if (pick && !seen.has(pick)) {
+        seen.add(pick);
+        merged.push(pick);
+      }
+    }
+    while (visCursor < orderedVisibleIds.length) {
+      const pick = orderedVisibleIds[visCursor++];
+      if (pick && !seen.has(pick)) {
+        seen.add(pick);
+        merged.push(pick);
+      }
+    }
+    this.ids = merged;
+    if (!this.key) return;
+    try {
+      if (this.ids.length === 0) localStorage.removeItem(this.key);
+      else localStorage.setItem(this.key, JSON.stringify(this.ids));
     } catch {
       /* in-memory only */
     }

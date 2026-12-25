@@ -45,6 +45,7 @@ import {
   summarizeThreads,
   threadLabel,
   ThreadDrafts,
+  ThreadOrder,
   ThreadReads,
   ThreadScrolls,
   type ThreadRef,
@@ -85,6 +86,7 @@ import type { SceneDraft, SceneResolve, ToolScene } from "./scene/types";
 import {
   clampSidebarWidth,
   effectiveDockMode,
+  maxSidebarWidth,
   parseDockMode,
   parseSidebarWidth,
   type DockMode,
@@ -365,6 +367,7 @@ export class SandboxDialogueDock {
   private readonly reads = new ThreadReads();
   private readonly drafts = new ThreadDrafts();
   private readonly scrolls = new ThreadScrolls();
+  private readonly threadOrder = new ThreadOrder();
   private readonly scrollSteady: ScrollSteady;
   private readonly messageList: DialogueMessageList;
   private readonly liveText = new Map<string, string>();
@@ -716,8 +719,7 @@ export class SandboxDialogueDock {
     const backToActive = el("button", "sandbox-btn sandbox-btn-quiet", t("sandbox.thread.backToActive"));
     backToActive.type = "button";
     backToActive.onclick = () => {
-      this.viewThreadId = this.activeThreadId;
-      this.renderAll();
+      this.showThread(this.activeThreadId, false);
       this.input.focus();
     };
     readonlyActions.append(this.activateThreadButton, backToActive);
@@ -776,6 +778,9 @@ export class SandboxDialogueDock {
       onView: (id, jump) => this.showThread(id, jump),
       onMutate: (id, patch) => this.mutateThread(id, patch),
       onVisibility: () => this.scheduleRead(),
+      onReorder: (orderedVisibleIds) => this.reorderThreads(orderedVisibleIds),
+      canRequestPinWidth: () => this.canWidenForPinnedRail(),
+      onRequestPinWidth: () => this.widenForPinnedRail(),
     });
     this.threadRow.prepend(this.threadList.trigger);
     heading.prepend(this.threadList.signal, this.threadList.caption);
@@ -846,9 +851,56 @@ export class SandboxDialogueDock {
     this.reads.bind(this.workspaceScope, sessionId);
     this.drafts.bind(this.workspaceScope, sessionId);
     this.scrolls.bind(this.workspaceScope, sessionId);
+    this.threadOrder.bind(this.workspaceScope, sessionId);
     if (!this.composerThreadId) {
       this.bindComposerDraft(this.activeThreadId, true);
     }
+  }
+
+  private canWidenForPinnedRail(): boolean {
+    if (this.effectiveMode() === "sidebar") {
+      return maxSidebarWidth(window.innerWidth) >= 740;
+    }
+    return maxWidth() >= 740;
+  }
+
+  private widenForPinnedRail(): boolean {
+    if (this.root.clientWidth >= 740) return true;
+    if (this.effectiveMode() === "sidebar") {
+      if (maxSidebarWidth(window.innerWidth) < 740) return false;
+      this.sidebarWidth = clampSidebarWidth(Math.max(this.sidebarWidth, 760), window.innerWidth);
+      this.applyGeometry();
+      writePref(DIALOGUE_SIDEBAR_WIDTH_KEY, String(this.sidebarWidth));
+      return this.root.clientWidth >= 740;
+    }
+    if (maxWidth() < 740) return false;
+    this.size = {
+      ...this.size,
+      width: clamp(Math.max(this.size.width, 760), MIN_WIDTH, maxWidth()),
+    };
+    this.applyGeometry();
+    saveSize(this.size);
+    savePos(this.pos);
+    return this.root.clientWidth >= 740;
+  }
+
+  private reorderThreads(orderedVisibleIds: string[]): void {
+    if (!this.sessionId) return;
+    const allCurrentIds = summarizeThreads(
+      {
+        threads: this.threads,
+        transcript: this.transcript,
+        questions: this.pendingQuestions,
+        active: this.activeThreadId,
+        running: !!this.activeRoundId || this.sending,
+        ink: !!this.inkRound && this.inkRound === this.activeRoundId,
+        parsing: this.parsingCalls.size > 0,
+      },
+      this.reads.seen,
+      this.threadOrder.list(),
+    ).map((row) => row.id);
+    this.threadOrder.applyOrder(allCurrentIds, orderedVisibleIds);
+    this.renderThreadPicker();
   }
 
   private saveCurrentDraft(): void {
@@ -973,9 +1025,13 @@ export class SandboxDialogueDock {
     }
     this.renderAll();
     const viewed = this.threadList.viewed;
-    if (viewed && !viewed.unread && !viewed.waiting) {
+    if (viewed) {
       this.scrollSteady.pause();
-      this.scrolls.restore(this.viewThreadId, this.log);
+      if (viewed.unread || viewed.waiting) {
+        this.log.scrollTop = this.log.scrollHeight;
+      } else {
+        this.scrolls.restore(this.viewThreadId, this.log);
+      }
       this.scrollSteady.remark();
       this.scrollSteady.resume();
     }
@@ -2126,6 +2182,9 @@ export class SandboxDialogueDock {
     if (!sessionId || this.sending || this.activeRoundId || this.switchingThread) return;
     // A thread is metadata of the session's investigation: switching threads
     // keeps proposals staged and is not a review trigger.
+    if (!this.root.hidden && this.activeTab === "dialogue") {
+      this.scrolls.capture(this.viewThreadId, this.log);
+    }
     this.saveCurrentDraft();
     this.switchingThread = true;
     this.syncControls();
@@ -2149,6 +2208,9 @@ export class SandboxDialogueDock {
     const targetThreadId = this.viewThreadId;
     if (!sessionId || targetThreadId === this.activeThreadId || this.sending || this.activeRoundId || this.switchingThread) {
       return;
+    }
+    if (!this.root.hidden && this.activeTab === "dialogue") {
+      this.scrolls.capture(this.viewThreadId, this.log);
     }
     this.saveCurrentDraft();
     this.switchingThread = true;
@@ -2463,8 +2525,8 @@ export class SandboxDialogueDock {
   private renderLog(stick = true): void {
     this.logPending = false;
     this.scheduleRead();
-    const nearBottom = this.isNearBottom();
     const threadSwitched = this.renderedThreadId !== this.viewThreadId;
+    const nearBottom = threadSwitched ? false : this.isNearBottom();
     if (threadSwitched) {
       this.renderedThreadId = this.viewThreadId;
       this.scrollSteady.pause();
@@ -2484,12 +2546,14 @@ export class SandboxDialogueDock {
       citeRevision: this.citeRevision,
     });
     if (threadSwitched) {
+      if (!this.scrolls.restore(this.viewThreadId, this.log) && stick) {
+        this.log.scrollTop = this.log.scrollHeight;
+      }
       this.scrollSteady.remark();
       this.scrollSteady.resume();
-    }
-    if (stick && nearBottom) {
+    } else if (stick && nearBottom) {
       this.log.scrollTop = this.log.scrollHeight;
-    } else if (!threadSwitched) {
+    } else {
       this.scrollSteady.settle();
     }
   }
@@ -2507,6 +2571,7 @@ export class SandboxDialogueDock {
             parsing: this.parsingCalls.size > 0,
           },
           this.reads.seen,
+          this.threadOrder.list(),
         )
       : [];
     this.threadList.update(rows, this.viewThreadId);

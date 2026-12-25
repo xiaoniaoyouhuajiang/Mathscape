@@ -528,4 +528,195 @@ test.describe("PI-2 · stable message DOM, streaming math, scroll-steady & timel
       window.appHarness.sandboxRound.holdFinish = false;
     });
   });
+
+  test("docked 420px sidebar never clips focus capsule or working claim buttons on the right edge", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1320, height: 820 });
+    await page.goto("/tests/app.html");
+    await page.getByRole("button", { name: "展开沙箱对话" }).click();
+    const dock = page.locator(".sandbox-dock");
+    await expect(dock).toHaveClass(/is-sidebar/);
+
+    // Create a long parent question + long sub-question + long working claim so both bars overflow if CSS grid breaks.
+    await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+    const panel = dock.locator(".inquiry-inline");
+    await panel
+      .locator(".inquiry-inline-text")
+      .fill("我非常好奇 https://example.com/long-url-repo 中 Astra 权重干预的完整推导过程");
+    await panel.locator(".inquiry-inline-text").press("Enter");
+    // Creating a question auto-returns to the dialogue tab; reopen inquiries to add a working claim.
+    await dock.locator(".sandbox-dock-tab[data-tab='inquiries']").click();
+
+    const row = panel.locator(".inquiry-row").first();
+    await row.locator(".inquiry-row-more").click();
+    await panel.locator(".working-claim-add-btn").click();
+    await panel
+      .locator(".working-claim-new-input")
+      .fill("从习题 10.3 第 4 题和 Astra 的方向性权重干预出发，以更具一般性的正交投影理论来解释模型行为与空间压缩结构");
+    await panel.locator(".working-claim-new-save").click();
+
+    await dock.locator(".sandbox-dock-tab[data-tab='dialogue']").click();
+    const dockBox = (await dock.boundingBox())!;
+    const capsule = dock.locator(".inquiry-focus-capsule");
+    const claimBar = dock.locator(".working-claim-bar");
+    await expect(capsule).toBeVisible();
+    await expect(claimBar).toBeVisible();
+
+    for (const loc of [
+      capsule.locator(".inquiry-focus-lens"),
+      capsule.locator(".inquiry-focus-clear"),
+      claimBar.locator(".working-claim-expand-btn"),
+    ]) {
+      const box = (await loc.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(dockBox.x + dockBox.width + 1);
+    }
+
+    // Toggle collapse and re-expand to verify the button is fully reachable inside the 420px sidebar.
+    if (await claimBar.locator(".working-claim-bar-body").isVisible()) {
+      await claimBar.locator(".working-claim-expand-btn").click();
+      await expect(claimBar.locator(".working-claim-bar-body")).toHaveCount(0);
+    }
+    await claimBar.locator(".working-claim-expand-btn").click();
+    await expect(claimBar.locator(".working-claim-bar-body")).toBeVisible();
+  });
+
+  test("switching threads preserves Math Sketch stepper index and restores scroll position back to the card", async ({
+    page,
+  }) => {
+    const dock = await openDialogue(page);
+
+    const sketchId = "mathscape:sketch/" + "9".repeat(64);
+    await page.evaluate((id) => {
+      const sketch = {
+        schema_version: "math_sketch_artifact v0",
+        sketch_id: id,
+        spec: {
+          title: "三步正交投影草图",
+          summary: "验证跨对话保留步骤与滚动位置",
+          html: `<div id="stepper-host"></div><div id="step-readout" style="height:240px">step-0</div>
+<script>
+window.ms.stepper({
+  mount: "#stepper-host",
+  steps: [
+    { title: "第一步", caption: "初始向量" },
+    { title: "第二步", caption: "投影分解" },
+    { title: "第三步", caption: "残差检验" }
+  ],
+  onStep(idx) { document.getElementById("step-readout").textContent = "step-" + idx; }
+});
+</script>`,
+          epistemic_status: "illustration",
+          caveats: ["交互式图解示意，非形式证明"],
+        },
+        diagnostics: [],
+        sage_receipt_provenance: null,
+        created_at: "2026-12-25T00:00:00Z",
+      };
+      window.appHarness.registerSketch(sketch);
+      window.appHarness.sandboxRound.replyText = "第一轮附带交互图解。";
+      window.appHarness.sandboxRound.script = [
+        {
+          id: "sk-persist",
+          tool: "sketch.propose",
+          args: { title: "三步正交投影草图" },
+          result: { structuredContent: { status: "ok", sketch }, isError: false },
+          callAt: 10,
+          resultAt: 30,
+        },
+      ];
+    }, sketchId);
+
+    await dock.locator(".sandbox-dock-input").fill("请画三步图解");
+    await dock.getByRole("button", { name: "发送" }).click();
+    const sketchFrame = dock.frameLocator(".sandbox-sketch-deck iframe").first();
+    await expect(sketchFrame.locator("#step-readout")).toHaveText("step-0");
+
+    // Add 3 long follow-up rounds so the sketch card is well above the bottom.
+    await page.evaluate(() => {
+      window.appHarness.sandboxRound.script = null;
+      window.appHarness.sandboxRound.replyText = "详细后续推导段落。".repeat(65);
+    });
+    for (let i = 1; i <= 3; i++) {
+      await dock.locator(".sandbox-dock-input").fill(`后续问题 ${i}`);
+      await dock.getByRole("button", { name: "发送" }).click();
+      await expect(dock.locator(".sandbox-line.role-agent")).toHaveCount(1 + i);
+      await expect(
+        dock.locator(".sandbox-line.role-agent").last().locator(".sandbox-turn-status"),
+      ).toHaveText("已完成");
+    }
+
+    // Scroll back up to the sketch card and advance its stepper to step 2 / 3.
+    const log = dock.locator(".sandbox-dock-log");
+    await dock.locator(".sandbox-sketch-card").first().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(50);
+    await sketchFrame.locator(".ms-step-dot").nth(1).click();
+    await expect(sketchFrame.locator("#step-readout")).toHaveText("step-1");
+    const scrollBeforeLeave = await log.evaluate((el) => el.scrollTop);
+    expect(scrollBeforeLeave).toBeLessThan(400);
+
+    // Click 「新对话」 (newThread) and then switch back to d1.
+    await dock.locator(".sandbox-dock-new-thread").click();
+    await expect(dock.locator(".pi-thread-trigger")).toHaveAttribute("data-thread-id", "d2");
+    await dock.locator(".pi-thread-trigger").click();
+    await dock.locator('.pi-thread-item[data-thread-id="d1"]').click();
+
+    // Both the scroll position AND the iframe's step index (step-1) are preserved!
+    await expect(dock.frameLocator(".sandbox-sketch-deck iframe").first().locator("#step-readout")).toHaveText("step-1");
+    const scrollAfterReturn = await log.evaluate((el) => el.scrollTop);
+    expect(Math.abs(scrollAfterReturn - scrollBeforeLeave)).toBeLessThanOrEqual(40);
+  });
+
+  test("conversation list supports drag-and-drop reordering and one-click dock-left auto-widen", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1800, height: 870 });
+    await page.goto("/tests/app.html");
+    await page.getByRole("button", { name: "展开沙箱对话" }).click();
+    const dock = page.locator(".sandbox-dock");
+    await expect(dock).toHaveClass(/is-sidebar/);
+
+    const input = dock.locator(".sandbox-dock-input");
+    await input.fill("第一条主题：正交补");
+    await input.press("Enter");
+    await expect(dock.locator(".role-agent .sandbox-turn-status")).toHaveText("已完成");
+
+    await dock.locator(".sandbox-dock-new-thread").click();
+    await input.fill("第二条主题：特征值");
+    await input.press("Enter");
+    await expect(dock.locator(".role-agent .sandbox-turn-status")).toHaveText("已完成");
+
+    await dock.locator(".sandbox-dock-new-thread").click();
+    await input.fill("第三条主题：奇异值");
+    await input.press("Enter");
+    await expect(dock.locator(".role-agent .sandbox-turn-status")).toHaveText("已完成");
+
+    await dock.locator(".pi-thread-trigger").click();
+    const list = dock.locator(".pi-threads");
+    const rowIds = () =>
+      list.locator(".pi-thread-row").evaluateAll((els) => els.map((el) => el.getAttribute("data-thread-id")));
+    await expect.poll(rowIds).toEqual(["d3", "d2", "d1"]);
+
+    // Clicking 「左侧常驻」 from default 420px docked sidebar auto-widens to >= 740px and pins the rail!
+    const pinBtn = list.locator(".pi-thread-pin");
+    await expect(pinBtn).toBeVisible();
+    await expect(pinBtn).toBeEnabled();
+    await expect(pinBtn).toContainText("左侧常驻");
+    await pinBtn.click();
+    await expect(dock).toHaveClass(/pi-threads-pinned/);
+    const dockWidthAfterPin = (await dock.boundingBox())!.width;
+    expect(dockWidthAfterPin).toBeGreaterThanOrEqual(740);
+
+    // Drag bottom thread d1 above top thread d3 using mouse pointer drag.
+    const fromBox = (await list.locator('.pi-thread-row[data-thread-id="d1"]').boundingBox())!;
+    const toBox = (await list.locator('.pi-thread-row[data-thread-id="d3"]').boundingBox())!;
+    await page.mouse.move(fromBox.x + fromBox.width / 2, fromBox.y + fromBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(toBox.x + toBox.width / 2, toBox.y + 4, { steps: 10 });
+    await page.mouse.up();
+
+    await expect.poll(rowIds).toEqual(["d1", "d3", "d2"]);
+    // Drag did not accidentally switch active viewed thread away from d3.
+    await expect(dock.locator(".pi-thread-trigger")).toHaveAttribute("data-thread-id", "d3");
+  });
 });

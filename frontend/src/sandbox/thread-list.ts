@@ -3,6 +3,7 @@ import { createPiIcon } from "./pi-icons";
 import {
   attention,
   filterThreads,
+  reorderThreadIds,
   stateText,
   type ThreadScope,
   type ThreadSummary,
@@ -20,6 +21,9 @@ export interface ThreadListCallbacks {
   onView: (id: string, jump: boolean) => void;
   onMutate: (id: string, patch: ThreadMutationPatch) => Promise<boolean>;
   onVisibility: () => void;
+  onReorder?: (orderedVisibleIds: string[]) => void;
+  canRequestPinWidth?: () => boolean;
+  onRequestPinWidth?: () => boolean;
 }
 
 /** Minimum dock width to pin the 248px thread rail while preserving >= 492px for math prose. */
@@ -87,6 +91,8 @@ export class ThreadList {
   private openMenuId: string | null = null;
   private renamingId: string | null = null;
   private lastTrashed: { id: string; title: string } | null = null;
+  private suppressClickUntil = 0;
+  private dragCleanup: (() => void) | null = null;
 
   constructor(
     private readonly dock: HTMLElement,
@@ -128,7 +134,20 @@ export class ThreadList {
     close.onclick = () => this.close();
 
     this.syncPinButton();
-    this.pin.onclick = () => this.setPinned(!this.pinned);
+    this.pin.onclick = () => {
+      if (this.pinned) {
+        this.setPinned(false);
+        return;
+      }
+      if (this.dock.clientWidth < PIN_MIN_DOCK_WIDTH) {
+        const widened = this.callbacks.onRequestPinWidth?.() ?? false;
+        if (!widened && this.dock.clientWidth < PIN_MIN_DOCK_WIDTH) {
+          this.syncPinButton();
+          return;
+        }
+      }
+      this.setPinned(true);
+    };
     head.append(span("pi-thread-heading", label), this.pin, close);
 
     this.searchWrap.className = "pi-thread-search-wrap";
@@ -156,6 +175,7 @@ export class ThreadList {
     this.undoBar.append(this.undoText, this.undoBtn);
 
     this.list.className = "pi-thread-list";
+    this.list.addEventListener("pointerdown", (event) => this.onListPointerDown(event));
     this.panel.append(head, this.searchWrap, this.scopes, this.undoBar, this.list);
 
     this.panel.addEventListener("keydown", (event) => {
@@ -231,17 +251,27 @@ export class ThreadList {
 
   private resize(): void {
     const wide = this.dock.clientWidth >= PIN_MIN_DOCK_WIDTH;
-    this.pin.hidden = !wide;
     if (!wide && this.pinned && !this.dock.hidden) this.close(false);
+    this.syncPinButton();
   }
 
   private syncPinButton(): void {
+    const wide = this.dock.clientWidth >= PIN_MIN_DOCK_WIDTH;
+    const canWiden = this.callbacks.canRequestPinWidth?.() ?? false;
+    const canPin = this.pinned || wide || canWiden;
     const text = t(this.pinned ? "sandbox.threads.unpinRail" : "sandbox.threads.pinRail");
+    const tip = this.pinned
+      ? t("sandbox.threads.unpinRailTitle")
+      : canPin
+        ? t("sandbox.threads.pinRailTitle")
+        : t("sandbox.threads.pinRailTooNarrow");
+    this.pin.hidden = false;
+    this.pin.disabled = !canPin;
     this.pin.replaceChildren(
       createPiIcon(this.pinned ? "unpin-rail" : "pin-rail"),
       span("pi-thread-pin-label", text),
     );
-    this.pin.title = text;
+    this.pin.title = tip;
     this.pin.setAttribute("aria-label", text);
     this.pin.setAttribute("aria-pressed", String(this.pinned));
   }
@@ -281,6 +311,7 @@ export class ThreadList {
   }
 
   close(focus = true): void {
+    this.dragCleanup?.();
     if (this.panel.hidden) return;
     this.panel.hidden = true;
     this.openMenuId = null;
@@ -297,7 +328,7 @@ export class ThreadList {
     const row = this.rows.find((item) => item.id === id);
     if (row?.trashed) return;
     if (!this.pinned) this.close();
-    this.callbacks.onView(id, jump || !!row?.unread || !!row?.waiting);
+    this.callbacks.onView(id, jump || !!row?.waiting);
   }
 
   private async undoTrash(): Promise<void> {
@@ -391,6 +422,14 @@ export class ThreadList {
     }
 
     const matches = filterThreads(this.rows, this.scope, this.search.value);
+    const canDragOrder =
+      Boolean(this.callbacks.onReorder) &&
+      this.scope !== "trash" &&
+      this.search.value.trim().length === 0 &&
+      !this.renamingId &&
+      !this.openMenuId;
+    const pinnedCount = matches.filter((r) => !r.trashed && r.pinned).length;
+    const regularCount = matches.filter((r) => !r.trashed && !r.pinned).length;
     const ids = new Set(matches.map((row) => row.id));
     for (const [id, el] of this.rowsMap) {
       if (!ids.has(id)) {
@@ -425,6 +464,9 @@ export class ThreadList {
       wrap.classList.toggle("is-archived", row.archived);
       wrap.classList.toggle("is-trashed", row.trashed);
       wrap.classList.toggle("has-menu", this.openMenuId === row.id);
+      const rowDraggable =
+        canDragOrder && !row.trashed && (row.pinned ? pinnedCount > 1 : regularCount > 1);
+      wrap.classList.toggle("is-draggable", rowDraggable);
 
       if (this.renamingId === row.id) {
         wrap.replaceChildren(this.buildRenameForm(row));
@@ -481,6 +523,7 @@ export class ThreadList {
     const active = row.active && !row.trashed ? t("sandbox.threads.active") : "";
     item.title = [row.label, row.title, active, state].filter(Boolean).join(" · ");
     item.onclick = () => {
+      if (Date.now() < this.suppressClickUntil) return;
       if (row.trashed) return;
       this.pick(row.id, false);
     };
@@ -608,5 +651,137 @@ export class ThreadList {
     );
 
     return menu;
+  }
+
+  private onListPointerDown(event: PointerEvent): void {
+    if (event.button !== 0 || !this.callbacks.onReorder) return;
+    if (this.scope === "trash" || this.search.value.trim() || this.renamingId || this.openMenuId) {
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest(".pi-thread-more, .pi-thread-menu, .pi-thread-restore, input, form")) {
+      return;
+    }
+    const rowEl = target.closest<HTMLElement>(".pi-thread-row[data-thread-id]");
+    const draggedId = rowEl?.dataset.threadId;
+    if (!rowEl || !draggedId || !rowEl.classList.contains("is-draggable")) return;
+
+    const matches = filterThreads(this.rows, this.scope, this.search.value);
+    const visibleIds = matches.map((row) => row.id);
+    const fromIdx = visibleIds.indexOf(draggedId);
+    if (fromIdx < 0) return;
+    const draggedPinned = matches[fromIdx].pinned;
+
+    let groupFirst = fromIdx;
+    while (groupFirst > 0 && matches[groupFirst - 1].pinned === draggedPinned) groupFirst--;
+    let groupLast = fromIdx;
+    while (groupLast < matches.length - 1 && matches[groupLast + 1].pinned === draggedPinned) {
+      groupLast++;
+    }
+    if (groupFirst === groupLast) return;
+
+    const pointerId = event.pointerId;
+    const startY = event.clientY;
+    let dragging = false;
+    let dropSlot = fromIdx;
+    let indicatorEl: HTMLElement | null = null;
+    let indicatorCls: "is-drop-before" | "is-drop-after" | null = null;
+
+    const clearIndicator = () => {
+      if (indicatorEl && indicatorCls) indicatorEl.classList.remove(indicatorCls);
+      indicatorEl = null;
+      indicatorCls = null;
+    };
+
+    const updateIndicator = (slot: number) => {
+      dropSlot = slot;
+      clearIndicator();
+      if (slot === fromIdx || slot === fromIdx + 1) return;
+      if (slot <= groupLast) {
+        const el = this.rowsMap.get(visibleIds[slot]) ?? null;
+        if (el) {
+          el.classList.add("is-drop-before");
+          indicatorEl = el;
+          indicatorCls = "is-drop-before";
+        }
+      } else {
+        const el = this.rowsMap.get(visibleIds[groupLast]) ?? null;
+        if (el) {
+          el.classList.add("is-drop-after");
+          indicatorEl = el;
+          indicatorCls = "is-drop-after";
+        }
+      }
+    };
+
+    const computeSlot = (clientY: number): number => {
+      for (let i = groupFirst; i <= groupLast; i++) {
+        const el = this.rowsMap.get(visibleIds[i]);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (clientY < rect.top + rect.height / 2) return i;
+      }
+      return groupLast + 1;
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKeydown, true);
+      clearIndicator();
+      rowEl.classList.remove("is-dragging");
+      this.list.classList.remove("is-reordering");
+      if (this.dragCleanup === cleanup) this.dragCleanup = null;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (!dragging) {
+        if (Math.abs(ev.clientY - startY) < 6) return;
+        dragging = true;
+        rowEl.classList.add("is-dragging");
+        this.list.classList.add("is-reordering");
+        window.getSelection()?.removeAllRanges();
+      }
+      const listRect = this.list.getBoundingClientRect();
+      if (ev.clientY < listRect.top + 28) this.list.scrollTop -= 8;
+      else if (ev.clientY > listRect.bottom - 28) this.list.scrollTop += 8;
+      updateIndicator(computeSlot(ev.clientY));
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const didDrag = dragging;
+      const finalSlot = dropSlot;
+      cleanup();
+      if (!didDrag) return;
+      this.suppressClickUntil = Date.now() + 260;
+      const toIndex = finalSlot > fromIdx ? finalSlot - 1 : finalSlot;
+      if (toIndex !== fromIdx) {
+        this.callbacks.onReorder?.(reorderThreadIds(visibleIds, draggedId, toIndex));
+      }
+    };
+
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (dragging) this.suppressClickUntil = Date.now() + 260;
+      cleanup();
+    };
+
+    const onKeydown = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (dragging) this.suppressClickUntil = Date.now() + 260;
+      cleanup();
+    };
+
+    this.dragCleanup?.();
+    this.dragCleanup = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKeydown, true);
   }
 }
