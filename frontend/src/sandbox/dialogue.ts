@@ -350,6 +350,24 @@ function defaultPos(size: SizePref): PosPref {
   };
 }
 
+const MAP_MUTATING_TOOLS = new Set([
+  "propose_changes",
+  "review.record_verdict",
+  "claim.upsert",
+  "curation.request",
+]);
+
+function isMapMutatingTool(toolName: string): boolean {
+  const normalized = toolName.trim();
+  if (!normalized) return false;
+  if (MAP_MUTATING_TOOLS.has(normalized)) return true;
+  // Codex/MCP clients sometimes prefix tool names (e.g. `mcp__mathscape__propose_changes`).
+  for (const name of MAP_MUTATING_TOOLS) {
+    if (normalized.endsWith(`__${name}`) || normalized.endsWith(`.${name}`)) return true;
+  }
+  return false;
+}
+
 export class SandboxDialogueDock {
   private readonly root: HTMLElement;
   private readonly title: HTMLElement;
@@ -388,6 +406,7 @@ export class SandboxDialogueDock {
   private composerHeight: number | null = null;
   private readonly liveText = new Map<string, string>();
   private readonly finishedRounds = new Set<string>();
+  private readonly roundMutatedMap = new Set<string>();
   private workspaceScope = "";
   private composerThreadId = "";
   private restoringDraft = false;
@@ -1081,6 +1100,7 @@ export class SandboxDialogueDock {
       this.parsingCalls.clear();
       this.cite?.scenes?.idle?.();
       this.finishedRounds.clear();
+      this.roundMutatedMap.clear();
       this.liveText.clear();
       this.annotations.clearAll();
       this.sendQueue.clear();
@@ -1737,6 +1757,13 @@ export class SandboxDialogueDock {
     if (typeof callId !== "string") return;
     const step = this.events.filter((item) => item.round_id === event.round_id && item.payload?.call_id === callId);
     const call = step.find((item) => item.type === "tool_call");
+    if (event.type === "tool_result") {
+      const toolName = String(call?.payload?.name ?? event.payload?.name ?? "");
+      if (isMapMutatingTool(toolName)) {
+        if (event.round_id) this.roundMutatedMap.add(event.round_id);
+        eventBus.emit("source-map-changed", { reason: `sandbox-tool:${toolName}`, preserveReader: true });
+      }
+    }
     const draft = compileToolScene(call, event.type === "tool_result" ? event : undefined, this.events.slice(0, this.events.indexOf(event)));
     const resolve = this.resolvers()(event.round_id);
     if (!draft || !resolve) return;
@@ -1861,6 +1888,10 @@ export class SandboxDialogueDock {
       case "round_finished": {
         this.finishedRounds.add(update.round_id);
         this.liveText.delete(update.round_id);
+        const mutatedMap = this.roundMutatedMap.delete(update.round_id);
+        if (mutatedMap) {
+          eventBus.emit("source-map-changed", { reason: "sandbox-round-finished", preserveReader: true });
+        }
         if (this.activeRoundId && this.activeRoundId !== update.round_id) return;
         const finishedEntry = [...this.transcript]
           .reverse()
