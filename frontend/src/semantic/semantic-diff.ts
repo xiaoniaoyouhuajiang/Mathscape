@@ -151,14 +151,14 @@ const FIELD_LABELS: Record<string, string> = {
   local_symbols: t("semantic.s3.localSymbolsHeading"),
   carrier: t("semantic.s3.carrier"),
   represented_object: t("semantic.s3.representedObject"),
-  binders: "Binders",
+  binders: t("review.amend.field.binders"),
   operations: t("semantic.s3.operationsHeading"),
   invariants_and_domain: t("semantic.s3.invariantsHeading"),
   dialect_scope: t("semantic.s3.dialectScope"),
   representation: t("semantic.s3.representationCore"),
   symbol_map: t("semantic.s3.symbolMapHeading"),
   index_and_domain_adaptations: t("semantic.s3.adaptationsHeading"),
-  uses_entities: "Uses",
+  uses_entities: t("review.amend.field.uses_entities"),
   mathematical_object: t("semantic.kind.mathematical_object"),
   proof: t("semantic.kind.proof"),
   method_pattern: t("semantic.kind.method_pattern"),
@@ -252,6 +252,20 @@ const FIELD_LABELS: Record<string, string> = {
   trust_boundary_note: t("semantic.e4.trustBoundaryNote"),
   value_notes: t("semantic.e4.valueNotes"),
 };
+
+/** Returns a human-readable field label for a raw schema field or dotted path. */
+export function fieldLabel(field: string): string {
+  const base = field.replace(/\.text$/, "");
+  const i18nKey = `review.amend.field.${base}`;
+  if (hasMessage(i18nKey)) return t(i18nKey);
+  if (field in FIELD_LABELS) return FIELD_LABELS[field];
+  if (base in FIELD_LABELS) return FIELD_LABELS[base];
+  const leaf = base.split(".").pop() ?? base;
+  const leafKey = `review.amend.field.${leaf}`;
+  if (hasMessage(leafKey)) return t(leafKey);
+  if (leaf in FIELD_LABELS) return FIELD_LABELS[leaf];
+  return field;
+}
 
 function formatBinders(binders: Json[]): string {
   if (!binders.length) return "—";
