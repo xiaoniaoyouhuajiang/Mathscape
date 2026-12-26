@@ -177,6 +177,9 @@ export class DiscoveryReviewWorkspace {
   private locked: Target | null = null;
   private lockedAnchor = 0;
   private hovering = false;
+  private listScrollTopByKey = new Map<string, number>();
+  private renderedListScrollKey: string | null = null;
+  private restoringScroll = false;
   private rawMode = false;
   private selected = new Set<string>();
   private eligible = new Set<string>();
@@ -217,6 +220,11 @@ export class DiscoveryReviewWorkspace {
     const body = el("div", "review-body");
     body.append(left, this.preview);
     host.append(this.header, body);
+    this.list.addEventListener("scroll", () => {
+      if (!this.restoringScroll && this.renderedListScrollKey) {
+        this.listScrollTopByKey.set(this.renderedListScrollKey, this.list.scrollTop);
+      }
+    }, { passive: true });
     this.returnChip.hidden = true;
     this.returnChip.append(
       button("返回审核工作区", () => this.resume(), "review-return-open"),
@@ -660,16 +668,16 @@ export class DiscoveryReviewWorkspace {
   }
 
   private hover(target: Target): void {
+    // Keep the right-hand preview calm while moving the pointer across cards;
+    // clicking (or Enter/Space) locks the preview to the chosen item.
     this.hovering = true;
     this.syncCurrent(target);
-    this.renderPreview(target, 0, true);
   }
 
   private unhover(): void {
     if (!this.hovering) return;
     this.hovering = false;
     this.syncCurrent();
-    this.renderPreview(this.locked, this.lockedAnchor);
   }
 
   private syncCurrent(target = this.locked): void {
@@ -804,10 +812,24 @@ export class DiscoveryReviewWorkspace {
     return (this.meta.proposal?.groupCount ?? 1) > 1 ? "本快照" : "";
   }
 
+  private currentListScrollKey(): string {
+    const proposal = this.meta.proposal;
+    const scope = proposal
+      ? `proposal:${proposal.changeSetId}@${proposal.version}`
+      : `run:${this.outcome?.run.run_id ?? "none"}`;
+    return `${scope}:${this.tab}`;
+  }
+
   private renderList(): void {
+    if (this.renderedListScrollKey && this.list.children.length > 0) {
+      this.listScrollTopByKey.set(this.renderedListScrollKey, this.list.scrollTop);
+    }
+    const nextScrollKey = this.currentListScrollKey();
+    const savedScroll = this.listScrollTopByKey.get(nextScrollKey) ?? 0;
+    this.renderedListScrollKey = nextScrollKey;
     this.graph?.destroy(); this.graph = null;
+    this.restoringScroll = true;
     this.list.replaceChildren();
-    this.list.scrollTop = 0;
     ({
       overview: () => this.renderOverview(),
       units: () => this.renderUnits(),
@@ -816,6 +838,8 @@ export class DiscoveryReviewWorkspace {
       diagnostics: () => this.renderDiagnostics(),
       graph: () => this.renderGraph(),
     })[this.tab]();
+    this.list.scrollTop = savedScroll;
+    this.restoringScroll = false;
     this.syncCurrent(this.hovering ? undefined : this.locked);
   }
 
@@ -1551,9 +1575,40 @@ export class DiscoveryReviewWorkspace {
     return item ? `${titleOf(item)} v${item.version}` : key.replace(/^mathscape:change-set\//, "").slice(-14);
   }
 
+  private renderReviewGuideBanner(): HTMLElement {
+    const storageKey = "mathscape.reviewGuideDismissed";
+    let dismissed = false;
+    try { dismissed = localStorage.getItem(storageKey) === "1"; } catch { /* Storage may be unavailable. */ }
+    const details = el("details", "review-guide-banner");
+    if (!dismissed) details.open = true;
+    details.append(el("summary", "", t("review.guide.summary")));
+    const body = el("div", "review-guide-body");
+    body.append(el("p", "", t("review.guide.why")));
+    const list = el("ul", "review-guide-list");
+    list.append(
+      el("li", "", t("review.guide.accept")),
+      el("li", "", t("review.guide.uncheck")),
+      el("li", "", t("review.guide.rejectOrAmend")),
+    );
+    body.append(list);
+    if (!dismissed) {
+      const dismissBtn = button(t("review.guide.dismiss"), () => {
+        try { localStorage.setItem(storageKey, "1"); } catch { /* Storage may be unavailable. */ }
+        details.open = false;
+        dismissBtn.remove();
+      }, "review-guide-dismiss");
+      body.append(dismissBtn);
+    }
+    details.append(body);
+    return details;
+  }
+
   private renderProposalOverview(proposal: ProposalWorkspaceMeta): void {
     const model = this.model!;
     const { item, items } = proposal;
+    if (item.state === "staged") {
+      this.list.append(this.renderReviewGuideBanner());
+    }
     const serves = servesLines(item.serves);
     if (serves.length > 0) {
       const box = el("div", "review-proposal-serves");
@@ -1615,7 +1670,11 @@ export class DiscoveryReviewWorkspace {
       stat(overview.units, "单元"),
       ...(overview.semanticNodes > 0 ? [stat(overview.semanticNodes, "语义对象")] : []),
       stat(overview.relations, "关系"),
-      stat(debts.length, "Debt"),
+      (() => {
+        const box = stat(debts.length, t("review.plain.debtLabel"));
+        box.title = t("review.plain.debtHint");
+        return box;
+      })(),
     );
     this.list.append(summary, el("p", "review-note review-proposal-scope",
       `以上为整份提案（v${item.version}）的总数${overview.spans ? `，另含 ${overview.spans} 处原文证据` : ""}${proposal.groupCount > 1 ? `，分布在 ${proposal.groupCount} 个快照` : ""}。`));
@@ -1630,7 +1689,7 @@ export class DiscoveryReviewWorkspace {
     this.list.append(el("p", "review-note",
       item.state === "staged" && this.proposalAtoms.length > 0
         ? t("review.items.noteFineGrained")
-        : "提案按整个 change set 接受或丢弃。接受只表示写入当前工作区地图，不提升 Trust，也不代表数学上已验证。"));
+        : t("review.plain.disclaimer")));
     if (item.proposal.rationale) {
       this.list.append(el("p", "review-proposal-rationale", texToPlain(item.proposal.rationale).replace(/[{}]/g, "")));
     }
@@ -1723,9 +1782,11 @@ export class DiscoveryReviewWorkspace {
       this.list.append(list);
     }
 
-    // Structured Debt: body, kind tag, id in small grey text.
+    // Structured open checks (Debt): body, kind tag, id in small grey text.
     if (debts.length) {
-      this.list.append(el("h4", "review-subheading", `Debt ${debts.length}`));
+      const heading = el("h4", "review-subheading", `${t("review.plain.debtLabel")} ${debts.length}`);
+      heading.title = t("review.plain.debtHint");
+      this.list.append(heading);
       for (const debt of debts) {
         const view = debtView(debt);
         const card = el("article", "review-item review-debt");
@@ -1788,28 +1849,30 @@ export class DiscoveryReviewWorkspace {
       const atom = proposalSelectable ? atomByRef.get(card.localRef) : undefined;
       const anyAtom = atomByRef.get(card.localRef);
       if (atom) heading.append(this.makeProposalAtomCheckbox(atom, card.title));
-      heading.append(el("span", "review-debt-tag", card.noun), el("strong", "", card.title));
-      if (anyAtom) {
-        const amendedTag = this.makeProposalUserAmendedTag(item, anyAtom);
-        if (amendedTag) heading.append(amendedTag);
-      }
-      if (atom && !atom.lowRisk) heading.append(el("span", "review-atom-risk-tag is-manual", t("review.items.manualReviewBadge")));
-      if (atom && atom.dependsOn.length > 0) {
-        heading.append(el("span", "review-relation-tag", t("review.items.dependsBadge", {
-          deps: atom.dependsOn.map(dep => this.atomTitle(proposal, dep)).join("、"),
-        })));
-      }
-      if (card.op !== "create") heading.append(el("span", "review-relation-tag", card.op === "edit" ? "修改" : card.op === "retire" ? "退役" : card.op));
-      if (card.evidenceRefs.length > 0) {
-        heading.append(el("span", `review-relation-tag${jumpGroup !== null ? " is-cross-tag" : ""}`,
-          jumpGroup !== null ? `${card.evidenceRefs.length} 处证据 · 到快照 ${jumpGroup + 1}` : `${target.anchors.length} 处证据`));
-      }
+      heading.append(el("span", "review-debt-tag", card.noun), el("strong", "", texToPlain(card.title).replace(/[{}]/g, "")));
       if (atom) {
         const amendBtn = this.makeProposalAmendButton(proposal, atom, card.title);
         if (amendBtn) heading.append(amendBtn);
       }
       article.append(heading);
-      for (const line of card.lines) article.append(el("span", "review-item-meta", line));
+      const tagRow = el("div", "review-item-tags");
+      if (anyAtom) {
+        const amendedTag = this.makeProposalUserAmendedTag(item, anyAtom);
+        if (amendedTag) tagRow.append(amendedTag);
+      }
+      if (atom && !atom.lowRisk) tagRow.append(el("span", "review-atom-risk-tag is-manual", t("review.items.manualReviewBadge")));
+      if (atom && atom.dependsOn.length > 0) {
+        tagRow.append(el("span", "review-relation-tag", t("review.items.dependsBadge", {
+          deps: atom.dependsOn.map(dep => this.atomTitle(proposal, dep)).join("、"),
+        })));
+      }
+      if (card.op !== "create") tagRow.append(el("span", "review-relation-tag", card.op === "edit" ? "修改" : card.op === "retire" ? "退役" : card.op));
+      if (card.evidenceRefs.length > 0) {
+        tagRow.append(el("span", `review-relation-tag${jumpGroup !== null ? " is-cross-tag" : ""}`,
+          jumpGroup !== null ? `${card.evidenceRefs.length} 处证据 · 到快照 ${jumpGroup + 1}` : `${target.anchors.length} 处证据`));
+      }
+      if (tagRow.children.length > 0) article.append(tagRow);
+      for (const line of card.lines) article.append(el("span", "review-item-meta", texToPlain(line).replace(/[{}]/g, "")));
       for (const diagnostic of card.diagnostics) {
         const review = SEMANTIC_REVIEW_CODES.has(diagnostic.code);
         const row = el("div", `semantic-review-item severity-${diagnostic.level === "warn" ? "warning" : diagnostic.level ?? "error"}`);
@@ -1862,20 +1925,22 @@ export class DiscoveryReviewWorkspace {
       const heading = el("div", "review-item-heading");
       if (selectable) heading.append(this.makeProposalAtomCheckbox(atom, title));
       heading.append(el("strong", "", title));
-      const amendedTag = this.makeProposalUserAmendedTag(item, atom);
-      if (amendedTag) heading.append(amendedTag);
-      const kind = typeof fields.kind === "string" ? unitKindLabel(fields.kind) : null;
-      if (kind) heading.append(el("span", "review-relation-tag", kind));
-      if (atom.op !== "create") heading.append(el("span", "review-relation-tag", atom.op === "edit" ? "修改" : atom.op));
-      heading.append(el("span", `review-atom-risk-tag ${atom.lowRisk ? "is-low" : "is-manual"}`,
-        atom.lowRisk ? t("review.items.lowRiskBadge") : t("review.items.manualReviewBadge")));
       const amendBtn = this.makeProposalAmendButton(proposal, atom, title);
       if (amendBtn) heading.append(amendBtn);
+      card.append(heading);
+      const tagRow = el("div", "review-item-tags");
+      const amendedTag = this.makeProposalUserAmendedTag(item, atom);
+      if (amendedTag) tagRow.append(amendedTag);
+      const kind = typeof fields.kind === "string" ? unitKindLabel(fields.kind) : null;
+      if (kind) tagRow.append(el("span", "review-relation-tag", kind));
+      if (atom.op !== "create") tagRow.append(el("span", "review-relation-tag", atom.op === "edit" ? "修改" : atom.op));
+      tagRow.append(el("span", `review-atom-risk-tag ${atom.lowRisk ? "is-low" : "is-manual"}`,
+        atom.lowRisk ? t("review.items.lowRiskBadge") : t("review.items.manualReviewBadge")));
       const group = overview.groupOf(atom.localRef);
       if (group !== null && proposal.groupCount > 1 && group !== proposal.groupIndex) {
-        heading.append(button(`到快照 ${group + 1}`, () => void proposal.controller.open(keyOf(item), group, `unit:${atom.localRef}`), "review-relation-jump"));
+        tagRow.append(button(`到快照 ${group + 1}`, () => void proposal.controller.open(keyOf(item), group, `unit:${atom.localRef}`), "review-relation-jump"));
       }
-      card.append(heading);
+      card.append(tagRow);
       if (atom.dependsOn.length > 0) {
         card.append(el("span", "review-item-meta", t("review.items.dependsBadge", {
           deps: atom.dependsOn.map(dep => this.atomTitle(proposal, dep)).join("、"),

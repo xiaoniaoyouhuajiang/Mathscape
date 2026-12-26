@@ -49,6 +49,12 @@ describe("texToPlain (graph labels)", () => {
     expect(texToPlain("对一切 $k\\ge 4$，面积差恰为 $\\pm …")).toBe(`对一切 ${g("k ≥ 4")}，面积差恰为 ±…`);
     expect(texToPlain("证明 $f_k = F_k$ 对一切 $k\\ge…")).toBe(`证明 ${g("fₖ = Fₖ")} 对一切 k ≥…`);
   });
+
+  it("converts inner-product and direct-sum symbols cleanly", () => {
+    expect(texMathToPlain("V = U \\oplus U^\\perp")).toBe("V = U ⊕ U^⊥");
+    expect(texMathToPlain("A \\otimes B")).toBe("A ⊗ B");
+    expect(texMathToPlain("\\|x\\|_2")).toBe("‖x‖₂");
+  });
 });
 
 describe("truncatePlain", () => {
