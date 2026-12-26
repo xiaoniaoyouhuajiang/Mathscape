@@ -693,13 +693,14 @@ function graphStyles(): StylesheetJson {
       style: { "border-color": t.ink, "border-width": 2.5 },
     },
     // Block-level Markdown errata non-blocking review cue (errata-overlay.ts).
+    // Uses amber (never success green) because these errata are still unreviewed.
     {
       selector: "node.has-errata-review",
       style: {
-        "border-color": t.success,
+        "border-color": t.warning,
         "border-style": "dashed",
         "border-width": 2.5,
-        "overlay-color": t.success,
+        "overlay-color": t.warning,
         "overlay-opacity": 0.14,
         "overlay-padding": 5,
       },

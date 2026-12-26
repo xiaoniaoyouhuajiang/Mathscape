@@ -82,7 +82,7 @@ export function syncNodeLabel(node: NodeSingular, full: boolean): boolean {
   const errataCount = Number(node.data("errataUnreviewedCount") ?? 0);
   const parts: string[] = [];
   if (inkCount > 0) parts.push(`✎${inkCount}`);
-  if (errataCount > 0) parts.push("已校对");
+  if (errataCount > 0) parts.push("待复核勘误");
   const suffix = parts.length ? ` · ${parts.join(" · ")}` : "";
   const prefix = node.data("elementKind") === "junction" ? "" : node.hasClass("is-staged") ? "〔未审批〕" : node.hasClass("is-staged-conflict") ? "〔提案冲突〕" : "";
   const base = rawBase.replace(/^〔(未审批|提案冲突)〕/, "");

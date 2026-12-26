@@ -467,11 +467,11 @@ export class InspectorController {
   ): HTMLElement {
     const card = document.createElement("section");
     card.className = "detail-errata-review";
-    card.setAttribute("aria-label", "原文已校对复核提示");
+    card.setAttribute("aria-label", "原文勘误待复核提示");
 
     const head = document.createElement("div");
     head.className = "detail-errata-head";
-    const badge = textElement("span", "detail-errata-badge", "原文已校对");
+    const badge = textElement("span", "detail-errata-badge", "待复核勘误");
     const countText = textElement(
       "span",
       "detail-errata-summary",

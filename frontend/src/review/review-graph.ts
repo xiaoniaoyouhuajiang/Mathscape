@@ -60,8 +60,9 @@ function reviewStyles(): StylesheetJson {
     },
     { selector: "node.state-blocked", style: { "background-color": t.warning } },
     { selector: "node.state-pending", style: { "background-color": t.candidate } },
-    { selector: "node.state-registered", style: { "background-color": t.success } },
-    { selector: "node.is-selected", style: { "border-color": t.success, "border-width": 3 } },
+    // Keep green strictly for verified formal proofs; registered/selected use neutral/accent tones.
+    { selector: "node.state-registered", style: { "background-color": t.core, "border-color": t.accent } },
+    { selector: "node.is-selected", style: { "border-color": t.accent, "border-width": 3 } },
     {
       selector: "node.is-current",
       style: { "overlay-color": t.gold, "overlay-opacity": 0.28, "overlay-padding": 7, "border-color": t.gold },
