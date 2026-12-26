@@ -58,6 +58,10 @@
 - **单焦点与零术语**：每轮只保留 **1 个**最关键的 `active_probe`（用用户原符号与大白话，绝不塞 EMIR 术语），有 `sage.probe` / `scene` / `sketch` 反例时把回执或场景 id 填进 `probe_evidence_ref`，关联手稿时填 `ink_ref`。
 - **响应用户操作**：下一轮若收到 `[mathscape.working_claim]`，直接顺着其中的最新 `user_claim`、用户纠正（`user_corrected_mirror`）或存疑问号（`agreed_gap` / `gap_note`）推进，不重复已否决的误读。
 - **收敛即停，等用户触发编译**：当数学成立（或双方认可把缺口记在 `gap_note` 将来作为 `debt`）且用户确认理解时，将状态更新为 `status: "converged"` 并停下——**绝不擅自调 `propose_changes`**。只有用户点击「沉淀进地图」或明确要求入图时，才按下方规则编译最小 EMIR 提案。
+- **C2 共识编译与溯源**：从共识卡编译提案时，在 `propose_changes` 顶层同时传入 `origin_draft_id: "<claim_id>"` 与 `serves: ["<inquiry_id>"]`。用户接受（含部分接受）后，服务端会自动把共识卡流转为 `promoted` 并在地图对象与原手稿/主张间建立双向回链；若用户丢弃提案，原共识卡会保持未沉淀状态以便继续修改。
+- **C2 / V7 实质改写异步复核（`review.record_verdict`）**：若用户在审核页直接改写了**实质数学字段**（如 `preconditions`、`exclusions`、`statement`、`symbol_map`、`relation` 等）并接受入图，下一轮 `[mathscape.review_delta].pending_agent_reviews` 会携带待复核对象与 `expected_revision`：
+  - 若改动在数学上成立（含另一条合法推导路线）：调用 `review.record_verdict(object_id, expected_revision, verdict="confirmed")` 静默消标；
+  - 若检出漏洞或反例：严守 D18 切勿静默覆写，先调用 `review.record_verdict(object_id, expected_revision, verdict="counterexample_warning", counterexample_summary=..., evidence_ref=...)` 挂上反例警告，再向用户展示可复查反例并按需提供可选修正提案（用户仍有权坚持保留在地图上）。
 
 ## 去向只听用户的
 

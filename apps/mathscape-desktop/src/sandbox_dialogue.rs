@@ -1117,7 +1117,7 @@ fn working_claim_note(
         "recent_history": recent_history,
         "parked_count": parked_count,
     });
-    let intro = "当前聚焦问题下有一张正在打磨的「共识状态卡」（`mathscape.working_claim`，C1 草稿层，尚未入图）。请顺着用户的最新主张、纠正或问号推进唯一最关键的 1 处检验，调用 `mathscape` MCP 服务器的 `claim.upsert` 更新此草稿（若该工具处于延迟加载未展开状态，请先通过工具搜索/发现加载 `claim.upsert` 再调用）；达成双向收敛时将状态设为 `converged` 并停下来等用户决定是否点「沉淀进地图」，不要擅自调用 `propose_changes`：";
+    let intro = "当前聚焦问题下有一张正在打磨的「共识状态卡」（`mathscape.working_claim`，C1/C2 草稿层，尚未入图）。请顺着用户的最新主张、纠正或问号推进唯一最关键的 1 处检验，调用 `mathscape` MCP 服务器的 `claim.upsert` 更新此草稿（若该工具处于延迟加载未展开状态，请先通过工具搜索/发现加载 `claim.upsert` 再调用）；达成双向收敛时将状态设为 `converged` 并停下来等用户决定是否点「沉淀进地图」，不要擅自调用 `propose_changes`。若用户本轮已明确要求沉淀/编译这份共识，调用 `propose_changes` 时请将 `claim_id` 填进顶层 `origin_draft_id` 并将 `inquiry_id` 填进 `serves`：";
     ContextNote {
         key: "mathscape.working_claim".to_owned(),
         text: format!(
@@ -3995,7 +3995,7 @@ mod tests {
         let record = home.session(&fx.session_id).unwrap();
         assert_eq!(record.backend, "codex");
         assert_eq!(record.tool_allowlist, sandbox_tool_allowlist());
-        assert_eq!(record.tool_allowlist.len(), 24);
+        assert_eq!(record.tool_allowlist.len(), 25);
         let export = home.export_session(&fx.session_id, None, None).unwrap();
         assert!(export.export_dir.join(EVENTS_FILE).is_file());
         drop(home);

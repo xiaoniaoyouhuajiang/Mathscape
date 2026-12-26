@@ -555,7 +555,51 @@ pub struct EditableField {
     pub value: Value,
     pub constraints: Vec<String>,
 }
-/// Acceptance / ownership provenance of an accepted map object (R4 / §6.3).
+/// Compact provenance pointing an accepted map object or staged proposal back
+/// to the participatory working claim (`WorkingClaim`) it was compiled from (C2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OriginDraftProvenance {
+    pub claim_id: String,
+    pub inquiry_id: String,
+    pub user_claim: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_mirror: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink_snapshot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink_label: Option<String>,
+}
+
+/// Asynchronous agent review state attached to an accepted map object after a
+/// substantive user amendment in R4 (C2 / V7: participatory-subgraph-v0.1.md §4.5).
+/// Never mutates `map_objects` payloads and never raises `Trust`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentReviewState {
+    /// `"pending_agent_review"` | `"agent_confirmed"` | `"counterexample_warning"`
+    pub status: String,
+    pub object_revision: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub amended_fields: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterexample_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_change_set_id: Option<String>,
+    #[serde(default)]
+    pub user_acknowledged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acknowledged_at: Option<String>,
+    pub updated_at: String,
+}
+
+/// Acceptance / ownership provenance of an accepted map object (R4 / §6.3, C2).
 /// Records *who* confirmed or amended the object; never raises `Trust`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -569,6 +613,56 @@ pub struct ObjectOwnership {
     /// Fields amended by the user before acceptance (non-empty for `"accepted_with_amendment"`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub amended_fields: Vec<String>,
+    /// Original participatory working claim (`origin_draft_id`) when compiled from C1/C2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_draft: Option<OriginDraftProvenance>,
+    /// Asynchronous review / counterexample warning state after substantive user edits (V7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_review: Option<AgentReviewState>,
+}
+
+/// Purely surface/editorial display fields whose direct edit in R4 does NOT
+/// require asynchronous agent mathematical re-verification (C2 / V7:
+/// `docs/proposals/participatory-subgraph-v0.1.md` §4.5).
+///
+/// Everything outside this conservative list — mathematical statements, guards,
+/// preconditions, exclusions, relations, symbol/assumption maps, transport maps,
+/// proof steps, debts, conventions, kinds, and evidence summaries — is
+/// substantive.
+pub fn is_editorial_only_amendment_field(kind: &str, field: &str) -> bool {
+    let normalized = if kind == "semantic_entity"
+        && let Some((prefix, rest)) = field.split_once('.')
+        && matches!(
+            prefix,
+            "declaration" | "problem_schema" | "mathematical_object" | "proof" | "method_pattern"
+        ) {
+        rest
+    } else {
+        field
+    };
+    matches!(
+        normalized,
+        "plain_label"
+            | "plain_note"
+            | "description"
+            | "aliases"
+            | "preferred_labels"
+            | "map_label"
+            | "label"
+            | "display_title"
+            | "home_theory"
+            | "cost_notes"
+            | "value_notes"
+            | "payoff_hint"
+            | "failure_note"
+            | "trigger_cues"
+    )
+}
+
+/// Returns `true` when editing `field` on an object of `kind` modifies
+/// mathematical substance and should trigger async agent review upon acceptance (C2 / V7).
+pub fn is_substantive_amendment_field(kind: &str, field: &str) -> bool {
+    !is_editorial_only_amendment_field(kind, field)
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct EditContext {

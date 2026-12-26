@@ -510,6 +510,9 @@ export function openAmendItemDialog(args: OpenAmendDialogArgs): void {
     if (preview.identityChanged) {
       previewHost.append(el("p", "review-warning", t("review.amend.identityWarn")));
     }
+    if (preview.substantiveChanged) {
+      previewHost.append(el("p", "review-note", t("review.amend.substantiveNote")));
+    }
     if (preview.retargetedDependents.length > 0) {
       previewHost.append(el("p", "review-note", t("review.amend.retargetInfo", { count: preview.retargetedDependents.length })));
     }

@@ -6,6 +6,7 @@
  * decides acceptability — it only groups, selects and explains.
  */
 import type { ServesView } from "../inquiry/api";
+import type { OriginDraftProvenance } from "../map-edit/types";
 import type { AnchoredMarkdown } from "../reader/selection";
 import { alignmentPlainLabel, entityPlainLabel, representationBindingPlainLabel, reviewItemLabel } from "../semantic/labels";
 import { collectSemanticSpanRefs } from "../semantic/review-model";
@@ -122,6 +123,7 @@ export interface ItemRejectReceipt {
 export interface AmendedFieldDiff {
   field: string;
   isIdentity: boolean;
+  isSubstantive?: boolean;
   before: unknown;
   after: unknown;
 }
@@ -134,6 +136,7 @@ export interface ItemAmendmentSummary {
   kind: string;
   op: string;
   identityChanged: boolean;
+  substantiveChanged?: boolean;
   reason?: string | null;
   diffs: AmendedFieldDiff[];
   amendedAt: string;
@@ -146,6 +149,7 @@ export interface AmendItemPreview {
   kind: string;
   op: string;
   identityChanged: boolean;
+  substantiveChanged?: boolean;
   diffs: AmendedFieldDiff[];
   diagnostics: ProposalDiagnostic[];
   retargetedDependents: ChangeSetRef[];
@@ -159,6 +163,7 @@ export interface AmendItemReceipt {
   localRef: string;
   objectId: string;
   identityChanged: boolean;
+  substantiveChanged?: boolean;
   diffs: AmendedFieldDiff[];
   diagnostics: ProposalDiagnostic[];
   retargetedDependents: ChangeSetRef[];
@@ -204,6 +209,7 @@ export interface PendingChangeSet {
   proposal: {
     rationale?: string;
     target_object?: string | null;
+    origin_draft_id?: string | null;
     proposed_objects?: ProposedObject[];
     proposed_relations?: ProposedRelation[];
   };
@@ -229,6 +235,8 @@ export interface PendingChangeSet {
   retireCascades?: Record<string, string[]>;
   /** The user's inquiries this version serves, or an exploration (learner layer). */
   serves?: ServesView;
+  /** Original participatory working claim (`origin_draft_id`) when compiled from C1/C2. */
+  originDraft?: OriginDraftProvenance | null;
   /** Independently reviewable atoms derived by the backend (Slice 4). */
   atoms?: ReviewAtomView[];
 }
@@ -815,6 +823,11 @@ const DIAGNOSTIC_LABELS: Record<string, string> = {
 
 export function diagnosticLabel(code: string | undefined): string {
   if (code === "overrides_user_amendment") return t("review.overrides_user_amendment");
+  if (code === "unknown_working_claim") return t("review.originDraft.unknown");
+  if (code === "origin_draft_archived") return t("review.originDraft.archived");
+  if (code === "origin_draft_already_promoted") return t("review.originDraft.alreadyPromoted");
+  if (code === "origin_draft_not_converged") return t("review.originDraft.notConverged");
+  if (code === "origin_draft_inquiry_mismatch") return t("review.originDraft.inquiryMismatch");
   if (code === "dependency_identity_amended") return t("review.dependency_identity_amended");
   return (code && DIAGNOSTIC_LABELS[code]) || reviewItemLabel(code) || code || "";
 }
@@ -1683,4 +1696,101 @@ export function rawItemForAtom(
   const rel = (item.proposal.proposed_relations ?? []).find(r => r.local_ref === localRef);
   if (rel) return { slot: "relation", raw: structuredClone(rel) as unknown as Record<string, unknown> };
   return null;
+}
+
+const EDITORIAL_ONLY_FIELDS = new Set([
+  "plain_label",
+  "plain_note",
+  "description",
+  "aliases",
+  "preferred_labels",
+  "map_label",
+  "label",
+  "display_title",
+  "home_theory",
+  "cost_notes",
+  "value_notes",
+  "payoff_hint",
+  "failure_note",
+  "trigger_cues",
+]);
+
+function isSubstantiveFieldFallback(kind: string, field: string): boolean {
+  let normalized = field;
+  if (kind === "semantic_entity") {
+    const dot = field.indexOf(".");
+    if (dot > 0) {
+      const prefix = field.slice(0, dot);
+      if (["declaration", "problem_schema", "mathematical_object", "proof", "method_pattern"].includes(prefix)) {
+        normalized = field.slice(dot + 1);
+      }
+    }
+  }
+  return !EDITORIAL_ONLY_FIELDS.has(normalized);
+}
+
+/** Returns `true` when `summary` contains at least one substantive mathematical field edit (C2 / V7). */
+export function hasSubstantiveAmendment(summary: ItemAmendmentSummary): boolean {
+  if (typeof summary.substantiveChanged === "boolean") return summary.substantiveChanged;
+  return summary.diffs.some(diff =>
+    typeof diff.isSubstantive === "boolean"
+      ? diff.isSubstantive
+      : isSubstantiveFieldFallback(summary.kind, diff.field),
+  );
+}
+
+/** Collects substantive user amendments among the currently selected review atoms. */
+export function substantiveAmendmentsForSelection(
+  item: PendingChangeSet,
+  selectedRefs: ReadonlySet<string>,
+  atoms: readonly ReviewAtomView[],
+): ItemAmendmentSummary[] {
+  const seen = new Set<string>();
+  const out: ItemAmendmentSummary[] = [];
+  for (const atom of atoms) {
+    if (selectedRefs.size > 0 && !selectedRefs.has(atom.localRef)) continue;
+    const summary = userAmendmentForAtom(item, atom);
+    if (!summary || !hasSubstantiveAmendment(summary)) continue;
+    if (seen.has(summary.objectId)) continue;
+    seen.add(summary.objectId);
+    out.push(summary);
+  }
+  return out;
+}
+
+function compactDiffValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string") return value.length > 80 ? `${value.slice(0, 80)}…` : value;
+  try {
+    const raw = JSON.stringify(value);
+    return raw.length > 80 ? `${raw.slice(0, 80)}…` : raw;
+  } catch {
+    return String(value);
+  }
+}
+
+/** Builds a non-auto-sent composer quote for「先让小π看一眼」before accepting substantive R4 edits (C2 / V7). */
+export function buildAskPiReviewQuote(
+  item: PendingChangeSet,
+  amendments: readonly ItemAmendmentSummary[],
+): string {
+  const title = titleOf(item);
+  const lines = [
+    t("review.amend.askPiLead", { title, version: item.version }),
+  ];
+  for (const summary of amendments) {
+    const subDiffs = summary.diffs.filter(diff =>
+      typeof diff.isSubstantive === "boolean"
+        ? diff.isSubstantive
+        : isSubstantiveFieldFallback(summary.kind, diff.field),
+    );
+    const changes = (subDiffs.length ? subDiffs : summary.diffs)
+      .slice(0, 4)
+      .map(d => `${d.field}: ${compactDiffValue(d.before)} -> ${compactDiffValue(d.after)}`)
+      .join("; ");
+    const reasonPart = summary.reason ? `（${summary.reason}）` : "";
+    lines.push(`> [${summary.kind} ${summary.localRef}] ${changes}${reasonPart}`);
+  }
+  lines.push(t("review.amend.askPiTail"));
+  return `${lines.join("\n")}\n`;
 }

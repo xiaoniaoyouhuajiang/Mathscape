@@ -17,9 +17,9 @@ import { openSourceRegistrationReview } from "../discovery/registration-workspac
 import type { IncidenceGraph } from "../graph/projection";
 import { texToPlain, truncatePlain } from "../graph/tex-plain";
 import {
-  debtView, defaultAtomSelection, dependencyGroups, dependentsIndex, deselectAtom, diagnosticLabel, discardPreview,
+  buildAskPiReviewQuote, debtView, defaultAtomSelection, dependencyGroups, dependentsIndex, deselectAtom, diagnosticLabel, discardPreview,
   formatProposedBy, impactSummary, keyOf, proposalDebts, rawItemForAtom, rejectAtomClosure, reviewAtomsOf, selectAtom,
-  stateLabel, targetDiagnosticGroups, titleOf, userAmendmentForAtom, type ImpactPreview, type ItemPlan,
+  stateLabel, substantiveAmendmentsForSelection, targetDiagnosticGroups, titleOf, userAmendmentForAtom, type ImpactPreview, type ItemPlan,
   type OverviewRelation, type PendingChangeSet, type ProposalWorkspaceMeta, type ReviewAtomView,
 } from "./proposal-model";
 import { openAmendItemDialog } from "./amend-dialog";
@@ -1560,6 +1560,29 @@ export class DiscoveryReviewWorkspace {
       for (const line of serves) box.append(el("p", `is-${line.kind}`, line.text));
       this.list.append(box);
     }
+    if (item.originDraft) {
+      const draft = item.originDraft;
+      const card = el("div", "review-origin-draft-card");
+      card.dataset.claimId = draft.claimId;
+      card.append(el("div", "review-origin-draft-heading", t("review.originDraft.heading")));
+      card.append(el("p", "review-origin-draft-line", `${t("review.originDraft.userClaim")}：${draft.userClaim}`));
+      if (draft.agentMirror) {
+        card.append(el("p", "review-origin-draft-line", `${t("review.originDraft.agentMirror")}：${draft.agentMirror}`));
+      }
+      if (draft.gapNote) {
+        card.append(el("p", "review-origin-draft-line", `${t("review.originDraft.gapNote")}：${draft.gapNote}`));
+      }
+      if (draft.inkSnapshotId) {
+        card.append(
+          el(
+            "p",
+            "review-origin-draft-meta",
+            t("review.originDraft.ink", { label: draft.inkLabel?.trim() || draft.inkSnapshotId }),
+          ),
+        );
+      }
+      this.list.append(card);
+    }
     if (item.state === "staged" && this.proposalAtoms.length > 0) {
       const toolbar = el("div", "review-atom-toolbar");
       toolbar.append(el("span", "review-atom-count", t("review.items.toolbarLabel", {
@@ -2026,6 +2049,32 @@ export class DiscoveryReviewWorkspace {
 
     const actions = el("div", "review-footer-actions");
     actions.append(accept);
+    const substantiveAmends = item.state === "staged"
+      ? substantiveAmendmentsForSelection(item, this.proposalSelected, this.proposalAtoms)
+      : [];
+    if (substantiveAmends.length > 0) {
+      const askPi = button(
+        t("review.amend.askPiBtn"),
+        () => {
+          const text = buildAskPiReviewQuote(item, substantiveAmends);
+          let inserted = false;
+          eventBus.emit("insert-agent-feedback", { text, accept: () => { inserted = true; } });
+          if (inserted) {
+            eventBus.emit("reopen-sandbox-dialogue", { tab: "dialogue" });
+          }
+          const fb = this.footer.querySelector(".review-action-feedback");
+          if (fb) {
+            fb.textContent = inserted
+              ? t("review.amend.askPiInserted")
+              : t("review.amend.askPiNoChat");
+          }
+        },
+        "review-ask-pi-review-btn",
+      );
+      askPi.title = t("review.amend.askPiTitle");
+      askPi.disabled = this.proposalBusy;
+      actions.append(askPi);
+    }
     if (isPartial && item.state === "staged") {
       const rejectSelected = button(
         t("review.items.rejectSelected", { count: selectedCount }),

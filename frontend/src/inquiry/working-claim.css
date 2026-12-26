@@ -287,3 +287,16 @@
   color: var(--text-muted, #6f6457);
   word-break: break-word;
 }
+
+.working-claim-promoted-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.working-claim-locate-btn {
+  padding: 1px 7px;
+  font-size: 11px;
+}

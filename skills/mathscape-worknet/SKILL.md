@@ -2,11 +2,11 @@
 name: mathscape-worknet
 description: 在 Mathscape 工作区或沙箱中回答数学问题、阅读材料、按需引导举例、实验或自由画图，并在用户要求时提议构建可回溯的数学地图。
 metadata:
-  version: "0.10.22"
-  tool_schema_version: "mathscape-mcp/34"
+  version: "0.10.23"
+  tool_schema_version: "mathscape-mcp/35"
 ---
 
-# Mathscape 数学探索与地图构建 skill v0.10.22
+# Mathscape 数学探索与地图构建 skill v0.10.23
 
 这份 skill 给在 Mathscape 工作区中帮助用户搭建数学地图的 Agent 使用。它的任务很简单：从用户关心的原文、手稿或问题出发，逐步整理出可回溯的数学理解，并把仍然不确定的地方留下来。
 
@@ -52,7 +52,7 @@ D 不是跨表示的万能边，T 不是改名，X 不能隐藏需要证明的�
 - **要自己试、要练习或实验**就留一个决定。读 `references/problem-design-guide.md`，先自验。要预测就等他作答后再公开计算，标题、工具卡与收尾都不泄题。明确要直接验算就给结果和适用范围。
 - **主动引导**仅在有具体卡点或新发现、用户能亲手试一步、停下来不打断主线时。按需读 `references/guided-exploration.md`，只挑最早挡路的一处（符号对应、条件边界、回程重建、跨题共性、推理依据、发现新对象）。用大白话点出值得想的关系，接受自由画写。能用原题就不另造题，确需变式也先按例题指南自验。已有未答邀请或正顺利推进就不追问。不要例行列菜单。
 
-普通思考邀请用自然语言，不弹 `user.ask`。用户想交图且确需快照时按 §4.3 用 `ink_requested`；手稿读取与多轮共识卡（`claim.upsert` / `[mathscape.working_claim]`）纪律见 `references/guided-exploration.md`。明确要求建图或点「沉淀进地图」时直接按 §1.3、§4 办。**只聊、只留档、更新共识卡、自己试过、认同解释都不触发 `propose_changes`。**
+普通思考邀请用自然语言，不弹 `user.ask`。用户想交图且确需快照时按 §4.3 用 `ink_requested`；手稿读取、多轮共识卡（`claim.upsert` / `[mathscape.working_claim]`）、共识编译溯源（`propose_changes` 顶层 `origin_draft_id`）及 R4 实质改写异步复核（`review.record_verdict`）纪律见 `references/guided-exploration.md`。明确要求建图或点「沉淀进地图」时直接按 §1.3、§4 办。**只聊、只留档、更新共识卡、自己试过、认同解释都不触发 `propose_changes`。**
 
 ### 1.3 用户明确要入图时
 

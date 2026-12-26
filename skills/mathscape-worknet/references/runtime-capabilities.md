@@ -61,11 +61,12 @@ skill 不能假设文档里写出的工具已经存在。每次启动一个工�
 
 在绑定了 `--round` 的会话（如桌面端沙箱对话）中包括：
 
-- `propose_changes`（校验并写入本调查的 staged/blocked 提案，不直接改正式地图）
+- `propose_changes`（校验并写入本调查的 staged/blocked 提案，支持顶层 `origin_draft_id` 绑定来源共识卡，不直接改正式地图）
 - `get_change_set`（按 id 读取本调查提案内容、诊断与 staged_ids）
 - `list_change_sets`（列出本调查提案及可用于修订的 supersedes 对象）
 - `user.ask`（非阻塞写入待用户确认问题卡片并返回 `next: "end_turn"`；同轮发出后不可再调 `propose_changes`）
 - `claim.upsert`（C1 草稿层：创建或更新当前聚焦问题下唯一一张活跃「共识状态卡」`working_claims`，支持 `sketching | probing | agreed_gap | converged`，绝不修改正式地图或创建提案）
+- `review.record_verdict`（C2 / V7 异步复核：对 `[mathscape.review_delta].pending_agent_reviews` 中用户实质修订并接受入图的对象记录 `confirmed` 静默消标，或 `counterexample_warning` 挂上可复查反例警告；只写 `map_object_review_states` 元数据，绝不改写 `map_objects` 或提升 `Trust`）
 
 ## 仅由桌面端审核执行、不在 Agent 工具表中的能力
 
@@ -110,7 +111,7 @@ artifact.stage          implemented_round_bound
 
 在 Mathscape 桌面端的沙箱对话中，本轮的实际情况是：
 
-- **挂载的 mathscape 工具**：`workspace.search`、`material.read`、`material.grep`、`pdf.outline`、`graph.get`、`graph.neighborhood`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`propose_changes`、`get_change_set`、`material.locate`、`list_change_sets`、`user.ask`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`、`inquiry.list`、`curation.request`、`sketch.propose`、`sketch.get`、`claim.upsert`。提案工具只写当前沙箱副本的 staged/blocked 记录，共识草稿工具只写独立草稿表；接受和丢弃仍由 Desktop 审核命令完成。
+- **挂载的 mathscape 工具**：`workspace.search`、`material.read`、`material.grep`、`pdf.outline`、`graph.get`、`graph.neighborhood`、`ink.page_image`、`pdf.page_image`、`mathlib.search`、`lean.check`、`propose_changes`、`get_change_set`、`material.locate`、`list_change_sets`、`user.ask`、`sage.docs`、`sage.probe`、`scene.propose`、`scene.get`、`inquiry.list`、`curation.request`、`sketch.propose`、`sketch.get`、`claim.upsert`、`review.record_verdict`。提案工具只写当前沙箱副本的 staged/blocked 记录，共识草稿与异步复核工具只写独立元数据表；接受和丢弃仍由 Desktop 审核命令完成。
 - **向用户追问确认**：遇到章节指代歧义、升格粒度选择、超范围清理、手稿字迹不清或需要用户附上手稿快照时，调用非阻塞追问工具并在收到 end_turn 后立即结束本轮；用户的选项、补充说明与手稿快照引用会在下一轮上下文的回答块中返回（详见 SKILL.md §4.3）。
 - **对话连续性**：同一沙箱会话的各轮延续同一条 Codex 线程，之前轮次的工具调用与结果都保留在上下文中。每个非首轮开头会有一段「自上轮以来工作区变化」摘要（用户可能在两轮之间接受、丢弃提案或改动地图）；与旧结果冲突时以摘要和本轮新调用的工具结果为准。若出现「上下文已降级」，说明线程无法恢复，此前只剩文字转录；出现「工具/skill 已更新」时，按提示重读变化的部分。
 - **汇报提案数量**：以 `propose_changes` / `get_change_set` 返回的 `staged_ids` 为准（按 19 类可写对象的 id 前缀分来源层、语义/表示层、证明局部层、证据/画像/适配层与演绎层计数），不要凭记忆估算（见 SKILL.md §4.1「汇报数量」）。

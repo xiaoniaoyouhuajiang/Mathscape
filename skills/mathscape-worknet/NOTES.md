@@ -113,3 +113,9 @@
 - 提升 `propose_changes` 编译一次通过率（工具表不变，仍为 `mathscape-mcp/34`）：
   - 在 `references/creation-rules.md` 新增「高频复合字段 JSON 骨架速查」（覆盖 `preferred_labels`、`StructuredText`、`semantic_entity` 嵌套主体与 `guard_partition`、`SourceContext` 三种合法形态、`dialect_scope.conventions[]` 枚举、`Binder`/`PaidByRef`/`MacroExpansionRef`/`FieldChange`）；
   - 配套服务端语义载荷校验错误提示增强（对 untagged enum 与同对象并存的常见结构误写一次给出可操作 `hints`）。
+
+## 仓库版变更（v0.10.23）
+
+- 对齐 `mathscape-mcp/35`（C2 共识编译溯源与 R4 实质改写异步复核闭环，27 个工具）：
+  - `propose_changes` 支持顶层 `origin_draft_id`，将编译后的提案与参与式 `WorkingClaim`（含原手稿快照与 `?` 缺口）绑定；接受（含部分接受）时原子转正 `promoted` 并保留双向溯源；
+  - 新增回合绑定元数据工具 `review.record_verdict`，承接 `[mathscape.review_delta].pending_agent_reviews` 对用户实质数学字段修改的异步复核（`confirmed` 静默消标 / `counterexample_warning` 挂反例警告而不覆写用户地图，遵守 D18 与 V7）。

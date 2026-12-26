@@ -664,6 +664,11 @@ impl SqliteArtifactStore {
         for record in records {
             let (decision_mode, object_provenance, accepted_amendments) =
                 build_acceptance_provenance(&record, None, &receipt, is_batch);
+            let origin_draft_id = record
+                .proposal
+                .get("origin_draft_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             let mut decision_receipt = receipt_value.clone();
             if let Some(obj) = decision_receipt.as_object_mut() {
                 obj.insert("decision_mode".into(), json!(decision_mode));
@@ -671,6 +676,9 @@ impl SqliteArtifactStore {
                     "object_provenance".into(),
                     Value::Object(object_provenance.clone()),
                 );
+                if let Some(ref draft_id) = origin_draft_id {
+                    obj.insert("origin_draft_id".into(), json!(draft_id));
+                }
                 if !accepted_amendments.is_empty() {
                     obj.insert(
                         "user_amendments".into(),
@@ -681,11 +689,12 @@ impl SqliteArtifactStore {
             let decision = json!({
                 "kind": "accepted",
                 "decision_mode": decision_mode,
+                "origin_draft_id": origin_draft_id,
                 "object_provenance": object_provenance,
                 "user_amendments": if accepted_amendments.is_empty() {
                     Value::Null
                 } else {
-                    Value::Object(accepted_amendments)
+                    Value::Object(accepted_amendments.clone())
                 },
                 "decided_by": acceptance.actor.as_str(),
                 "plan_fingerprint": acceptance.expected_plan,
@@ -713,6 +722,26 @@ impl SqliteArtifactStore {
                     reason: None,
                     decided_at: acceptance.decided_at.clone(),
                 },
+            )?;
+            if let Some(ref draft_id) = origin_draft_id {
+                crate::working_claims::mark_promoted_tx(
+                    &tx,
+                    draft_id,
+                    &record.change_set_id,
+                    record.version,
+                    object_provenance.len().max(receipt.objects.len()),
+                    false,
+                    &acceptance.decided_at,
+                )?;
+            }
+            crate::object_review::sync_review_states_after_accept_tx(
+                &tx,
+                &record.change_set_id,
+                record.version,
+                &receipt,
+                &accepted_amendments,
+                acceptance.actor.as_str(),
+                &acceptance.decided_at,
             )?;
         }
         tx.commit()?;
@@ -905,6 +934,11 @@ impl SqliteArtifactStore {
             acceptance.accepted_object_ids.iter().cloned().collect();
         let (decision_mode, object_provenance, accepted_amendments) =
             build_acceptance_provenance(&record, Some(&accepted_id_set), &receipt, false);
+        let origin_draft_id = record
+            .proposal
+            .get("origin_draft_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
 
         let mut decision_receipt = receipt_value.clone();
         if let Some(obj) = decision_receipt.as_object_mut() {
@@ -913,6 +947,9 @@ impl SqliteArtifactStore {
                 "object_provenance".into(),
                 Value::Object(object_provenance.clone()),
             );
+            if let Some(ref draft_id) = origin_draft_id {
+                obj.insert("origin_draft_id".into(), json!(draft_id));
+            }
             obj.insert("accepted_refs".into(), json!(acceptance.accepted_refs));
             obj.insert(
                 "accepted_object_ids".into(),
@@ -936,11 +973,12 @@ impl SqliteArtifactStore {
         let decision = json!({
             "kind": "accepted",
             "decision_mode": decision_mode,
+            "origin_draft_id": origin_draft_id,
             "object_provenance": object_provenance,
             "user_amendments": if accepted_amendments.is_empty() {
                 Value::Null
             } else {
-                Value::Object(accepted_amendments)
+                Value::Object(accepted_amendments.clone())
             },
             "partial": partial,
             "accepted_refs": acceptance.accepted_refs,
@@ -971,6 +1009,26 @@ impl SqliteArtifactStore {
                 reason: None,
                 decided_at: acceptance.decided_at.clone(),
             },
+        )?;
+        if let Some(ref draft_id) = origin_draft_id {
+            crate::working_claims::mark_promoted_tx(
+                &tx,
+                draft_id,
+                &record.change_set_id,
+                record.version,
+                acceptance.accepted_refs.len(),
+                partial,
+                &acceptance.decided_at,
+            )?;
+        }
+        crate::object_review::sync_review_states_after_accept_tx(
+            &tx,
+            &record.change_set_id,
+            record.version,
+            &receipt,
+            &accepted_amendments,
+            acceptance.actor.as_str(),
+            &acceptance.decided_at,
         )?;
 
         if let Some(successor) = &acceptance.split_successor {
@@ -1413,6 +1471,15 @@ impl SqliteArtifactStore {
                             .collect()
                     })
                     .unwrap_or_default();
+                let origin_draft = receipt
+                    .get("origin_draft_id")
+                    .and_then(Value::as_str)
+                    .and_then(|cid| self.origin_draft_provenance(cid).ok().flatten());
+                let agent_review = self
+                    .get_active_object_review_state(object_id)
+                    .ok()
+                    .flatten()
+                    .map(|rec| rec.to_domain());
                 return Ok(Some(ObjectOwnership {
                     decision_mode: mode.to_owned(),
                     change_set_id,
@@ -1420,6 +1487,8 @@ impl SqliteArtifactStore {
                     decided_by,
                     decided_at,
                     amended_fields,
+                    origin_draft,
+                    agent_review,
                 }));
             }
             // Backwards-compatible fallback for decisions recorded before R4.
@@ -1437,6 +1506,15 @@ impl SqliteArtifactStore {
                 } else {
                     "accepted_as_proposed"
                 };
+                let origin_draft = receipt
+                    .get("origin_draft_id")
+                    .and_then(Value::as_str)
+                    .and_then(|cid| self.origin_draft_provenance(cid).ok().flatten());
+                let agent_review = self
+                    .get_active_object_review_state(object_id)
+                    .ok()
+                    .flatten()
+                    .map(|rec| rec.to_domain());
                 return Ok(Some(ObjectOwnership {
                     decision_mode: decision_mode.to_owned(),
                     change_set_id,
@@ -1444,6 +1522,8 @@ impl SqliteArtifactStore {
                     decided_by,
                     decided_at,
                     amended_fields: Vec::new(),
+                    origin_draft,
+                    agent_review,
                 }));
             }
         }

@@ -3,6 +3,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AgentReviewState,
   CommitReceipt,
   EditContext,
   ImpactPlan,
@@ -11,6 +12,14 @@ import type {
 
 export async function getEditContext(objectId: string): Promise<EditContext> {
   return invoke<EditContext>("get_map_object_edit_context", {
+    objectId,
+  });
+}
+
+export async function acknowledgeObjectReviewWarning(
+  objectId: string,
+): Promise<AgentReviewState> {
+  return invoke<AgentReviewState>("acknowledge_object_review_warning", {
     objectId,
   });
 }

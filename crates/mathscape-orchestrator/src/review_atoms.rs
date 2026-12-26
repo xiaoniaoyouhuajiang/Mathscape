@@ -164,6 +164,10 @@ pub struct AmendedFieldDiff {
     /// `true` when this field is NOT in the S4.3 / source-layer edit whitelist (i.e. an
     /// identity field on an unaccepted `create` item, which turns downstream dependents `blocked`).
     pub is_identity: bool,
+    /// `true` when this field affects mathematical substance rather than purely editorial
+    /// display wording (`plain_label`, `plain_note`, `description`, `aliases`, etc.) — C2 / V7.
+    #[serde(default)]
+    pub is_substantive: bool,
     pub before: Value,
     pub after: Value,
 }
@@ -176,6 +180,8 @@ pub struct AmendmentClassification {
     pub kind: String,
     pub op: String,
     pub identity_changed: bool,
+    /// `true` when at least one modified field carries mathematical substance (C2 / V7).
+    pub substantive_changed: bool,
     pub diffs: Vec<AmendedFieldDiff>,
 }
 
@@ -191,6 +197,9 @@ pub struct ItemAmendmentSummary {
     pub kind: String,
     pub op: String,
     pub identity_changed: bool,
+    /// `true` when any surviving net diff modifies a substantive mathematical field (C2 / V7).
+    #[serde(default)]
+    pub substantive_changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub diffs: Vec<AmendedFieldDiff>,
@@ -1103,6 +1112,55 @@ pub fn normalize_edit_field_name<'a>(kind: &str, field: &'a str) -> &'a str {
     field
 }
 
+/// Purely surface/editorial display fields whose direct edit in R4 does NOT
+/// require asynchronous agent mathematical re-verification (C2 / V7:
+/// `docs/proposals/participatory-subgraph-v0.1.md` §4.5).
+///
+/// Everything outside this conservative list — mathematical statements, guards,
+/// preconditions, exclusions, relations, symbol/assumption maps, transport maps,
+/// proof steps, debts, conventions, kinds, and evidence summaries — is classified
+/// as substantive.
+pub fn is_editorial_only_field(kind: &str, field: &str) -> bool {
+    mathscape_domain::is_editorial_only_amendment_field(kind, field)
+}
+
+/// Returns `true` when editing `field` on an object of `kind` modifies
+/// mathematical substance and should trigger async agent review upon acceptance (C2 / V7).
+pub fn is_substantive_amendment_field(kind: &str, field: &str) -> bool {
+    !is_editorial_only_field(kind, field)
+}
+
+/// Returns `true` when any diff in `diffs` touches a substantive mathematical field.
+pub fn has_substantive_amendment(kind: &str, diffs: &[AmendedFieldDiff]) -> bool {
+    diffs
+        .iter()
+        .any(|d| d.is_substantive || is_substantive_amendment_field(kind, &d.field))
+}
+
+/// Extracts substantive amended field names from a serialized `ItemAmendmentSummary` JSON
+/// entry (backwards-compatible with pre-C2 records lacking `isSubstantive`).
+pub fn extract_substantive_fields_from_amendment_value(amendment: &Value) -> Vec<String> {
+    let kind = amendment.get("kind").and_then(Value::as_str).unwrap_or("");
+    let Some(diffs) = amendment.get("diffs").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut fields = Vec::new();
+    for diff in diffs {
+        let Some(field) = diff.get("field").and_then(Value::as_str) else {
+            continue;
+        };
+        let flagged = diff
+            .get("isSubstantive")
+            .or_else(|| diff.get("is_substantive"))
+            .and_then(Value::as_bool);
+        let substantive = flagged.unwrap_or_else(|| is_substantive_amendment_field(kind, field));
+        if substantive && !fields.iter().any(|existing| existing == field) {
+            fields.push(field.to_owned());
+        }
+    }
+    fields
+}
+
 fn is_field_whitelisted(kind: &str, field: &str, is_edit: bool) -> bool {
     let whitelist = editable_whitelist_for_kind(kind);
     if is_edit {
@@ -1205,6 +1263,7 @@ fn diff_json_object(
         }
         out.push(AmendedFieldDiff {
             is_identity: !is_field_whitelisted(kind, &field_path, is_edit),
+            is_substantive: is_substantive_amendment_field(kind, &field_path),
             field: field_path,
             before: old_val.clone(),
             after: new_val.clone(),
@@ -1370,12 +1429,14 @@ pub fn classify_item_amendment(
     }
 
     let identity_changed = diffs.iter().any(|d| d.is_identity);
+    let substantive_changed = has_substantive_amendment(&kind, &diffs);
     Ok(AmendmentClassification {
         local_ref,
         slot: slot.to_owned(),
         kind,
         op,
         identity_changed,
+        substantive_changed,
         diffs,
     })
 }
@@ -1479,16 +1540,23 @@ pub fn merge_user_amendments(
             if let Some(existing) = prev.diffs.iter_mut().find(|d| d.field == diff.field) {
                 existing.after = diff.after.clone();
                 existing.is_identity |= diff.is_identity;
+                existing.is_substantive = existing.is_substantive
+                    || is_substantive_amendment_field(&prev.kind, &existing.field);
             } else {
                 prev.diffs.push(diff.clone());
             }
         }
-        // Drop fields whose net value returned to the original Agent proposal.
+        // Drop fields whose net value returned to the original Agent proposal,
+        // and recompute aggregate flags from surviving diffs.
         prev.diffs
             .retain(|d| !json_eq_semantic(&d.before, &d.after));
+        prev.identity_changed = prev.diffs.iter().any(|d| d.is_identity);
+        prev.substantive_changed = has_substantive_amendment(&prev.kind, &prev.diffs);
         prev
     } else {
-        amendment.clone()
+        let mut cloned = amendment.clone();
+        cloned.substantive_changed = has_substantive_amendment(&cloned.kind, &cloned.diffs);
+        cloned
     };
 
     if merged.diffs.is_empty() {
@@ -2435,10 +2503,12 @@ mod tests {
             kind: "alignment".into(),
             op: "create".into(),
             identity_changed: false,
+            substantive_changed: true,
             reason: Some("改关系".into()),
             diffs: vec![AmendedFieldDiff {
                 field: "relation".into(),
                 is_identity: false,
+                is_substantive: true,
                 before: json!("expresses"),
                 after: json!("specializes"),
             }],
@@ -2450,6 +2520,7 @@ mod tests {
             diffs: vec![AmendedFieldDiff {
                 field: "relation".into(),
                 is_identity: false,
+                is_substantive: true,
                 before: json!("specializes"),
                 after: json!("analogous_to"),
             }],
@@ -2574,6 +2645,123 @@ mod tests {
         assert_eq!(
             normalize_edit_field_name("semantic_entity", &mo_cls.diffs[0].field),
             "uses_entities"
+        );
+    }
+
+    #[test]
+    fn c2_substantive_vs_editorial_classification_reversion_and_origin_draft_preservation() {
+        // 1. Editorial-only edit (`plain_label`, `plain_note`, `description`, `aliases`) -> not substantive.
+        let old_align = json!({
+            "local_ref": "a1",
+            "kind": "alignment",
+            "op": "create",
+            "payload": {
+                "relation": "expresses",
+                "plain_note": "初稿备注",
+                "map_label": "旧标签"
+            }
+        });
+        let mut editorial_align = old_align.clone();
+        editorial_align["payload"]["plain_note"] = json!("润色后的备注");
+        editorial_align["payload"]["map_label"] = json!("新标签");
+        let cls_editorial =
+            classify_item_amendment("object", &old_align, &editorial_align).unwrap();
+        assert!(!cls_editorial.identity_changed);
+        assert!(!cls_editorial.substantive_changed);
+        assert!(cls_editorial.diffs.iter().all(|d| !d.is_substantive));
+
+        // 2. Substantive edit (`relation`, `preconditions`, `declaration.exclusions`, etc.) -> substantive.
+        let mut substantive_align = editorial_align.clone();
+        substantive_align["payload"]["relation"] = json!("logically_equivalent");
+        let cls_sub = classify_item_amendment("object", &old_align, &substantive_align).unwrap();
+        assert!(cls_sub.substantive_changed);
+        assert!(
+            cls_sub
+                .diffs
+                .iter()
+                .any(|d| d.field == "relation" && d.is_substantive)
+        );
+
+        // 3. Reverting the substantive field while keeping editorial edits clears `substantive_changed`.
+        let obj_id = "mathscape:alignment/test-revert";
+        let s1 = ItemAmendmentSummary {
+            amended_by: USER_AMEND_ACTOR.into(),
+            from_version: 1,
+            local_ref: "a1".into(),
+            object_id: obj_id.into(),
+            kind: "alignment".into(),
+            op: "create".into(),
+            identity_changed: false,
+            substantive_changed: true,
+            reason: None,
+            diffs: cls_sub.diffs.clone(),
+            amended_at: "t1".into(),
+        };
+        let mut res = json!({});
+        res["user_amendments"] = Value::Object(merge_user_amendments(&res, &s1));
+        assert_eq!(
+            res["user_amendments"][obj_id]["substantiveChanged"],
+            json!(true)
+        );
+        let revert = ItemAmendmentSummary {
+            from_version: 2,
+            diffs: vec![AmendedFieldDiff {
+                field: "relation".into(),
+                is_identity: false,
+                is_substantive: true,
+                before: json!("logically_equivalent"),
+                after: json!("expresses"),
+            }],
+            ..s1
+        };
+        res["user_amendments"] = Value::Object(merge_user_amendments(&res, &revert));
+        assert_eq!(
+            res["user_amendments"][obj_id]["substantiveChanged"],
+            json!(false)
+        );
+        assert!(
+            extract_substantive_fields_from_amendment_value(&res["user_amendments"][obj_id])
+                .is_empty()
+        );
+
+        // 4. `origin_draft_id` survives both `user:amend` and `system:split`.
+        let (mut proposal, result, ops) = mixed_fixture();
+        proposal["origin_draft_id"] = json!("mathscape:working-claim/c2draft001");
+        let mut edited_a1 = proposal["proposed_objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["local_ref"] == "a1")
+            .unwrap()
+            .clone();
+        edited_a1["payload"]["plain_note"] = json!("用户改注");
+        let (amended_prop, _) = apply_item_amendment_to_proposal(
+            "mathscape:change-set/demo",
+            1,
+            &proposal,
+            "sha256:fp1",
+            "a1",
+            &edited_a1,
+        )
+        .unwrap();
+        assert_eq!(
+            amended_prop["origin_draft_id"],
+            json!("mathscape:working-claim/c2draft001")
+        );
+        let plan = plan_partial_accept(
+            "mathscape:change-set/demo",
+            1,
+            &proposal,
+            &result,
+            &ops,
+            &[],
+            &["u1".into()],
+        )
+        .unwrap();
+        let rem = plan.remainder.unwrap();
+        assert_eq!(
+            rem.proposal["origin_draft_id"],
+            json!("mathscape:working-claim/c2draft001")
         );
     }
 }

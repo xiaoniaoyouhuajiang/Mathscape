@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 pub(crate) const REVIEW_DELTA_KEY: &str = "mathscape.review_delta";
 const MAX_DECISIONS: usize = 16;
 const MAX_PENDING_AMENDMENTS: usize = 12;
+const MAX_PENDING_REVIEWS: usize = 12;
 const MAX_VALUE_CHARS: usize = 240;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,9 @@ pub(crate) struct ReviewDeltaCursor {
     pub last_decision_rowid: i64,
     #[serde(default)]
     pub delivered_amendments: BTreeSet<String>,
+    /// Delivered `pending_agent_review` items keyed by `"{object_id}@{object_revision}"` (C2 / V7).
+    #[serde(default)]
+    pub delivered_pending_reviews: BTreeSet<String>,
 }
 
 fn sanitize_thread_id(thread_id: &str) -> String {
@@ -121,6 +125,7 @@ pub(crate) fn record_new_thread_baseline(
     let baseline = ReviewDeltaCursor {
         last_decision_rowid,
         delivered_amendments: BTreeSet::new(),
+        delivered_pending_reviews: BTreeSet::new(),
     };
     write_cursor_file(&baseline_path(session_dir, thread_id), &baseline);
 }
@@ -156,6 +161,7 @@ fn compact_diffs(diffs: &Value) -> Vec<Value> {
             json!({
                 "field": diff.get("field").cloned().unwrap_or(Value::Null),
                 "is_identity": diff.get("isIdentity").or_else(|| diff.get("is_identity")).cloned().unwrap_or(json!(false)),
+                "is_substantive": diff.get("isSubstantive").or_else(|| diff.get("is_substantive")).cloned().unwrap_or(json!(true)),
                 "before": truncate_value(diff.get("before").unwrap_or(&Value::Null)),
                 "after": truncate_value(diff.get("after").unwrap_or(&Value::Null)),
             })
@@ -234,6 +240,7 @@ pub(crate) fn build_note_with_baseline(
                 entry["partial"] = json!(true);
             }
             for key in [
+                "origin_draft_id",
                 "accepted_refs",
                 "accepted_object_ids",
                 "rejected_refs",
@@ -255,6 +262,7 @@ pub(crate) fn build_note_with_baseline(
                             "object_id": a.get("objectId").or_else(|| a.get("object_id")).cloned().unwrap_or(Value::Null),
                             "kind": a.get("kind").cloned().unwrap_or(Value::Null),
                             "identity_changed": a.get("identityChanged").or_else(|| a.get("identity_changed")).cloned().unwrap_or(json!(false)),
+                            "substantive_changed": a.get("substantiveChanged").or_else(|| a.get("substantive_changed")).cloned().unwrap_or(json!(false)),
                             "diffs": compact_diffs(a.get("diffs").unwrap_or(&Value::Null)),
                         });
                         if let Some(reason) = a.get("reason").filter(|v| !v.is_null()) {
@@ -300,6 +308,7 @@ pub(crate) fn build_note_with_baseline(
             "object_id": amend.get("objectId").or_else(|| amend.get("object_id")).cloned().unwrap_or(Value::Null),
             "kind": amend.get("kind").cloned().unwrap_or(Value::Null),
             "identity_changed": amend.get("identityChanged").or_else(|| amend.get("identity_changed")).cloned().unwrap_or(json!(false)),
+            "substantive_changed": amend.get("substantiveChanged").or_else(|| amend.get("substantive_changed")).cloned().unwrap_or(json!(false)),
             "diffs": compact_diffs(amend.get("diffs").unwrap_or(&Value::Null)),
             "amended_at": rec.created_at,
         });
@@ -325,7 +334,38 @@ pub(crate) fn build_note_with_baseline(
         pending_amendments.push(entry);
     }
 
-    if decision_items.is_empty() && pending_amendments.is_empty() {
+    let pending_reviews_raw = store.list_pending_agent_reviews().unwrap_or_default();
+    let mut unseen_reviews = Vec::<(String, Value)>::new();
+    for rec in pending_reviews_raw {
+        let key = format!("{}@{}", rec.object_id, rec.object_revision);
+        if cursor.delivered_pending_reviews.contains(&key) {
+            continue;
+        }
+        unseen_reviews.push((
+            key,
+            json!({
+                "object_id": rec.object_id,
+                "expected_revision": rec.object_revision,
+                "change_set_id": rec.change_set_id,
+                "version": rec.change_set_version,
+                "amended_fields": rec.amended_fields,
+                "amended_at": rec.created_at,
+            }),
+        ));
+    }
+    let remaining_reviews = unseen_reviews.len().saturating_sub(MAX_PENDING_REVIEWS);
+    let mut pending_agent_reviews =
+        Vec::<Value>::with_capacity(unseen_reviews.len().min(MAX_PENDING_REVIEWS));
+    let mut emitted_review_keys = Vec::<String>::with_capacity(pending_agent_reviews.capacity());
+    for (key, entry) in unseen_reviews.into_iter().take(MAX_PENDING_REVIEWS) {
+        emitted_review_keys.push(key);
+        pending_agent_reviews.push(entry);
+    }
+
+    if decision_items.is_empty()
+        && pending_amendments.is_empty()
+        && pending_agent_reviews.is_empty()
+    {
         return None;
     }
 
@@ -336,22 +376,33 @@ pub(crate) fn build_note_with_baseline(
     {
         cursor.delivered_amendments.insert(key);
     }
+    for key in emitted_review_keys {
+        cursor.delivered_pending_reviews.insert(key);
+    }
 
     let mut payload = json!({
         "decisions": decision_items,
         "pending_amendments": pending_amendments,
     });
-    if remaining_decisions > 0 || remaining_amendments > 0 {
+    if !pending_agent_reviews.is_empty() {
+        payload["pending_agent_reviews"] = Value::Array(pending_agent_reviews);
+    }
+    if remaining_decisions > 0 || remaining_amendments > 0 || remaining_reviews > 0 {
         payload["pagination"] = json!({
             "has_more": true,
             "remaining_decisions": remaining_decisions,
             "remaining_pending_amendments": remaining_amendments,
+            "remaining_pending_agent_reviews": remaining_reviews,
         });
     }
 
-    let intro = "以下是自上一轮以来用户在审核页做出的逐项决定与直接修改（`mathscape.review_delta`）。\
+    let intro = "以下是自上一轮以来用户在审核页做出的逐项决定、直接修改及待异步复核对象（`mathscape.review_delta`）。\
 用户直接修改的内容具有权威性，不要把用户已拒绝的条目原样重提，也不要静默覆盖或改回用户修改过的字段；\
 如确需推翻用户修改，必须先通过 `user.ask` 说明理由并征询确认（按 D18，服务端亦会对覆盖用户修改发出 `warn: overrides_user_amendment`）。\
+若 `pending_agent_reviews` 非空，表示用户已直接修改了实质数学字段并接受入图（当前在地图上标为「待小π复核」）：\
+请异步核对这些改动的数学成立性（必要时借助原文或 `sage.probe`），然后调用 `review.record_verdict`——\
+若成立（含另一条合法路线）则记录 `verdict: \"confirmed\"` 静默消标；\
+若检出漏洞或反例，遵守 D18 切勿静默覆写，先记录 `verdict: \"counterexample_warning\"` 并附上可复查的 `counterexample_summary`（及可选 `evidence_ref` / 可选修正提案），再向用户说明。\
 若 `pagination.has_more` 为 `true`，剩余更晚的记录会在后续轮次按顺序继续送达：";
     let note = ContextNote {
         key: REVIEW_DELTA_KEY.to_owned(),

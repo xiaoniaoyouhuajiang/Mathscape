@@ -447,6 +447,10 @@ export class InquiryDock {
         this.setFocus(inquiryId, true);
         this.collapse(true);
       },
+      onLocateMapObject: objectId => {
+        eventBus.emit("collapse-sandbox-dialogue");
+        eventBus.emit("locate-domain-object", { objectId });
+      },
       toast: this.toast,
     }) : null;
     this.claims = claimsPanel;

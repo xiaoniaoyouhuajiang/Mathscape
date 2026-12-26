@@ -68,6 +68,11 @@ struct ProposeArgs {
     /// from the fingerprints when absent so older proposals keep theirs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     serves: Option<Value>,
+    /// Participatory working claim id (`mathscape:working-claim/...`) this
+    /// change set was compiled from (C2: participatory-subgraph-v0.1.md §4.6).
+    /// Omitted from fingerprints when absent so older proposals keep theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin_draft_id: Option<String>,
     #[serde(default)]
     existing_refs: Vec<ExistingRef>,
     #[serde(default)]
@@ -222,6 +227,12 @@ pub(super) fn definition() -> Value {
                         { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "maxItems": MAX_SERVES },
                         { "type": "string", "enum": ["exploration"] }
                     ]
+                },
+                "origin_draft_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": MAX_REQUEST_ID_CHARS,
+                    "description": "Optional participatory working claim id (`mathscape:working-claim/...`) that this change set compiles into formal EMIR objects (C2). When accepted (fully or partially), links accepted map objects back to the claim and transitions the claim to `promoted`."
                 },
                 "existing_refs": {
                     "type": "array",
@@ -447,6 +458,7 @@ fn evaluate_proposal(
     diagnostics.extend(verify_evidence_receipts(workspace, &args));
     diagnostics.extend(section_anchor_diagnostics(&args));
     diagnostics.extend(serves_diagnostics(&args, store)?);
+    diagnostics.extend(origin_draft_diagnostics(&args, store, &change_set_id)?);
     if check_user_overrides {
         diagnostics.extend(user_amendment_override_diagnostics(
             store, &versions, &args, &ids,
@@ -563,7 +575,7 @@ fn evaluate_proposal(
         ToolStatus::Staged
     };
     let diagnostic_values = diagnostics.iter().map(diagnostic_value).collect::<Vec<_>>();
-    let result = json!({
+    let mut result = json!({
         "status": status,
         "investigation_id": investigation_id,
         "change_set_id": change_set_id,
@@ -585,6 +597,11 @@ fn evaluate_proposal(
             "referenced_ids": dependency.referenced_ids
         })).collect::<Vec<_>>()
     });
+    if let Some(ref draft_id) = args.origin_draft_id
+        && let Some(obj) = result.as_object_mut()
+    {
+        obj.insert("origin_draft_id".into(), json!(draft_id));
+    }
     let record = ProposedChangeRecord {
         change_set_id,
         version,
@@ -1169,6 +1186,16 @@ fn validate_basic_args(args: &ProposeArgs) -> Result<(), ToolError> {
                 "serves must be \"exploration\" or 1–16 inquiry ids from inquiry.list",
             ));
         }
+    }
+    if let Some(draft_id) = &args.origin_draft_id
+        && (draft_id.trim().is_empty()
+            || draft_id.chars().count() > MAX_REQUEST_ID_CHARS
+            || draft_id.chars().any(char::is_control))
+    {
+        return Err(ToolError::new(
+            ToolErrorCode::InvalidArg,
+            "origin_draft_id must be non-empty, bounded and contain no control characters",
+        ));
     }
     if let Some(supersedes) = &args.supersedes
         && (supersedes.version < 1
@@ -1850,7 +1877,80 @@ fn serves_diagnostics(
     Ok(out)
 }
 
-/// Verifies `receipt_refs` on newly created `evidence` proposals against the
+fn origin_draft_diagnostics(
+    args: &ProposeArgs,
+    store: &SqliteArtifactStore,
+    change_set_id: &str,
+) -> Result<Vec<Diagnostic>, ToolError> {
+    let Some(draft_id) = args.origin_draft_id.as_deref() else {
+        return Ok(vec![]);
+    };
+    let Some(claim) = store.get_working_claim(draft_id).map_err(internal)? else {
+        return Ok(vec![Diagnostic::error(
+            "unknown_working_claim",
+            format!(
+                "origin_draft_id 指向的共识草稿 {draft_id} 不存在；请检查 `[mathscape.working_claim]` 中的 claim_id"
+            ),
+            None,
+        )]);
+    };
+    let mut out = Vec::new();
+    match claim.status {
+        mathscape_store_sqlite::WorkingClaimStatus::Archived => {
+            out.push(Diagnostic::error(
+                "origin_draft_archived",
+                format!(
+                    "origin_draft_id 指向的共识草稿 {draft_id} 已暂存收起；请先由用户切回当前打磨后再编译提案"
+                ),
+                None,
+            ));
+        }
+        mathscape_store_sqlite::WorkingClaimStatus::Promoted
+            if claim.promoted_change_set_id.as_deref() != Some(change_set_id) =>
+        {
+            out.push(Diagnostic::error(
+                "origin_draft_already_promoted",
+                format!(
+                    "共识草稿 {draft_id} 已由提案 {} 沉淀入图，不能重复绑定到新提案",
+                    claim.promoted_change_set_id.as_deref().unwrap_or("?")
+                ),
+                None,
+            ));
+        }
+        mathscape_store_sqlite::WorkingClaimStatus::Sketching
+        | mathscape_store_sqlite::WorkingClaimStatus::Probing => {
+            out.push(Diagnostic::with_level(
+                Level::Warn,
+                "origin_draft_not_converged",
+                format!(
+                    "来源共识草稿 {draft_id} 当前仍处于 {} 状态，尚未达成双向收敛或存疑挂账；请审慎核对关键条件",
+                    claim.status.as_str()
+                ),
+                None,
+            ));
+        }
+        mathscape_store_sqlite::WorkingClaimStatus::AgreedGap
+        | mathscape_store_sqlite::WorkingClaimStatus::Converged
+        | mathscape_store_sqlite::WorkingClaimStatus::Promoted => {}
+    }
+    let serves_matches = matches!(
+        &args.serves,
+        Some(Value::Array(ids))
+            if ids.iter().any(|v| v.as_str() == Some(claim.inquiry_id.as_str()))
+    );
+    if !serves_matches {
+        out.push(Diagnostic::with_level(
+            Level::Warn,
+            "origin_draft_inquiry_mismatch",
+            format!(
+                "来源共识草稿 {draft_id} 属于问题 {}，建议将其写入 serves 以便问题与地图双向追溯",
+                claim.inquiry_id
+            ),
+            None,
+        ));
+    }
+    Ok(out)
+}
 /// workspace's local Sage, Lean, Scene, and Sketch receipt stores (E3.2).
 /// Missing receipts, tampered/unparseable receipts, or non-passing statuses for
 /// `computation` / `typecheck` / `kernel_certificate` block with `invalid_receipt_ref`.

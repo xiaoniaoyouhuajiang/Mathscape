@@ -43,6 +43,7 @@ export interface WorkingClaim {
   ink_ref: WorkingClaimInkRef | null;
   history: WorkingClaimEvent[];
   promoted_change_set_id: string | null;
+  promoted_object_ids?: string[];
   revision: number;
   created_at: string;
   updated_at: string;
@@ -134,6 +135,7 @@ export interface WorkingClaimPanelHooks {
   onChanged: () => void;
   onPromote: (prompt: string, inquiryId: string) => void;
   onFocusInquiry: (inquiryId: string) => void;
+  onLocateMapObject?: (objectId: string) => void;
   toast: (message: string, kind: "success" | "error") => void;
 }
 
@@ -545,6 +547,25 @@ export class WorkingClaimPanel {
         item.append(el("p", "working-claim-item-sub", `${t("claim.block.activeProbe")}：${claim.active_probe}`));
       } else if (claim.gap_note) {
         item.append(el("p", "working-claim-item-sub", `${t("claim.block.gapNote")}：${claim.gap_note}`));
+      }
+      const promotedIds = claim.promoted_object_ids ?? [];
+      if (claim.status === "promoted" && promotedIds.length > 0) {
+        const promotedRow = el("div", "working-claim-promoted-links");
+        promotedRow.append(
+          el("span", "working-claim-item-sub", t("claim.section.promotedObjects", { count: promotedIds.length })),
+        );
+        if (this.hooks.onLocateMapObject) {
+          promotedIds.slice(0, 6).forEach((objectId, idx) => {
+            const loc = btn(
+              t("claim.section.locateObject", { index: idx + 1 }),
+              "sandbox-btn sandbox-btn-quiet working-claim-locate-btn",
+              () => this.hooks.onLocateMapObject?.(objectId),
+            );
+            loc.title = objectId;
+            promotedRow.append(loc);
+          });
+        }
+        item.append(promotedRow);
       }
       list.append(item);
     }

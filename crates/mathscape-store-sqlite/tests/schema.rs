@@ -146,7 +146,7 @@ fn creates_and_reopens_the_versioned_artifact_schema() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 38);
+    assert_eq!(version, 39);
     assert_eq!(
         connection
             .query_row(
@@ -402,7 +402,7 @@ fn refuses_to_downgrade_an_unknown_future_schema() {
         SqliteArtifactStore::prepare(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 99,
-            supported: 38
+            supported: 39
         })
     ));
     cleanup(&directory);
@@ -423,7 +423,7 @@ fn upgrades_an_existing_artifact_pool_database_through_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 38);
+    assert_eq!(version, 39);
     assert_eq!(
         connection
             .query_row(
@@ -472,7 +472,7 @@ fn upgrades_an_llm_profile_database_to_workspace_settings() {
     let version = connection
         .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .unwrap();
-    assert_eq!(version, 38);
+    assert_eq!(version, 39);
     assert_eq!(
         connection
             .query_row(
@@ -519,7 +519,7 @@ fn upgrades_workspace_settings_database_to_discovery_runs() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        38
+        39
     );
     assert_eq!(
         connection
@@ -573,7 +573,7 @@ fn repairs_a_v5_discovery_schema_missing_result_fingerprint() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        38
+        39
     );
     let has_result_fingerprint = connection
         .prepare("PRAGMA table_info(discovery_runs)")
@@ -1159,7 +1159,7 @@ fn upgrading_to_v10_preserves_discovery_runs_and_their_children() {
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        38
+        39
     );
     let violations = connection
         .prepare("PRAGMA foreign_key_check")
@@ -1421,7 +1421,7 @@ fn pending_questions_migrates_from_v26_and_enforces_round_and_answer_invariants(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 26,
-            supported: 38
+            supported: 39
         })
     ));
 
@@ -1544,7 +1544,7 @@ fn material_provenance_migrates_from_v27_and_keeps_one_record_per_arrival() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 27,
-            supported: 38
+            supported: 39
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1655,7 +1655,7 @@ fn inquiries_migrate_from_v28_and_proposals_leave_serves_links_or_exploration_re
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 28,
-            supported: 38
+            supported: 39
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -1846,7 +1846,7 @@ fn receipts_migrate_from_v29_and_only_an_understood_receipt_resolves_an_inquiry(
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 29,
-            supported: 38
+            supported: 39
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();
@@ -2113,7 +2113,7 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
         SqliteArtifactStore::open(&database),
         Err(SqliteStoreError::UnsupportedSchemaVersion {
             actual: 30,
-            supported: 38
+            supported: 39
         })
     ));
     let mut store = SqliteArtifactStore::prepare(&database).unwrap();

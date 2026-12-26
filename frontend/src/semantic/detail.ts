@@ -7,13 +7,21 @@
  *   仅对已接受对象开放，与「接受提案」严格分开。
  */
 import { textElement } from "../core/dom";
+import { eventBus } from "../core/events";
 import { t } from "../i18n";
-import { commitMapChange, generateRequestId, getEditContext, planMapChange } from "../map-edit/api";
+import {
+  acknowledgeObjectReviewWarning,
+  commitMapChange,
+  generateRequestId,
+  getEditContext,
+  planMapChange,
+} from "../map-edit/api";
 import type { ObjectOwnership, UserChangeOperation } from "../map-edit/types";
 import { markdownRenderer } from "../reader/markdown";
 import type { SemanticObjectDetail } from "./api";
 import { feedbackButton } from "./feedback";
 import {
+  agentReviewBadgeDisplay,
   alignmentPlainLabel,
   alignmentStatusLabel,
   baselineStatusLabel,
@@ -158,6 +166,152 @@ export function renderOwnershipBadge(ownership: ObjectOwnership): HTMLElement {
   return badge;
 }
 
+/**
+ * 渲染已接受地图对象的完整归属与 C2 状态区：
+ * - 三态分离：双方已收敛（静默消标） / 用户亲改·待小π复核 / 含小π反例警告；
+ * - 若由共识草稿编译而来，展示可折叠的「源自共识草稿」溯源与回跳原问题入口。
+ */
+export function renderOwnershipSection(
+  objectId: string,
+  ownership: ObjectOwnership,
+  showToast?: (message: string, kind: "success" | "error") => void,
+): HTMLElement {
+  const wrap = textElement("div", "ownership-section", "");
+  const rowEl = textElement("div", "ownership-badge-row", "");
+  rowEl.append(renderOwnershipBadge(ownership));
+
+  let reviewState = ownership.agentReview ?? null;
+  let reviewBadgeEl: HTMLElement | null = null;
+  const syncReviewBadge = () => {
+    reviewBadgeEl?.remove();
+    reviewBadgeEl = null;
+    const reviewBadge = agentReviewBadgeDisplay(reviewState);
+    if (reviewBadge) {
+      reviewBadgeEl = textElement("span", `ownership-badge is-${reviewBadge.variant}`, reviewBadge.label);
+      reviewBadgeEl.dataset.agentReviewStatus = reviewState?.status ?? "";
+      reviewBadgeEl.title = reviewBadge.title;
+      rowEl.append(reviewBadgeEl);
+    }
+  };
+  syncReviewBadge();
+
+  if (ownership.originDraft) {
+    const chip = textElement("span", "ownership-badge is-origin-draft", t("ownership.originDraftChip"));
+    chip.title = ownership.originDraft.userClaim;
+    rowEl.append(chip);
+  }
+  wrap.append(rowEl);
+
+  const insertPrompt = (text: string) => {
+    let accepted = false;
+    eventBus.emit("insert-agent-feedback", { text, accept: () => { accepted = true; } });
+    if (accepted) {
+      eventBus.emit("reopen-sandbox-dialogue", { tab: "dialogue" });
+      showToast?.(t("ownership.review.feedbackInserted"), "success");
+    } else {
+      showToast?.(t("ownership.review.feedbackNoChat"), "error");
+    }
+  };
+
+  if (reviewState?.status === "pending_agent_review") {
+    const fields = (reviewState.amendedFields ?? []).join(", ");
+    const card = textElement("div", "ownership-review-card is-pending", "");
+    card.append(textElement("p", "ownership-review-text", t("ownership.review.pendingNote", { fields: fields || "…" })));
+    const actions = textElement("div", "ownership-review-actions", "");
+    actions.append(
+      actionButton(t("ownership.review.askNow"), () => {
+        insertPrompt(
+          `${t("ownership.review.askNowPrompt", {
+            id: objectId,
+            rev: reviewState?.objectRevision ?? "",
+            fields: fields || "…",
+          })}\n`,
+        );
+      }, "parse-button ownership-review-btn"),
+    );
+    card.append(actions);
+    wrap.append(card);
+  } else if (reviewState?.status === "counterexample_warning") {
+    const card = textElement("div", "ownership-review-card is-counterexample", "");
+    card.append(
+      textElement("strong", "ownership-review-heading", t("ownership.review.counterexampleHeading")),
+      textElement("p", "ownership-review-text", reviewState.counterexampleSummary ?? ""),
+    );
+    if (reviewState.evidenceRef) {
+      card.append(
+        textElement(
+          "p",
+          "ownership-review-meta",
+          t("ownership.review.counterexampleEvidence", { ref: reviewState.evidenceRef }),
+        ),
+      );
+    }
+    const actions = textElement("div", "ownership-review-actions", "");
+    if (reviewState.userAcknowledged) {
+      actions.append(textElement("span", "ownership-review-acked", t("ownership.review.keepWarningAcked")));
+    } else {
+      const keepBtn = actionButton(t("ownership.review.keepWarningBtn"), () => {
+        keepBtn.disabled = true;
+        void acknowledgeObjectReviewWarning(objectId)
+          .then((updated) => {
+            reviewState = updated;
+            syncReviewBadge();
+            keepBtn.replaceWith(textElement("span", "ownership-review-acked", t("ownership.review.keepWarningAcked")));
+          })
+          .catch((error) => {
+            keepBtn.disabled = false;
+            showToast?.(error instanceof Error ? error.message : String(error), "error");
+          });
+      }, "parse-button ownership-review-btn");
+      actions.append(keepBtn);
+    }
+    actions.append(
+      actionButton(t("ownership.review.discussBtn"), () => {
+        insertPrompt(
+          `${t("ownership.review.discussPrompt", {
+            id: objectId,
+            summary: reviewState?.counterexampleSummary ?? "",
+          })}\n`,
+        );
+      }, "parse-button ownership-review-btn"),
+    );
+    card.append(actions);
+    wrap.append(card);
+  }
+
+  if (ownership.originDraft) {
+    const draft = ownership.originDraft;
+    const details = document.createElement("details");
+    details.className = "ownership-origin-draft";
+    details.append(textElement("summary", "", t("ownership.originDraftChip")));
+    const body = textElement("div", "ownership-origin-draft-body", "");
+    body.append(textElement("p", "ownership-origin-draft-line", `${t("review.originDraft.userClaim")}：${draft.userClaim}`));
+    if (draft.agentMirror) {
+      body.append(textElement("p", "ownership-origin-draft-line", `${t("review.originDraft.agentMirror")}：${draft.agentMirror}`));
+    }
+    if (draft.gapNote) {
+      body.append(textElement("p", "ownership-origin-draft-line", `${t("review.originDraft.gapNote")}：${draft.gapNote}`));
+    }
+    if (draft.inkSnapshotId) {
+      body.append(
+        textElement(
+          "p",
+          "ownership-origin-draft-meta",
+          t("review.originDraft.ink", { label: draft.inkLabel?.trim() || draft.inkSnapshotId }),
+        ),
+      );
+    }
+    const backBtn = actionButton(t("ownership.originDraftBack"), () => {
+      eventBus.emit("reopen-sandbox-dialogue", { tab: "inquiries", inquiryId: draft.inquiryId });
+    }, "parse-button ownership-review-btn");
+    body.append(backBtn);
+    details.append(body);
+    wrap.append(details);
+  }
+
+  return wrap;
+}
+
 /** 渲染一个语义对象。返回的元素直接放进 Inspector。 */
 export function renderSemanticDetail(detail: SemanticObjectDetail, deps: SemanticDetailDeps): HTMLElement {
   const root = textElement("section", `semantic-detail kind-${detail.kind}`, "");
@@ -166,9 +320,7 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
   const retired = detail.lifecycle !== "active";
   const isStaged = Boolean(detail.staged);
   if (!isStaged && detail.ownership) {
-    const rowEl = textElement("div", "ownership-badge-row", "");
-    rowEl.append(renderOwnershipBadge(detail.ownership));
-    root.append(rowEl);
+    root.append(renderOwnershipSection(detail.object_id, detail.ownership, deps.showToast));
   }
   const resolveTitle = (id: string | null) => title(detail, id);
   const feedback = (name: string, extra: string | null = null) =>

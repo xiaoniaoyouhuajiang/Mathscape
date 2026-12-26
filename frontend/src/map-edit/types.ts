@@ -143,6 +143,29 @@ export interface EditableField {
   constraints: string[];
 }
 
+export interface OriginDraftProvenance {
+  claimId: string;
+  inquiryId: string;
+  userClaim: string;
+  agentMirror?: string | null;
+  gapNote?: string | null;
+  inkSnapshotId?: string | null;
+  inkLabel?: string | null;
+}
+
+export interface AgentReviewState {
+  status: "pending_agent_review" | "agent_confirmed" | "counterexample_warning" | string;
+  objectRevision: string;
+  amendedFields?: string[];
+  agentNote?: string | null;
+  counterexampleSummary?: string | null;
+  evidenceRef?: string | null;
+  suggestedChangeSetId?: string | null;
+  userAcknowledged?: boolean;
+  acknowledgedAt?: string | null;
+  updatedAt: string;
+}
+
 export interface ObjectOwnership {
   decisionMode: "accepted_as_proposed" | "accepted_with_amendment" | "batch_accepted" | string;
   changeSetId: string;
@@ -150,6 +173,8 @@ export interface ObjectOwnership {
   decidedBy: string;
   decidedAt: string;
   amendedFields?: string[];
+  originDraft?: OriginDraftProvenance | null;
+  agentReview?: AgentReviewState | null;
 }
 
 export interface EditContext {

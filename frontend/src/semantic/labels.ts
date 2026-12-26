@@ -274,12 +274,13 @@ export function formatAlignmentSource(
   return resolveTitle(null);
 }
 
-/** Pure presentation model for accepted map object ownership badges (R4). */
+/** Pure presentation model for accepted map object ownership badges (R4 / C2). */
 export function ownershipBadgeDisplay(ownership: {
   decisionMode: string;
   version: number;
   decidedAt: string;
   amendedFields?: string[];
+  agentReview?: { status: string; agentNote?: string | null } | null;
 }): { variant: "confirmed" | "amended" | "batch"; label: string; title: string } {
   const fields = ownership.amendedFields ?? [];
   let variant: "confirmed" | "amended" | "batch";
@@ -296,9 +297,42 @@ export function ownershipBadgeDisplay(ownership: {
     variant = "confirmed";
     label = t("ownership.confirmed");
   }
-  return {
-    variant,
-    label,
-    title: t("ownership.tooltip", { version: ownership.version, at: ownership.decidedAt }),
-  };
+  const baseTitle = t("ownership.tooltip", { version: ownership.version, at: ownership.decidedAt });
+  const title = ownership.agentReview?.status === "agent_confirmed"
+    ? `${baseTitle} · ${t("ownership.review.confirmedTooltip")}`
+    : baseTitle;
+  return { variant, label, title };
+}
+
+/**
+ * Pure presentation model for the asynchronous agent review pill beside `ownership` (C2 / V7).
+ * Returns `null` when confirmed (`agent_confirmed` clears silently per §4.5).
+ */
+export function agentReviewBadgeDisplay(review?: {
+  status: string;
+  amendedFields?: string[];
+  counterexampleSummary?: string | null;
+  userAcknowledged?: boolean;
+} | null): { variant: "pending-review" | "counterexample"; label: string; title: string } | null {
+  if (!review) return null;
+  if (review.status === "pending_agent_review") {
+    const fields = (review.amendedFields ?? []).join(", ");
+    return {
+      variant: "pending-review",
+      label: t("ownership.review.pendingBadge"),
+      title: fields
+        ? t("ownership.review.pendingTooltipFields", { fields })
+        : t("ownership.review.pendingTooltip"),
+    };
+  }
+  if (review.status === "counterexample_warning") {
+    return {
+      variant: "counterexample",
+      label: review.userAcknowledged
+        ? t("ownership.review.counterexampleAckedBadge")
+        : t("ownership.review.counterexampleBadge"),
+      title: review.counterexampleSummary?.trim() || t("ownership.review.counterexampleTooltip"),
+    };
+  }
+  return null;
 }

@@ -101,6 +101,25 @@ pub async fn get_map_object_edit_context(
     .map_err(|error| format!("edit context worker failed: {error}"))?
 }
 
+/// Learner explicitly acknowledges an agent `counterexample_warning` on an
+/// accepted map object and keeps it on the map with the warning visible (C2 / V7).
+#[tauri::command]
+pub async fn acknowledge_object_review_warning(
+    object_id: String,
+    state: State<'_, DesktopState>,
+) -> Result<mathscape_domain::AgentReviewState, String> {
+    let service = state.service();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut sqlite = store(&service)?;
+        let rec = sqlite
+            .acknowledge_object_review_warning(&object_id, ACTOR)
+            .map_err(|error| error.to_string())?;
+        Ok(rec.to_domain())
+    })
+    .await
+    .map_err(|error| format!("acknowledge review warning worker failed: {error}"))?
+}
+
 #[tauri::command]
 pub async fn plan_map_change(
     request: UserChangeRequest,
