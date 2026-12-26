@@ -264,7 +264,7 @@ describe("WorkingClaimPanel (C1)", () => {
     expect(panel.activeClaim(SAMPLE_INQUIRY.inquiry_id)?.claim_id).toBe("mathscape:working-claim/parked1");
   });
 
-  it("builds a complete promote prompt including ink snapshot and gap note", () => {
+  it("builds a complete promote prompt including origin_draft_id, ink snapshot, and gap note", () => {
     const prompt = buildPromoteClaimPrompt(
       makeClaim({ status: "converged", gap_note: "需补收敛半径证明" }),
       "形式幂级数求值边界",
@@ -272,5 +272,40 @@ describe("WorkingClaimPanel (C1)", () => {
     expect(prompt).toContain("形式幂级数求值边界");
     expect(prompt).toContain("需补收敛半径证明");
     expect(prompt).toContain("mathscape:ink-snapshot/p0");
+    expect(prompt).toContain("origin_draft_id");
+    expect(prompt).toContain("mathscape:working-claim/abc123");
+  });
+
+  it("renders locate-on-map buttons for promoted claims in Tier 2 section (C2)", async () => {
+    invokeMock.mockResolvedValue([
+      makeClaim({
+        claim_id: "mathscape:working-claim/promoted1",
+        status: "promoted",
+        is_active: false,
+        active_probe: null,
+        promoted_change_set_id: "mathscape:change-set/cs-p1",
+        promoted_object_ids: [
+          "mathscape:semantic-entity/obj1",
+          "mathscape:alignment/obj2",
+        ],
+      }),
+    ]);
+
+    const onLocateMapObject = vi.fn();
+    const panel = new WorkingClaimPanel("sandbox:test", {
+      onChanged: vi.fn(),
+      onPromote: vi.fn(),
+      onFocusInquiry: vi.fn(),
+      onLocateMapObject,
+      toast: vi.fn(),
+    });
+    await panel.load(SAMPLE_INQUIRY.inquiry_id);
+
+    const section = panel.section(SAMPLE_INQUIRY);
+    expect(section.textContent).toContain("已沉淀入图 2 个对象");
+    const locateBtn = section.querySelector<HTMLButtonElement>(".working-claim-locate-btn")!;
+    expect(locateBtn).not.toBeNull();
+    locateBtn.click();
+    expect(onLocateMapObject).toHaveBeenCalledWith("mathscape:semantic-entity/obj1");
   });
 });

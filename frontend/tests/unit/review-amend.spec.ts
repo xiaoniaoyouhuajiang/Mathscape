@@ -2,13 +2,16 @@ import { describe, expect, it } from "vitest";
 import { setLocale } from "../../src/i18n";
 import { applyFormValuesToItem, extractEditableFields } from "../../src/review/amend-dialog";
 import {
+  buildAskPiReviewQuote,
   diagnosticLabel,
   formatProposedBy,
+  hasSubstantiveAmendment,
   rawItemForAtom,
+  substantiveAmendmentsForSelection,
   userAmendmentForAtom,
   type PendingChangeSet,
 } from "../../src/review/proposal-model";
-import { ownershipBadgeDisplay } from "../../src/semantic/labels";
+import { agentReviewBadgeDisplay, ownershipBadgeDisplay } from "../../src/semantic/labels";
 
 function makeProposal(overrides: Partial<PendingChangeSet> = {}): PendingChangeSet {
   return {
@@ -232,5 +235,86 @@ describe("R4 review amendment model & labels", () => {
       version: 1,
       decidedAt: "2026-12-20T00:00:00Z",
     })).toMatchObject({ variant: "batch", label: "批量接受" });
+  });
+
+  it("distinguishes editorial vs substantive amendments, builds Ask-Pi quotes, and renders C2 three-state review badges", () => {
+    setLocale("zh-CN");
+    const editorialProposal = makeProposal();
+    const editorialAtom = {
+      localRef: "ent_1",
+      objectId: "mathscape:semantic-entity/r4-ent1",
+      slot: "object",
+      kind: "semantic_entity",
+      op: "create",
+      dependsOn: [],
+      attachedSpans: [],
+      warningCodes: [],
+      lowRisk: false,
+      defaultSelected: false,
+    };
+    const editorialSummary = userAmendmentForAtom(editorialProposal, editorialAtom)!;
+    expect(hasSubstantiveAmendment(editorialSummary)).toBe(false);
+    expect(substantiveAmendmentsForSelection(editorialProposal, new Set(["ent_1"]), [editorialAtom])).toHaveLength(0);
+
+    const substantiveProposal = makeProposal({
+      result: {
+        staged_ids: { ent_1: "mathscape:semantic-entity/r4-ent1" },
+        user_amendments: {
+          "mathscape:semantic-entity/r4-ent1": {
+            amendedBy: "user:amend",
+            fromVersion: 1,
+            localRef: "ent_1",
+            objectId: "mathscape:semantic-entity/r4-ent1",
+            kind: "semantic_entity",
+            op: "create",
+            identityChanged: true,
+            substantiveChanged: true,
+            reason: "放宽收敛域条件",
+            diffs: [
+              {
+                field: "declaration.exclusions",
+                isIdentity: false,
+                isSubstantive: true,
+                before: ["|x| >= 1/2"],
+                after: ["x = 1/2"],
+              },
+            ],
+            amendedAt: "2026-12-26T00:00:00Z",
+          },
+        },
+      },
+    });
+    const subAmends = substantiveAmendmentsForSelection(substantiveProposal, new Set(["ent_1"]), [editorialAtom]);
+    expect(subAmends).toHaveLength(1);
+    const quote = buildAskPiReviewQuote(substantiveProposal, subAmends);
+    expect(quote).toContain("declaration.exclusions");
+    expect(quote).toContain("放宽收敛域条件");
+
+    // Three-state badge model (V7):
+    // 1. pending_agent_review -> amber badge
+    expect(agentReviewBadgeDisplay({
+      status: "pending_agent_review",
+      amendedFields: ["declaration.exclusions"],
+    })).toMatchObject({ variant: "pending-review", label: "待小π复核" });
+    // 2. agent_confirmed -> clears badge silently (returns null) while annotating ownership tooltip
+    expect(agentReviewBadgeDisplay({ status: "agent_confirmed" })).toBeNull();
+    expect(ownershipBadgeDisplay({
+      decisionMode: "accepted_with_amendment",
+      version: 2,
+      decidedAt: "2026-12-26T00:00:00Z",
+      amendedFields: ["declaration.exclusions"],
+      agentReview: { status: "agent_confirmed" },
+    }).title).toContain("小π已异步复核通过");
+    // 3. counterexample_warning -> visible warning badge before & after learner acknowledgement
+    expect(agentReviewBadgeDisplay({
+      status: "counterexample_warning",
+      counterexampleSummary: "x=1/2 发散",
+      userAcknowledged: false,
+    })).toMatchObject({ variant: "counterexample", label: "含小π反例警告" });
+    expect(agentReviewBadgeDisplay({
+      status: "counterexample_warning",
+      counterexampleSummary: "x=1/2 发散",
+      userAcknowledged: true,
+    })).toMatchObject({ variant: "counterexample", label: "含反例警告（已确认保留）" });
   });
 });

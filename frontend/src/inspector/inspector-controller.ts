@@ -34,7 +34,7 @@ import type { InkReaderFocus } from "../ink/snapshot-reader";
 import { eventBus } from "../core/events";
 import { listInkLinksToTarget, roleLabel, startInkCreateFromTarget } from "../ink/links";
 import { getSemanticObject, recheckMathlibBaselines, recheckSummary, type StudyStatus } from "../semantic/api";
-import { renderOwnershipBadge, renderSemanticDetail } from "../semantic/detail";
+import { renderOwnershipSection, renderSemanticDetail } from "../semantic/detail";
 import { SEMANTIC_DOMAIN_KINDS } from "../semantic/labels";
 
 export interface InspectorControllerDelegate {
@@ -574,11 +574,10 @@ export class InspectorController {
         () => this.enterEditMode(editCtx),
         () => this.enterRetireMode(editCtx),
       );
+      host.querySelector(".ownership-section")?.remove();
       host.querySelector(".ownership-badge-row")?.remove();
       if (editCtx.ownership) {
-        const badgeRow = textElement("div", "ownership-badge-row", "");
-        badgeRow.append(renderOwnershipBadge(editCtx.ownership));
-        host.prepend(badgeRow);
+        host.prepend(renderOwnershipSection(objectId, editCtx.ownership, this.delegate.showToast));
       }
     } catch (error) {
       const message = errorMessage(error);

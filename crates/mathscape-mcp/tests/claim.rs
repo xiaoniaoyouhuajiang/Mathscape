@@ -141,3 +141,158 @@ fn claim_upsert_requires_round_persists_drafts_and_never_touches_map() {
     assert!(store.map_edit_snapshot().unwrap().objects.is_empty());
     assert_eq!(store.list_working_claims(inq_id).unwrap().len(), 1);
 }
+
+#[test]
+fn c2_propose_origin_draft_id_validation_and_review_record_verdict_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws-c2");
+    drop(ArtifactPool::create(&root).unwrap());
+    let mut store = SqliteArtifactStore::open(&root.join("mathscape.sqlite3")).unwrap();
+    let inq_id = "mathscape:inquiry/c2-mcp";
+    store
+        .create_inquiry(
+            inq_id,
+            &NewInquiry {
+                text: "正交投影与最佳逼近条件".into(),
+                refined_text: None,
+                mode: InquiryMode::Unblock,
+                parent_id: None,
+                anchors: vec![],
+            },
+            "mathscape-desktop-user",
+            "2026-12-26T00:00:00Z",
+        )
+        .unwrap();
+    drop(store);
+
+    let server = McpServer::new(
+        McpWorkspace::open(&root)
+            .unwrap()
+            .with_round(Some("round-c2".into()))
+            .with_investigation(Some("sandbox:c2".into())),
+    );
+
+    // 0. Initialize advertises R15 review.record_verdict and C2 origin_draft_id.
+    let init = server
+        .handle_message(json!({
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-11-25" }
+        }))
+        .unwrap();
+    let instructions = init["result"]["instructions"].as_str().unwrap_or("");
+    assert!(
+        instructions.contains("R15")
+            && instructions.contains("review.record_verdict")
+            && instructions.contains("origin_draft_id"),
+        "initialize instructions must advertise C2 R15 & origin_draft_id: {instructions}"
+    );
+
+    // 1. Create a converged working claim.
+    let (created, is_err) = call_tool(
+        &server,
+        tools::CLAIM_UPSERT,
+        json!({
+            "inquiry_id": inq_id,
+            "status": "converged",
+            "user_claim": "有限维子空间 U 上每一点存在唯一正交投影 p*",
+            "agent_mirror": "双方确认：有限维欧氏空间中存在唯一正交分解与最佳逼近"
+        }),
+    );
+    assert!(!is_err, "{created}");
+    let claim_id = created["claim"]["claim_id"].as_str().unwrap().to_owned();
+
+    // 2. Unknown `origin_draft_id` blocks `propose_changes` with `unknown_working_claim`.
+    let (blocked_unknown, is_err) = call_tool(
+        &server,
+        tools::PROPOSE_CHANGES,
+        json!({
+            "request_id": "req-unknown-draft",
+            "rationale": "bad draft ref",
+            "serves": [inq_id],
+            "origin_draft_id": "mathscape:working-claim/does-not-exist",
+            "proposed_objects": [{
+                "local_ref": "c1",
+                "kind": "semantic_entity",
+                "op": "create",
+                "payload": {
+                    "semantic_kind": "concept",
+                    "preferred_labels": [{ "lang": "zh", "label": "正交投影" }]
+                }
+            }]
+        }),
+    );
+    assert!(!is_err);
+    assert_eq!(blocked_unknown["status"], "blocked");
+    assert!(
+        blocked_unknown["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "unknown_working_claim"),
+        "{blocked_unknown}"
+    );
+
+    // 3. Valid `origin_draft_id` + matching `serves` stages cleanly and echoes `origin_draft_id`.
+    let (staged, is_err) = call_tool(
+        &server,
+        tools::PROPOSE_CHANGES,
+        json!({
+            "request_id": "req-good-draft",
+            "rationale": "编译收敛共识为正交投影概念",
+            "serves": [inq_id],
+            "origin_draft_id": claim_id,
+            "proposed_objects": [
+                {
+                    "local_ref": "t1",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "theory",
+                        "preferred_labels": [{ "lang": "zh", "label": "内积空间" }]
+                    }
+                },
+                {
+                    "local_ref": "c1",
+                    "kind": "semantic_entity",
+                    "op": "create",
+                    "payload": {
+                        "semantic_kind": "concept",
+                        "home_theory": "$new:t1",
+                        "preferred_labels": [{ "lang": "zh", "label": "正交投影" }]
+                    }
+                }
+            ]
+        }),
+    );
+    assert!(!is_err, "{staged}");
+    assert_eq!(staged["status"], "staged", "{staged}");
+    assert_eq!(staged["origin_draft_id"], claim_id);
+
+    // 4. `review.record_verdict` without a bound round is rejected.
+    let no_round = McpServer::new(McpWorkspace::open(&root).unwrap());
+    let (_, err_no_round) = call_tool(
+        &no_round,
+        tools::REVIEW_RECORD_VERDICT,
+        json!({
+            "object_id": "mathscape:semantic-entity/missing",
+            "expected_revision": "sha256:0000",
+            "verdict": "confirmed"
+        }),
+    );
+    assert!(err_no_round);
+
+    // 5. `review.record_verdict` with unknown object or missing counterexample_summary is rejected cleanly.
+    let (_, err_missing_obj) = call_tool(
+        &server,
+        tools::REVIEW_RECORD_VERDICT,
+        json!({
+            "object_id": "mathscape:semantic-entity/missing",
+            "expected_revision": "sha256:0000",
+            "verdict": "counterexample_warning",
+            "counterexample_summary": "x=1"
+        }),
+    );
+    assert!(err_missing_obj);
+}
