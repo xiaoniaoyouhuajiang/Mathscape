@@ -6,6 +6,7 @@ import type { InvestigationSnapshot } from "../src/artifact/types";
 import { mockWindows } from "@tauri-apps/api/mocks";
 import { eventBus } from "../src/core/events";
 import { getLastReaderCopiedText } from "../src/reader/markdown-copy";
+import { projectInk } from "../src/ink/model";
 import { a, b, behavior, documents, extraCommands, links, noteCalls, notes, snapshots, snapshotLabelCalls, sourceLabels } from "./ink-mock-store";
 
 const mdSource = "# 正确表述\n\n设 $a_n$ 为数列。\n";
@@ -1558,6 +1559,396 @@ extraCommands.set("read_sage_receipt", (args) => {
   if (!found) throw new Error(`sage receipt not found: ${id}`);
   return structuredClone(found);
 });
+
+// Batch 4A: study_assets mock store with idempotent request replay, live
+// dialogue-source status checks, and live Ink stroke-erasure degradation.
+type MockStudyAsset = {
+  asset_id: string;
+  kind: "dialogue_excerpt" | "sketch" | "math_scene";
+  title: string;
+  summary: string;
+  author_attribution: string;
+  epistemic_role: string;
+  markdown_copy: string | null;
+  external_ref_id: string | null;
+  dialogue_source: {
+    session_id: string;
+    thread_id: string;
+    round_id: string;
+    speaker: string;
+    content_hash?: string | null;
+    byte_start?: number | null;
+    byte_end?: number | null;
+  } | null;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+};
+type MockStudyAssetLink = {
+  link_id: string;
+  asset_id: string;
+  host_kind: "ink_note" | "map_object" | "inquiry";
+  host_id: string;
+  reader_note: string;
+  host_anchor: {
+    page_id?: string | null;
+    captured_head_seq?: number | null;
+    stroke_ids?: string[];
+    bbox?: { min_x: number; min_y: number; max_x: number; max_y: number } | null;
+    object_revision?: string | null;
+  } | null;
+  created_at: number;
+  updated_at: number;
+  removed_at: number | null;
+};
+const mockStudyAssets = new Map<string, MockStudyAsset>();
+const mockStudyAssetLinks = new Map<string, MockStudyAssetLink>();
+const mockStudyAssetWrites = new Map<string, unknown>();
+let mockStudyAssetSeq = 0;
+
+function resolveMockSourceStatus(asset: MockStudyAsset): "available" | "changed" | "missing" {
+  if (asset.kind === "sketch") {
+    return asset.external_ref_id && storedSketches.has(asset.external_ref_id) ? "available" : "missing";
+  }
+  if (asset.kind === "math_scene") {
+    return asset.external_ref_id && storedScenes.has(asset.external_ref_id) ? "available" : "missing";
+  }
+  const src = asset.dialogue_source;
+  if (!src) return "missing";
+  const found = transcript.find(
+    (entry) => entry.round_id === src.round_id && entry.role === "agent",
+  );
+  if (!found) return "missing";
+  if (src.content_hash && src.content_hash !== `hash:${found.text}`) return "changed";
+  return "available";
+}
+
+function resolveMockInkAnchor(
+  hostId: string,
+  anchor: MockStudyAssetLink["host_anchor"],
+): { status: "none" | "page_only" | "selection_active" | "selection_erased" | "page_missing"; pageIndex: number | null } {
+  if (!anchor?.page_id) return { status: "none", pageIndex: null };
+  const doc = documents.get(hostId);
+  if (!doc) return { status: "page_missing", pageIndex: null };
+  const pageIndex = doc.pages.findIndex((p) => p.id === anchor.page_id);
+  if (pageIndex === -1) return { status: "page_missing", pageIndex: null };
+  const strokeIds = anchor.stroke_ids ?? [];
+  if (strokeIds.length === 0) return { status: "page_only", pageIndex };
+  const visibleIds = new Set(
+    projectInk(doc).visible.filter((s) => s.page_id === anchor.page_id).map((s) => s.id),
+  );
+  const allPresent = strokeIds.every((id) => visibleIds.has(id));
+  return { status: allPresent ? "selection_active" : "selection_erased", pageIndex };
+}
+
+function upsertMockLink(assetId: string, target: Record<string, unknown>, now: number): MockStudyAssetLink {
+  const hostKind = String(target.host_kind) as MockStudyAssetLink["host_kind"];
+  const hostId = String(target.host_id);
+  const readerNote = String(target.reader_note ?? "").trim();
+  const hostAnchor = (target.host_anchor ?? null) as MockStudyAssetLink["host_anchor"];
+  const targetPage = hostAnchor?.page_id ?? null;
+  for (const existing of mockStudyAssetLinks.values()) {
+    if (existing.removed_at !== null) continue;
+    if (existing.asset_id !== assetId || existing.host_kind !== hostKind || existing.host_id !== hostId) continue;
+    if (hostKind === "ink_note" && (existing.host_anchor?.page_id ?? null) !== targetPage) continue;
+    if (readerNote) existing.reader_note = readerNote;
+    if (hostAnchor) existing.host_anchor = structuredClone(hostAnchor);
+    existing.updated_at = now;
+    return structuredClone(existing);
+  }
+  const link: MockStudyAssetLink = {
+    link_id: `mathscape:study-asset-link/mock-${++mockStudyAssetSeq}`,
+    asset_id: assetId,
+    host_kind: hostKind,
+    host_id: hostId,
+    reader_note: readerNote,
+    host_anchor: hostAnchor ? structuredClone(hostAnchor) : null,
+    created_at: now,
+    updated_at: now,
+    removed_at: null,
+  };
+  mockStudyAssetLinks.set(link.link_id, link);
+  return structuredClone(link);
+}
+
+extraCommands.set("create_or_attach_study_asset", (args) => {
+  sandboxCalls.push({ command: "create_or_attach_study_asset", args });
+  const req = args.request as Record<string, unknown>;
+  const reqId = String(req.request_id);
+  if (mockStudyAssetWrites.has(reqId)) {
+    const cached = structuredClone(mockStudyAssetWrites.get(reqId)) as Record<string, unknown>;
+    cached.replayed = true;
+    return cached;
+  }
+  const now = Date.now();
+  const kind = String(req.kind) as MockStudyAsset["kind"];
+  const extRef = req.external_ref_id ? String(req.external_ref_id) : null;
+  let asset: MockStudyAsset | undefined;
+  let created = false;
+  if (extRef) {
+    asset = [...mockStudyAssets.values()].find(
+      (a) => a.deleted_at === null && a.kind === kind && a.external_ref_id === extRef,
+    );
+  }
+  if (!asset) {
+    let title = String(req.title ?? "").trim();
+    let summary = String(req.summary ?? "").trim();
+    if (kind === "sketch" && extRef && storedSketches.has(extRef)) {
+      const sk = storedSketches.get(extRef) as { spec: { title: string; summary: string } };
+      title = title || sk.spec.title;
+      summary = summary || sk.spec.summary;
+    } else if (kind === "math_scene" && extRef && storedScenes.has(extRef)) {
+      const sc = storedScenes.get(extRef) as { spec: { title: string; subtitle?: string } };
+      title = title || sc.spec.title;
+      summary = summary || sc.spec.subtitle || sc.spec.title;
+    }
+    const mdCopy = req.markdown_copy ? String(req.markdown_copy) : null;
+    summary = summary || (mdCopy ?? title).replace(/\s+/g, " ").slice(0, 140);
+    const rawSrc = (req.dialogue_source ?? null) as MockStudyAsset["dialogue_source"];
+    const enrichedSrc = rawSrc ? structuredClone(rawSrc) : null;
+    if (enrichedSrc) {
+      const found = transcript.find(
+        (entry) => entry.round_id === enrichedSrc.round_id && entry.role === "agent",
+      );
+      if (found) enrichedSrc.content_hash = `hash:${found.text}`;
+    }
+    asset = {
+      asset_id: `mathscape:study-asset/mock-${++mockStudyAssetSeq}`,
+      kind,
+      title: title || "学习参考",
+      summary,
+      author_attribution: String(req.author_attribution || "小π"),
+      epistemic_role: "pi_scaffold",
+      markdown_copy: mdCopy,
+      external_ref_id: extRef,
+      dialogue_source: enrichedSrc,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+    mockStudyAssets.set(asset.asset_id, asset);
+    created = true;
+  }
+  const targets = (req.targets as Array<Record<string, unknown>>) ?? [];
+  const createdLinks = targets.map((target) => upsertMockLink(asset!.asset_id, target, now));
+  const receipt = {
+    request_id: reqId,
+    asset: structuredClone(asset),
+    links: createdLinks,
+    created_asset: created,
+    replayed: false,
+  };
+  mockStudyAssetWrites.set(reqId, structuredClone(receipt));
+  return receipt;
+});
+
+extraCommands.set("attach_study_asset", (args) => {
+  sandboxCalls.push({ command: "attach_study_asset", args });
+  const req = args.request as Record<string, unknown>;
+  const reqId = String(req.request_id);
+  if (mockStudyAssetWrites.has(reqId)) {
+    const cached = structuredClone(mockStudyAssetWrites.get(reqId)) as Record<string, unknown>;
+    cached.replayed = true;
+    return cached;
+  }
+  if (req.asset_id) {
+    const asset = mockStudyAssets.get(String(req.asset_id));
+    if (!asset || asset.deleted_at !== null) throw new Error("study_asset_not_found");
+    const link = upsertMockLink(asset.asset_id, req.target as Record<string, unknown>, Date.now());
+    const receipt = {
+      request_id: reqId,
+      asset: structuredClone(asset),
+      links: [link],
+      created_asset: false,
+      replayed: false,
+    };
+    mockStudyAssetWrites.set(reqId, structuredClone(receipt));
+    return receipt;
+  }
+  return extraCommands.get("create_or_attach_study_asset")!({
+    request: {
+      request_id: reqId,
+      kind: req.kind,
+      title: "",
+      summary: "",
+      author_attribution: "小π",
+      external_ref_id: req.external_ref_id,
+      targets: [req.target],
+    },
+  });
+});
+
+extraCommands.set("update_study_asset_link", (args) => {
+  const req = args.request as { link_id: string; reader_note: string; title?: string | null };
+  const link = mockStudyAssetLinks.get(req.link_id);
+  if (!link || link.removed_at !== null) throw new Error("study_asset_link_not_found");
+  const asset = mockStudyAssets.get(link.asset_id);
+  if (!asset || asset.deleted_at !== null) throw new Error("study_asset_not_found");
+  link.reader_note = req.reader_note.trim();
+  link.updated_at = Date.now();
+  if (req.title?.trim()) {
+    asset.title = req.title.trim();
+    asset.updated_at = link.updated_at;
+  }
+  return { asset: structuredClone(asset), link: structuredClone(link) };
+});
+
+extraCommands.set("unlink_study_asset", (args) => {
+  const reqId = String(args.requestId);
+  if (mockStudyAssetWrites.has(reqId)) {
+    const cached = structuredClone(mockStudyAssetWrites.get(reqId)) as Record<string, unknown>;
+    cached.replayed = true;
+    return cached;
+  }
+  const link = mockStudyAssetLinks.get(String(args.linkId));
+  if (!link) throw new Error("study_asset_link_not_found");
+  link.removed_at = Date.now();
+  const remaining = [...mockStudyAssetLinks.values()].filter(
+    (l) => l.asset_id === link.asset_id && l.removed_at === null,
+  ).length;
+  const receipt = {
+    request_id: reqId,
+    link_id: link.link_id,
+    asset_id: link.asset_id,
+    remaining_active_links: remaining,
+    replayed: false,
+  };
+  mockStudyAssetWrites.set(reqId, structuredClone(receipt));
+  return receipt;
+});
+
+extraCommands.set("delete_study_asset", (args) => {
+  const reqId = String(args.requestId);
+  if (mockStudyAssetWrites.has(reqId)) {
+    const cached = structuredClone(mockStudyAssetWrites.get(reqId)) as Record<string, unknown>;
+    cached.replayed = true;
+    return cached;
+  }
+  const asset = mockStudyAssets.get(String(args.assetId));
+  if (!asset) throw new Error("study_asset_not_found");
+  const now = Date.now();
+  asset.deleted_at = now;
+  let removed = 0;
+  for (const link of mockStudyAssetLinks.values()) {
+    if (link.asset_id === asset.asset_id && link.removed_at === null) {
+      link.removed_at = now;
+      removed += 1;
+    }
+  }
+  const receipt = {
+    request_id: reqId,
+    asset_id: asset.asset_id,
+    removed_links: removed,
+    replayed: false,
+  };
+  mockStudyAssetWrites.set(reqId, structuredClone(receipt));
+  return receipt;
+});
+
+extraCommands.set("list_host_study_assets", (args) => {
+  const hostKind = String(args.hostKind);
+  const hostId = String(args.hostId);
+  const results = [];
+  for (const link of mockStudyAssetLinks.values()) {
+    if (link.removed_at !== null || link.host_kind !== hostKind || link.host_id !== hostId) continue;
+    const asset = mockStudyAssets.get(link.asset_id);
+    if (!asset || asset.deleted_at !== null) continue;
+    const total = [...mockStudyAssetLinks.values()].filter(
+      (l) => l.asset_id === asset.asset_id && l.removed_at === null,
+    ).length;
+    const inkAnchor = hostKind === "ink_note"
+      ? resolveMockInkAnchor(hostId, link.host_anchor)
+      : { status: "none" as const, pageIndex: null };
+    results.push({
+      asset: structuredClone(asset),
+      link: structuredClone(link),
+      sourceStatus: resolveMockSourceStatus(asset),
+      inkAnchorStatus: inkAnchor.status,
+      inkPageIndex: inkAnchor.pageIndex,
+      otherActiveLinkCount: Math.max(0, total - 1),
+    });
+  }
+  return results.sort((x, y) => y.link.created_at - x.link.created_at);
+});
+
+extraCommands.set("list_study_asset_library", (args) => {
+  const query = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
+  const kindFilter = typeof args.kindFilter === "string" ? args.kindFilter : null;
+  const seenExt = new Set<string>();
+  const out = [];
+  for (const asset of mockStudyAssets.values()) {
+    if (asset.deleted_at !== null) continue;
+    if (asset.external_ref_id) seenExt.add(`${asset.kind}:${asset.external_ref_id}`);
+    if (kindFilter && asset.kind !== kindFilter) continue;
+    if (query && !`${asset.title} ${asset.summary} ${asset.markdown_copy ?? ""}`.toLowerCase().includes(query)) {
+      continue;
+    }
+    const activeLinks = [...mockStudyAssetLinks.values()].filter(
+      (l) => l.asset_id === asset.asset_id && l.removed_at === null,
+    ).length;
+    out.push({
+      assetId: asset.asset_id,
+      kind: asset.kind,
+      title: asset.title,
+      summary: asset.summary,
+      authorAttribution: asset.author_attribution,
+      epistemicRole: asset.epistemic_role,
+      markdownCopy: asset.markdown_copy,
+      externalRefId: asset.external_ref_id,
+      dialogueSource: asset.dialogue_source,
+      sourceStatus: resolveMockSourceStatus(asset),
+      promoted: true,
+      activeLinkCount: activeLinks,
+      createdAtLabel: String(asset.created_at),
+    });
+  }
+  if (!kindFilter || kindFilter === "sketch") {
+    for (const [id, raw] of storedSketches.entries()) {
+      if (seenExt.has(`sketch:${id}`)) continue;
+      const sk = raw as { spec: { title: string; summary: string }; created_at?: string };
+      if (query && !`${sk.spec.title} ${sk.spec.summary} ${id}`.toLowerCase().includes(query)) continue;
+      out.push({
+        assetId: null,
+        kind: "sketch",
+        title: sk.spec.title,
+        summary: sk.spec.summary,
+        authorAttribution: "小π",
+        epistemicRole: "pi_scaffold",
+        markdownCopy: null,
+        externalRefId: id,
+        dialogueSource: null,
+        sourceStatus: "available",
+        promoted: false,
+        activeLinkCount: 0,
+        createdAtLabel: sk.created_at ?? "",
+      });
+    }
+  }
+  if (!kindFilter || kindFilter === "math_scene") {
+    for (const [id, raw] of storedScenes.entries()) {
+      if (seenExt.has(`math_scene:${id}`)) continue;
+      const sc = raw as { spec: { title: string; subtitle?: string }; created_at?: string };
+      const summary = sc.spec.subtitle ?? sc.spec.title;
+      if (query && !`${sc.spec.title} ${summary} ${id}`.toLowerCase().includes(query)) continue;
+      out.push({
+        assetId: null,
+        kind: "math_scene",
+        title: sc.spec.title,
+        summary,
+        authorAttribution: "小π",
+        epistemicRole: "pi_scaffold",
+        markdownCopy: null,
+        externalRefId: id,
+        dialogueSource: null,
+        sourceStatus: "available",
+        promoted: false,
+        activeLinkCount: 0,
+        createdAtLabel: sc.created_at ?? "",
+      });
+    }
+  }
+  return out;
+});
 extraCommands.set("mount_inquiry_root", (args) => {
   sandboxCalls.push({ command: "mount_inquiry_root", args });
   const inquiryId = String(args.inquiryId);
@@ -2295,6 +2686,7 @@ const appHarness = {
   registerSageReceipt: (receipt: Record<string, unknown>) => {
     storedSageReceipts.set(String(receipt.receipt_id), structuredClone(receipt));
   },
+  studyAssets: { assets: mockStudyAssets, links: mockStudyAssetLinks },
   documents: { a: a.document_id, b: b.document_id }, notes, links, behavior, storedDocuments: documents, noteCalls, unexpected,
   windowEvents, requestWindowClose,
   importedMarkdown, dropFiles, webSnapshot,
