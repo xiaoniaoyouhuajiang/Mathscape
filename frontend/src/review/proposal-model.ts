@@ -1795,11 +1795,15 @@ export function buildAskPiReviewQuote(
   return `${lines.join("\n")}\n`;
 }
 
-/** Minimum viewport width (px) at which proposal review opens in Map-Linked Drawer mode by default (P1-2). */
-export const WIDESCREEN_MAP_LINKED_MIN_WIDTH = 1360;
+/**
+ * Minimum available canvas-panel width (px) at which proposal review opens in
+ * Map-Linked Drawer mode by default (P1-2), guaranteeing enough room for both
+ * the live Math Map (~340px+) and the side-by-side review drawer (~520px+).
+ */
+export const MAP_LINKED_MIN_CANVAS_WIDTH = 860;
 
-export function defaultProposalMapLinked(viewportWidth: number): boolean {
-  return viewportWidth >= WIDESCREEN_MAP_LINKED_MIN_WIDTH;
+export function defaultProposalMapLinked(canvasWidth: number): boolean {
+  return canvasWidth >= MAP_LINKED_MIN_CANVAS_WIDTH;
 }
 
 export interface ProposalContributionSummary {

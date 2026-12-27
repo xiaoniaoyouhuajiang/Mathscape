@@ -288,4 +288,37 @@ test.describe("Phase2 proposal review workspace", () => {
     expect(amendCalls).toHaveLength(1);
     expect(amendCalls[0].reason).toBe("改得更清晰");
   });
+
+  test("P1: wide canvas defaults map-linked drawer inside bounds with contribution bar and live map viewport toolbar", async ({ page }) => {
+    await page.setViewportSize({ width: 1840, height: 900 });
+    await page.goto("/tests/app.html");
+    const toolbar = page.locator(".map-viewport-toolbar");
+    await expect(toolbar).toBeVisible();
+    const zoomBefore = await page.evaluate(() => window.appHarness.viewport().zoom);
+    await toolbar.locator('[data-action="zoom-in"]').click();
+    await expect.poll(() => page.evaluate(() => window.appHarness.viewport().zoom)).toBeGreaterThan(zoomBefore);
+
+    await page.locator("#sandbox-button").click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "在本窗口打开…" }).click()]);
+    await page.locator(".topbar .sandbox-banner").getByRole("button", { name: "对话" }).click();
+    const dock = page.getByRole("complementary", { name: "沙箱对话" });
+    await expect(dock).toBeVisible();
+    await dock.getByRole("button", { name: "审核变更" }).click();
+
+    const workspace = page.locator(".review-workspace");
+    await expect(workspace).toBeVisible();
+    await expect(workspace).toHaveClass(/is-map-linked/);
+    await expect(workspace.locator(".review-contrib-bar")).toBeVisible();
+    await expect(workspace.locator(".review-contrib-nudge")).toBeVisible();
+    const panelBox = await page.locator(".canvas-panel").boundingBox();
+    const drawerBox = await workspace.boundingBox();
+    expect(panelBox).not.toBeNull();
+    expect(drawerBox).not.toBeNull();
+    expect(drawerBox!.x).toBeGreaterThanOrEqual(panelBox!.x - 1);
+    expect(drawerBox!.x + drawerBox!.width).toBeLessThanOrEqual(panelBox!.x + panelBox!.width + 1);
+    // Live map remains visible to the left of the drawer.
+    expect(drawerBox!.x - panelBox!.x).toBeGreaterThan(280);
+    await page.screenshot({ path: "../.test-runs/reader/proposal-p1-map-linked.png" });
+  });
 });

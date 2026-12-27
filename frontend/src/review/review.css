@@ -19,12 +19,13 @@
 .review-workspace { position: absolute; inset: var(--canvas-toolbar-height, 66px) 0 0; z-index: 4; display: flex; flex-direction: column; background: var(--review-bg); color: var(--review-text); }
 .review-workspace.is-map-linked {
   inset: var(--canvas-toolbar-height, 66px) 0 0 auto;
-  width: min(860px, 58vw);
+  width: min(860px, max(440px, 60%), 100%);
+  max-width: 100%;
   border-left: 1px solid var(--review-border-strong);
   box-shadow: -10px 0 28px rgba(0, 0, 0, 0.24);
 }
 .review-workspace.is-map-linked .review-body {
-  grid-template-columns: minmax(250px, 40%) 1fr;
+  grid-template-columns: minmax(240px, 44%) 1fr;
 }
 .review-map-link-toggle.is-active {
   border-color: var(--ms-accent) !important;

@@ -433,10 +433,10 @@ describe("Slice 4 fine-grained review atoms & D16/D17/D19 rules", () => {
     expect(atoms.find(a => a.localRef === "ex1")?.dependsOn).toEqual(["ds1"]);
   });
 
-  it("P1-2: defaults map-linked review on widescreen (>=1360px) and cleans TeX in ReviewGraph labels", () => {
-    expect(defaultProposalMapLinked(1280)).toBe(false);
-    expect(defaultProposalMapLinked(1359)).toBe(false);
-    expect(defaultProposalMapLinked(1360)).toBe(true);
+  it("P1-2: defaults map-linked review on wide canvas (>=860px) and cleans TeX in ReviewGraph labels", () => {
+    expect(defaultProposalMapLinked(650)).toBe(false);
+    expect(defaultProposalMapLinked(859)).toBe(false);
+    expect(defaultProposalMapLinked(860)).toBe(true);
     expect(defaultProposalMapLinked(1440)).toBe(true);
     const cleaned = cleanReviewGraphLabel("$V = U \\oplus U^{\\perp}$ in $\\mathbb{R}^n$");
     expect(cleaned).toContain("⊕");

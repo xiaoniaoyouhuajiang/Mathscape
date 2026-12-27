@@ -339,7 +339,9 @@ export class DiscoveryReviewWorkspace {
     } else if (meta.mapLinked !== undefined) {
       this.mapLinked = meta.mapLinked;
     } else if (!wasOpen) {
-      this.mapLinked = defaultProposalMapLinked(typeof window !== "undefined" ? window.innerWidth : 0);
+      const availableWidth = this.host.parentElement?.clientWidth
+        || (typeof window !== "undefined" ? window.innerWidth : 0);
+      this.mapLinked = defaultProposalMapLinked(availableWidth);
     }
     this.host.classList.toggle("is-map-linked", this.mapLinked);
     this.model = buildModel(outcome);
