@@ -58,7 +58,7 @@ for (const theme of ["obsidian", "parchment", "slate"] as const) {
       const candidate = paint.nodes.find(node => node.id === "r-theme-candidate")!;
       const debt = paint.nodes.find(node => node.id === "r-theme-debt")!;
       expect(candidate.staged).toBe(true);
-      expect(candidate.label).toContain("〔未审批〕");
+      expect(candidate.label).not.toContain("〔未审批〕");
       expect(candidate.shape).toBe("star");
       expect(candidate.border).toBe("dashed");
       expect(debt.shape).toBe("tag");

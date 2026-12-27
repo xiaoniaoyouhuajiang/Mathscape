@@ -2345,6 +2345,7 @@ const appHarness = {
   ghosts: () => core().nodes(".scene-ghost").map(node => ({ id: node.id(), label: String(node.data("label")), classes: node.classes(), x: node.position("x"), y: node.position("y") })),
   ghostEdges: () => core().edges(".scene-ghost-edge").map(edge => ({ id: edge.id(), label: String(edge.data("label")), source: edge.source().id(), target: edge.target().id(), classes: edge.classes() })),
   withClass: (cls: string) => core().elements(`.${cls}`).map(element => element.id()),
+  inkCounts: () => Object.fromEntries(core().nodes().map(node => [node.id(), Number(node.data("inkCount") ?? 0)])),
   /** Rounded zoom/pan, to check the scene player restores the camera. */
   viewport: () => { const cy = core(), pan = cy.pan(); return { zoom: Math.round(cy.zoom() * 1000) / 1000, x: Math.round(pan.x), y: Math.round(pan.y) }; },
 };

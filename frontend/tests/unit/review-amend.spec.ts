@@ -7,7 +7,9 @@ import {
   diagnosticLabel,
   formatProposedBy,
   hasSubstantiveAmendment,
+  proposalContributionSummary,
   rawItemForAtom,
+  reviewAtomsOf,
   substantiveAmendmentsForSelection,
   userAmendmentForAtom,
   type PendingChangeSet,
@@ -338,5 +340,44 @@ describe("R4 review amendment model & labels", () => {
     } finally {
       setLocale("zh-CN");
     }
+  });
+
+  it("P1-3: computes honest contribution summary and triggers non-blocking nudge only when fully agent-drafted without originDraft", () => {
+    const amendedProposal = makeProposal();
+    const atoms = reviewAtomsOf(amendedProposal);
+    const amendedSummary = proposalContributionSummary(amendedProposal, atoms);
+    expect(amendedSummary).toEqual({
+      hasOriginDraft: false,
+      userAmendedCount: 1,
+      agentAuthoredCount: 2,
+      totalCount: 3,
+      needsOwnCheckNudge: false,
+    });
+
+    const pureAgent = makeProposal({
+      result: { staged_ids: amendedProposal.result.staged_ids, user_amendments: {} },
+    });
+    expect(proposalContributionSummary(pureAgent, atoms)).toEqual({
+      hasOriginDraft: false,
+      userAmendedCount: 0,
+      agentAuthoredCount: 3,
+      totalCount: 3,
+      needsOwnCheckNudge: true,
+    });
+
+    const fromDraft = makeProposal({
+      result: { staged_ids: amendedProposal.result.staged_ids, user_amendments: {} },
+      originDraft: {
+        claimId: "claim-1",
+        inquiryId: "inq-1",
+        userClaim: "V = U ⊕ U⊥",
+        agentMirror: null,
+        gapNote: null,
+        inkSnapshotId: null,
+        inkLabel: null,
+      },
+    });
+    expect(proposalContributionSummary(fromDraft, atoms).needsOwnCheckNudge).toBe(false);
+    expect(proposalContributionSummary(fromDraft, atoms).hasOriginDraft).toBe(true);
   });
 });

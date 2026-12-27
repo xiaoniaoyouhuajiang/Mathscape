@@ -1,5 +1,11 @@
 import { graphPalette, watchGraphTheme } from "../graph/theme";
+import { texToPlain } from "../graph/tex-plain";
 import cytoscape, { type Core, type ElementDefinition, type StylesheetJson } from "cytoscape";
+
+/** Strips TeX markup/braces so ReviewGraph nodes & edges match the main Math Map's readable labels. */
+export function cleanReviewGraphLabel(raw: string): string {
+  return texToPlain(raw).replace(/[{}]/g, "");
+}
 
 export interface ReviewGraphUnit {
   ref: string;
@@ -53,23 +59,29 @@ function reviewStyles(): StylesheetJson {
     {
       selector: "node.unit",
       style: {
-        label: "data(label)", "font-size": 10, color: t.text, "text-wrap": "wrap", "text-max-width": "120px",
-        "text-valign": "bottom", "text-margin-y": 4, width: 22, height: 22,
+        shape: "round-rectangle",
+        label: "data(label)", "font-size": 10.5, color: t.text, "text-wrap": "wrap", "text-max-width": "124px",
+        "text-valign": "bottom", "text-margin-y": 5, "text-outline-color": t.canvas, "text-outline-width": 2,
+        width: 24, height: 22,
         "background-color": t.accent, "border-width": 2, "border-color": t.accent,
       },
     },
-    { selector: "node.state-blocked", style: { "background-color": t.warning } },
-    { selector: "node.state-pending", style: { "background-color": t.candidate } },
+    { selector: "node.state-blocked", style: { "background-color": t.warning, "border-color": t.warning } },
+    { selector: "node.state-pending", style: { "background-color": t.candidate, "border-color": t.candidate, "border-style": "dashed" } },
     // Keep green strictly for verified formal proofs; registered/selected use neutral/accent tones.
     { selector: "node.state-registered", style: { "background-color": t.core, "border-color": t.accent } },
     { selector: "node.is-selected", style: { "border-color": t.accent, "border-width": 3 } },
+    {
+      selector: "node.is-hovered",
+      style: { "overlay-color": t.accent, "overlay-opacity": 0.14, "overlay-padding": 5 },
+    },
     {
       selector: "node.is-current",
       style: { "overlay-color": t.gold, "overlay-opacity": 0.28, "overlay-padding": 7, "border-color": t.gold },
     },
     {
       selector: "node.evidence",
-      style: { shape: "round-rectangle", width: 9, height: 9, "background-color": t.accent, label: "", "border-width": 0 },
+      style: { shape: "rectangle", width: 8, height: 8, "background-color": t.muted, label: "", "border-width": 0 },
     },
     {
       selector: "edge",
@@ -79,16 +91,22 @@ function reviewStyles(): StylesheetJson {
     {
       selector: "edge.semantic",
       style: {
-        "line-color": t.accent, "target-arrow-color": t.accent, label: "data(label)", "font-size": 9,
-        color: t.text, "text-background-color": t.canvas, "text-background-opacity": 0, "text-outline-color": t.canvas, "text-outline-width": 2, "text-background-padding": "2px",
+        "line-color": t.accent, "target-arrow-color": t.accent, label: "data(label)", "font-size": 9.5,
+        "text-opacity": 0,
+        color: t.text, "text-background-color": t.canvas, "text-background-opacity": 0.88, "text-outline-color": t.canvas, "text-outline-width": 2, "text-background-padding": "2px",
       },
+    },
+    {
+      selector: "edge.semantic.is-hovered, edge.semantic.is-current",
+      style: { "text-opacity": 1 },
     },
     {
       selector: "node.external",
       style: {
-        label: "data(label)", "font-size": 9, color: t.text, "text-wrap": "wrap", "text-max-width": "120px",
-        "text-valign": "bottom", "text-margin-y": 4, width: 16, height: 16, shape: "diamond",
-        "background-color": t.accent, "border-width": 2, "border-style": "dashed", "border-color": t.accent,
+        label: "data(label)", "font-size": 9.5, color: t.text, "text-wrap": "wrap", "text-max-width": "120px",
+        "text-valign": "bottom", "text-margin-y": 5, "text-outline-color": t.canvas, "text-outline-width": 2,
+        width: 18, height: 18, shape: "diamond",
+        "background-color": t.canvas, "border-width": 2, "border-style": "dashed", "border-color": t.muted,
       },
     },
     { selector: "node.external-cross", style: { "border-color": t.candidate } },
@@ -118,12 +136,12 @@ export class ReviewGraph {
     const elements: ElementDefinition[] = [
       ...units.map(unit => ({
         group: "nodes" as const,
-        data: { id: unitId(unit.ref), ref: unit.ref, label: unit.label },
+        data: { id: unitId(unit.ref), ref: unit.ref, label: cleanReviewGraphLabel(unit.label) },
         classes: `unit state-${unit.state}`,
       })),
       ...[...outside.values()].map(node => ({
         group: "nodes" as const,
-        data: { id: unitId(node.ref), ref: node.ref, label: node.label },
+        data: { id: unitId(node.ref), ref: node.ref, label: cleanReviewGraphLabel(node.label) },
         classes: `external external-${node.kind}`,
       })),
       ...structure
@@ -137,7 +155,7 @@ export class ReviewGraph {
         .filter(edge => shown(edge.source) && shown(edge.target))
         .map(edge => ({
           group: "edges" as const,
-          data: { id: relationId(edge.id), relation: edge.id, source: unitId(edge.source), target: unitId(edge.target), label: edge.label },
+          data: { id: relationId(edge.id), relation: edge.id, source: unitId(edge.source), target: unitId(edge.target), label: cleanReviewGraphLabel(edge.label) },
           classes: [outside.get(edge.source), outside.get(edge.target)].some(node => node?.kind === "cross") || edge.cross ? "semantic cross" : "semantic",
         })),
     ];
@@ -152,11 +170,20 @@ export class ReviewGraph {
       ? { name: "breadthfirst", directed: true, roots, spacingFactor: 1.15, padding: 20, animate: false }
       : { name: "cose", padding: 20, animate: false, randomize: false }).run();
     this.core.on("tap", "node.unit, node.external", event => callbacks.unit(event.target.data("ref"), false));
-    this.core.on("mouseover", "node.unit", event => callbacks.unit(event.target.data("ref"), true));
+    this.core.on("mouseover", "node.unit, node.external", event => {
+      event.target.addClass("is-hovered");
+      if (event.target.hasClass("unit")) callbacks.unit(event.target.data("ref"), true);
+    });
     this.core.on("tap", "edge.semantic", event => callbacks.relation(event.target.data("relation"), false));
-    this.core.on("mouseover", "edge.semantic", event => callbacks.relation(event.target.data("relation"), true));
+    this.core.on("mouseover", "edge.semantic", event => {
+      event.target.addClass("is-hovered");
+      callbacks.relation(event.target.data("relation"), true);
+    });
     this.core.on("tap", "node.evidence", event => callbacks.evidence(event.target.data("evidence")));
-    this.core.on("mouseout", "node.unit, edge.semantic", () => callbacks.leave());
+    this.core.on("mouseout", "node.unit, node.external, edge.semantic", event => {
+      event.target.removeClass("is-hovered");
+      callbacks.leave();
+    });
   }
 
   setSelected(selected: Set<string>): void {
@@ -184,7 +211,7 @@ export class ReviewGraph {
       return [
         {
           group: "nodes" as const,
-          data: { id: evidenceId(item.id), evidence: item.id, label: item.label },
+          data: { id: evidenceId(item.id), evidence: item.id, label: cleanReviewGraphLabel(item.label) },
           position: { x: position.x + 20 + index * 12, y: position.y - 16 },
           classes: "evidence",
         },

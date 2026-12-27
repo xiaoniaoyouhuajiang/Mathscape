@@ -19,14 +19,18 @@ describe("staged map overlay", () => {
     ] });
     applyStagedOverlay(core, investigation);
     expect(core.getElementById("n1").hasClass("is-staged")).toBe(true);
-    expect(core.getElementById("n1").data("label")).toBe("〔未审批〕定理");
+    expect(core.getElementById("n1").data("stagedStatus")).toBe("staged");
+    expect(core.getElementById("n1").data("label")).toBe("定理");
     expect(core.getElementById("n2").hasClass("is-staged-conflict")).toBe(true);
-    expect(core.getElementById("n2").data("label")).toBe("〔提案冲突〕引理");
+    expect(core.getElementById("n2").data("stagedStatus")).toBe("conflict");
+    expect(core.getElementById("n2").data("label")).toBe("引理");
     expect(core.getElementById("e1").hasClass("is-staged")).toBe(false);
     applyStagedOverlay(core, investigation);
-    expect(core.getElementById("n1").data("label")).toBe("〔未审批〕定理");
+    expect(core.getElementById("n1").data("label")).toBe("定理");
+    expect(core.getElementById("n1").data("stagedStatus")).toBe("staged");
     applyStagedOverlay(core, null);
     expect(core.getElementById("n1").hasClass("is-staged")).toBe(false);
+    expect(core.getElementById("n1").data("stagedStatus")).toBeUndefined();
     expect(core.getElementById("n1").data("label")).toBe("定理");
     expect(core.getElementById("n2").data("label")).toBe("引理");
   });
@@ -39,19 +43,24 @@ describe("staged map overlay", () => {
     expect(stagedConflict(investigation, "unit-new")).toBeNull();
   });
 
-  it("keeps the pending badge when labels compact or expand, then clears it with the staged mark", () => {
+  it("keeps labels unpolluted while staged status tracks via class/data across compact and full sync", () => {
     const core = cytoscape({ headless: true, elements: [
       { data: { id: "pending", domainId: "unit-new", elementKind: "entity", label: "有界性", compactLabel: "有界性", fullLabel: "概念：有界性" } },
     ] });
     const node = core.getElementById("pending");
     applyStagedOverlay(core, investigation);
     syncNodeLabel(node, false);
-    expect(node.data("label")).toBe("〔未审批〕有界性");
+    expect(node.data("label")).toBe("有界性");
+    expect(node.hasClass("is-staged")).toBe(true);
+    expect(node.data("stagedStatus")).toBe("staged");
     syncNodeLabel(node, true);
-    expect(node.data("label")).toBe("〔未审批〕概念：有界性");
+    expect(node.data("label")).toBe("概念：有界性");
+    expect(node.hasClass("is-staged")).toBe(true);
     applyStagedOverlay(core, null);
     syncNodeLabel(node, false);
     expect(node.data("label")).toBe("有界性");
+    expect(node.hasClass("is-staged")).toBe(false);
+    expect(node.data("stagedStatus")).toBeUndefined();
     core.destroy();
   });
 });

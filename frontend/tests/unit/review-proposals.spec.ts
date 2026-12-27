@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  debtLabel, debtView, defaultAtomSelection, defaultSelection, dependencyGroups, deselect, deselectAtom,
+  debtLabel, debtView, defaultAtomSelection, defaultProposalMapLinked, defaultSelection, dependencyGroups, deselect, deselectAtom,
   discardImpact, discardPreview, impactSummary, isLowRiskChangeSet, keyOf, proposalDiscoveryOutcome,
   proposalOverview, proposalReviewProjection, rejectAtomClosure, reviewAtomsOf, select, selectAtom,
   selectionRefs, targetDiagnosticGroups, type PendingChangeSet, type ProposalAnchor,
 } from "../../src/review/proposal-model";
+import { cleanReviewGraphLabel } from "../../src/review/review-graph";
 
 function anchor(spanRef: string, artifact: string, start: number, end: number, extra: Partial<ProposalAnchor> = {}): ProposalAnchor {
   return {
@@ -430,6 +431,18 @@ describe("Slice 4 fine-grained review atoms & D16/D17/D19 rules", () => {
     ];
     const atoms = reviewAtomsOf(frag);
     expect(atoms.find(a => a.localRef === "ex1")?.dependsOn).toEqual(["ds1"]);
+  });
+
+  it("P1-2: defaults map-linked review on wide canvas (>=860px) and cleans TeX in ReviewGraph labels", () => {
+    expect(defaultProposalMapLinked(650)).toBe(false);
+    expect(defaultProposalMapLinked(859)).toBe(false);
+    expect(defaultProposalMapLinked(860)).toBe(true);
+    expect(defaultProposalMapLinked(1440)).toBe(true);
+    const cleaned = cleanReviewGraphLabel("$V = U \\oplus U^{\\perp}$ in $\\mathbb{R}^n$");
+    expect(cleaned).toContain("⊕");
+    expect(cleaned).toContain("⊥");
+    expect(cleaned).toContain("ℝ");
+    expect(cleaned).not.toMatch(/[$\\{}]/);
   });
 });
 

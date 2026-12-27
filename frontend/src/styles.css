@@ -671,6 +671,67 @@ code {
   min-height: 0;
 }
 
+/* P1-4: Lightweight viewport micro-toolbar anchored at bottom-left above the legend */
+.map-viewport-toolbar {
+  position: absolute;
+  left: 16px;
+  bottom: 76px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ms-panel-raised) 92%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+
+.map-viewport-toolbar[hidden] {
+  display: none;
+}
+
+.map-viewport-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ms-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.map-viewport-btn:hover {
+  border-color: var(--ms-control-border);
+  background: var(--ms-control);
+}
+
+.map-viewport-btn:focus-visible {
+  outline: 2px solid var(--ms-focus);
+  outline-offset: 1px;
+}
+
+.map-viewport-btn.is-staged-jump {
+  border-color: color-mix(in srgb, var(--ms-candidate) 45%, var(--ms-control-border));
+  color: var(--ms-candidate);
+  background: color-mix(in srgb, var(--ms-candidate) 10%, transparent);
+}
+
+.map-viewport-btn.is-staged-jump:hover {
+  background: color-mix(in srgb, var(--ms-candidate) 18%, transparent);
+}
+
+.map-viewport-btn[hidden] {
+  display: none;
+}
+
 .empty-state {
   position: absolute;
   top: 54%;

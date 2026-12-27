@@ -67,14 +67,19 @@ describe("N2 map ink overlay", () => {
     links: Array.from({ length: notes }, (_, i) => ({ document_id: `n${i}`, title: `N${i}`, last_used_at: i, target_kind: "source_object" as const, target_id: "a", role: "attempt" as const, is_primary: true })),
   });
 
-  it("marks counts, restores labels on clear and never draws targets that are not on the map", () => {
+  it("marks counts via class/data without mutating labels and never draws targets that are not on the map", () => {
     const graph = core();
     expect(applyInkOverlay(graph, overlay(2), false)).toEqual({ drawn: 0, hidden: 0 });
-    expect(graph.$id("r-a").data("label")).toBe("A · ✎2");
+    expect(graph.$id("r-a").data("label")).toBe("A");
+    expect(graph.$id("r-a").hasClass("has-ink-notes")).toBe(true);
+    expect(graph.$id("r-a").data("inkCount")).toBe(2);
     applyInkOverlay(graph, overlay(2), false);
-    expect(graph.$id("r-a").data("label")).toBe("A · ✎2");
+    expect(graph.$id("r-a").data("label")).toBe("A");
+    expect(graph.$id("r-a").data("inkCount")).toBe(2);
     clearInkOverlay(graph);
     expect(graph.$id("r-a").data("label")).toBe("A");
+    expect(graph.$id("r-a").hasClass("has-ink-notes")).toBe(false);
+    expect(graph.$id("r-a").data("inkCount")).toBeUndefined();
   });
 
   it("caps note nodes, newest first, and joins them with dashed edges", () => {

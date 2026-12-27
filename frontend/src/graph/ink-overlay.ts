@@ -18,9 +18,7 @@ export interface InkOverlayResult { drawn: number; hidden: number }
 export function clearInkOverlay(core: Core): void {
   core.remove(`.${INK_NOTE_NODE_CLASS}, .${INK_NOTE_EDGE_CLASS}`);
   core.nodes(`.${INK_COUNT_CLASS}`).forEach(node => {
-    const base = node.data("inkBaseLabel");
-    if (typeof base === "string") node.data("label", base);
-    node.removeData("inkBaseLabel inkCount");
+    node.removeData("inkCount");
     node.removeClass(INK_COUNT_CLASS);
   });
 }
@@ -54,10 +52,7 @@ export function applyInkOverlay(core: Core, overlay: InkLinkOverlay | undefined,
     for (const count of overlay.counts) {
       const node = targets.get(count.target_id);
       if (!node || count.note_count <= 0) continue;
-      const base = String(node.data("label") ?? "");
-      node.data("inkBaseLabel", base);
       node.data("inkCount", count.note_count);
-      node.data("label", `${base} · ✎${count.note_count}`);
       node.addClass(INK_COUNT_CLASS);
     }
     if (!showNotes) return;

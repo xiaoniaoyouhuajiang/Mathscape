@@ -215,13 +215,16 @@ test("N2 trash, undo, rename and clean-blank refresh the map overlay and the ins
   await expect(page.locator("#ink-link-bar")).toBeVisible();
   const map = {
     label: () => page.evaluate(() => window.inkDesktopHarness.map.labels()["r-unit-thm"]),
+    inkCount: () => page.evaluate(() => window.inkDesktopHarness.map.inkCounts()["r-unit-thm"] ?? 0),
     notes: () => page.evaluate(() => window.inkDesktopHarness.map.inkNodes()),
   };
   const ids = await page.evaluate(() => window.inkDesktopHarness.documents);
   await expect.poll(map.label).toBe("定理 3.2");
+  await expect.poll(map.inkCount).toBe(0);
 
   await addLink(page, "定理");
-  await expect.poll(map.label).toBe("定理 3.2 · ✎1");
+  await expect.poll(map.inkCount).toBe(1);
+  await expect.poll(map.label).toBe("定理 3.2");
   await expect.poll(map.notes).toEqual([`ink-note:${ids.a}=手稿 A`]);
   await page.evaluate(() => window.inkDesktopHarness.map.select("r-unit-thm"));
   const related = page.locator("#n2-detail");
@@ -230,12 +233,14 @@ test("N2 trash, undo, rename and clean-blank refresh the map overlay and the ins
 
   await rowAction(page, "手稿 A").click();
   await choose(page, "移到回收站");
+  await expect.poll(map.inkCount).toBe(0);
   await expect.poll(map.label).toBe("定理 3.2");
   await expect.poll(map.notes).toEqual([]);
   await expect(related).toContainText("还没有相关手稿");
 
   await page.locator("#ink-undo-trash").click();
-  await expect.poll(map.label).toBe("定理 3.2 · ✎1");
+  await expect.poll(map.inkCount).toBe(1);
+  await expect.poll(map.label).toBe("定理 3.2");
   await expect.poll(map.notes).toEqual([`ink-note:${ids.a}=手稿 A`]);
   await expect(related).toContainText("手稿 A");
 
@@ -262,14 +267,16 @@ test("N2 trash, undo, rename and clean-blank refresh the map overlay and the ins
   await page.evaluate(() => { const h = window.inkDesktopHarness; h.notes.get(h.documents.b)!.title_mode = "auto"; });
   await page.locator("#ink-session-list .ink-session-item", { hasText: "手稿 B" }).click();
   await addLink(page, "定理", "疑问");
-  await expect.poll(map.label).toBe("定理 3.2 · ✎2");
+  await expect.poll(map.inkCount).toBe(2);
+  await expect.poll(map.label).toBe("定理 3.2");
   await expect.poll(async () => (await map.notes()).sort()).toEqual([`ink-note:${ids.a}=我的证明`, `ink-note:${ids.b}=疑问 · 定理 3.2`].sort());
   await page.locator("#ink-session-list .ink-session-item", { hasText: "我的证明" }).click();
   await page.locator("#ink-clean-blank").click();
   await choose(page, "移到回收站");
   await expect(page.locator("#desktop-ink-status")).toContainText("已将 1 份空白稿移到回收站");
   await expect.poll(map.notes).toEqual([`ink-note:${ids.a}=我的证明`]);
-  await expect.poll(map.label).toBe("定理 3.2 · ✎1");
+  await expect.poll(map.inkCount).toBe(1);
+  await expect.poll(map.label).toBe("定理 3.2");
   await expect(related).toContainText("相关手稿（1）");
 });
 

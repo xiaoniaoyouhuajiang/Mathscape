@@ -67,10 +67,10 @@ test.describe("Errata Module 2 + Continuity Closures", () => {
     await page.locator(".errata-inline-editor").getByRole("button", { name: "保存校对" }).click();
     await expect(page.locator(".errata-inline-editor")).toBeHidden();
 
-    // Return to map -> `r-unit-thm` shows non-blocking `.has-errata-review` class and `待复核勘误` suffix
+    // Return to map -> `r-unit-thm` shows non-blocking `.has-errata-review` class without mutating node label text
     await page.locator("#reader .reader-close-overlay-btn").click();
     await expect.poll(async () => page.evaluate(() => window.appHarness.nodeClasses("r-unit-thm"))).toContain("has-errata-review");
-    await expect.poll(async () => page.evaluate(() => window.appHarness.labels()["r-unit-thm"])).toContain("待复核勘误");
+    await expect.poll(async () => page.evaluate(() => window.appHarness.labels()["r-unit-thm"])).not.toContain("待复核勘误");
 
     // Select `r-unit-thm` -> Inspector shows effective excerpt + non-blocking `待复核勘误` review card with Diff
     await page.evaluate(() => window.appHarness.selectNode("r-unit-thm"));

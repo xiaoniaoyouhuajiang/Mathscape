@@ -17,8 +17,8 @@ import { openSourceRegistrationReview } from "../discovery/registration-workspac
 import type { IncidenceGraph } from "../graph/projection";
 import { texToPlain, truncatePlain } from "../graph/tex-plain";
 import {
-  buildAskPiReviewQuote, debtView, defaultAtomSelection, dependencyGroups, dependentsIndex, deselectAtom, diagnosticLabel, discardPreview,
-  formatProposedBy, impactSummary, keyOf, proposalDebts, rawItemForAtom, rejectAtomClosure, reviewAtomsOf, selectAtom,
+  buildAskPiReviewQuote, debtView, defaultAtomSelection, defaultProposalMapLinked, dependencyGroups, dependentsIndex, deselectAtom, diagnosticLabel, discardPreview,
+  formatProposedBy, impactSummary, keyOf, proposalContributionSummary, proposalDebts, rawItemForAtom, rejectAtomClosure, reviewAtomsOf, selectAtom,
   stateLabel, substantiveAmendmentsForSelection, targetDiagnosticGroups, titleOf, userAmendmentForAtom, type ImpactPreview, type ItemPlan,
   type OverviewRelation, type PendingChangeSet, type ProposalWorkspaceMeta, type ReviewAtomView,
 } from "./proposal-model";
@@ -339,7 +339,9 @@ export class DiscoveryReviewWorkspace {
     } else if (meta.mapLinked !== undefined) {
       this.mapLinked = meta.mapLinked;
     } else if (!wasOpen) {
-      this.mapLinked = false;
+      const availableWidth = this.host.parentElement?.clientWidth
+        || (typeof window !== "undefined" ? window.innerWidth : 0);
+      this.mapLinked = defaultProposalMapLinked(availableWidth);
     }
     this.host.classList.toggle("is-map-linked", this.mapLinked);
     this.model = buildModel(outcome);
@@ -1603,9 +1605,32 @@ export class DiscoveryReviewWorkspace {
     return details;
   }
 
+  private renderProposalContributionBar(item: PendingChangeSet): HTMLElement | null {
+    const contrib = proposalContributionSummary(item, this.proposalAtoms);
+    if (contrib.totalCount === 0 && !contrib.hasOriginDraft) return null;
+    const bar = el("div", "review-contrib-bar");
+    const pills = el("div", "review-contrib-pills");
+    if (contrib.hasOriginDraft) {
+      pills.append(el("span", "review-contrib-pill is-draft", t("review.p1.contribFromDraft")));
+    }
+    if (contrib.userAmendedCount > 0) {
+      pills.append(el("span", "review-contrib-pill is-user", t("review.p1.contribUserAmended", { count: contrib.userAmendedCount })));
+    }
+    if (contrib.agentAuthoredCount > 0) {
+      pills.append(el("span", "review-contrib-pill is-agent", t("review.p1.contribAgentDrafted", { count: contrib.agentAuthoredCount })));
+    }
+    bar.append(pills);
+    if (contrib.needsOwnCheckNudge) {
+      bar.append(el("p", "review-contrib-nudge", t("review.p1.contribNudge")));
+    }
+    return bar;
+  }
+
   private renderProposalOverview(proposal: ProposalWorkspaceMeta): void {
-    const model = this.model!;
-    const { item, items } = proposal;
+    const { item, items, overview } = proposal;
+    const debts = proposalDebts(item);
+
+    // ── Layer 1: Decision layer (always open at top) ───────────────────────
     if (item.state === "staged") {
       this.list.append(this.renderReviewGuideBanner());
     }
@@ -1638,6 +1663,20 @@ export class DiscoveryReviewWorkspace {
       }
       this.list.append(card);
     }
+    const contribBar = this.renderProposalContributionBar(item);
+    if (contribBar) this.list.append(contribBar);
+
+    if (item.proposal.rationale) {
+      this.list.append(el("p", "review-proposal-rationale", texToPlain(item.proposal.rationale).replace(/[{}]/g, "")));
+    }
+    if (this.stale) this.list.append(el("p", "review-warning", this.stale));
+    const overrideCount = (item.result.diagnostics ?? []).filter(d => d.code === "overrides_user_amendment").length;
+    if (overrideCount > 0) {
+      this.list.append(el("p", "review-override-banner", t("review.amend.overrideBanner", { count: overrideCount })));
+    }
+    const unverified = proposal.anchors.filter(anchor => !anchor.verified).length;
+    if (unverified) this.list.append(el("p", "review-warning", `${unverified} 处锚点的引文未能在后端与快照核对，按 Agent 引文显示。`));
+
     if (item.state === "staged" && this.proposalAtoms.length > 0) {
       const toolbar = el("div", "review-atom-toolbar");
       toolbar.append(el("span", "review-atom-count", t("review.items.toolbarLabel", {
@@ -1656,15 +1695,57 @@ export class DiscoveryReviewWorkspace {
         this.list.append(el("p", "review-note review-atom-d19-hint", t("review.items.d19Hint")));
       }
     }
+
+    if (proposal.groupCount > 1) {
+      const shown = overview.groups[proposal.groupIndex];
+      if (shown) {
+        const pageHint = shown.pages
+          ? `（PDF 第 ${shown.pages.from === shown.pages.to ? shown.pages.from : `${shown.pages.from}–${shown.pages.to}`} 页）`
+          : "";
+        this.list.append(el("p", "review-snapshot-scope",
+          `快照 ${proposal.groupIndex + 1}/${proposal.groupCount}${pageHint} · 本快照 ${shown.units} 单元 / ${shown.relations} 关系${shown.crossRelations ? `（其中 ${shown.crossRelations} 条跨快照）` : ""}`));
+      }
+      const switcher = el("div", "review-graph-controls review-snapshot-switcher");
+      for (const group of overview.groups) {
+        const pageTag = group.pages
+          ? `（第 ${group.pages.from === group.pages.to ? group.pages.from : `${group.pages.from}–${group.pages.to}`} 页）`
+          : "";
+        const choice = button(`快照 ${group.index + 1}/${proposal.groupCount}${pageTag}`, () => void proposal.controller.open(keyOf(item), group.index));
+        choice.append(el("small", "review-snapshot-counts", ` · ${group.units} 单元 / ${group.relations} 关系`));
+        choice.title = `本快照 ${group.units} 单元 / ${group.relations} 关系 · ${group.anchors} 处证据${group.crossRelations ? `，${group.crossRelations} 条跨快照` : ""}${group.artifact ? ` · ${group.artifact}` : ""}`;
+        choice.setAttribute("aria-pressed", String(group.index === proposal.groupIndex));
+        switcher.append(choice);
+      }
+      this.list.append(el("h4", "review-subheading", `本提案涉及 ${proposal.groupCount} 个快照`), switcher);
+    }
+
+    this.renderProposalSourceUnits(proposal);
+    this.renderProposalRelations(proposal);
+    this.renderProposalSemantic(proposal);
+
+    // ── Layer 2: Totals, open checks, queue & history (progressive) ────────
+    const dependents = dependentsIndex(items).get(keyOf(item)) ?? [];
+    const hasDeps = item.dependencies.length > 0 || dependents.length > 0;
+    const hasHistory = items.some(candidate => (candidate.history?.length ?? 0) > 0);
+    const contextMetaParts: string[] = [t("review.p1.layerContextItems", { count: items.length })];
+    if (debts.length > 0) contextMetaParts.push(t("review.p1.layerContextDebts", { count: debts.length }));
+    if (proposal.groupCount > 1) contextMetaParts.push(t("review.p1.layerContextSnapshots", { count: proposal.groupCount }));
+    if (hasDeps) contextMetaParts.push(t("review.p1.layerContextDeps"));
+    if (hasHistory) contextMetaParts.push(t("review.p1.layerContextHistory"));
+
+    const contextLayer = el("details", "review-layer review-layer-context");
+    if (items.length > 1 || debts.length > 0 || hasHistory || hasDeps || proposal.groupCount > 1) {
+      contextLayer.open = true;
+    }
+    contextLayer.append(el("summary", "", t("review.p1.layerContext", { meta: contextMetaParts.join(" · ") })));
+    const contextBody = el("div", "review-layer-body");
+
     const summary = el("div", "review-summary");
     const stat = (value: number, label: string) => {
       const box = el("div", "review-stat");
       box.append(el("strong", "", String(value)), el("span", "", label));
       return box;
     };
-    const debts = proposalDebts(item);
-    const overview = proposal.overview;
-    // Totals are change-set-wide; the shown snapshot only gets its own line.
     summary.classList.add("review-proposal-totals");
     summary.append(
       stat(overview.units, "单元"),
@@ -1676,33 +1757,22 @@ export class DiscoveryReviewWorkspace {
         return box;
       })(),
     );
-    this.list.append(summary, el("p", "review-note review-proposal-scope",
+    contextBody.append(summary, el("p", "review-note review-proposal-scope",
       `以上为整份提案（v${item.version}）的总数${overview.spans ? `，另含 ${overview.spans} 处原文证据` : ""}${proposal.groupCount > 1 ? `，分布在 ${proposal.groupCount} 个快照` : ""}。`));
-    const shown = overview.groups[proposal.groupIndex];
-    if (shown) {
-      const pageHint = shown.pages
-        ? `（PDF 第 ${shown.pages.from === shown.pages.to ? shown.pages.from : `${shown.pages.from}–${shown.pages.to}`} 页）`
-        : "";
-      this.list.append(el("p", "review-snapshot-scope",
-        `${proposal.groupCount > 1 ? `快照 ${proposal.groupIndex + 1}/${proposal.groupCount}${pageHint} · ` : ""}本快照 ${shown.units} 单元 / ${shown.relations} 关系${shown.crossRelations ? `（其中 ${shown.crossRelations} 条跨快照）` : ""}`));
+    if (proposal.groupCount <= 1) {
+      const shown = overview.groups[proposal.groupIndex];
+      if (shown) {
+        contextBody.append(el("p", "review-snapshot-scope",
+          `本快照 ${shown.units} 单元 / ${shown.relations} 关系${shown.crossRelations ? `（其中 ${shown.crossRelations} 条跨快照）` : ""}`));
+      }
     }
-    this.list.append(el("p", "review-note",
+    contextBody.append(el("p", "review-note",
       item.state === "staged" && this.proposalAtoms.length > 0
         ? t("review.items.noteFineGrained")
         : t("review.plain.disclaimer")));
-    if (item.proposal.rationale) {
-      this.list.append(el("p", "review-proposal-rationale", texToPlain(item.proposal.rationale).replace(/[{}]/g, "")));
-    }
-    if (this.stale) this.list.append(el("p", "review-warning", this.stale));
-    const overrideCount = (item.result.diagnostics ?? []).filter(d => d.code === "overrides_user_amendment").length;
-    if (overrideCount > 0) {
-      this.list.append(el("p", "review-override-banner", t("review.amend.overrideBanner", { count: overrideCount })));
-    }
-    const unverified = proposal.anchors.filter(anchor => !anchor.verified).length;
-    if (unverified) this.list.append(el("p", "review-warning", `${unverified} 处锚点的引文未能在后端与快照核对，按 Agent 引文显示。`));
 
     // Queue: every pending version; the current one is marked.
-    this.list.append(el("h4", "review-subheading", `待审核提案 ${items.length}`));
+    contextBody.append(el("h4", "review-subheading", `待审核提案 ${items.length}`));
     for (const candidate of items) {
       const key = keyOf(candidate);
       const row = el("article", `review-item review-proposal state-${candidate.state}`);
@@ -1717,7 +1787,7 @@ export class DiscoveryReviewWorkspace {
         row.append(el("span", "review-item-meta", truncatePlain(texToPlain(candidate.proposal.rationale).replace(/[{}]/g, ""), 76)));
       }
       row.onclick = () => { if (key !== keyOf(item)) void proposal.controller.open(key); };
-      this.list.append(row);
+      contextBody.append(row);
       // Older versions of the same change set stay folded.
       if (candidate.history?.length) {
         const history = el("details", "review-proposal-history");
@@ -1748,77 +1818,73 @@ export class DiscoveryReviewWorkspace {
           list.append(li);
         }
         history.append(list);
-        this.list.append(history);
+        contextBody.append(history);
       }
     }
-    if (proposal.groupCount > 1) {
-      const switcher = el("div", "review-graph-controls review-snapshot-switcher");
-      for (const group of overview.groups) {
-        const pageTag = group.pages
-          ? `（第 ${group.pages.from === group.pages.to ? group.pages.from : `${group.pages.from}–${group.pages.to}`} 页）`
-          : "";
-        const choice = button(`快照 ${group.index + 1}/${proposal.groupCount}${pageTag}`, () => void proposal.controller.open(keyOf(item), group.index));
-        choice.append(el("small", "review-snapshot-counts", ` · ${group.units} 单元 / ${group.relations} 关系`));
-        choice.title = `本快照 ${group.units} 单元 / ${group.relations} 关系 · ${group.anchors} 处证据${group.crossRelations ? `，${group.crossRelations} 条跨快照` : ""}${group.artifact ? ` · ${group.artifact}` : ""}`;
-        choice.setAttribute("aria-pressed", String(group.index === proposal.groupIndex));
-        switcher.append(choice);
-      }
-      this.list.append(el("h4", "review-subheading", `本提案涉及 ${proposal.groupCount} 个快照`), switcher);
-    }
-    this.renderProposalSourceUnits(proposal);
-    this.renderProposalRelations(proposal);
-    this.renderProposalSemantic(proposal);
 
     // Dependencies both ways.
-    const dependents = dependentsIndex(items).get(keyOf(item)) ?? [];
-    if (item.dependencies.length || dependents.length) {
-      this.list.append(el("h4", "review-subheading", "依赖"));
+    if (hasDeps) {
+      contextBody.append(el("h4", "review-subheading", "依赖"));
       const list = el("ul", "review-structure");
       for (const dependency of item.dependencies) {
         const pending = items.some(candidate => keyOf(candidate) === keyOf(dependency));
         list.append(el("li", "", `依赖 ${this.proposalTitle(items, keyOf(dependency))}${pending ? "" : "（已处理）"}${dependency.referencedIds?.length ? ` · 引用 ${dependency.referencedIds.length} 个对象` : ""}`));
       }
       for (const dependent of dependents) list.append(el("li", "", `被 ${this.proposalTitle(items, dependent)} 依赖`));
-      this.list.append(list);
+      contextBody.append(list);
     }
 
     // Structured open checks (Debt): body, kind tag, id in small grey text.
     if (debts.length) {
       const heading = el("h4", "review-subheading", `${t("review.plain.debtLabel")} ${debts.length}`);
       heading.title = t("review.plain.debtHint");
-      this.list.append(heading);
+      contextBody.append(heading);
       for (const debt of debts) {
         const view = debtView(debt);
         const card = el("article", "review-item review-debt");
-        const heading = el("div", "review-item-heading");
-        heading.append(el("span", "review-debt-origin", view.origin));
-        if (view.tag) heading.append(el("span", "review-debt-tag", view.tag));
-        card.append(heading, el("p", "review-debt-body", view.body));
+        const debtHeading = el("div", "review-item-heading");
+        debtHeading.append(el("span", "review-debt-origin", view.origin));
+        if (view.tag) debtHeading.append(el("span", "review-debt-tag", view.tag));
+        card.append(debtHeading, el("p", "review-debt-body", view.body));
         if (view.id) card.append(el("small", "review-debt-id", view.id));
-        this.list.append(card);
+        contextBody.append(card);
       }
     }
+    contextLayer.append(contextBody);
+    this.list.append(contextLayer);
 
-    // Diagnostics that name no proposal object: about existing objects.
+    // ── Layer 3: Workspace diagnostics & engineering details ───────────────
     const groups = targetDiagnosticGroups(item);
     const objectGroups = groups.filter(group => group.targetId !== null);
-    if (objectGroups.length) {
-      this.list.append(el("h4", "review-subheading", "工作区已有对象的问题"));
-      for (const group of objectGroups) {
-        const card = el("article", "review-item review-diagnostic severity-warning");
-        card.append(el("strong", "", group.title ?? shortId(group.targetId!)), el("small", "review-debt-id", group.targetId!));
-        for (const diagnostic of group.diagnostics) card.append(el("span", "review-item-meta", `${diagnosticLabel(diagnostic.code)}：${diagnostic.message}`));
-        this.list.append(card);
-      }
-    }
     const general = groups.find(group => group.targetId === null);
-    if (general) {
-      this.list.append(el("h4", "review-subheading", "提案级诊断"));
-      for (const diagnostic of general.diagnostics) {
-        const card = el("article", `review-item review-diagnostic severity-${diagnostic.level === "warn" ? "warning" : diagnostic.level ?? "error"}`);
-        card.append(el("strong", "", diagnosticLabel(diagnostic.code)), el("span", "review-item-meta", diagnostic.message));
-        this.list.append(card);
+    const diagCount = objectGroups.reduce((acc, g) => acc + g.diagnostics.length, 0) + (general?.diagnostics.length ?? 0);
+    if (diagCount > 0) {
+      const hasBlockingError =
+        objectGroups.some(g => g.diagnostics.some(d => d.level === "error")) ||
+        Boolean(general?.diagnostics.some(d => d.level === "error" || !d.level));
+      const diagLayer = el("details", "review-layer review-layer-diagnostics");
+      if (hasBlockingError) diagLayer.open = true;
+      diagLayer.append(el("summary", "", t("review.p1.layerDiagnostics", { count: diagCount })));
+      const diagBody = el("div", "review-layer-body");
+      if (objectGroups.length) {
+        diagBody.append(el("h4", "review-subheading", "工作区已有对象的问题"));
+        for (const group of objectGroups) {
+          const card = el("article", "review-item review-diagnostic severity-warning");
+          card.append(el("strong", "", group.title ?? shortId(group.targetId!)), el("small", "review-debt-id", group.targetId!));
+          for (const diagnostic of group.diagnostics) card.append(el("span", "review-item-meta", `${diagnosticLabel(diagnostic.code)}：${diagnostic.message}`));
+          diagBody.append(card);
+        }
       }
+      if (general) {
+        diagBody.append(el("h4", "review-subheading", "提案级诊断"));
+        for (const diagnostic of general.diagnostics) {
+          const card = el("article", `review-item review-diagnostic severity-${diagnostic.level === "warn" ? "warning" : diagnostic.level ?? "error"}`);
+          card.append(el("strong", "", diagnosticLabel(diagnostic.code)), el("span", "review-item-meta", diagnostic.message));
+          diagBody.append(card);
+        }
+      }
+      diagLayer.append(diagBody);
+      this.list.append(diagLayer);
     }
   }
 

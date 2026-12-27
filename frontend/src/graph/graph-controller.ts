@@ -187,6 +187,8 @@ export class GraphController {
   /** Objects covered by the user's receipts while the inquiry lens is on. */
   private inquiryReceiptMarks: ReadonlySet<string> = new Set();
   private inkToggleLabel: HTMLElement | undefined;
+  private viewportToolbar: HTMLElement | null = null;
+  private focusStagedButton: HTMLButtonElement | null = null;
   /** Order-invariant base positions computed by deterministic `cose` on the full active landscape. */
   private basePositions = new Map<string, MapPoint>();
   /** User-dragged node positions preserved across filter toggles until "整理布局". */
@@ -259,6 +261,117 @@ export class GraphController {
     core.fit(active, 56);
     if (core.zoom() > 1.35) {
       core.zoom({ level: 1.35, renderedPosition: { x: core.width() / 2, y: core.height() / 2 } });
+    }
+  }
+
+  /** Step zoom around viewport center (P1-4 micro-toolbar). */
+  zoomBy(factor: number): void {
+    const core = this.graphCore;
+    if (!core || core.width() <= 0 || core.height() <= 0) return;
+    const next = Math.min(core.maxZoom(), Math.max(core.minZoom(), core.zoom() * factor));
+    core.zoom({
+      level: next,
+      renderedPosition: { x: core.width() / 2, y: core.height() / 2 },
+    });
+  }
+
+  /** Fit visible (or focused) map elements into the viewport (P1-4 micro-toolbar). */
+  resetViewportView(): void {
+    const core = this.graphCore;
+    if (!core || core.width() <= 0 || core.height() <= 0) return;
+    if (this.focusScope || this.customFocusScope) {
+      this.fitInFocusElements();
+      return;
+    }
+    const visible = core.elements(":visible");
+    if (visible.empty()) return;
+    core.fit(visible, 56);
+    if (core.zoom() > 1.35) {
+      core.zoom({ level: 1.35, renderedPosition: { x: core.width() / 2, y: core.height() / 2 } });
+    }
+  }
+
+  /** Center and fit pending staged/conflicting proposal nodes on the live map (P1-4). */
+  focusStagedNodes(): boolean {
+    const core = this.graphCore;
+    if (!core || core.width() <= 0 || core.height() <= 0) return false;
+    const staged = core.nodes(".is-staged, .is-staged-conflict").filter(":visible");
+    if (staged.empty()) return false;
+    core.fit(staged.union(staged.edgesWith(staged)), 68);
+    if (core.zoom() > 1.35) {
+      core.zoom({ level: 1.35, renderedPosition: { x: core.width() / 2, y: core.height() / 2 } });
+    }
+    return true;
+  }
+
+  private mountViewportToolbar(): void {
+    const host = this.elements.graphContainer.parentElement;
+    if (!host || this.viewportToolbar) return;
+    const bar = document.createElement("div");
+    bar.className = "map-viewport-toolbar";
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", t("map.toolbar.aria"));
+    bar.hidden = true;
+
+    const makeBtn = (
+      action: string,
+      label: string,
+      title: string,
+      onClick: () => void,
+      extraClass = "",
+    ): HTMLButtonElement => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `map-viewport-btn${extraClass ? ` ${extraClass}` : ""}`;
+      btn.dataset.action = action;
+      btn.textContent = label;
+      btn.title = title;
+      btn.setAttribute("aria-label", title);
+      btn.onclick = onClick;
+      return btn;
+    };
+
+    const zoomOut = makeBtn("zoom-out", "−", t("map.toolbar.zoomOut"), () => this.zoomBy(1 / 1.25));
+    const zoomIn = makeBtn("zoom-in", "+", t("map.toolbar.zoomIn"), () => this.zoomBy(1.25));
+    const reset = makeBtn("reset-view", t("map.toolbar.resetView"), t("map.toolbar.resetViewTitle"), () => this.resetViewportView());
+    const staged = makeBtn(
+      "focus-staged",
+      "",
+      t("map.toolbar.focusStagedTitle"),
+      () => { this.focusStagedNodes(); },
+      "is-staged-jump",
+    );
+    staged.hidden = true;
+    this.focusStagedButton = staged;
+
+    bar.append(zoomOut, zoomIn, reset, staged);
+    host.append(bar);
+    this.viewportToolbar = bar;
+  }
+
+  private updateViewportToolbar(): void {
+    if (!this.viewportToolbar) return;
+    const core = this.graphCore;
+    if (!core || core.nodes(":visible").empty()) {
+      this.viewportToolbar.hidden = true;
+      return;
+    }
+    this.viewportToolbar.hidden = false;
+    this.viewportToolbar.setAttribute("aria-label", t("map.toolbar.aria"));
+    const resetBtn = this.viewportToolbar.querySelector<HTMLButtonElement>('[data-action="reset-view"]');
+    if (resetBtn) {
+      resetBtn.textContent = t("map.toolbar.resetView");
+      resetBtn.title = t("map.toolbar.resetViewTitle");
+      resetBtn.setAttribute("aria-label", t("map.toolbar.resetViewTitle"));
+    }
+    if (this.focusStagedButton) {
+      const stagedCount = core.nodes(".is-staged, .is-staged-conflict").filter(":visible").length;
+      this.focusStagedButton.hidden = stagedCount === 0;
+      if (stagedCount > 0) {
+        this.focusStagedButton.textContent = t("map.toolbar.focusStaged", { count: stagedCount });
+        this.focusStagedButton.title = t("map.toolbar.focusStagedTitle");
+        this.focusStagedButton.setAttribute("aria-label", t("map.toolbar.focusStagedTitle"));
+      }
     }
   }
 
@@ -525,6 +638,7 @@ export class GraphController {
     relayoutBtn.title = "重新计算有机星团布局并适配视野";
     relayoutBtn.onclick = () => this.relayout();
     inkLabel.after(relayoutBtn);
+    this.mountViewportToolbar();
     document.querySelectorAll<HTMLButtonElement>(".preset-button[data-preset]").forEach((button) => {
       button.onclick = () => {
         const rawPreset = button.dataset.preset;
@@ -879,6 +993,7 @@ export class GraphController {
 
     this.renderInkToggle();
     this.renderLegend(this.graphCore);
+    this.updateViewportToolbar();
     this.elements.emptyState.classList.toggle(
       "is-hidden",
       entityCount > (focus === null ? 0 : 1),

@@ -36,13 +36,21 @@ export function applyStagedOverlay(core: Core, investigation: InvestigationSnaps
     core.elements().forEach(element => {
       const ids = domainIds(element.data() as Record<string, unknown>);
       const mark = ids.map(id => staged[id]).find(Boolean);
+      const conflict = ids.some(id => conflicts.has(id));
       element.toggleClass(STAGED_CLASS, !!mark);
-      element.toggleClass(STAGED_CONFLICT_CLASS, ids.some(id => conflicts.has(id)));
+      element.toggleClass(STAGED_CONFLICT_CLASS, conflict);
       if (element.isNode()) {
-        const base = String(element.data("label") ?? "").replace(/^〔(未审批|提案冲突)〕/, "");
-        const conflict = ids.some(id => conflicts.has(id));
-        const badge = element.data("elementKind") === "junction" ? "" : mark ? "〔未审批〕" : conflict ? "〔提案冲突〕" : "";
-        element.data("label", `${badge}${base}`);
+        // Store status metadata separately from `label` so node titles stay
+        // clean and never trigger label-reflow jitter when overlays toggle.
+        if (element.data("elementKind") === "junction") {
+          element.removeData("stagedStatus");
+        } else if (mark) {
+          element.data("stagedStatus", "staged");
+        } else if (conflict) {
+          element.data("stagedStatus", "conflict");
+        } else {
+          element.removeData("stagedStatus");
+        }
       }
     });
   });
