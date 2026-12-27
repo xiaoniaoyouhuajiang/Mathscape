@@ -42,10 +42,68 @@ function priority(node: NodeSingular): number {
   }
 }
 
+export interface CachedCluster {
+  members: NodeCollection;
+  memberIds: string[];
+  headId: string | null;
+}
+
+export interface ClusterTopologyCache {
+  get(): readonly CachedCluster[];
+  invalidate(): void;
+  recomputeCount(): number;
+}
+
+/**
+ * Caches visible constellation connected components & cluster heads so pan/zoom/
+ * drag/select frames avoid re-running `structure.components()` every frame (P1-4).
+ */
+export function createClusterTopologyCache(core: Core): ClusterTopologyCache {
+  let dirty = true;
+  let clusters: CachedCluster[] = [];
+  let recomputes = 0;
+
+  const compute = (): CachedCluster[] => {
+    recomputes += 1;
+    const next: CachedCluster[] = [];
+    // Provenance links do not define the visible constellation's clusters.
+    const structure = core.nodes(':visible').union(core.edges(':visible').not('.evidence-edge'));
+    for (const component of structure.components()) {
+      const members = component.nodes().filter(n => n.data("elementKind") !== "junction") as NodeCollection;
+      if (members.empty()) continue;
+      const memberIds = members.map(n => n.id());
+      const ranked = members.toArray().filter(n => priority(n) >= 40).sort((a, b) =>
+        priority(b) - priority(a) || b.connectedEdges().not('.evidence-edge').length - a.connectedEdges().not('.evidence-edge').length || a.id().localeCompare(b.id()));
+      // Isolated exercises must not take the only open title slot of a
+      // substantial neighbouring constellation.
+      const headId = ranked[0] && members.length >= 3 ? ranked[0].id() : null;
+      next.push({ members, memberIds, headId });
+    }
+    return next;
+  };
+
+  return {
+    get() {
+      if (dirty) {
+        clusters = compute();
+        dirty = false;
+      }
+      return clusters;
+    },
+    invalidate() {
+      dirty = true;
+    },
+    recomputeCount() {
+      return recomputes;
+    },
+  };
+}
+
 /** The study outline already has a designed label hierarchy; leave it alone. */
 export function bindMapLabelDensity(core: Core, enabled: () => boolean): void {
   let frame: number | null = null;
   let applying = false;
+  const topology = createClusterTopologyCache(core);
   const update = () => {
     frame = null;
     if (core.destroyed()) return;
@@ -78,18 +136,11 @@ export function bindMapLabelDensity(core: Core, enabled: () => boolean): void {
       const edges: LabelSegment[] = core.edges(':visible').filter(edge => Number(edge.style("opacity")) > 0.15).map(edge => ({ a: (edge as EdgeSingular).renderedSourceEndpoint(), b: (edge as EdgeSingular).renderedTargetEndpoint() }));
       const clusterBounds = new Map<string, LabelBox>();
       const heads = new Set<string>();
-      // Provenance links do not define the visible constellation's clusters.
-      const structure = core.nodes(':visible').union(core.edges(':visible').not('.evidence-edge'));
-      for (const component of structure.components()) {
-        const members = component.nodes().filter(n => n.data("elementKind") !== "junction") as NodeCollection;
-        if (members.empty()) continue;
-        const bb = members.renderedBoundingBox({ includeLabels: false, includeOverlays: false, includeUnderlays: false });
-        members.forEach(n => { clusterBounds.set(n.id(), bb); });
-        const ranked = members.toArray().filter(n => priority(n) >= 40).sort((a, b) =>
-          priority(b) - priority(a) || b.connectedEdges().not('.evidence-edge').length - a.connectedEdges().not('.evidence-edge').length || a.id().localeCompare(b.id()));
-        // Isolated exercises must not take the only open title slot of a
-        // substantial neighbouring constellation.
-        if (ranked[0] && members.length >= 3) heads.add(ranked[0].id());
+      for (const cluster of topology.get()) {
+        if (cluster.members.empty()) continue;
+        const bb = cluster.members.renderedBoundingBox({ includeLabels: false, includeOverlays: false, includeUnderlays: false });
+        for (const id of cluster.memberIds) clusterBounds.set(id, bb);
+        if (cluster.headId) heads.add(cluster.headId);
       }
       nodes.forEach(node => {
         if (!node.data("label") || node.hasClass("is-out-of-focus") || node.hasClass("label-recess")) return;
@@ -148,7 +199,15 @@ export function bindMapLabelDensity(core: Core, enabled: () => boolean): void {
   const schedule = () => {
     if (!applying && frame === null) frame = requestAnimationFrame(update);
   };
-  core.on("zoom pan resize add remove data position select unselect class style", schedule);
-  core.one("destroy", () => { if (frame !== null) cancelAnimationFrame(frame); });
+  const invalidateAndSchedule = () => {
+    if (!applying) topology.invalidate();
+    schedule();
+  };
+  core.on("add remove data class style", invalidateAndSchedule);
+  core.on("zoom pan resize position select unselect", schedule);
+  core.one("destroy", () => {
+    if (frame !== null) cancelAnimationFrame(frame);
+    topology.invalidate();
+  });
   schedule();
 }
