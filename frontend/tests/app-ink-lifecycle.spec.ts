@@ -6,6 +6,8 @@ import { expect, test, type Page } from "@playwright/test";
 // trash / undo / restore / rename without a restart.
 const map = {
   label: (page: Page) => page.evaluate(() => window.appHarness?.labels()["r-unit-thm"]),
+  inkCount: (page: Page) => page.evaluate(() => window.appHarness?.inkCounts()["r-unit-thm"] ?? 0),
+  hasInkClass: (page: Page) => page.evaluate(() => window.appHarness?.withClass("has-ink-notes").includes("r-unit-thm") ?? false),
   notes: (page: Page) => page.evaluate(() => window.appHarness?.inkNodes()),
 };
 const rowAction = (page: Page, title: string) => page.locator(".ink-session-row", { hasText: title }).locator(".ink-session-action");
@@ -33,7 +35,9 @@ test("N2 the map and inspector follow note lifecycle and renames across workspac
   await page.locator(".ink-create-popover").getByRole("button", { name: "在电脑上书写" }).click();
   await expect(page.locator("#ink-document-heading")).toHaveText("尝试 · 定理 3.2");
   await toMap(page);
-  await expect.poll(() => map.label(page)).toBe("定理 3.2 · ✎1");
+  await expect.poll(() => map.label(page)).toBe("定理 3.2");
+  await expect.poll(() => map.inkCount(page)).toBe(1);
+  await expect.poll(() => map.hasInkClass(page)).toBe(true);
   await expect.poll(() => map.notes(page)).toEqual([expect.stringMatching(/=尝试 · 定理 3\.2$/)]);
   await expect(page.getByText("相关手稿（1）")).toBeVisible();
 
@@ -44,6 +48,8 @@ test("N2 the map and inspector follow note lifecycle and renames across workspac
   await choose(page, "移到回收站");
   await expect.poll(() => map.notes(page)).toEqual([]);
   await expect.poll(() => map.label(page)).toBe("定理 3.2");
+  await expect.poll(() => map.inkCount(page)).toBe(0);
+  await expect.poll(() => map.hasInkClass(page)).toBe(false);
   await toMap(page);
   await expect.poll(() => map.notes(page)).toEqual([]);
   await expect(page.getByText("还没有相关手稿")).toBeVisible();
@@ -51,7 +57,9 @@ test("N2 the map and inspector follow note lifecycle and renames across workspac
   // Undo the trash.
   await toInk(page);
   await page.locator("#ink-undo-trash").click();
-  await expect.poll(() => map.label(page)).toBe("定理 3.2 · ✎1");
+  await expect.poll(() => map.label(page)).toBe("定理 3.2");
+  await expect.poll(() => map.inkCount(page)).toBe(1);
+  await expect.poll(() => map.hasInkClass(page)).toBe(true);
   await toMap(page);
   await expect.poll(() => map.notes(page)).toHaveLength(1);
   await expect(page.getByText("相关手稿（1）")).toBeVisible();

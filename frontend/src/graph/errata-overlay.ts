@@ -12,9 +12,7 @@ export const ERRATA_REVIEW_CLASS = "has-errata-review";
 
 export function clearErrataReviewOverlay(core: Core): void {
   core.nodes(`.${ERRATA_REVIEW_CLASS}`).forEach((node) => {
-    const base = node.data("errataBaseLabel");
-    if (typeof base === "string") node.data("label", base);
-    node.removeData("errataBaseLabel errataUnreviewedCount");
+    node.removeData("errataUnreviewedCount");
     node.removeClass(ERRATA_REVIEW_CLASS);
   });
 }
@@ -36,10 +34,7 @@ export function applyErrataReviewOverlay(
       if (node.data("elementKind") && node.data("elementKind") !== "entity") return;
       const count = lookup.get(domainId);
       if (!count) return;
-      const base = String(node.data("label") ?? "");
-      node.data("errataBaseLabel", base);
       node.data("errataUnreviewedCount", count);
-      if (!base.endsWith(" · 待复核勘误")) node.data("label", `${base} · 待复核勘误`);
       node.addClass(ERRATA_REVIEW_CLASS);
       marked += 1;
     });

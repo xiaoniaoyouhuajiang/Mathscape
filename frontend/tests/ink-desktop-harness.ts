@@ -54,6 +54,7 @@ void views.reloadOverlay();
 const map = {
   overlayCalls,
   labels: () => Object.fromEntries(graph.getGraphCore()!.nodes().map(node => [node.id(), String(node.data("label"))])),
+  inkCounts: () => Object.fromEntries(graph.getGraphCore()!.nodes(".has-ink-notes").map(node => [node.id(), Number(node.data("inkCount") ?? 0)])),
   inkNodes: () => graph.getGraphCore()!.nodes(".ink-note-node").map(node => `${node.id()}=${String(node.data("label"))}`),
   select: (id: string): void => { mapInspector.selectNodeById(id); },
 };

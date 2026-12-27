@@ -642,28 +642,22 @@ function graphStyles(): StylesheetJson {
         "line-style": "dashed",
       },
     },
-    // Phase2 staged proposals (staged-overlay.ts): dashed, translucent, badged.
+    // Phase2 staged proposals (staged-overlay.ts): dashed non-green cue + subtle halo.
     {
       selector: ".is-staged",
       style: {
-        opacity: 0.84,
+        opacity: 0.86,
         "background-color": t.candidate,
-        "background-opacity": 0.16,
+        "background-opacity": 0.18,
         "background-image": constellation ? nodeHalo(t.candidate) : "none",
         "border-style": "dashed",
-        "border-width": 2,
+        "border-width": 2.5,
         "border-color": t.candidate,
+        "overlay-color": t.candidate,
+        "overlay-opacity": 0.12,
+        "overlay-padding": 5,
         "line-style": "dashed",
         "line-color": t.candidate,
-      },
-    },
-    {
-      selector: "node.is-staged",
-      style: {
-        // Pending titles include an explicit status badge: keep that longer
-        // label below the node, not in the neighboring node's horizontal slot.
-        "text-halign": "center", "text-valign": "bottom",
-        ...(constellation ? {} : { "text-margin-x": 0, "text-margin-y": 7 }),
       },
     },
     {
@@ -672,6 +666,9 @@ function graphStyles(): StylesheetJson {
         "border-style": "double",
         "border-width": 4,
         "border-color": t.error,
+        "overlay-color": t.error,
+        "overlay-opacity": 0.14,
+        "overlay-padding": 5,
       },
     },
     // 「我的问题」 lens (inquiry-overlay.ts): objects the user's receipts cover.
@@ -690,7 +687,13 @@ function graphStyles(): StylesheetJson {
     // N2 "我的手稿" overlay (ink-overlay.ts): synthesized, never projected.
     {
       selector: "node.has-ink-notes",
-      style: { "border-color": t.ink, "border-width": 2.5 },
+      style: {
+        "border-color": t.ink,
+        "border-width": 2.5,
+        "overlay-color": t.ink,
+        "overlay-opacity": 0.12,
+        "overlay-padding": 4,
+      },
     },
     // Block-level Markdown errata non-blocking review cue (errata-overlay.ts).
     // Uses amber (never success green) because these errata are still unreviewed.

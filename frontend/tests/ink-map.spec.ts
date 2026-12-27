@@ -8,11 +8,16 @@ test.beforeEach(async ({ page }) => {
 
 test("N2 count markers come from the overlay and survive re-renders", async ({ page }) => {
   const labels = () => page.evaluate(() => window.inkMap.labels());
-  await expect.poll(async () => (await labels())["r-thm"]).toBe("定理 3.2 · ✎2");
-  expect((await labels())["r-art"]).toBe("数学笔记.md · ✎1");
+  const counts = () => page.evaluate(() => window.inkMap.inkCounts());
+  await expect.poll(async () => (await counts())["r-thm"]).toBe(2);
+  expect((await counts())["r-art"]).toBe(1);
+  expect((await counts())["r-ex"]).toBeUndefined();
+  expect((await labels())["r-thm"]).toBe("定理 3.2");
+  expect((await labels())["r-art"]).toBe("数学笔记.md");
   expect((await labels())["r-ex"]).toBe("例 4");
   await page.evaluate(() => window.inkMap.rerender());
-  expect((await labels())["r-thm"]).toBe("定理 3.2 · ✎2");
+  expect((await counts())["r-thm"]).toBe(2);
+  expect((await labels())["r-thm"]).toBe("定理 3.2");
   expect(await page.evaluate(() => window.inkMap.inkNodes())).toEqual([]);
 });
 

@@ -75,18 +75,9 @@ export function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
   return a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
 }
 
-/** 焦点或悬停用全文，其余用短名。直接改 `label`，让 Cytoscape 重算标签尺寸。 */
+/** 焦点或悬停用全文，其余用短名。状态通过样式 class / data 表达，不再拼进标签文本。 */
 export function syncNodeLabel(node: NodeSingular, full: boolean): boolean {
-  const rawBase = String(node.data(full ? "fullLabel" : "compactLabel") ?? node.data("inkBaseLabel") ?? node.data("errataBaseLabel") ?? node.data("label") ?? "");
-  const inkCount = Number(node.data("inkCount") ?? 0);
-  const errataCount = Number(node.data("errataUnreviewedCount") ?? 0);
-  const parts: string[] = [];
-  if (inkCount > 0) parts.push(`✎${inkCount}`);
-  if (errataCount > 0) parts.push("待复核勘误");
-  const suffix = parts.length ? ` · ${parts.join(" · ")}` : "";
-  const prefix = node.data("elementKind") === "junction" ? "" : node.hasClass("is-staged") ? "〔未审批〕" : node.hasClass("is-staged-conflict") ? "〔提案冲突〕" : "";
-  const base = rawBase.replace(/^〔(未审批|提案冲突)〕/, "");
-  const next = prefix + (suffix && !base.endsWith(suffix) ? `${base}${suffix}` : base);
+  const next = String(node.data(full ? "fullLabel" : "compactLabel") ?? node.data("label") ?? "");
   if (node.data("label") === next) return false;
   node.data("label", next);
   return true;

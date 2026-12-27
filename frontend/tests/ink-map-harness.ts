@@ -81,6 +81,7 @@ const harness = {
   reload: () => { graph.renderCurrentGraph(snapshot); graph.setInkOverlay(currentOverlay()); },
   rerender: () => graph.renderCurrentGraph(snapshot),
   labels: () => Object.fromEntries(graph.getGraphCore()!.nodes().map(node => [node.id(), String(node.data("label"))])),
+  inkCounts: () => Object.fromEntries(graph.getGraphCore()!.nodes(".has-ink-notes").map(node => [node.id(), Number(node.data("inkCount") ?? 0)])),
   inkNodes: () => graph.getGraphCore()!.nodes(".ink-note-node").map(node => node.id()),
   inkEdges: () => graph.getGraphCore()!.edges(".ink-note-edge").map(edge => [edge.source().id(), edge.target().id()]),
   tap: (id: string): void => { graph.getGraphCore()!.$id(id).emit("tap"); },
