@@ -1801,3 +1801,34 @@ export const WIDESCREEN_MAP_LINKED_MIN_WIDTH = 1360;
 export function defaultProposalMapLinked(viewportWidth: number): boolean {
   return viewportWidth >= WIDESCREEN_MAP_LINKED_MIN_WIDTH;
 }
+
+export interface ProposalContributionSummary {
+  hasOriginDraft: boolean;
+  userAmendedCount: number;
+  agentAuthoredCount: number;
+  totalCount: number;
+  needsOwnCheckNudge: boolean;
+}
+
+/** Honest authorship breakdown of a proposal version for the review overview contribution bar (P1-3). */
+export function proposalContributionSummary(
+  item: PendingChangeSet,
+  atoms: readonly ReviewAtomView[],
+): ProposalContributionSummary {
+  const hasOriginDraft = Boolean(item.originDraft);
+  const effectiveAtoms = atoms.length > 0 ? atoms : reviewAtomsOf(item);
+  const totalCount = effectiveAtoms.length;
+  let userAmendedCount = 0;
+  for (const atom of effectiveAtoms) {
+    if (userAmendmentForAtom(item, atom) !== null) userAmendedCount += 1;
+  }
+  const agentAuthoredCount = Math.max(0, totalCount - userAmendedCount);
+  const needsOwnCheckNudge = item.state === "staged" && !hasOriginDraft && userAmendedCount === 0 && totalCount > 0;
+  return {
+    hasOriginDraft,
+    userAmendedCount,
+    agentAuthoredCount,
+    totalCount,
+    needsOwnCheckNudge,
+  };
+}

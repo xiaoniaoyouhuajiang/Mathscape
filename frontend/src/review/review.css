@@ -286,3 +286,18 @@
 .review-guide-list { margin: 2px 0 0; padding-left: 16px; display: grid; gap: 2px; }
 .review-guide-dismiss { justify-self: end; margin-top: 4px; border: 1px solid var(--review-border-strong); border-radius: 5px; background: var(--ms-control); color: var(--ms-text-secondary); padding: 2px 8px; font-size: 11px; cursor: pointer; }
 .review-guide-dismiss:hover { color: var(--ms-text); border-color: var(--ms-accent); }
+
+/* P1-3: Honest authorship contribution bar & 3-layer progressive disclosure */
+.review-contrib-bar { display: grid; gap: 5px; margin: 4px 0 6px; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--review-border); background: var(--review-panel); }
+.review-contrib-pills { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.review-contrib-pill { display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 8px; font-size: 11px; border: 1px solid var(--review-border-strong); color: var(--ms-text-secondary); background: var(--review-panel-deep); }
+.review-contrib-pill.is-draft { border-color: color-mix(in srgb, #245282 42%, var(--review-border)); color: #245282; background: color-mix(in srgb, #245282 8%, var(--review-panel)); font-weight: 500; }
+.review-contrib-pill.is-user { border-color: color-mix(in srgb, var(--ms-accent) 45%, var(--review-border)); color: var(--ms-accent); background: color-mix(in srgb, var(--ms-accent) 10%, var(--review-panel)); font-weight: 500; }
+.review-contrib-pill.is-agent { color: var(--ms-text-secondary); }
+.review-contrib-nudge { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--ms-text-muted); }
+
+.review-layer { margin-top: 8px; border: 1px solid var(--review-border); border-radius: 8px; background: color-mix(in srgb, var(--review-panel-deep) 55%, var(--review-bg)); padding: 6px 9px; }
+.review-layer > summary { cursor: pointer; font-size: 12px; font-weight: 500; color: var(--ms-text-secondary); user-select: none; }
+.review-layer > summary:hover { color: var(--ms-text); }
+.review-layer-body { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.review-layer-diagnostics > summary { color: var(--ms-text-muted); }
