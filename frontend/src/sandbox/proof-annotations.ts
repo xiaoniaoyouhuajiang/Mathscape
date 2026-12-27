@@ -91,6 +91,7 @@ export interface ProofAnnotationsCallbacks {
   onSendCombined: (prompt: string) => boolean;
   onJumpMessage: (messageKey: string) => void;
   onQuoteSingle: (excerpt: string) => void;
+  onExcerptSelection?: (excerpt: string, messageKey?: string) => void;
   onToast: (message: string, tone?: "success" | "error") => void;
 }
 
@@ -180,7 +181,20 @@ export class ProofAnnotations {
       this.cb.onQuoteSingle(captured.excerpt);
     };
 
-    this.selectionPill.append(addBtn, quoteBtn);
+    const excerptBtn = document.createElement("button");
+    excerptBtn.type = "button";
+    excerptBtn.className = "pi-sel-pill-btn pi-sel-excerpt";
+    excerptBtn.append(createPiIcon("bookmark"), document.createTextNode(t("studyAssets.action.excerptFromSelection")));
+    excerptBtn.addEventListener("mousedown", (event) => event.preventDefault());
+    excerptBtn.onclick = () => {
+      const captured = captureAssistantSelection(this.cb.log);
+      this.hideSelectionPill();
+      if (!captured) return;
+      this.cb.log.ownerDocument.getSelection()?.removeAllRanges();
+      this.cb.onExcerptSelection?.(captured.excerpt, captured.messageKey);
+    };
+
+    this.selectionPill.append(addBtn, quoteBtn, excerptBtn);
 
     this.onSelectionChange = () => this.syncSelectionPill();
     this.onLogScroll = () => this.hideSelectionPill();

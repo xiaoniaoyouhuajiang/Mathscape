@@ -572,6 +572,7 @@ export interface RenderMathSceneOptions {
   mode?: "inline" | "lab";
   initialStepIndex?: number;
   onOpenLab?: (scene: StoredMathScene, currentStepIndex: number) => void;
+  onPinAsset?: (scene: StoredMathScene) => void;
   /** Optional ephemeral side-ask controller ("问小π这一步 · 不入主线"). */
   sideAsk?: MathSceneSideAskController;
   /** Test seam for lazy 3D viewport module loading; defaults to dynamic `import("./scene-vector3d")`. */
@@ -1283,6 +1284,13 @@ export function renderMathScenePlayer(
       notifySideAskListeners(state, "full", state.sideAskOpen);
     };
     headActions.append(sideAskToggleBtn);
+  }
+  if (mode === "inline" && options.onPinAsset) {
+    const pinBtn = el("button", "sandbox-scene-lab-btn sandbox-asset-pin-btn", t("studyAssets.action.pinVisual"));
+    pinBtn.type = "button";
+    pinBtn.title = t("studyAssets.action.pinVisualTitle");
+    pinBtn.onclick = () => options.onPinAsset?.(scene);
+    headActions.append(pinBtn);
   }
   if (mode === "inline" && options.onOpenLab) {
     const openLabBtn = el("button", "sandbox-scene-lab-btn", `⤢ ${t("sandbox.scene.openLab")}`);

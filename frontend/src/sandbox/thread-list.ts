@@ -296,7 +296,7 @@ export class ThreadList {
     this.render();
   }
 
-  private open(): void {
+  open(): void {
     this.resize();
     this.panel.hidden = false;
     this.trigger.setAttribute("aria-expanded", "true");

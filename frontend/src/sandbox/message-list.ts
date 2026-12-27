@@ -34,6 +34,7 @@ import {
   isSceneProposeTool,
   parseStoredMathScene,
   renderMathScenePlayer,
+  type StoredMathScene,
 } from "./scene-card";
 import { compileRoundScenes } from "./scene/compile";
 import type { SceneDraft } from "./scene/types";
@@ -64,6 +65,9 @@ export interface MessageListHost {
   onReplay: (drafts: SceneDraft[], resolve: CiteResolver | undefined) => void;
   onRequestSketchFix: (sketch: StoredMathSketch, errorMessage: string) => void;
   onQuoteExcerpt: (excerpt: string) => void;
+  onExcerptMessage?: (excerpt: string, fullText: string, roundId?: string) => void;
+  onPinSketch?: (sketch: StoredMathSketch, roundId?: string) => void;
+  onPinScene?: (scene: StoredMathScene, roundId?: string) => void;
   onRetryPrompt: (prompt: string) => void;
   onEditResend: (prompt: string) => void;
   onLayoutCommit: () => void;
@@ -102,6 +106,7 @@ interface MountedRow {
   footerEl: HTMLDivElement | null;
   copyBtn: HTMLButtonElement | null;
   quoteBtn: HTMLButtonElement | null;
+  excerptBtn: HTMLButtonElement | null;
   retryBtn: HTMLButtonElement | null;
   editBtn: HTMLButtonElement | null;
   metaEl: HTMLSpanElement | null;
@@ -364,6 +369,7 @@ export class DialogueMessageList {
       footerEl: null,
       copyBtn: null,
       quoteBtn: null,
+      excerptBtn: null,
       retryBtn: null,
       editBtn: null,
       metaEl: null,
@@ -569,6 +575,9 @@ export class DialogueMessageList {
         const card = renderMathScenePlayer(scene, {
           mode: "inline",
           sideAsk: this.host.sideAsk,
+          onPinAsset: this.host.onPinScene
+            ? (target) => this.host.onPinScene?.(target, mounted.roundId)
+            : undefined,
           onOpenLab: (target, stepIndex) =>
             openPiLab(target, stepIndex, { sideAsk: this.host.sideAsk }),
         });
@@ -596,6 +605,9 @@ export class DialogueMessageList {
       if (!mounted.sketchCards.has(sketch.sketch_id)) {
         const card = renderSketchCard(sketch, {
           mode: "inline",
+          onPinAsset: this.host.onPinSketch
+            ? (target) => this.host.onPinSketch?.(target, mounted.roundId)
+            : undefined,
           onOpenLab: (target) =>
             openPiLabSketch(target, { onRequestFix: this.host.onRequestSketchFix }),
           onRequestFix: this.host.onRequestSketchFix,
@@ -684,6 +696,7 @@ export class DialogueMessageList {
         mounted.footerEl = null;
         mounted.copyBtn = null;
         mounted.quoteBtn = null;
+        mounted.excerptBtn = null;
         mounted.retryBtn = null;
         mounted.editBtn = null;
         mounted.metaEl = null;
@@ -722,6 +735,22 @@ export class DialogueMessageList {
         };
         mounted.quoteBtn = quoteBtn;
         actions.append(quoteBtn);
+
+        if (this.host.onExcerptMessage) {
+          const excerptBtn = this.makeActionButton(
+            "bookmark",
+            t("studyAssets.action.excerptMessage"),
+            t("studyAssets.action.excerptMessageTitle"),
+            "pi-action-excerpt",
+          );
+          excerptBtn.addEventListener("mousedown", (event) => event.preventDefault());
+          excerptBtn.onclick = () => {
+            const selected = this.selectedExcerptInRow(mounted);
+            this.host.onExcerptMessage?.(selected || mounted.rawText, mounted.rawText, mounted.roundId);
+          };
+          mounted.excerptBtn = excerptBtn;
+          actions.append(excerptBtn);
+        }
 
         const retryBtn = this.makeActionButton("retry", t("sandbox.msg.retry"), t("sandbox.msg.retryTitle"), "pi-action-retry");
         retryBtn.onclick = () => {
@@ -765,7 +794,7 @@ export class DialogueMessageList {
   }
 
   private makeActionButton(
-    icon: "copy" | "quote" | "retry" | "edit",
+    icon: "copy" | "quote" | "retry" | "edit" | "bookmark",
     label: string,
     title: string,
     extraClass: string,

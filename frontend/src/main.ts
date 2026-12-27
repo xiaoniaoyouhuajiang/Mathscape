@@ -18,6 +18,11 @@ import { LlmSettingsController } from "./llm/settings";
 import { mountSandboxChrome } from "./sandbox/chrome";
 import { SandboxDialogueDock } from "./sandbox/dialogue";
 import { INK_NOTE_CITE_PREFIX, type CiteTarget } from "./sandbox/cite";
+import {
+  registerActiveInkContextProvider,
+  registerActiveInvestigationProvider,
+  registerMapNodesProvider,
+} from "./study-assets/api";
 import { SandboxPanelController } from "./sandbox/panel";
 import { DesktopInkWorkspace } from "./ink/desktop";
 import { listInkDocuments } from "./ink/persistence";
@@ -1064,6 +1069,22 @@ sandboxDock.setCiteContext({
       })();
     },
   },
+});
+
+registerActiveInkContextProvider(() => (inkOpen ? inkWorkspace.activeAttachContext() : null));
+registerMapNodesProvider(() =>
+  (currentSnapshot?.landscape_graph.nodes ?? [])
+    .filter((node) => node.element_kind === "entity" && node.domain_id !== null)
+    .map((node) => ({
+      objectId: node.domain_id!,
+      label: node.label,
+      kind: node.domain_kind ?? "Object",
+      revision: null,
+    })),
+);
+registerActiveInvestigationProvider(() => {
+  const sid = sandboxDock.getSessionId();
+  return sid && sid !== "workspace" ? sid : null;
 });
 
 /** Open a source result in the map-page reader (non-split). Resolves

@@ -36,6 +36,10 @@ import { listInkLinksToTarget, roleLabel, startInkCreateFromTarget } from "../in
 import { getSemanticObject, recheckMathlibBaselines, recheckSummary, type StudyStatus } from "../semantic/api";
 import { renderOwnershipSection, renderSemanticDetail } from "../semantic/detail";
 import { SEMANTIC_DOMAIN_KINDS } from "../semantic/labels";
+import { t } from "../i18n/core";
+import { listHostStudyAssets } from "../study-assets/api";
+import { renderStudyAssetCard } from "../study-assets/asset-card";
+import { openAttachLibraryAssetDialog } from "../study-assets/attach-dialog";
 
 export interface InspectorControllerDelegate {
   getSnapshot: () => DesktopSnapshot | undefined;
@@ -56,11 +60,18 @@ export interface InspectorControllerDelegate {
 export class InspectorController {
   private selectedNode?: IncidenceNode;
   private inspectorLocked = false;
+  private studyAssetsSlot?: HTMLElement;
 
   constructor(
     private readonly nodeDetail: HTMLElement,
     private readonly delegate: InspectorControllerDelegate,
-  ) {}
+  ) {
+    eventBus.on("study-assets-changed", () => {
+      if (this.selectedNode?.domain_id && this.studyAssetsSlot?.isConnected) {
+        void this.renderStudyAssets(this.selectedNode, this.studyAssetsSlot);
+      }
+    });
+  }
 
   getSelectedNode(): IncidenceNode | undefined {
     return this.selectedNode;
@@ -258,6 +269,16 @@ export class InspectorController {
       void this.renderInkNotes(node, inkSlot, actions);
     }
 
+    if (node.domain_id !== null) {
+      const studySlot = textElement("section", "detail-study-assets", "");
+      studySlot.setAttribute("aria-label", t("studyAssets.inspector.heading"));
+      this.studyAssetsSlot = studySlot;
+      this.nodeDetail.append(studySlot);
+      void this.renderStudyAssets(node, studySlot);
+    } else {
+      this.studyAssetsSlot = undefined;
+    }
+
     if (
       !staged &&
       node.domain_id !== null &&
@@ -321,6 +342,60 @@ export class InspectorController {
         textElement("div", "detail-symbol", "⌁"),
         textElement("p", "", "点击图中的节点以查看它在来源层中的身份和状态。"),
       );
+    }
+  }
+
+  /** Batch 4A: learner-layer study references (signed Pi excerpts & interactive visuals). */
+  private async renderStudyAssets(node: IncidenceNode, host: HTMLElement): Promise<void> {
+    const objectId = node.domain_id;
+    if (!objectId) return;
+    try {
+      const items = await listHostStudyAssets("map_object", objectId);
+      if (this.selectedNode?.domain_id !== objectId || !host.isConnected) return;
+      const head = document.createElement("div");
+      head.className = "detail-study-assets-head";
+      const heading = textElement(
+        "h4",
+        "",
+        items.length > 0
+          ? t("studyAssets.inspector.headingCount", { count: items.length })
+          : t("studyAssets.inspector.heading"),
+      );
+      const attachBtn = textElement("button", "secondary-button", `+ ${t("studyAssets.action.attachLibrary")}`);
+      attachBtn.type = "button";
+      attachBtn.dataset.inspectorAttachStudyAsset = objectId;
+      attachBtn.onclick = () => {
+        openAttachLibraryAssetDialog({
+          hostKind: "map_object",
+          hostId: objectId,
+          hostLabel: node.label,
+          defaultAnchor: null,
+          onToast: (message, tone) => this.delegate.showToast(message, tone ?? "success"),
+          onAttached: () => void this.renderStudyAssets(node, host),
+        });
+      };
+      head.append(heading, attachBtn);
+
+      const guard = textElement("p", "detail-study-assets-guard", t("studyAssets.inspector.guard"));
+      const list = document.createElement("div");
+      list.className = "detail-study-assets-list";
+      if (items.length === 0) {
+        list.append(textElement("p", "detail-muted", t("studyAssets.inspector.empty")));
+      } else {
+        for (const item of items) {
+          list.append(
+            renderStudyAssetCard({
+              item,
+              onToast: (message, tone) => this.delegate.showToast(message, tone ?? "success"),
+              onChanged: () => void this.renderStudyAssets(node, host),
+            }),
+          );
+        }
+      }
+      host.replaceChildren(head, guard, list);
+    } catch {
+      if (this.selectedNode?.domain_id !== objectId || !host.isConnected) return;
+      host.replaceChildren();
     }
   }
 
