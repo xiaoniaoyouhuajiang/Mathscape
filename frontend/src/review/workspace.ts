@@ -17,7 +17,7 @@ import { openSourceRegistrationReview } from "../discovery/registration-workspac
 import type { IncidenceGraph } from "../graph/projection";
 import { texToPlain, truncatePlain } from "../graph/tex-plain";
 import {
-  buildAskPiReviewQuote, debtView, defaultAtomSelection, dependencyGroups, dependentsIndex, deselectAtom, diagnosticLabel, discardPreview,
+  buildAskPiReviewQuote, debtView, defaultAtomSelection, defaultProposalMapLinked, dependencyGroups, dependentsIndex, deselectAtom, diagnosticLabel, discardPreview,
   formatProposedBy, impactSummary, keyOf, proposalDebts, rawItemForAtom, rejectAtomClosure, reviewAtomsOf, selectAtom,
   stateLabel, substantiveAmendmentsForSelection, targetDiagnosticGroups, titleOf, userAmendmentForAtom, type ImpactPreview, type ItemPlan,
   type OverviewRelation, type PendingChangeSet, type ProposalWorkspaceMeta, type ReviewAtomView,
@@ -339,7 +339,7 @@ export class DiscoveryReviewWorkspace {
     } else if (meta.mapLinked !== undefined) {
       this.mapLinked = meta.mapLinked;
     } else if (!wasOpen) {
-      this.mapLinked = false;
+      this.mapLinked = defaultProposalMapLinked(typeof window !== "undefined" ? window.innerWidth : 0);
     }
     this.host.classList.toggle("is-map-linked", this.mapLinked);
     this.model = buildModel(outcome);

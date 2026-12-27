@@ -1794,3 +1794,10 @@ export function buildAskPiReviewQuote(
   lines.push(t("review.amend.askPiTail"));
   return `${lines.join("\n")}\n`;
 }
+
+/** Minimum viewport width (px) at which proposal review opens in Map-Linked Drawer mode by default (P1-2). */
+export const WIDESCREEN_MAP_LINKED_MIN_WIDTH = 1360;
+
+export function defaultProposalMapLinked(viewportWidth: number): boolean {
+  return viewportWidth >= WIDESCREEN_MAP_LINKED_MIN_WIDTH;
+}
