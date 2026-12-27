@@ -1987,6 +1987,7 @@ impl SandboxDialogueState {
                     }
                 };
 
+                let mut referenced_ink_ids: Vec<String> = Vec::new();
                 if let (Some(id), Some(store)) = (focus.as_deref(), store.as_ref())
                     && let Some(inquiry) = store.get_inquiry(id).map_err(|e| e.to_string())?
                 {
@@ -1998,6 +1999,18 @@ impl SandboxDialogueState {
                         .as_ref()
                         .and_then(|p| p.parent_id.as_deref())
                         .and_then(|rid| store.get_inquiry(rid).ok().flatten());
+                    for item in std::iter::once(&inquiry)
+                        .chain(parent.as_ref())
+                        .chain(root_anc.as_ref())
+                    {
+                        for anchor in &item.anchors {
+                            if let mathscape_store_sqlite::InquiryAnchor::InkNote { document_id } =
+                                anchor
+                            {
+                                referenced_ink_ids.push(document_id.clone());
+                            }
+                        }
+                    }
                     extra_notes.push(inquiry_focus_note(
                         store,
                         &inquiry,
@@ -2025,6 +2038,23 @@ impl SandboxDialogueState {
                         })
                     {
                         extra_notes.push(active_route_note(active_route));
+                    }
+                }
+                if !is_receipt_listen
+                    && let Some(store_ref) = store.as_ref()
+                {
+                    if let Ok(docs) = store_ref.list_ink_documents() {
+                        for doc in docs {
+                            if user_text.contains(doc.document_id.as_str()) {
+                                referenced_ink_ids.push(doc.document_id);
+                            }
+                        }
+                    }
+                    if let Some(asset_note) = crate::study_assets::ink_study_assets_context_note(
+                        store_ref,
+                        &referenced_ink_ids,
+                    ) {
+                        extra_notes.push(asset_note);
                     }
                 }
                 if let Some(note) = store.as_ref().and_then(|store| {
