@@ -17,6 +17,15 @@ mod ink_recovery;
 mod ink_snapshot_label;
 mod inquiries;
 mod inquiry_receipts;
+mod study_assets;
+pub use study_assets::{
+    AttachExistingStudyAssetRequest, CreateStudyAssetRequest, EPISTEMIC_ROLE_PI_SCAFFOLD,
+    STUDY_ASSET_ID_PREFIX, STUDY_ASSET_LINK_ID_PREFIX, StudyAssetAttachTarget,
+    StudyAssetDeleteReceipt, StudyAssetDialogueSource, StudyAssetHostAnchor, StudyAssetHostKind,
+    StudyAssetKind, StudyAssetLibraryEntry, StudyAssetLinkRecord, StudyAssetMutationReceipt,
+    StudyAssetRecord, StudyAssetUnlinkReceipt, StudyAssetWithLink, StudyAssetWorldBbox,
+    UpdateStudyAssetLinkRequest,
+};
 mod study_routes;
 pub use study_routes::{ReadingPin, StudyReading, StudyRoute, StudyStep};
 mod ink_clips;
@@ -186,7 +195,8 @@ const RECEIPT_OBJECT_COVERS_MIGRATION: &str =
 const STUDY_ROUTES_MIGRATION: &str = include_str!("../../../migrations/0036_study_routes.sql");
 const WORKING_CLAIMS_MIGRATION: &str = include_str!("../../../migrations/0037_working_claims.sql");
 const C2_REVIEW_LOOP_MIGRATION: &str = include_str!("../../../migrations/0039_c2_review_loop.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 39;
+const STUDY_ASSETS_MIGRATION: &str = include_str!("../../../migrations/0040_study_assets.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 40;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -524,6 +534,7 @@ impl SqliteArtifactStore {
         working_claims::validate_schema(&connection)?;
         ink_clips::validate_schema(&connection)?;
         object_review::validate_schema(&connection)?;
+        study_assets::validate_schema(&connection)?;
         curation::validate_schema(&connection)?;
         Ok(Self { connection })
     }
@@ -618,6 +629,59 @@ impl SqliteArtifactStore {
         feedback: &ListenerFeedback,
     ) -> Result<InquiryReceipt, SqliteStoreError> {
         inquiry_receipts::append_feedback(&mut self.connection, receipt_id, feedback)
+    }
+
+    pub fn create_and_attach_study_asset(
+        &mut self,
+        request: &CreateStudyAssetRequest,
+    ) -> Result<StudyAssetMutationReceipt, SqliteStoreError> {
+        study_assets::create_and_attach_study_asset(&mut self.connection, request)
+    }
+
+    pub fn attach_existing_study_asset(
+        &mut self,
+        request: &AttachExistingStudyAssetRequest,
+    ) -> Result<StudyAssetMutationReceipt, SqliteStoreError> {
+        study_assets::attach_existing_study_asset(&mut self.connection, request)
+    }
+
+    pub fn update_study_asset_link(
+        &mut self,
+        request: &UpdateStudyAssetLinkRequest,
+    ) -> Result<StudyAssetWithLink, SqliteStoreError> {
+        study_assets::update_study_asset_link(&mut self.connection, request)
+    }
+
+    pub fn unlink_study_asset(
+        &mut self,
+        request_id: &str,
+        link_id: &str,
+    ) -> Result<StudyAssetUnlinkReceipt, SqliteStoreError> {
+        study_assets::unlink_study_asset(&mut self.connection, request_id, link_id)
+    }
+
+    pub fn delete_study_asset(
+        &mut self,
+        request_id: &str,
+        asset_id: &str,
+    ) -> Result<StudyAssetDeleteReceipt, SqliteStoreError> {
+        study_assets::delete_study_asset(&mut self.connection, request_id, asset_id)
+    }
+
+    pub fn list_study_assets_for_host(
+        &self,
+        host_kind: StudyAssetHostKind,
+        host_id: &str,
+    ) -> Result<Vec<StudyAssetWithLink>, SqliteStoreError> {
+        study_assets::list_study_assets_for_host(&self.connection, host_kind, host_id)
+    }
+
+    pub fn list_active_study_assets(
+        &self,
+        query: Option<&str>,
+        kind_filter: Option<StudyAssetKind>,
+    ) -> Result<Vec<StudyAssetLibraryEntry>, SqliteStoreError> {
+        study_assets::list_active_study_assets(&self.connection, query, kind_filter)
     }
 
     pub fn list_curation_requests(
@@ -1705,6 +1769,18 @@ impl SqliteArtifactStore {
                 connection.execute_batch(C2_REVIEW_LOOP_MIGRATION)?;
             }
         }
+        if version < 40 {
+            let applied: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 40)",
+                [],
+                |row| row.get(0),
+            )?;
+            if applied {
+                connection.pragma_update(None, "user_version", 40)?;
+            } else {
+                connection.execute_batch(STUDY_ASSETS_MIGRATION)?;
+            }
+        }
         validate_registration_schema(&connection)?;
         connection.prepare("SELECT request_id, request_json, plan_fingerprint, commit_id, receipt_json FROM map_change_requests LIMIT 0")?;
         connection.prepare("SELECT commit_id, object_id, previous_revision, current_revision, action, reason FROM map_edit_operations LIMIT 0")?;
@@ -1731,6 +1807,7 @@ impl SqliteArtifactStore {
         working_claims::validate_schema(&connection)?;
         ink_clips::validate_schema(&connection)?;
         object_review::validate_schema(&connection)?;
+        study_assets::validate_schema(&connection)?;
         curation::validate_schema(&connection)?;
         Ok(Self { connection })
     }
