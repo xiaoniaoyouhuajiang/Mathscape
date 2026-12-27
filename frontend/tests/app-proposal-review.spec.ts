@@ -58,7 +58,7 @@ test.describe("Phase2 proposal review workspace", () => {
     const workspace = page.locator(".review-workspace");
     const list = workspace.locator(".review-list");
     // Totals are change-set-wide, not the shown snapshot's.
-    await expect(list.locator(".review-proposal-totals .review-stat")).toHaveText(["4单元", "4关系", "1Debt"]);
+    await expect(list.locator(".review-proposal-totals .review-stat")).toHaveText(["4单元", "4关系", "1待补检查"]);
     await expect(list.locator(".review-proposal-scope")).toContainText("整份提案（v2）的总数，另含 4 处原文证据，分布在 3 个快照");
     // Default snapshot: the one with the most units + relations (md-a).
     await expect(list.locator(".review-snapshot-scope")).toHaveText("快照 1/3 · 本快照 2 单元 / 3 关系（其中 1 条跨快照）");
@@ -273,7 +273,7 @@ test.describe("Phase2 proposal review workspace", () => {
     await modal.locator(".review-amend-reason input").fill("改得更清晰");
     await modal.getByRole("button", { name: "校验并预览影响" }).click();
     await expect(modal.locator(".review-amend-status.is-ok")).toContainText("校验通过");
-    await expect(modal.locator(".review-amend-diffs")).toContainText("display_title");
+    await expect(modal.locator(".review-amend-diffs")).toContainText("显示标题");
 
     await modal.getByRole("button", { name: "保存为新版本" }).click();
     await expect(modal).toHaveCount(0);

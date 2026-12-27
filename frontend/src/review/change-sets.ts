@@ -441,7 +441,7 @@ class BatchReview {
     const groups = dependencyGroups(this.items);
     const table = el("div", "change-set-review-table");
     const head = el("div", "change-set-review-row change-set-review-head");
-    head.append(el("span"), el("span", "", "提案"), el("span", "", "状态"), el("span", "", "Debt"), el("span", "", "影响预览"));
+    head.append(el("span"), el("span", "", "提案"), el("span", "", "状态"), el("span", "", t("review.plain.debtLabel")), el("span", "", "影响预览"));
     table.append(head);
     const hasManualReviewItems = this.items.some(item => item.state === "staged" && !isLowRiskChangeSet(item));
     if (hasManualReviewItems) {

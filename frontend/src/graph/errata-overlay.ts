@@ -39,7 +39,7 @@ export function applyErrataReviewOverlay(
       const base = String(node.data("label") ?? "");
       node.data("errataBaseLabel", base);
       node.data("errataUnreviewedCount", count);
-      if (!base.endsWith(" · 已校对")) node.data("label", `${base} · 已校对`);
+      if (!base.endsWith(" · 待复核勘误")) node.data("label", `${base} · 待复核勘误`);
       node.addClass(ERRATA_REVIEW_CLASS);
       marked += 1;
     });

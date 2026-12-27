@@ -7,7 +7,10 @@
  * 2. Advanced JSON editor: full payload / changes / relation editing for any E1–E4
  *    object kind, validated through the exact same `propose_changes` validator.
  */
-import { t } from "../i18n";
+import { getLocale, hasMessage, t } from "../i18n";
+import { failureModeLabel } from "../semantic/labels";
+import { fieldLabel } from "../semantic/semantic-diff";
+import { completenessLabel, relationLabel, unitKindLabel } from "./labels";
 import {
   diagnosticLabel,
   type AmendItemPreview,
@@ -101,6 +104,46 @@ function unwrapText(raw: unknown): { value: string; wasFieldChange: boolean } {
   return { value: typeof raw === "string" ? raw : "", wasFieldChange: false };
 }
 
+const ENUM_LABELS_EN: Record<string, string> = {
+  expresses: "Expresses",
+  specializes: "Specializes",
+  generalizes: "Generalizes",
+  instance_of: "Instance of",
+  representation_of: "Representation of",
+  logically_equivalent: "Logically equivalent",
+  definitionally_equivalent: "Definitionally equivalent",
+  exact_realization: "Exact realization",
+  notation_for: "Notation for",
+  overlaps_with: "Overlaps with",
+  incompatible_with: "Incompatible with",
+};
+
+/** Translates raw schema enum values into plain-language option labels. */
+export function amendOptionLabel(path: string, value: string): string {
+  const optKey = `review.amend.opt.${value}`;
+  if (hasMessage(optKey)) return t(optKey);
+  if (getLocale() === "en") {
+    return ENUM_LABELS_EN[value] ?? value.replace(/_/g, " ");
+  }
+  if (path === "relation") {
+    const mapped = relationLabel(value);
+    if (mapped && mapped !== value) return mapped;
+  }
+  if (path === "kind") {
+    const mapped = unitKindLabel(value);
+    if (mapped && mapped !== value) return mapped;
+  }
+  if (path === "completeness") {
+    const mapped = completenessLabel(value);
+    if (mapped && mapped !== value) return mapped;
+  }
+  if (path === "failure_mode") {
+    const mapped = failureModeLabel(value);
+    if (mapped && mapped !== "—") return mapped;
+  }
+  return value;
+}
+
 /** Extracts intuitive quick-form fields for one staged proposal item. */
 export function extractEditableFields(
   slot: "object" | "relation",
@@ -128,7 +171,7 @@ export function extractEditableFields(
     const unwrapped = unwrapText(raw);
     specs.push({
       path,
-      label,
+      label: fieldLabel(opts?.onlyIfPresent ? path : label),
       isIdentity,
       multiline: opts?.multiline,
       fieldChange: isEdit && (opts?.fieldChange ?? unwrapped.wasFieldChange),
@@ -419,8 +462,10 @@ export function openAmendItemDialog(args: OpenAmendDialogArgs): void {
       for (const spec of specs) {
         const row = el("label", "review-amend-field");
         const head = el("span", "review-amend-field-head");
+        const labelEl = el("span", "review-amend-field-label", spec.label);
+        labelEl.title = spec.path;
         head.append(
-          el("span", "review-amend-field-label", spec.label),
+          labelEl,
           el(
             "span",
             `review-amend-pill ${spec.isIdentity ? "is-identity" : "is-whitelist"}`,
@@ -435,14 +480,14 @@ export function openAmendItemDialog(args: OpenAmendDialogArgs): void {
           for (const opt of spec.options) {
             const option = document.createElement("option");
             option.value = opt;
-            option.textContent = opt;
+            option.textContent = amendOptionLabel(spec.path, opt);
             option.selected = opt === current;
             select.append(option);
           }
           if (current && !spec.options.includes(current)) {
             const extra = document.createElement("option");
             extra.value = current;
-            extra.textContent = current;
+            extra.textContent = amendOptionLabel(spec.path, current);
             extra.selected = true;
             select.prepend(extra);
           }
@@ -467,7 +512,12 @@ export function openAmendItemDialog(args: OpenAmendDialogArgs): void {
       }
     } else {
       const section = editableSectionOf(slot, working);
-      body.append(el("p", "review-note", t("review.amend.jsonHint", { section: section.key })));
+      const sectionLabel = section.key === "payload"
+        ? t("review.amend.sectionPayload")
+        : section.key === "changes"
+          ? t("review.amend.sectionChanges")
+          : t("review.amend.sectionRelation");
+      body.append(el("p", "review-note", t("review.amend.jsonHint", { section: sectionLabel })));
       const area = document.createElement("textarea");
       area.className = "review-amend-json";
       area.rows = 14;
@@ -523,7 +573,9 @@ export function openAmendItemDialog(args: OpenAmendDialogArgs): void {
       const list = el("ul", "review-amend-diffs");
       for (const diff of preview.diffs) {
         const tag = diff.isIdentity ? ` [${t("review.amend.identityPill")}]` : "";
-        list.append(el("li", "", `${diff.field}${tag}: ${formatJsonCompact(diff.before)} → ${formatJsonCompact(diff.after)}`));
+        const li = el("li", "", `${fieldLabel(diff.field)}${tag}: ${formatJsonCompact(diff.before)} → ${formatJsonCompact(diff.after)}`);
+        li.title = diff.field;
+        list.append(li);
       }
       previewHost.append(list);
     }

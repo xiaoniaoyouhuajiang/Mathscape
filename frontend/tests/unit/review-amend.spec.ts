@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { setLocale } from "../../src/i18n";
-import { applyFormValuesToItem, extractEditableFields } from "../../src/review/amend-dialog";
+import { amendOptionLabel, applyFormValuesToItem, extractEditableFields } from "../../src/review/amend-dialog";
+import { fieldLabel } from "../../src/semantic/semantic-diff";
 import {
   buildAskPiReviewQuote,
   diagnosticLabel,
@@ -316,5 +317,26 @@ describe("R4 review amendment model & labels", () => {
       counterexampleSummary: "x=1/2 发散",
       userAcknowledged: true,
     })).toMatchObject({ variant: "counterexample", label: "含反例警告（已确认保留）" });
+  });
+
+  it("localizes amend field labels and enum options cleanly without leaking raw schema names", () => {
+    setLocale("zh-CN");
+    expect(fieldLabel("display_title")).toBe("显示标题");
+    expect(fieldLabel("map_label")).toBe("地图标签");
+    expect(fieldLabel("relation")).toBe("对齐关系");
+    expect(fieldLabel("binders")).toBe("约束变量");
+    expect(fieldLabel("uses_entities")).toBe("引用对象");
+    expect(fieldLabel("declaration.statement.text")).toBe("精确陈述");
+    expect(amendOptionLabel("relation", "overlaps_with")).toBe("部分重合");
+    expect(amendOptionLabel("relation", "exact_realization")).toBe("精确实现");
+    expect(amendOptionLabel("transport_tier", "equivalence")).toBe("等价（双向）");
+
+    setLocale("en");
+    try {
+      expect(amendOptionLabel("relation", "overlaps_with")).toBe("Overlaps with");
+      expect(amendOptionLabel("transport_tier", "equivalence")).toBe("Equivalence (bidirectional)");
+    } finally {
+      setLocale("zh-CN");
+    }
   });
 });

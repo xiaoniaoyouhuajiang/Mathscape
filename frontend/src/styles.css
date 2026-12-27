@@ -1454,16 +1454,16 @@ button.is-tablet-online::before {
 .detail-ink-notes ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .detail-ink-notes .ink-related-meta { margin-left: 6px; }
 
-/* Inspector non-blocking `原文已校对` review card (Errata Module 2). */
+/* Inspector non-blocking `待复核勘误` review card (Errata Module 2). */
 .detail-errata-review {
   display: grid; gap: 8px; margin: 10px 0; padding: 10px 11px;
-  border-radius: 7px; border: 1px solid var(--ms-control-border); background: var(--ms-panel-raised); color: var(--ms-text);
+  border-radius: 7px; border: 1px solid var(--ms-warning-border); background: var(--ms-warning-bg); color: var(--ms-text);
   font-size: 12px;
 }
 .detail-errata-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .detail-errata-badge {
   display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
-  background: var(--ms-panel-raised); border: 1px solid var(--ms-control-border); color: var(--ms-text); font-size: 11px; font-weight: 600;
+  background: var(--ms-panel-raised); border: 1px solid var(--ms-warning-border); color: var(--ms-warning); font-size: 11px; font-weight: 600;
 }
 .detail-errata-summary { color: var(--ms-text); font-size: 12px; }
 .detail-errata-sent-pill {

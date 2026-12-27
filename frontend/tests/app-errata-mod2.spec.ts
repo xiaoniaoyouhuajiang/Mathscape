@@ -67,16 +67,16 @@ test.describe("Errata Module 2 + Continuity Closures", () => {
     await page.locator(".errata-inline-editor").getByRole("button", { name: "保存校对" }).click();
     await expect(page.locator(".errata-inline-editor")).toBeHidden();
 
-    // Return to map -> `r-unit-thm` shows non-blocking `.has-errata-review` class and `已校对` suffix
+    // Return to map -> `r-unit-thm` shows non-blocking `.has-errata-review` class and `待复核勘误` suffix
     await page.locator("#reader .reader-close-overlay-btn").click();
     await expect.poll(async () => page.evaluate(() => window.appHarness.nodeClasses("r-unit-thm"))).toContain("has-errata-review");
-    await expect.poll(async () => page.evaluate(() => window.appHarness.labels()["r-unit-thm"])).toContain("已校对");
+    await expect.poll(async () => page.evaluate(() => window.appHarness.labels()["r-unit-thm"])).toContain("待复核勘误");
 
-    // Select `r-unit-thm` -> Inspector shows effective excerpt + non-blocking `原文已校对` review card with Diff
+    // Select `r-unit-thm` -> Inspector shows effective excerpt + non-blocking `待复核勘误` review card with Diff
     await page.evaluate(() => window.appHarness.selectNode("r-unit-thm"));
     const reviewCard = page.locator("#node-detail .detail-errata-review");
     await expect(reviewCard).toBeVisible();
-    await expect(reviewCard).toContainText("原文已校对");
+    await expect(reviewCard).toContainText("待复核勘误");
     await expect(page.locator("#node-detail .source-preview")).toContainText("正确表述（校对版）");
     await reviewCard.locator("summary").click();
     await expect(reviewCard.locator(".errata-diff-line.is-add").first()).toContainText("正确表述（校对版）");
@@ -93,7 +93,7 @@ test.describe("Errata Module 2 + Continuity Closures", () => {
     await reviewCard.getByRole("button", { name: "标记已复核" }).click();
     await expect(reviewCard).toHaveCount(0);
     await expect.poll(async () => page.evaluate(() => window.appHarness.nodeClasses("r-unit-thm"))).not.toContain("has-errata-review");
-    await expect.poll(async () => page.evaluate(() => window.appHarness.labels()["r-unit-thm"])).not.toContain("已校对");
+    await expect.poll(async () => page.evaluate(() => window.appHarness.labels()["r-unit-thm"])).not.toContain("待复核勘误");
   });
 
   test("agent dialogue @ mention indexes active live ink notes and clicking chip opens the ink workspace", async ({ page }) => {
