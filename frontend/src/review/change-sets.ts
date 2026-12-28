@@ -18,7 +18,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { eventBus } from "../core/events";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import type { AnchoredMarkdown } from "../reader/selection";
 import {
   debtLabel, defaultSelection, dependencyGroups, deselect, discardPreview, impactSummary, isLowRiskChangeSet, keyOf,
@@ -35,11 +35,31 @@ import "./change-sets.css";
 export type ReviewTrigger = "switch_session" | "discard" | "export" | "exit";
 type Toast = (message: string, kind: "success" | "error") => void;
 
-const TRIGGER_TEXT: Record<ReviewTrigger, { title: string; proceed: string; cancel: string; note: string }> = {
-  switch_session: { title: "切换沙箱前审核提案", proceed: "保留未审批并切换", cancel: "取消切换", note: "切换后仍可回到这个沙箱继续审核。" },
-  discard: { title: "丢弃沙箱前审核提案", proceed: "继续丢弃沙箱", cancel: "取消丢弃", note: "丢弃沙箱会删除副本中的全部提案与已接受内容。" },
-  export: { title: "导出前审核提案", proceed: "保留未审批并导出", cancel: "取消导出", note: "导出包只含对话记录与事件，不含地图或提案；未审批提案留在沙箱副本中，之后仍可审核。" },
-  exit: { title: "退出前审核提案", proceed: "保留未审批并退出", cancel: "取消退出", note: "未审批提案会保留，下次打开该沙箱可继续审核。" },
+const TRIGGER_KEYS: Record<ReviewTrigger, { title: MessageKey; proceed: MessageKey; cancel: MessageKey; note: MessageKey }> = {
+  switch_session: {
+    title: "review.trigger.switch_session.title",
+    proceed: "review.trigger.switch_session.proceed",
+    cancel: "review.trigger.switch_session.cancel",
+    note: "review.trigger.switch_session.note",
+  },
+  discard: {
+    title: "review.trigger.discard.title",
+    proceed: "review.trigger.discard.proceed",
+    cancel: "review.trigger.discard.cancel",
+    note: "review.trigger.discard.note",
+  },
+  export: {
+    title: "review.trigger.export.title",
+    proceed: "review.trigger.export.proceed",
+    cancel: "review.trigger.export.cancel",
+    note: "review.trigger.export.note",
+  },
+  exit: {
+    title: "review.trigger.exit.title",
+    proceed: "review.trigger.exit.proceed",
+    cancel: "review.trigger.exit.cancel",
+    note: "review.trigger.exit.note",
+  },
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
@@ -93,7 +113,10 @@ async function discardSelections(investigationId: string, selections: ChangeSetS
     investigationId, selections, cascade, reason: null,
   });
   eventBus.emit("source-map-changed", { reason: "change-set-discarded" });
-  return `已丢弃 ${outcome.discarded.length} 个提案${outcome.blocked.length ? `，${outcome.blocked.length} 个依赖方转为阻塞` : ""}`;
+  return t("review.batch.discarded", {
+    count: outcome.discarded.length,
+    blocked: outcome.blocked.length ? t("review.batch.discardedBlocked", { count: outcome.blocked.length }) : "",
+  });
 }
 
 export interface OpenProposalReviewOptions {
@@ -110,12 +133,12 @@ export async function openProposalReview(
 ): Promise<void> {
   let investigationId: string | null;
   try { investigationId = await investigationFor(sandboxSessionId); } catch (error) { toast(message(error), "error"); return; }
-  if (!investigationId) { toast("当前工作区没有调查（只有沙箱会话会产生提案）", "error"); return; }
+  if (!investigationId) { toast(t("review.batch.noInvestigation"), "error"); return; }
   const session = new ProposalWorkspaceSession(investigationId, options?.mapLinked);
   try {
     await session.reload();
   } catch (error) {
-    toast(`无法读取提案：${message(error)}`, "error");
+    toast(t("review.batch.loadFailed", { reason: message(error) }), "error");
     return;
   }
   const first = session.items[0];
@@ -173,10 +196,10 @@ class ProposalWorkspaceSession implements ProposalWorkspaceController {
         document = loaded.document;
         group.source.conversion_id = loaded.conversionId;
       } catch (error) {
-        documentError = `无法读取提案引用的 Markdown 快照：${message(error)}`;
+        documentError = t("review.batch.snapshotLoadFailed", { reason: message(error) });
       }
     } else {
-      documentError = "该提案没有 Markdown 锚点（只引用了手稿证据或不含证据）。";
+      documentError = t("review.batch.noMarkdownAnchor");
     }
     const initialMapLinked = this.initialMapLinked;
     this.initialMapLinked = undefined;
@@ -205,7 +228,9 @@ class ProposalWorkspaceSession implements ProposalWorkspaceController {
 
   async accept(item: PendingChangeSet): Promise<ProposalDecision> {
     const plan = await acceptSelections(this.investigationId, [selectionOf(item)], false);
-    return this.after(plan.selections.length > 1 ? `已在一次提交中接受 ${plan.selections.length} 个提案` : "已接受提案");
+    return this.after(plan.selections.length > 1
+      ? t("review.batch.acceptedMany", { count: plan.selections.length })
+      : t("review.batch.acceptedOne"));
   }
 
   async acceptItems(item: PendingChangeSet, selectedRefs: string[]): Promise<ProposalDecision> {
@@ -216,7 +241,7 @@ class ProposalWorkspaceSession implements ProposalWorkspaceController {
           const match = this.items.find(candidate => keyOf(candidate) === keyOf(dep));
           return match ? `${titleOf(match)} v${match.version}` : `${dep.changeSetId.slice(-8)}@${dep.version}`;
         })
-        .join("、");
+        .join(t("review.sep.list"));
       throw new Error(t("review.items.missingUpstream", { deps }));
     }
     if (plan.impact.status !== "ready") throw new Error(impactSummary(plan.impact));
@@ -351,14 +376,14 @@ class BatchReview {
   ) {}
 
   run(): Promise<boolean> {
-    const text = TRIGGER_TEXT[this.trigger];
+    const keys = TRIGGER_KEYS[this.trigger];
     this.dialog.setAttribute("role", "dialog");
     this.dialog.setAttribute("aria-modal", "true");
     this.dialog.dataset.trigger = this.trigger;
     const header = el("header", "change-set-review-header");
     header.append(
-      el("h2", "", text.title),
-      el("p", "review-note", `接受会以一次提交写入当前沙箱副本；未勾选的提案保持「未审批」。接受不提升 Trust，也不代表数学上正确。${text.note}`),
+      el("h2", "", t(keys.title)),
+      el("p", "review-note", t("review.batch.headerNote", { note: t(keys.note) })),
     );
     this.confirmHost.hidden = true;
     // Grid rows: header, summary, list, confirm, feedback, footer.
@@ -371,14 +396,14 @@ class BatchReview {
   }
 
   private footer(): HTMLElement {
-    const text = TRIGGER_TEXT[this.trigger];
+    const keys = TRIGGER_KEYS[this.trigger];
     const actions = el("footer", "change-set-review-actions review-footer-actions");
     actions.append(
-      button(text.cancel, () => this.finish(false)),
+      button(t(keys.cancel), () => this.finish(false)),
       el("span", "change-set-review-spacer"),
-      button("丢弃所选", () => void this.discardSelected(), "review-danger"),
-      button("接受所选", () => void this.accept(selectionRefs(this.items, this.selected)), "review-accept"),
-      button(text.proceed, () => this.finish(true)),
+      button(t("review.batch.discardSelected"), () => void this.discardSelected(), "review-danger"),
+      button(t("review.batch.acceptSelected"), () => void this.accept(selectionRefs(this.items, this.selected)), "review-accept"),
+      button(t(keys.proceed), () => this.finish(true)),
     );
     return actions;
   }
@@ -411,21 +436,21 @@ class BatchReview {
   private async refreshSummary(): Promise<void> {
     const generation = ++this.summaryGeneration;
     const selections = selectionRefs(this.items, this.selected);
-    if (!selections.length) { this.summary.textContent = "所选合计：未选择提案。"; return; }
-    this.summary.textContent = `所选 ${selections.length} 个提案合计：计算中…`;
+    if (!selections.length) { this.summary.textContent = t("review.batch.summaryNone"); return; }
+    this.summary.textContent = t("review.batch.summaryLoading", { count: selections.length });
     try {
       const plan = await invoke<BatchPlan>("plan_change_set_batch", { investigationId: this.investigationId, selections });
       if (generation !== this.summaryGeneration) return;
-      this.summary.textContent = `所选 ${selections.length} 个提案合计（一次提交）：${impactSummary(plan.impact)}`;
+      this.summary.textContent = t("review.batch.summaryReady", { count: selections.length, summary: impactSummary(plan.impact) });
     } catch (error) {
       if (generation !== this.summaryGeneration) return;
-      this.summary.textContent = `所选合计：${message(error)}`;
+      this.summary.textContent = t("review.batch.summaryError", { reason: message(error) });
     }
   }
 
   private async loadPreview(item: PendingChangeSet): Promise<void> {
     const key = keyOf(item);
-    if (item.state !== "staged") { this.previews.set(key, "阻塞，不能接受"); this.renderList(); return; }
+    if (item.state !== "staged") { this.previews.set(key, t("review.batch.blockedCannotAccept")); this.renderList(); return; }
     try {
       const preview = await invoke<ImpactPreview>("preview_change_set_impact", {
         investigationId: this.investigationId, changeSetId: item.changeSetId, version: item.version,
@@ -441,16 +466,28 @@ class BatchReview {
     const groups = dependencyGroups(this.items);
     const table = el("div", "change-set-review-table");
     const head = el("div", "change-set-review-row change-set-review-head");
-    head.append(el("span"), el("span", "", "提案"), el("span", "", "状态"), el("span", "", t("review.plain.debtLabel")), el("span", "", "影响预览"));
+    head.append(
+      el("span"),
+      el("span", "", t("review.batch.colProposal")),
+      el("span", "", t("review.batch.colState")),
+      el("span", "", t("review.plain.debtLabel")),
+      el("span", "", t("review.batch.colImpact")),
+    );
     table.append(head);
     const hasManualReviewItems = this.items.some(item => item.state === "staged" && !isLowRiskChangeSet(item));
     if (hasManualReviewItems) {
       table.append(el("p", "review-note change-set-review-d19-note", t("review.items.batchD19Note")));
     }
-    if (this.items.length === 0) table.append(el("p", "review-empty", "当前调查没有待审核提案。"));
+    if (this.items.length === 0) table.append(el("p", "review-empty", t("review.batch.emptyQueue")));
     groups.forEach((group, index) => {
       if (groups.length > 1 || group.length > 1) {
-        table.append(el("div", "change-set-review-group review-subheading", group.length > 1 ? `依赖组 ${index + 1}（${group.length} 个，上游在前）` : "独立提案"));
+        table.append(el(
+          "div",
+          "change-set-review-group review-subheading",
+          group.length > 1
+            ? t("review.batch.depGroup", { index: index + 1, count: group.length })
+            : t("review.batch.standaloneGroup"),
+        ));
       }
       for (const item of group) table.append(this.row(item));
     });
@@ -465,11 +502,11 @@ class BatchReview {
     check.type = "checkbox";
     check.checked = this.selected.has(key);
     check.disabled = item.state !== "staged";
-    check.setAttribute("aria-label", `选择提案 ${titleOf(item)}`);
+    check.setAttribute("aria-label", t("review.batch.selectAria", { title: titleOf(item) }));
     check.onchange = () => {
       if (check.checked) {
         const next = select(this.items, this.selected, key);
-        if (next === null) { check.checked = false; this.feedback.textContent = "它依赖的提案已阻塞，不能接受。"; return; }
+        if (next === null) { check.checked = false; this.feedback.textContent = t("review.batch.depBlocked"); return; }
         this.selected = next;
       } else {
         this.selected = deselect(this.items, this.selected, key);
@@ -478,38 +515,43 @@ class BatchReview {
       void this.refreshSummary();
     };
     const title = el("span", "change-set-review-title");
-    title.append(el("strong", "", titleOf(item)), el("small", "review-item-meta", `v${item.version}${item.history?.length ? ` · 另有 ${item.history.length} 个旧版本` : ""}`));
+    title.append(
+      el("strong", "", titleOf(item)),
+      el("small", "review-item-meta", `v${item.version}${item.history?.length ? t("review.batch.oldVersions", { count: item.history.length }) : ""}`),
+    );
     if (item.state === "staged" && !isLowRiskChangeSet(item)) {
       title.append(el("small", "review-item-meta change-set-review-manual-hint", t("review.items.batchManualHint")));
     }
     if (item.dependencies.length) {
-      title.append(el("small", "review-item-meta", `依赖 ${item.dependencies.map(dep => {
-        const target = this.items.find(candidate => keyOf(candidate) === keyOf(dep));
-        return target ? titleOf(target) : `${dep.changeSetId.slice(-8)}@${dep.version}（已处理）`;
-      }).join("、")}`));
+      title.append(el("small", "review-item-meta", t("review.batch.dependsOn", {
+        deps: item.dependencies.map(dep => {
+          const target = this.items.find(candidate => keyOf(candidate) === keyOf(dep));
+          return target ? titleOf(target) : `${dep.changeSetId.slice(-8)}@${dep.version}${t("review.batch.handledSuffix")}`;
+        }).join(t("review.sep.list")),
+      })));
     }
     const debts = proposalDebts(item);
-    const debt = el("span", `change-set-review-debt${debts.length ? " has-debt" : ""}`, debts.length ? `${debts.length} 项` : "无");
+    const debt = el("span", `change-set-review-debt${debts.length ? " has-debt" : ""}`, debts.length ? t("review.batch.debtCount", { count: debts.length }) : t("review.batch.debtNone"));
     debt.title = debts.map(debtLabel).join("\n");
     const preview = this.previews.get(key);
     const impact = el("span", "change-set-review-impact",
-      preview === undefined ? "计算中…" : typeof preview === "string" ? preview : impactSummary(preview.impact));
-    if (preview && typeof preview !== "string" && preview.plannedWith.length) impact.title = `与 ${preview.plannedWith.length} 个上游提案一起规划`;
+      preview === undefined ? t("review.batch.computing") : typeof preview === "string" ? preview : impactSummary(preview.impact));
+    if (preview && typeof preview !== "string" && preview.plannedWith.length) impact.title = t("review.batch.plannedWith", { count: preview.plannedWith.length });
     row.append(check, title, el("span", `change-set-review-state state-${item.state}`, stateLabel(item.state)), debt, impact);
     return row;
   }
 
   private async accept(selections: ChangeSetSelection[]): Promise<void> {
     if (this.busy) return;
-    if (!selections.length) { this.feedback.textContent = "请选择至少一个未审批提案。"; return; }
+    if (!selections.length) { this.feedback.textContent = t("review.batch.needSelection"); return; }
     this.busy = true;
-    this.feedback.textContent = "正在按当前地图重新规划…";
+    this.feedback.textContent = t("review.batch.replanning");
     try {
       const plan = await acceptSelections(this.investigationId, selections, true);
-      this.toast(`已在一次提交中接受 ${plan.selections.length} 个提案`, "success");
+      this.toast(t("review.batch.acceptedMany", { count: plan.selections.length }), "success");
       this.feedback.textContent = "";
     } catch (error) {
-      this.feedback.textContent = `接受失败：${message(error)}`;
+      this.feedback.textContent = t("review.batch.acceptFailed", { reason: message(error) });
     } finally {
       this.busy = false;
     }
@@ -519,7 +561,7 @@ class BatchReview {
   private async discardSelected(): Promise<void> {
     if (this.busy) return;
     const preview = discardPreview(this.items, [...this.selected]);
-    if (!preview.roots.length) { this.feedback.textContent = "请选择至少一个提案。"; return; }
+    if (!preview.roots.length) { this.feedback.textContent = t("review.batch.needAnySelection"); return; }
     const choice = await new Promise<DiscardChoice | null>(resolve => {
       this.confirmHost.replaceChildren(renderDiscardConfirm(preview, value => {
         this.confirmHost.hidden = true;
@@ -533,7 +575,7 @@ class BatchReview {
     try {
       this.toast(await discardSelections(this.investigationId, preview.roots.map(selectionOf), choice.cascade), "success");
     } catch (error) {
-      this.feedback.textContent = `丢弃失败：${message(error)}`;
+      this.feedback.textContent = t("review.batch.discardFailed", { reason: message(error) });
     } finally {
       this.busy = false;
     }

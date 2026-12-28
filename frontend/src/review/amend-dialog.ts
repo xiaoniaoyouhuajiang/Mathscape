@@ -586,7 +586,7 @@ export function openAmendItemDialog(args: OpenAmendDialogArgs): void {
         list.append(el(
           "li",
           diag.level === "error" ? "is-error" : "is-warn",
-          `${diagnosticLabel(diag.code)}：${diag.message}`,
+          t("review.colonPair", { label: diagnosticLabel(diag.code), value: diag.message }),
         ));
       }
       previewHost.append(list);

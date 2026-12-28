@@ -120,12 +120,15 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
     case "semantic_entity": {
       if (object.op === "create") {
         if (body.semantic_kind) lines.push(semanticKindLabel(str(body.semantic_kind)));
-        if (body.home_theory) lines.push(`所在理论：${refTitle(item, str(body.home_theory))}`);
+        if (body.home_theory) lines.push(t("semantic.reviewCard.homeTheory", { target: refTitle(item, str(body.home_theory)) }));
         const decl = body.declaration as Json | undefined;
         if (decl) {
           const stmt = (decl.statement ?? decl.definiens) as Json | undefined;
           if (stmt && str(stmt.text)) {
-            lines.push(`${declarationKindLabel(str(decl.declaration_kind))}：${cleanPlain(str(stmt.text)!, 72)}`);
+            lines.push(t("review.colonPair", {
+              label: declarationKindLabel(str(decl.declaration_kind)),
+              value: cleanPlain(str(stmt.text)!, 72),
+            }));
           }
           const branches = arr(decl.branches);
           if (branches.length > 0) {
@@ -139,7 +142,7 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
         const schema = body.problem_schema as Json | undefined;
         if (schema) {
           const task = schema.task as Json | undefined;
-          if (task && str(task.text)) lines.push(`任务：${cleanPlain(str(task.text)!, 72)}`);
+          if (task && str(task.text)) lines.push(t("semantic.reviewCard.task", { text: cleanPlain(str(task.text)!, 72) }));
           const branches = arr(schema.branches);
           if (branches.length > 0) lines.push(t("semantic.s2.branchCount", { count: branches.length }));
         }
@@ -165,18 +168,18 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
           if (instances > 0) lines.push(t("semantic.e1.instanceCount", { count: instances }));
         }
         if (!decl && !schema && !mathObj && !proof && !method && str(body.description)) {
-          lines.push(`说明：${cleanPlain(str(body.description)!, 72)}`);
+          lines.push(t("semantic.reviewCard.description", { text: cleanPlain(str(body.description)!, 72) }));
         }
         const aliases = Array.isArray(body.aliases) ? body.aliases.map(str).filter((v): v is string => !!v) : [];
-        if (aliases.length) lines.push(`检索词：${aliases.map((a) => cleanPlain(a, 24)).join("、")}`);
+        if (aliases.length) lines.push(t("semantic.reviewCard.aliases", { items: aliases.map((a) => cleanPlain(a, 24)).join(t("review.sep.list")) }));
         for (const convention of arr(body.conventions)) {
-          if (str(convention.text)) lines.push(`约定：${cleanPlain(str(convention.text)!, 72)}`);
+          if (str(convention.text)) lines.push(t("semantic.reviewCard.convention", { text: cleanPlain(str(convention.text)!, 72) }));
         }
         const baseline = body.mathlib_baseline as Json | null | undefined;
         if (baseline && str(baseline.decl)) {
-          lines.push(`mathlib：${str(baseline.decl)}（${baselineStatusLabel(str(baseline.status))}）`);
+          lines.push(t("semantic.common.mathlibFmt", { decl: str(baseline.decl)!, status: baselineStatusLabel(str(baseline.status)) }));
         } else if (baseline) {
-          lines.push("mathlib：暂无对应名称");
+          lines.push(t("semantic.reviewCard.mathlibNone"));
         }
       }
       const title =
@@ -189,7 +192,7 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
       const plain = cleanPlain(alignmentPlainLabel(body), 64);
       if (object.op === "create") {
         if (body.status) {
-          lines.push(`状态：${alignmentStatusLabel(str(body.status))}（只是候选，你在审核页确认后才算审阅）`);
+          lines.push(t("semantic.reviewCard.alignStatus", { status: alignmentStatusLabel(str(body.status)) }));
         }
         const targetBranches = Array.isArray(body.target_branches)
           ? body.target_branches.map(str).filter((v): v is string => !!v)
@@ -198,19 +201,19 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
           lines.push(`${t("semantic.s2.targetBranches")}: ${targetBranches.join(", ")}`);
         }
         for (const entry of arr(body.parameter_map)) {
-          if (str(entry.map)) lines.push(`参数对照：${cleanPlain(str(entry.map)!, 72)}`);
+          if (str(entry.map)) lines.push(t("semantic.reviewCard.paramMap", { text: cleanPlain(str(entry.map)!, 72) }));
         }
         for (const entry of arr(body.term_index_map)) {
           lines.push(cleanPlain(formatTermIndexEntry(entry), 80));
         }
         for (const lost of arr(body.lost_information)) {
           if (str(lost.short)) {
-            const dir = lost.direction ? `（${lostDirectionLabel(str(lost.direction))}）` : "";
-            lines.push(`对不上：${cleanPlain(str(lost.short)!, 60)}${dir}`);
+            const dir = lost.direction ? t("review.amend.reasonParen", { reason: lostDirectionLabel(str(lost.direction)) }) : "";
+            lines.push(t("semantic.reviewCard.lost", { text: cleanPlain(str(lost.short)!, 60), dir }));
           }
         }
         for (const req of arr(body.required_assumptions)) {
-          if (str(req.text)) lines.push(`需补前提：${cleanPlain(str(req.text)!, 64)}`);
+          if (str(req.text)) lines.push(t("semantic.reviewCard.reqAssumption", { text: cleanPlain(str(req.text)!, 64) }));
         }
       }
       const title =
@@ -221,17 +224,17 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
     }
     case "debt": {
       if (object.op === "create") {
-        if (str(body.quantifier)) lines.push(`量词：${cleanPlain(str(body.quantifier)!, 48)}`);
-        if (body.failure_mode) lines.push(`不还清会怎样：${failureModeLabel(str(body.failure_mode))}`);
+        if (str(body.quantifier)) lines.push(t("semantic.reviewCard.quantifier", { text: cleanPlain(str(body.quantifier)!, 48) }));
+        if (body.failure_mode) lines.push(t("semantic.detail.failureIfUnpaid", { mode: failureModeLabel(str(body.failure_mode)) }));
         if (body.status) lines.push(debtStatusLabel(str(body.status)));
-        if (body.attached_to) lines.push(`挂在：${refTitle(item, str(body.attached_to))}`);
+        if (body.attached_to) lines.push(t("semantic.reviewCard.attachedTo", { target: refTitle(item, str(body.attached_to)) }));
       }
       const rawTitle = str(body.obligation) ?? refTitle(item, object.target_id ?? null);
       return { title: cleanPlain(rawTitle, 64), lines };
     }
     case "representation_core": {
       if (object.op === "create") {
-        if (body.home_theory) lines.push(`${t("semantic.common.homeTheory")}：${refTitle(item, str(body.home_theory))}`);
+        if (body.home_theory) lines.push(t("semantic.reviewCard.homeTheory", { target: refTitle(item, str(body.home_theory)) }));
         const carrier = body.carrier as Json | undefined;
         if (carrier && str(carrier.text)) {
           lines.push(`${t("semantic.s3.carrier")}: ${cleanPlain(str(carrier.text)!, 72)}`);
@@ -399,7 +402,7 @@ function lineFor(item: PendingChangeSet, object: ProposedObject, body: Json): { 
         if (symbols.length > 0) {
           lines.push(`${t("semantic.s3.localSymbolsHeading")}: ${symbols.map((s) => str(s.symbol) ?? "").filter(Boolean).join(", ")}`);
         }
-        if (body.anchor_unit) lines.push(`适用于：${refTitle(item, str(body.anchor_unit))} 及其下的内容`);
+        if (body.anchor_unit) lines.push(t("semantic.reviewCard.appliesTo", { target: refTitle(item, str(body.anchor_unit)) }));
       }
       const rawTitle = str(body.label) ?? refTitle(item, object.target_id ?? null);
       return { title: cleanPlain(rawTitle, 64), lines };
@@ -418,9 +421,12 @@ export function semanticReviewCards(item: PendingChangeSet): SemanticReviewCard[
       if (object.op === "retire") {
         title = refTitle(item, object.target_id ?? null);
         const cascades: string[] = object.target_id ? (item.retireCascades?.[object.target_id] ?? []) : [];
-        lines = ["提议退役（仍需你接受）；挂在上面的账会自动失效"];
+        lines = [t("semantic.reviewCard.retireNote")];
         if (cascades.length > 0) {
-          lines.push(`将级联失效 ${cascades.length} 笔未清账目：${cascades.map((id: string) => refTitle(item, id)).join("、")}`);
+          lines.push(t("semantic.reviewCard.retireCascades", {
+            count: cascades.length,
+            items: cascades.map((id: string) => refTitle(item, id)).join(t("review.sep.list")),
+          }));
         }
       } else {
         ({ title, lines } = lineFor(item, object, body));

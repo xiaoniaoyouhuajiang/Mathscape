@@ -1,6 +1,7 @@
 import { markdownPatchSource, markdownRenderer, removePatchMarkers } from "../reader/markdown";
 import type { AnchoredMarkdown, MarkdownBlock } from "../reader/selection";
 import type { DiscoveryAnchorView, SourceReviewAnchor } from "./types";
+import { t } from "../i18n";
 
 /** The single location contract of the workspace: byte range plus backend block ids. */
 export interface ReviewAnchor {
@@ -33,13 +34,13 @@ export type AnchorCheck =
 export function checkAnchor(doc: AnchoredMarkdown, bytes: Uint8Array, anchor: ReviewAnchor): AnchorCheck {
   if (!Number.isSafeInteger(anchor.start) || !Number.isSafeInteger(anchor.end)
     || anchor.start < 0 || anchor.end <= anchor.start || anchor.end > bytes.length) {
-    return { ok: false, reason: `字节范围 [${anchor.start}, ${anchor.end}) 超出当前 Markdown（${bytes.length} 字节）。` };
+    return { ok: false, reason: t("review.anchor.outOfBounds", { start: anchor.start, end: anchor.end, length: bytes.length }) };
   }
   const blocks = doc.blocks.filter(block => block.range.start < anchor.end && block.range.end > anchor.start);
-  if (blocks.length === 0) return { ok: false, reason: "字节范围不与任何原文块相交。" };
+  if (blocks.length === 0) return { ok: false, reason: t("review.anchor.noBlockIntersection") };
   const intersecting = new Set(blocks.map(block => block.id));
   const foreign = anchor.block_ids.filter(id => !intersecting.has(id));
-  if (foreign.length > 0) return { ok: false, reason: `锚点声明的原文块 ${foreign.join("、")} 与字节范围不相交。` };
+  if (foreign.length > 0) return { ok: false, reason: t("review.anchor.foreignBlocks", { blocks: foreign.join(t("review.sep.list")) }) };
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const contextStart = Math.min(blocks[0].range.start, anchor.start);
   const contextEnd = Math.max(blocks[blocks.length - 1].range.end, anchor.end);
@@ -52,7 +53,7 @@ export function checkAnchor(doc: AnchoredMarkdown, bytes: Uint8Array, anchor: Re
       after: decoder.decode(bytes.subarray(anchor.end, contextEnd)),
     };
   } catch {
-    return { ok: false, reason: "字节范围没有落在 UTF-8 字符边界上。" };
+    return { ok: false, reason: t("review.anchor.invalidUtf8") };
   }
 }
 
@@ -107,7 +108,12 @@ export function renderAnchorFragment(doc: AnchoredMarkdown, bytes: Uint8Array, a
     wrapper.className = "review-fragment-block";
     wrapper.dataset.blockId = block.id;
     const index = doc.blocks.indexOf(block);
-    wrapper.title = `第 ${index + 1} 块 · ${block.kind} · UTF-8 [${block.range.start}, ${block.range.end})`;
+    wrapper.title = t("review.anchor.blockTooltip", {
+      index: index + 1,
+      kind: block.kind,
+      start: block.range.start,
+      end: block.range.end,
+    });
     const text = decoder.decode(bytes.subarray(block.range.start, block.range.end));
     const from = decoder.decode(bytes.subarray(block.range.start, Math.max(anchor.start, block.range.start))).length;
     const to = text.length - decoder.decode(bytes.subarray(Math.min(anchor.end, block.range.end), block.range.end)).length;
@@ -135,7 +141,11 @@ export function rawAnchorPreview(anchor: ReviewAnchor, check: Extract<AnchorChec
   wrapper.className = "review-raw";
   const caption = document.createElement("span");
   caption.className = "review-raw-caption";
-  caption.textContent = `UTF-8 [${anchor.start}, ${anchor.end}) · 块 ${check.blocks.map(block => block.id).join("、")}`;
+  caption.textContent = t("review.anchor.rawCaption", {
+    start: anchor.start,
+    end: anchor.end,
+    blocks: check.blocks.map(block => block.id).join(t("review.sep.list")),
+  });
   wrapper.append(caption, pre);
   return wrapper;
 }

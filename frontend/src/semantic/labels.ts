@@ -4,68 +4,105 @@
  * 禁用词：平移、错开、滑动。
  */
 
-import { getLocale, hasMessage, t } from "../i18n";
+import { getLocale, hasMessage, t, type MessageKey } from "../i18n";
 
-const lookup = (table: Record<string, string>, fallback: string) => (value: string | null | undefined): string =>
-  (value && table[value]) || fallback;
+const lookupKey = (table: Record<string, MessageKey>, fallback: MessageKey | null) =>
+  (value: string | null | undefined): string => {
+    const key = value ? table[value] : undefined;
+    if (key) return t(key);
+    return fallback ? t(fallback) : "";
+  };
 
 export const semanticKindLabel = (value: string | null | undefined): string => {
   if (value === "representation_core") return t("semantic.kind.representation_core");
   if (value === "mathematical_object") return t("semantic.kind.mathematical_object");
   if (value === "proof") return t("semantic.kind.proof");
   if (value === "method_pattern") return t("semantic.kind.method_pattern");
-  return lookup({
-    concept: "概念", declaration: "精确说法", theory: "理论", problem_schema: "题型",
-  }, "共享对象")(value);
+  return lookupKey({
+    concept: "semantic.kind.concept",
+    declaration: "semantic.kind.declaration",
+    theory: "semantic.kind.theory",
+    problem_schema: "semantic.kind.problem_schema",
+  }, "semantic.kind.shared_entity")(value);
 };
 
-export const relationLabel = lookup({
-  expresses: "说的就是", specializes: "是特例", generalizes: "是推广", instance_of: "是实例",
-  representation_of: "换一种表示", logically_equivalent: "逻辑等价", definitionally_equivalent: "定义等价",
-  exact_realization: "精确实现", notation_for: "是记号", overlaps_with: "部分重合", incompatible_with: "对不上",
-}, "对齐");
+export const relationLabel = lookupKey({
+  expresses: "semantic.rel.expresses",
+  specializes: "semantic.rel.specializes",
+  generalizes: "semantic.rel.generalizes",
+  instance_of: "semantic.rel.instance_of",
+  representation_of: "semantic.rel.representation_of",
+  logically_equivalent: "semantic.rel.logically_equivalent",
+  definitionally_equivalent: "semantic.rel.definitionally_equivalent",
+  exact_realization: "semantic.rel.exact_realization",
+  notation_for: "semantic.rel.notation_for",
+  overlaps_with: "semantic.rel.overlaps_with",
+  incompatible_with: "semantic.rel.incompatible_with",
+}, "semantic.rel.fallback");
 
-export const alignmentStatusLabel = lookup({
-  unmatched: "未匹配", retrieved_candidate: "候选", context_checked: "已核对上下文", partially_aligned: "部分对上",
-  ambiguous: "有歧义", disputed: "有争议", incompatible: "对不上", formally_related: "形式化相关",
-  semantically_reviewed: "你已审阅", accepted: "你已确认", rejected: "你已否决", superseded: "已被替代",
-}, "未知状态");
+export const alignmentStatusLabel = lookupKey({
+  unmatched: "semantic.alignStatus.unmatched",
+  retrieved_candidate: "semantic.alignStatus.retrieved_candidate",
+  context_checked: "semantic.alignStatus.context_checked",
+  partially_aligned: "semantic.alignStatus.partially_aligned",
+  ambiguous: "semantic.alignStatus.ambiguous",
+  disputed: "semantic.alignStatus.disputed",
+  incompatible: "semantic.alignStatus.incompatible",
+  formally_related: "semantic.alignStatus.formally_related",
+  semantically_reviewed: "semantic.alignStatus.semantically_reviewed",
+  accepted: "semantic.alignStatus.accepted",
+  rejected: "semantic.alignStatus.rejected",
+  superseded: "semantic.alignStatus.superseded",
+}, "semantic.alignStatus.unknown");
 
-export const debtStatusLabel = lookup({
-  open: "还欠着", claimed_paid: "Agent 说已还清，待你确认", paid: "你已确认还清", waived: "你已免除", obsolete: "已失效",
-}, "未知状态");
+export const debtStatusLabel = lookupKey({
+  open: "semantic.debtStatus.open",
+  claimed_paid: "semantic.debtStatus.claimed_paid",
+  paid: "semantic.debtStatus.paid",
+  waived: "semantic.debtStatus.waived",
+  obsolete: "semantic.debtStatus.obsolete",
+}, "semantic.debtStatus.unknown");
+
+const LEGACY_FAILURE_MODE_KEYS: Record<string, MessageKey> = {
+  theorem: "semantic.failureMode.theorem",
+  statement: "semantic.failureMode.statement",
+  route: "semantic.failureMode.route",
+};
 
 export const failureModeLabel = (value: string | null | undefined): string => {
   if (value === "step") return t("semantic.e4.failureMode.step");
   if (value === "branch") return t("semantic.e4.failureMode.branch");
   if (value === "transport") return t("semantic.e4.failureMode.transport");
-  return lookup({
-    theorem: "定理本身可能不成立", statement: "命题的说法可能不对", route: "证明路线可能走不通",
-  }, "—")(value);
+  const key = value ? LEGACY_FAILURE_MODE_KEYS[value] : undefined;
+  return key ? t(key) : "—";
 };
 
-export const baselineStatusLabel = lookup({
-  unchecked: "未核对", confirmed: "已在本机 mathlib 中找到", not_found: "本机 mathlib 中没找到",
-}, "未知");
+export const baselineStatusLabel = lookupKey({
+  unchecked: "semantic.baselineStatus.unchecked",
+  confirmed: "semantic.baselineStatus.confirmed",
+  not_found: "semantic.baselineStatus.not_found",
+}, "semantic.baselineStatus.unknown");
 
-export const lostDirectionLabel = lookup({
-  source_has_target_lacks: "来源有、共享对象没有", target_has_source_lacks: "共享对象有、来源没有", both: "两边各有对方没有的",
-}, "");
+export const lostDirectionLabel = lookupKey({
+  source_has_target_lacks: "semantic.lostDir.source_has_target_lacks",
+  target_has_source_lacks: "semantic.lostDir.target_has_source_lacks",
+  both: "semantic.lostDir.both",
+}, null);
 
 /** 审核项（不阻塞的 warn / info 诊断）的白话说明。 */
-const legacyReviewItemLabel = lookup({
-  relation_detail_missing: "特例 / 推广没写清参数对照或对不上的部分",
-  overlap_scope_missing: "部分重合没写清哪里对不上",
-  certificate_debt_suggested: "这种关系需要证明，建议补一笔账",
-  dialect_scope_mismatch: "约定卡不覆盖这条来源",
-  uncontextualized: "这条来源没有约定卡",
-  duplicate_alignment: "同一条来源对同一个共享对象有两条对齐线",
-  inferred_convention: "约定是推断出来的，书里没明说",
-  mathlib_baseline_unchecked: "mathlib 名称还没在本机核对",
-  multi_target_change_set: "一个提案涉及多个目标对象",
-  theory_aliases_missing: "理论没有写检索同义词，后续按别称可能不容易搜到",
-  theory_name_too_specific: "理论名称里带有具体算式或公式符号，建议改成专题名",
-}, "");
+const legacyReviewItemLabel = lookupKey({
+  relation_detail_missing: "review.diag.relation_detail_missing",
+  overlap_scope_missing: "review.diag.overlap_scope_missing",
+  certificate_debt_suggested: "review.diag.certificate_debt_suggested",
+  dialect_scope_mismatch: "review.diag.dialect_scope_mismatch",
+  uncontextualized: "review.diag.uncontextualized",
+  duplicate_alignment: "review.diag.duplicate_alignment",
+  inferred_convention: "review.diag.inferred_convention",
+  mathlib_baseline_unchecked: "review.diag.mathlib_baseline_unchecked",
+  multi_target_change_set: "review.diag.multi_target_change_set",
+  theory_aliases_missing: "review.diag.theory_aliases_missing",
+  theory_name_too_specific: "review.diag.theory_name_too_specific",
+}, null);
 
 export function reviewItemLabel(code: string | null | undefined): string {
   const key = `review.${code ?? ""}`;
@@ -120,10 +157,16 @@ export const semanticObjectNoun = (value: string | null | undefined): string => 
   if (value === "inference" || value === "Inference") return t("semantic.kind.inference");
   if (value === "transport" || value === "Transport") return t("semantic.kind.transport");
   if (value === "macro" || value === "Macro") return t("semantic.kind.macro");
-  return lookup({
-    semantic_entity: "共享对象", alignment: "对齐线", debt: "一笔账", dialect_scope: "约定卡",
-    SemanticEntity: "共享对象", Alignment: "对齐线", Debt: "一笔账", DialectScope: "约定卡",
-  }, "语义对象")(value);
+  return lookupKey({
+    semantic_entity: "semantic.kind.shared_entity",
+    alignment: "semantic.kind.alignment",
+    debt: "semantic.kind.debt",
+    dialect_scope: "semantic.kind.dialect_scope",
+    SemanticEntity: "semantic.kind.shared_entity",
+    Alignment: "semantic.kind.alignment",
+    Debt: "semantic.kind.debt",
+    DialectScope: "semantic.kind.dialect_scope",
+  }, "semantic.kind.semantic_object")(value);
 };
 
 type Json = Record<string, unknown>;
@@ -144,13 +187,14 @@ export function alignmentPlainLabel(payload: Json): string {
     }
     return null;
   };
-  const withNote = (base: string, note: string | null) => note ? `${base}：${note}` : base;
+  const withNote = (base: string, note: string | null) =>
+    note ? t("review.colonPair", { label: base, value: note }) : base;
   const lost = str(arr(payload.lost_information)[0]?.short);
   switch (relation) {
-    case "expresses": return withNote("说的就是它", parameterNote(null));
-    case "specializes": return withNote("特例", parameterNote("statement_parameter"));
-    case "generalizes": return withNote("推广", parameterNote("statement_parameter"));
-    case "overlaps_with": return withNote("部分重合", lost);
+    case "expresses": return withNote(t("semantic.plainAlign.expresses"), parameterNote(null));
+    case "specializes": return withNote(t("semantic.plainAlign.specializes"), parameterNote("statement_parameter"));
+    case "generalizes": return withNote(t("semantic.plainAlign.generalizes"), parameterNote("statement_parameter"));
+    case "overlaps_with": return withNote(t("semantic.plainAlign.overlaps_with"), lost);
     default: return str(payload.map_label) ?? relationLabel(relation);
   }
 }

@@ -90,16 +90,16 @@ function title(detail: SemanticObjectDetail, id: string | null): string {
 export function conventionsCard(conventions: Json[], heading: string): HTMLElement {
   const card = textElement("section", "semantic-card semantic-dialect-card", "");
   card.append(textElement("h4", "", heading));
-  if (conventions.length === 0) card.append(textElement("p", "semantic-muted", "没有约定。"));
+  if (conventions.length === 0) card.append(textElement("p", "semantic-muted", t("semantic.detail.noConventions")));
   for (const convention of conventions) {
     const line = document.createElement("div");
     line.className = "semantic-convention";
     line.append(renderMathNode(sharedMd, str(convention.text) ?? "—", "semantic-markdown"));
     const tags: string[] = [];
-    if (convention.explicitness === "explicit") tags.push("书里明说");
-    else if (convention.explicitness === "inherited") tags.push("沿用上一级");
-    else if (convention.explicitness) tags.push("推断");
-    if (convention.basis === "mathlib") tags.push("按 mathlib");
+    if (convention.explicitness === "explicit") tags.push(t("semantic.detail.explicit"));
+    else if (convention.explicitness === "inherited") tags.push(t("semantic.detail.inherited"));
+    else if (convention.explicitness) tags.push(t("semantic.detail.inferred"));
+    if (convention.basis === "mathlib") tags.push(t("semantic.detail.byMathlib"));
     if (tags.length) line.append(textElement("small", "semantic-tag", tags.join(" · ")));
     card.append(line);
   }
@@ -110,14 +110,14 @@ export function conventionsCard(conventions: Json[], heading: string): HTMLEleme
 export function debtBadge(debt: Json): HTMLElement {
   const status = str(debt.status) ?? "open";
   const badge = textElement("article", `semantic-debt-badge status-${status}`, "");
-  const titleEl = renderMathNode(sharedMd, str(debt.obligation) ?? "一笔账", "semantic-debt-title semantic-markdown");
+  const titleEl = renderMathNode(sharedMd, str(debt.obligation) ?? t("semantic.kind.debt"), "semantic-debt-title semantic-markdown");
   badge.append(
     titleEl,
     textElement("span", "semantic-debt-status", debtStatusLabel(status)),
   );
   const meta = [
     str(debt.quantifier),
-    debt.failure_mode ? `不还清会怎样：${failureModeLabel(str(debt.failure_mode))}` : null,
+    debt.failure_mode ? t("semantic.detail.failureIfUnpaid", { mode: failureModeLabel(str(debt.failure_mode)) }) : null,
   ].filter(Boolean) as string[];
   if (meta.length) badge.append(textElement("small", "semantic-debt-meta", meta.join(" · ")));
   return badge;
@@ -139,11 +139,11 @@ async function runUserOperation(
     };
     const plan = await planMapChange(request);
     if (plan.status !== "ready") {
-      deps.showToast(plan.diagnostics.map((item) => item.message).join("；") || "无法写入", "error");
+      deps.showToast(plan.diagnostics.map((item) => item.message).join(t("review.sep.semi")) || t("semantic.detail.cannotWrite"), "error");
       return;
     }
     await commitMapChange(request, plan.plan_fingerprint);
-    deps.showToast("已写入地图（新修订，可回溯）", "success");
+    deps.showToast(t("semantic.detail.writtenToast"), "success");
     await deps.refresh();
   } catch (error) {
     deps.showToast(error instanceof Error ? error.message : String(error), "error");
@@ -285,12 +285,12 @@ export function renderOwnershipSection(
     details.className = "ownership-origin-draft";
     details.append(textElement("summary", "", t("ownership.originDraftChip")));
     const body = textElement("div", "ownership-origin-draft-body", "");
-    body.append(textElement("p", "ownership-origin-draft-line", `${t("review.originDraft.userClaim")}：${draft.userClaim}`));
+    body.append(textElement("p", "ownership-origin-draft-line", t("review.colonPair", { label: t("review.originDraft.userClaim"), value: draft.userClaim })));
     if (draft.agentMirror) {
-      body.append(textElement("p", "ownership-origin-draft-line", `${t("review.originDraft.agentMirror")}：${draft.agentMirror}`));
+      body.append(textElement("p", "ownership-origin-draft-line", t("review.colonPair", { label: t("review.originDraft.agentMirror"), value: draft.agentMirror })));
     }
     if (draft.gapNote) {
-      body.append(textElement("p", "ownership-origin-draft-line", `${t("review.originDraft.gapNote")}：${draft.gapNote}`));
+      body.append(textElement("p", "ownership-origin-draft-line", t("review.colonPair", { label: t("review.originDraft.gapNote"), value: draft.gapNote })));
     }
     if (draft.inkSnapshotId) {
       body.append(
@@ -328,7 +328,7 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
       { noun: semanticObjectNoun(detail.kind), name, detail: extra, id: detail.object_id },
       (inserted) =>
         deps.showToast(
-          inserted ? "已插入对话输入框（未发送）" : "没有打开可输入的沙箱对话；请先打开沙箱对话",
+          inserted ? t("semantic.detail.feedbackInserted") : t("semantic.detail.feedbackNoChat"),
           inserted ? "success" : "error",
         ),
     );
@@ -340,8 +340,8 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
     diffDetails.className = "semantic-staged-diff";
     diffDetails.open = true;
     diffDetails.append(
-      textElement("summary", "", `对比已接受旧版本（${diffs.length} 处字段变化）`),
-      renderFieldDiffTable(diffs, sharedMd, "已接受版本 → 当前暂存提案"),
+      textElement("summary", "", t("semantic.detail.stagedDiffSummary", { count: diffs.length })),
+      renderFieldDiffTable(diffs, sharedMd, t("semantic.detail.stagedDiffCaption")),
     );
     root.append(diffDetails);
   }
@@ -354,14 +354,14 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
     if (checked) {
       const checkInfo = textElement("section", "semantic-card semantic-baseline-check", "");
       checkInfo.append(
-        row("核对于", `profile ${str(checked.profile_id) ?? "?"} · mathlib ${str(checked.mathlib_version) ?? "?"}`),
+        row(t("semantic.common.checkedAt"), `profile ${str(checked.profile_id) ?? "?"} · mathlib ${str(checked.mathlib_version) ?? "?"}`),
       );
-      if (str(checked.location)) checkInfo.append(row("源码位置", str(checked.location)!));
+      if (str(checked.location)) checkInfo.append(row(t("semantic.common.sourceLoc"), str(checked.location)!));
       root.append(checkInfo);
     }
     if (!isStaged) {
       const recheckWrap = textElement("div", "semantic-actions", "");
-      const recheck = actionButton("重新核对 mathlib 名称", () => {
+      const recheck = actionButton(t("semantic.common.recheckBtn"), () => {
         recheck.disabled = true;
         void deps.recheck().finally(() => {
           recheck.disabled = false;
@@ -370,12 +370,12 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
       recheckWrap.append(
         recheck,
         textElement("p", "semantic-muted", baseline && str(baseline.decl)
-          ? `当前状态：${baselineStatusLabel(str(baseline.status) ?? "unchecked")}。核对只说明名字在 mathlib 中存在，不说明与教材命题等价。`
-          : "核对本工作区所有写了 mathlib 名称的共享对象。"),
+          ? t("semantic.detail.recheckStatusLong", { status: baselineStatusLabel(str(baseline.status) ?? "unchecked") })
+          : t("semantic.detail.recheckAllLong")),
       );
       root.append(recheckWrap);
     } else {
-      root.append(textElement("p", "semantic-muted", "此共享对象处于未审批提案中；接受提案写入地图后可核对本机 mathlib 名称。"));
+      root.append(textElement("p", "semantic-muted", t("semantic.detail.stagedEntityHint")));
     }
     root.append(feedback(name));
   }
@@ -383,14 +383,14 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
   if (detail.kind === "Alignment") {
     const plain = alignmentPlainLabel(p);
     root.append(
-      row("白话", plain),
-      row("关系", relationLabel(str(p.relation))),
-      row("来源", formatAlignmentSource(p.source, resolveTitle)),
-      row("共享对象", resolveTitle(str(p.target))),
-      row("状态", alignmentStatusLabel(str(p.status))),
+      row(t("semantic.common.plainLabel"), plain),
+      row(t("semantic.detail.relation"), relationLabel(str(p.relation))),
+      row(t("semantic.detail.source"), formatAlignmentSource(p.source, resolveTitle)),
+      row(t("semantic.kind.shared_entity"), resolveTitle(str(p.target))),
+      row(t("semantic.detail.status"), alignmentStatusLabel(str(p.status))),
     );
     if (str(p.plain_note)) {
-      root.append(row("补充说明", renderMathNode(sharedMd, str(p.plain_note)!, "semantic-value semantic-markdown")));
+      root.append(row(t("semantic.detail.extraNote"), renderMathNode(sharedMd, str(p.plain_note)!, "semantic-value semantic-markdown")));
     }
     const targetBranches = Array.isArray(p.target_branches)
       ? p.target_branches.map(str).filter((v): v is string => !!v)
@@ -416,11 +416,11 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
     const params = arr(p.parameter_map);
     if (params.length) {
       const table = textElement("table", "semantic-table", "");
-      table.append(Object.assign(document.createElement("caption"), { textContent: "参数对照（第几条 ↔ 第几条）" }));
+      table.append(Object.assign(document.createElement("caption"), { textContent: t("semantic.detail.paramMapCaption") }));
       for (const entry of params) {
         const tr = document.createElement("tr");
-        const srcText = `${str(entry.source) ?? ""}${str(entry.source_range) ? `（${str(entry.source_range)}）` : ""}`;
-        const dstText = `${str(entry.target) ?? ""}${str(entry.target_range) ? `（${str(entry.target_range)}）` : ""}`;
+        const srcText = `${str(entry.source) ?? ""}${str(entry.source_range) ? t("review.amend.reasonParen", { reason: str(entry.source_range)! }) : ""}`;
+        const dstText = `${str(entry.target) ?? ""}${str(entry.target_range) ? t("review.amend.reasonParen", { reason: str(entry.target_range)! }) : ""}`;
         tr.append(
           renderMathNode(sharedMd, srcText, "semantic-td-cell"),
           textElement("td", "", "↔"),
@@ -433,38 +433,38 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
     }
     const terms = arr(p.term_index_map);
     if (terms.length) {
-      const termTexts = terms.map(formatTermIndexEntry).join("；");
-      root.append(row("数列项对照", renderMathNode(sharedMd, termTexts, "semantic-value semantic-markdown")));
+      const termTexts = terms.map(formatTermIndexEntry).join(t("review.sep.semi"));
+      root.append(row(t("semantic.detail.termIndexRow"), renderMathNode(sharedMd, termTexts, "semantic-value semantic-markdown")));
     }
     const lost = arr(p.lost_information);
     if (lost.length) {
-      root.append(textElement("h4", "", "对不上的部分"));
+      root.append(textElement("h4", "", t("semantic.detail.lostHeading")));
       const ul = textElement("ul", "semantic-list", "");
       for (const item of lost) {
         const li = document.createElement("li");
-        const head = `${str(item.short) ?? ""}${item.direction ? `（${lostDirectionLabel(str(item.direction))}）` : ""}`;
+        const head = `${str(item.short) ?? ""}${item.direction ? t("review.amend.reasonParen", { reason: lostDirectionLabel(str(item.direction)) }) : ""}`;
         li.append(textElement("strong", "", head));
         if (str(item.claim)) li.append(renderMathNode(sharedMd, str(item.claim)!, "semantic-markdown"));
-        if (str(item.see_also)) li.append(textElement("small", "semantic-muted", `另见：${resolveTitle(str(item.see_also))}`));
+        if (str(item.see_also)) li.append(textElement("small", "semantic-muted", t("semantic.detail.seeAlso", { target: resolveTitle(str(item.see_also)) })));
         ul.append(li);
       }
       root.append(ul);
     }
     const assumptions = arr(p.required_assumptions);
     if (assumptions.length) {
-      root.append(textElement("h4", "", "需要的前提"));
+      root.append(textElement("h4", "", t("semantic.detail.requiredAssumptions")));
       const ul = textElement("ul", "semantic-list", "");
       for (const item of assumptions) {
         const li = document.createElement("li");
         li.append(renderMathNode(sharedMd, str(item.text) ?? "", "semantic-markdown"));
-        if (str(item.debt)) li.append(textElement("small", "semantic-muted", `关联账目：${resolveTitle(str(item.debt))}`));
+        if (str(item.debt)) li.append(textElement("small", "semantic-muted", t("semantic.detail.linkedDebt", { target: resolveTitle(str(item.debt)) })));
         ul.append(li);
       }
       root.append(ul);
     }
     if (!retired && !isStaged) {
       const actions = textElement("div", "semantic-actions", "");
-      actions.append(textElement("span", "semantic-muted", "你的审阅（对象级，和“接受提案”分开）："));
+      actions.append(textElement("span", "semantic-muted", t("semantic.detail.alignReviewPrompt")));
       const review = (status: string, label: string) =>
         actionButton(label, () =>
           void runUserOperation(
@@ -476,29 +476,33 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
               status,
               note: null,
             }),
-            `审阅对齐线：${label}`,
+            t("semantic.detail.alignReviewReason", { label }),
             deps,
           ),
         );
-      actions.append(review("semantically_reviewed", "我看过了"), review("accepted", "我确认"), review("rejected", "我否决"));
+      actions.append(
+        review("semantically_reviewed", t("semantic.common.reviewedBtn")),
+        review("accepted", t("semantic.common.acceptedBtn")),
+        review("rejected", t("semantic.common.rejectedBtn")),
+      );
       root.append(actions);
     } else if (isStaged) {
-      root.append(textElement("p", "semantic-muted", "此对齐线尚未接受入图；请先接受提案，再执行「我看过了 / 我确认 / 我否决」对象级审阅。"));
+      root.append(textElement("p", "semantic-muted", t("semantic.detail.stagedAlignHint")));
     }
     root.append(feedback(str(p.map_label) ?? plain, plain));
   }
 
   if (detail.kind === "Debt") {
     root.append(debtBadge(p));
-    root.append(row("挂在", resolveTitle(str(p.attached_to))));
+    root.append(row(t("semantic.detail.attachedTo"), resolveTitle(str(p.attached_to))));
     if (str(p.failure_note)) {
-      root.append(row("风险说明", renderMathNode(sharedMd, str(p.failure_note)!, "semantic-value semantic-markdown")));
+      root.append(row(t("semantic.detail.riskNote"), renderMathNode(sharedMd, str(p.failure_note)!, "semantic-value semantic-markdown")));
     }
     if (str(p.payoff_hint)) {
-      root.append(row("怎么还", renderMathNode(sharedMd, str(p.payoff_hint)!, "semantic-value semantic-markdown")));
+      root.append(row(t("semantic.detail.howToPay"), renderMathNode(sharedMd, str(p.payoff_hint)!, "semantic-value semantic-markdown")));
     }
     const paidBy = arr(p.paid_by).map((ref) => resolveTitle(str(ref.ref)));
-    if (paidBy.length) root.append(row("由谁还清", paidBy.join("、")));
+    if (paidBy.length) root.append(row(t("semantic.detail.paidBy"), paidBy.join(t("review.sep.list"))));
     const status = str(p.status);
     if (!retired && status !== "obsolete" && !isStaged) {
       const actions = textElement("div", "semantic-actions", "");
@@ -512,34 +516,40 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
             settlement,
             note,
           }),
-          `结账：${label}`,
+          t("semantic.detail.settleReason", { label }),
           deps,
         );
-      if (status === "claimed_paid") actions.append(actionButton("确认已还清", () => settle("paid", "确认已还清")));
+      if (status === "claimed_paid") {
+        const confirmLabel = t("semantic.detail.confirmPaid");
+        actions.append(actionButton(confirmLabel, () => settle("paid", confirmLabel)));
+      }
       if (status === "open" || status === "claimed_paid") {
         actions.append(
-          actionButton("免除…", () => {
-            const note = window.prompt("免除这笔账的理由（必填）");
-            if (note && note.trim()) settle("waived", "免除", note.trim());
+          actionButton(t("semantic.detail.waiveBtn"), () => {
+            const note = window.prompt(t("semantic.detail.waivePrompt"));
+            if (note && note.trim()) settle("waived", t("semantic.detail.waiveLabel"), note.trim());
           }),
         );
       }
-      if (status !== "open") actions.append(actionButton("重新打开", () => settle("open", "重新打开")));
+      if (status !== "open") {
+        const reopenLabel = t("semantic.detail.reopenDebt");
+        actions.append(actionButton(reopenLabel, () => settle("open", reopenLabel)));
+      }
       root.append(actions);
     } else if (isStaged) {
-      root.append(textElement("p", "semantic-muted", "此账目处于未审批提案中；接受提案写入地图后可确认还清或免除。"));
+      root.append(textElement("p", "semantic-muted", t("semantic.detail.stagedDebtHint")));
     }
-    root.append(feedback(str(p.obligation) ?? "一笔账"));
+    root.append(feedback(str(p.obligation) ?? t("semantic.kind.debt")));
   }
 
   if (detail.kind === "DialectScope") {
-    root.append(row("适用于", `${resolveTitle(str(p.anchor_unit))} 及其下的内容`));
-    root.append(conventionsCard(arr(p.conventions), str(p.label) ?? "约定卡"));
+    root.append(row(t("semantic.detail.appliesTo"), t("semantic.detail.appliesToValue", { target: resolveTitle(str(p.anchor_unit)) })));
+    root.append(conventionsCard(arr(p.conventions), str(p.label) ?? t("semantic.kind.dialect_scope")));
     const localSymbols = arr(p.local_symbols);
     if (localSymbols.length > 0) {
       root.append(renderLocalSymbolsCard(sharedMd, localSymbols));
     }
-    root.append(feedback(str(p.label) ?? "约定卡"));
+    root.append(feedback(str(p.label) ?? t("semantic.kind.dialect_scope")));
   }
 
   if (detail.kind === "RepresentationCore") {
@@ -719,7 +729,7 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
   }
 
   if (detail.debts.length) {
-    root.append(textElement("h4", "", `挂在这里的账 ${detail.debts.length}`));
+    root.append(textElement("h4", "", t("semantic.detail.attachedDebtsHeading", { count: detail.debts.length })));
     for (const debt of detail.debts) {
       const badge = debtBadge(debt);
       if (deps.focusObject) {
@@ -730,7 +740,7 @@ export function renderSemanticDetail(detail: SemanticObjectDetail, deps: Semanti
     }
   }
   root.append(
-    textElement("p", "semantic-muted semantic-trust-note", "这里显示的状态都不是可信度：接受提案只是写进地图，不代表数学上已验证。"),
+    textElement("p", "semantic-muted semantic-trust-note", t("semantic.detail.trustDisclaimer")),
   );
   return root;
 }
