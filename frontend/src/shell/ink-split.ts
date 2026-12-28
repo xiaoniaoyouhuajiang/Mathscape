@@ -1,3 +1,4 @@
+import { LOCALE_CHANGED, t } from "../i18n";
 /**
  * N3c: side-by-side reading — reader left, 手稿 right, with a draggable
  * divider that reuses the N3.0 panel-resizer patterns (persist, keyboard,
@@ -36,8 +37,12 @@ export function mountInkSplitResizer(
   handle.className = "ink-split-resizer panel-resizer";
   handle.setAttribute("role", "separator");
   handle.setAttribute("aria-orientation", "vertical");
-  handle.setAttribute("aria-label", "调整并排阅读宽度");
-  handle.title = "拖动调整宽度；双击恢复默认";
+  const syncHandleCopy = () => {
+    handle.setAttribute("aria-label", t("shell.resizer.inkSplitAria"));
+    handle.title = t("shell.resizer.dragTitle");
+  };
+  syncHandleCopy();
+  window.addEventListener(LOCALE_CHANGED, syncHandleCopy);
   handle.tabIndex = 0;
   handle.setAttribute("aria-valuemin", String(INK_SPLIT_MIN));
   handle.setAttribute("aria-valuemax", String(INK_SPLIT_MAX));

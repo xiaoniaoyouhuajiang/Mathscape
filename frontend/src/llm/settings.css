@@ -429,3 +429,34 @@
   font-size: 12px;
   font-weight: 600;
 }
+
+.locale-picker-group {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(110px, 1fr));
+  gap: 8px;
+  width: fit-content;
+}
+
+.locale-choice-pill {
+  padding: 8px 14px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 9px;
+  background: var(--ms-panel-raised);
+  color: var(--ms-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.locale-choice-pill:hover {
+  border-color: var(--ms-accent);
+  color: var(--ms-text);
+}
+
+.locale-choice-pill.is-selected {
+  border-color: var(--ms-accent);
+  background: var(--ms-selected);
+  color: var(--ms-text);
+  font-weight: 600;
+}

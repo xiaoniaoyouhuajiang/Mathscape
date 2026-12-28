@@ -1,4 +1,5 @@
 import type { Messages } from "./zh-CN";
+import { shellMessagesEn } from "./shell-messages";
 
 export const en: Messages = {
   "theme.obsidian": "Obsidian",
@@ -1710,4 +1711,5 @@ export const en: Messages = {
   "sandbox.nav.untitledTurn": "(Untitled turn)",
   "sandbox.nav.formulaTag": "Math",
   "sandbox.nav.cardTag": "Visual",
+  ...shellMessagesEn,
 };

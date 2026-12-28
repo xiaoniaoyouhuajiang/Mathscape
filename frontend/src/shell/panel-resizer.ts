@@ -1,3 +1,4 @@
+import { LOCALE_CHANGED, t } from "../i18n";
 /**
  * N3.0: the inspector column can be resized, which widens or narrows the
  * centre pane (map and file reader). The width is kept in the CSS variable
@@ -30,8 +31,12 @@ export function mountDetailResizer(grid: HTMLElement, panel: HTMLElement): HTMLE
   handle.className = "panel-resizer";
   handle.setAttribute("role", "separator");
   handle.setAttribute("aria-orientation", "vertical");
-  handle.setAttribute("aria-label", "调整检查器宽度");
-  handle.title = "拖动调整宽度；双击恢复默认";
+  const syncHandleCopy = () => {
+    handle.setAttribute("aria-label", t("shell.resizer.detailAria"));
+    handle.title = t("shell.resizer.dragTitle");
+  };
+  syncHandleCopy();
+  window.addEventListener(LOCALE_CHANGED, syncHandleCopy);
   handle.tabIndex = 0;
   panel.prepend(handle);
   const leftColumn = () => grid.firstElementChild as HTMLElement | null;

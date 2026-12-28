@@ -1,5 +1,10 @@
+import type { MessageKey } from "../i18n";
+
 /** Local display preference, independent of colour theme and workspace data. */
-export const MAP_STYLES = { constellation: "星座", classic: "原版" } as const;
+export const MAP_STYLES = {
+  constellation: "mapStyle.constellation.title",
+  classic: "mapStyle.classic.title",
+} as const satisfies Record<string, MessageKey>;
 export type MapStyle = keyof typeof MAP_STYLES;
 export const MAP_STYLE_STORAGE_KEY = "mathscape.mapStyle";
 export const MAP_STYLE_CHANGED = "mathscape:mapstylechange";

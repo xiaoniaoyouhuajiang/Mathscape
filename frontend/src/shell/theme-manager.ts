@@ -1,4 +1,4 @@
-import { t, type MessageKey } from "../i18n";
+import { LOCALE_CHANGED, t, type MessageKey } from "../i18n";
 
 export const THEMES = {
   obsidian: "theme.obsidian",
@@ -40,6 +40,7 @@ export function mountThemeToggle(button: HTMLButtonElement): void {
     setTheme(keys[(keys.indexOf(getTheme()) + 1) % keys.length]);
   });
   window.addEventListener(THEME_CHANGED, sync);
+  window.addEventListener(LOCALE_CHANGED, sync);
 }
 
 /** Head bootstrap restores before paint; embedded entries can call this too. */
