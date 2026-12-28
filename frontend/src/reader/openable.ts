@@ -1,4 +1,5 @@
 import type { IncidenceNode } from "../graph/projection";
+import { t } from "../i18n";
 
 /**
  * Map node → physical artifact the reader opens.
@@ -28,11 +29,11 @@ export function isCanonicalMarkdownId(id: string): boolean {
 /** Physical artifact id for a SourceArtifact node; throws when it has none. */
 export function openableArtifactId(node: OpenableNode): string {
   if (node.domain_kind !== "SourceArtifact" || !node.domain_id) {
-    throw new NotOpenableError("该节点不是可阅读的文件");
+    throw new NotOpenableError(t("reader.openable.notFile"));
   }
   if (node.openable_artifact_id) return node.openable_artifact_id;
   if (isCanonicalMarkdownId(node.domain_id)) {
-    throw new NotOpenableError("规范解析正文尚无可读的 head 快照（解析未完成或未同步），请稍后刷新地图");
+    throw new NotOpenableError(t("reader.openable.noHead"));
   }
   return node.domain_id;
 }

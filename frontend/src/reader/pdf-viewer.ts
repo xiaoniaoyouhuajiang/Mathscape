@@ -18,6 +18,7 @@ import {
 import { ArtifactPdfTransport } from "./pdf-transport";
 import { readRange, type ContentInfo } from "./content";
 import { extractAnchorPhrase, mountPdfTextLayer, PdfFindController, type MountedPdfTextLayer } from "./pdf-text-find";
+import { LOCALE_CHANGED, t } from "../i18n";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -165,34 +166,36 @@ export async function mountPdfViewer(
   const controls = element("div");
   controls.className = "reader-controls";
 
+  let refTitleEl: HTMLElement | null = null;
+  let refCloseBtn: HTMLButtonElement | null = null;
   if (options.referenceMode) {
     const refHead = element("div");
     refHead.className = "errata-pdf-ref-header";
-    const refTitle = element("strong", options.referenceTitle ?? "原书 PDF 对照");
-    refTitle.className = "errata-pdf-ref-title";
-    const closeBtn = element("button", "✕ 关闭对照");
-    closeBtn.type = "button";
-    closeBtn.className = "errata-pdf-ref-close";
-    closeBtn.title = "关闭 PDF 对照面板（Esc）";
-    closeBtn.onclick = () => options.onCloseReference?.();
-    refHead.append(refTitle, closeBtn);
+    refTitleEl = element("strong", options.referenceTitle ?? t("reader.pdf.refDefaultTitle"));
+    refTitleEl.className = "errata-pdf-ref-title";
+    refCloseBtn = element("button", t("reader.pdf.refCloseBtn"));
+    refCloseBtn.type = "button";
+    refCloseBtn.className = "errata-pdf-ref-close";
+    refCloseBtn.title = t("reader.pdf.refCloseTitle");
+    refCloseBtn.onclick = () => options.onCloseReference?.();
+    refHead.append(refTitleEl, refCloseBtn);
     host.append(refHead);
   }
 
-  const previous = element("button", "上一页");
+  const previous = element("button", t("reader.pdf.prevPage"));
   previous.type = "button";
-  const next = element("button", "下一页");
+  const next = element("button", t("reader.pdf.nextPage"));
   next.type = "button";
   const pageInput = element("input");
   pageInput.type = "number";
   pageInput.min = "1";
   pageInput.max = String(pdf.numPages);
   pageInput.value = "1";
-  pageInput.setAttribute("aria-label", "PDF 页码");
+  pageInput.setAttribute("aria-label", t("reader.pdf.pageInputAria"));
 
-  const outlineToggle = element("button", "目录");
+  const outlineToggle = element("button", t("reader.pdf.outlineToggle"));
   outlineToggle.type = "button";
-  outlineToggle.title = "显示或隐藏目录";
+  outlineToggle.title = t("reader.pdf.outlineToggleTitle");
 
   const viewModeKey = "mathscape:pdf-view-mode";
   let viewMode: "continuous" | "single" = "continuous";
@@ -201,22 +204,25 @@ export async function mountPdfViewer(
       if (localStorage.getItem(viewModeKey) === "single") viewMode = "single";
     } catch { /* Optional preference. */ }
   }
-  const viewModeToggle = element("button", viewMode === "continuous" ? "连续滚动" : "单页视图");
+  const viewModeToggle = element(
+    "button",
+    viewMode === "continuous" ? t("reader.pdf.continuousMode") : t("reader.pdf.singleMode"),
+  );
   viewModeToggle.type = "button";
-  viewModeToggle.title = "切换连续纵向滚动或单页翻页模式";
+  viewModeToggle.title = t("reader.pdf.viewModeTitle");
   viewModeToggle.setAttribute("aria-pressed", String(viewMode === "continuous"));
 
   const zoomOut = element("button", "−");
   zoomOut.type = "button";
-  zoomOut.setAttribute("aria-label", "缩小");
-  zoomOut.title = "缩小（Ctrl/⌘ −）";
+  zoomOut.setAttribute("aria-label", t("reader.pdf.zoomOutAria"));
+  zoomOut.title = t("reader.pdf.zoomOutTitle");
   const zoomIn = element("button", "＋");
   zoomIn.type = "button";
-  zoomIn.setAttribute("aria-label", "放大");
-  zoomIn.title = "放大（Ctrl/⌘ +）";
+  zoomIn.setAttribute("aria-label", t("reader.pdf.zoomInAria"));
+  zoomIn.title = t("reader.pdf.zoomInTitle");
   const zoom = element("select");
-  zoom.setAttribute("aria-label", "缩放");
-  zoom.title = "Ctrl/⌘ 0 恢复适合宽度；按住 Ctrl/⌘ 滚动或双指捏合可缩放";
+  zoom.setAttribute("aria-label", t("reader.pdf.zoomAria"));
+  zoom.title = t("reader.pdf.zoomTitle");
 
   let show!: (number: number, opts?: { scrollToTop?: boolean }) => Promise<void>;
   let refreshAllHighlights!: () => HTMLElement | null;
@@ -235,10 +241,11 @@ export async function mountPdfViewer(
     () => { refreshAllHighlights(); },
   );
 
+  const totalPagesLabel = element("span", t("reader.pdf.totalPagesSuffix", { count: pdf.numPages }));
   controls.append(
     previous,
     pageInput,
-    element("span", "/ " + pdf.numPages + " 页"),
+    totalPagesLabel,
     next,
     outlineToggle,
     viewModeToggle,
@@ -247,29 +254,32 @@ export async function mountPdfViewer(
     zoom,
     zoomIn,
   );
+  let returnBtn: HTMLButtonElement | null = null;
   if (options.returnTo && options.onReturnTo) {
     const target = options.returnTo;
-    const back = element("button", `← ${target.label ?? "返回 Markdown 原文"}`);
-    back.type = "button";
-    back.className = "reader-return-button";
-    back.onclick = () => options.onReturnTo?.(target);
-    controls.prepend(back);
+    returnBtn = element("button", `← ${target.label ?? t("reader.pdf.returnMarkdownDefault")}`);
+    returnBtn.type = "button";
+    returnBtn.className = "reader-return-button";
+    returnBtn.onclick = () => options.onReturnTo?.(target);
+    controls.prepend(returnBtn);
   }
 
+  let currentCandidatePages: number[] | undefined = options.candidatePages;
   let candidateGroup: HTMLElement | null = null;
   let candidateChipButtons: Array<{ pageNumber: number; button: HTMLButtonElement }> = [];
   const renderCandidateChips = (pages?: number[]): void => {
+    currentCandidatePages = pages;
     candidateGroup?.remove();
     candidateGroup = null;
     candidateChipButtons = [];
     if (!pages || pages.length <= 1) return;
     const group = element("span");
     group.className = "reader-candidate-pages";
-    group.append(element("span", "关联页："));
+    group.append(element("span", t("reader.pdf.candidatePagesLabel")));
     for (const idx of pages) {
       const targetNum = idx + 1;
       if (targetNum < 1 || targetNum > pdf.numPages) continue;
-      const chip = element("button", `第 ${targetNum} 页`);
+      const chip = element("button", t("reader.canonical.singlePage", { page: targetNum }));
       chip.type = "button";
       chip.className = "reader-page-chip";
       chip.onclick = () => void show(targetNum);
@@ -295,7 +305,7 @@ export async function mountPdfViewer(
   layout.className = "pdf-layout";
   const outline = element("nav");
   outline.className = "pdf-outline";
-  outline.setAttribute("aria-label", "PDF 目录");
+  outline.setAttribute("aria-label", t("reader.pdf.outlineAria"));
   const viewport = element("div");
   viewport.className = "pdf-viewport";
   viewport.dataset.viewMode = viewMode;
@@ -718,7 +728,7 @@ export async function mountPdfViewer(
 
   viewModeToggle.onclick = () => {
     viewMode = viewMode === "continuous" ? "single" : "continuous";
-    viewModeToggle.textContent = viewMode === "continuous" ? "连续滚动" : "单页视图";
+    viewModeToggle.textContent = viewMode === "continuous" ? t("reader.pdf.continuousMode") : t("reader.pdf.singleMode");
     viewModeToggle.setAttribute("aria-pressed", String(viewMode === "continuous"));
     if (!options.referenceMode) {
       try { localStorage.setItem(viewModeKey, viewMode); } catch { /* Optional preference. */ }
@@ -825,6 +835,43 @@ export async function mountPdfViewer(
       }
     }
   };
+  let noOutlineNote: HTMLParagraphElement | null = null;
+  const onLocaleChange = (): void => {
+    if (refTitleEl && !options.referenceTitle) refTitleEl.textContent = t("reader.pdf.refDefaultTitle");
+    if (refCloseBtn) {
+      refCloseBtn.textContent = t("reader.pdf.refCloseBtn");
+      refCloseBtn.title = t("reader.pdf.refCloseTitle");
+    }
+    previous.textContent = t("reader.pdf.prevPage");
+    next.textContent = t("reader.pdf.nextPage");
+    pageInput.setAttribute("aria-label", t("reader.pdf.pageInputAria"));
+    totalPagesLabel.textContent = t("reader.pdf.totalPagesSuffix", { count: pdf.numPages });
+    outlineToggle.textContent = t("reader.pdf.outlineToggle");
+    outlineToggle.title = t("reader.pdf.outlineToggleTitle");
+    viewModeToggle.textContent = viewMode === "continuous" ? t("reader.pdf.continuousMode") : t("reader.pdf.singleMode");
+    viewModeToggle.title = t("reader.pdf.viewModeTitle");
+    zoomOut.setAttribute("aria-label", t("reader.pdf.zoomOutAria"));
+    zoomOut.title = t("reader.pdf.zoomOutTitle");
+    zoomIn.setAttribute("aria-label", t("reader.pdf.zoomInAria"));
+    zoomIn.title = t("reader.pdf.zoomInTitle");
+    zoom.setAttribute("aria-label", t("reader.pdf.zoomAria"));
+    zoom.title = t("reader.pdf.zoomTitle");
+    outline.setAttribute("aria-label", t("reader.pdf.outlineAria"));
+    if (returnBtn && options.returnTo && !options.returnTo.label) {
+      returnBtn.textContent = `← ${t("reader.pdf.returnMarkdownDefault")}`;
+    }
+    if (noOutlineNote) noOutlineNote.textContent = t("reader.pdf.noOutline");
+    if (currentCandidatePages) {
+      renderCandidateChips(currentCandidatePages);
+      for (const item of candidateChipButtons) {
+        item.button.setAttribute("aria-pressed", String(item.pageNumber === pageNumber));
+      }
+    }
+    renderZoomControl();
+  };
+  window.addEventListener(LOCALE_CHANGED, onLocaleChange);
+  cleanups.push(() => window.removeEventListener(LOCALE_CHANGED, onLocaleChange));
+
   window.addEventListener("keydown", onKey);
   cleanups.push(() => window.removeEventListener("keydown", onKey));
 
@@ -876,7 +923,10 @@ export async function mountPdfViewer(
     fullDispose();
     return null;
   }
-  if (!items?.length) outline.append(element("p", "此 PDF 没有内置书签目录，可输入页码跳转。"));
+  if (!items?.length) {
+    noOutlineNote = element("p", t("reader.pdf.noOutline"));
+    outline.append(noOutlineNote);
+  }
   const add = (entries: NonNullable<typeof items>, parent: HTMLElement): void => {
     for (const item of entries) {
       const button = element("button", item.title);

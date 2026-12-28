@@ -8,7 +8,7 @@
  */
 import { eventBus } from "../core/events";
 import { texToPlain } from "../graph/tex-plain";
-import { t } from "../i18n";
+import { LOCALE_CHANGED, t } from "../i18n";
 import type { MarkdownUnitMarker } from "./content";
 import { isInViewport, scrollParentOf, viewportTopOf } from "./reading-position";
 
@@ -202,8 +202,8 @@ export function mountMarkdownOutline(
 ): MarkdownOutlineHandle {
   const toggleButton = document.createElement("button");
   toggleButton.type = "button";
-  toggleButton.textContent = "目录";
-  toggleButton.title = "显示或隐藏章节大纲与已入图单元目录";
+  toggleButton.textContent = t("reader.outline.toggle");
+  toggleButton.title = t("reader.outline.toggleTitle");
 
   const rail = document.createElement("div");
   rail.className = "md-outline-rail";
@@ -218,7 +218,7 @@ export function mountMarkdownOutline(
 
   const nav = document.createElement("nav");
   nav.className = "md-outline";
-  nav.setAttribute("aria-label", "文档大纲目录");
+  nav.setAttribute("aria-label", t("reader.outline.navAria"));
 
   rail.append(reopenButton, nav);
 
@@ -374,7 +374,7 @@ export function mountMarkdownOutline(
         badge.type = "button";
         badge.className = "unit-map-badge";
         badge.textContent = `◈ ${label} ↗`;
-        badge.title = "已在数学地图登记，点击在主地图中定位此单元";
+        badge.title = t("reader.outline.unitBadgeTitle");
         badge.onclick = (e) => {
           e.stopPropagation();
           eventBus.emit("locate-domain-object", { objectId: unit.unit_id, title: label });
@@ -387,6 +387,9 @@ export function mountMarkdownOutline(
 
   const renderOutlineList = (): void => {
     nav.replaceChildren();
+    toggleButton.textContent = t("reader.outline.toggle");
+    toggleButton.title = t("reader.outline.toggleTitle");
+    nav.setAttribute("aria-label", t("reader.outline.navAria"));
     reopenButton.textContent = t("reader.outline.reopen");
     reopenButton.title = t("reader.outline.reopenTitle");
     reopenButton.setAttribute("aria-label", t("reader.outline.reopenTitle"));
@@ -395,7 +398,7 @@ export function mountMarkdownOutline(
     header.className = "md-outline-header";
     const headerTitle = document.createElement("span");
     headerTitle.className = "md-outline-header-title";
-    headerTitle.textContent = `目录与入图锚点（${currentEntries.length}）`;
+    headerTitle.textContent = t("reader.outline.headerTitle", { count: currentEntries.length });
     const collapseBtn = document.createElement("button");
     collapseBtn.type = "button";
     collapseBtn.className = "md-outline-collapse";
@@ -409,7 +412,7 @@ export function mountMarkdownOutline(
     if (!currentEntries.length) {
       const empty = document.createElement("p");
       empty.className = "md-outline-empty";
-      empty.textContent = "本文档暂无章节标题或已入图单元。";
+      empty.textContent = t("reader.outline.empty");
       nav.append(empty);
       return;
     }
@@ -425,7 +428,7 @@ export function mountMarkdownOutline(
       jumpBtn.type = "button";
       jumpBtn.className = "md-outline-jump";
       jumpBtn.textContent = entry.kind === "unit" ? `◈ ${entry.title}` : entry.title;
-      jumpBtn.title = entry.kind === "unit" ? `${entry.title}（已入图单元，点击滚动定位）` : entry.title;
+      jumpBtn.title = entry.kind === "unit" ? t("reader.outline.unitJumpTitle", { title: entry.title }) : entry.title;
       jumpBtn.onclick = () => {
         const target = resolveBlockElement(entry.domKey);
         if (!target) return;
@@ -441,8 +444,8 @@ export function mountMarkdownOutline(
         const mapBtn = document.createElement("button");
         mapBtn.type = "button";
         mapBtn.className = "md-outline-map-link";
-        mapBtn.textContent = "地图 ↗";
-        mapBtn.title = "在数学地图中定位此单元";
+        mapBtn.textContent = t("reader.outline.mapBtn");
+        mapBtn.title = t("reader.outline.mapBtnTitle");
         mapBtn.onclick = (e) => {
           e.stopPropagation();
           eventBus.emit("locate-domain-object", { objectId: entry.unitId!, title: entry.title });
@@ -453,6 +456,9 @@ export function mountMarkdownOutline(
     }
     nav.append(list);
   };
+
+  const onLocaleChanged = () => renderOutlineList();
+  window.addEventListener(LOCALE_CHANGED, onLocaleChanged);
 
   return {
     toggleButton,
@@ -478,6 +484,7 @@ export function mountMarkdownOutline(
       if (focusTimer) window.clearTimeout(focusTimer);
       if (scrollFrame) cancelAnimationFrame(scrollFrame);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener(LOCALE_CHANGED, onLocaleChanged);
       document.removeEventListener("scroll", onScroll, { capture: true });
       document.removeEventListener("keydown", onKeyDown);
       rail.remove();

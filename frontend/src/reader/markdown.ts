@@ -1,6 +1,7 @@
 import MarkdownIt from "markdown-it";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import { t } from "../i18n";
 
 export type MarkdownPatchHighlight = "old" | "new";
 /** Source backlinks use their own variant: a located anchor is not a patch deletion or insertion. */
@@ -189,7 +190,7 @@ export function markdownRenderer(): MarkdownIt {
   md.renderer.rules.image = (tokens, index) => {
     const token = tokens[index];
     return '<span class="reader-image" data-image-ref="' + md.utils.escapeHtml(token.attrGet("src") ?? "") +
-      '">' + md.utils.escapeHtml(token.content || "图片") + "</span>";
+      '">' + md.utils.escapeHtml(token.content || t("reader.md.imageFallback")) + "</span>";
   };
   return md;
 }

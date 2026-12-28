@@ -5,6 +5,7 @@
 import { shellMessagesZh } from "./shell-messages";
 import { graphWorkspaceMessagesZh } from "./graph-workspace-messages";
 import { reviewSemanticMessagesZh } from "./review-semantic-messages";
+import { readerTutorialMessagesZh } from "./reader-tutorial-messages";
 
 export const zhCN = {
   "theme.obsidian": "深空星图 · Obsidian",
@@ -1719,6 +1720,7 @@ export const zhCN = {
   ...shellMessagesZh,
   ...graphWorkspaceMessagesZh,
   ...reviewSemanticMessagesZh,
+  ...readerTutorialMessagesZh,
 } satisfies Record<string, string>;
 
 export type MessageKey = keyof typeof zhCN;

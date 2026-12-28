@@ -2,6 +2,7 @@ import type { Messages } from "./zh-CN";
 import { shellMessagesEn } from "./shell-messages";
 import { graphWorkspaceMessagesEn } from "./graph-workspace-messages";
 import { reviewSemanticMessagesEn } from "./review-semantic-messages";
+import { readerTutorialMessagesEn } from "./reader-tutorial-messages";
 
 export const en: Messages = {
   "theme.obsidian": "Obsidian",
@@ -1716,4 +1717,5 @@ export const en: Messages = {
   ...shellMessagesEn,
   ...graphWorkspaceMessagesEn,
   ...reviewSemanticMessagesEn,
+  ...readerTutorialMessagesEn,
 };

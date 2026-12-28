@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { t } from "../i18n";
 import type { MarkdownBlockErrata } from "./markdown-errata";
 import type { MarkdownBlock } from "./selection";
 
@@ -45,7 +46,9 @@ export function canonicalReaderProjection(canonicalId: string): Promise<Canonica
 }
 
 export function pagesLabel(range: PageRange): string {
-  return range.from === range.to ? `第 ${range.from} 页` : `第 ${range.from}–${range.to} 页`;
+  return range.from === range.to
+    ? t("reader.canonical.singlePage", { page: range.from })
+    : t("reader.canonical.pageRange", { from: range.from, to: range.to });
 }
 
 export function shortArtifactId(id: string): string {
@@ -55,18 +58,21 @@ export function shortArtifactId(id: string): string {
 
 /** Header line shown above one stitched segment. */
 export function segmentLabel(segment: CanonicalReaderSegment): string {
-  const parts = [segment.pages ? pagesLabel(segment.pages) : "页码未知"];
-  parts.push(`快照 ${shortArtifactId(segment.artifact_id)}${segment.is_head ? "（head）" : ""}`);
+  const parts = [segment.pages ? pagesLabel(segment.pages) : t("reader.canonical.unknownPages")];
+  parts.push(t("reader.canonical.snapshotTag", {
+    id: shortArtifactId(segment.artifact_id),
+    head: segment.is_head ? t("reader.canonical.headSuffix") : "",
+  }));
   if (segment.overlap) {
     parts.push(segment.overlap_trimmed
-      ? `已略去与前文重叠的${pagesLabel(segment.overlap)}`
-      : `${pagesLabel(segment.overlap)}与前文重叠（未找到页标记，重复显示）`);
+      ? t("reader.canonical.overlapTrimmed", { pages: pagesLabel(segment.overlap) })
+      : t("reader.canonical.overlapRepeated", { pages: pagesLabel(segment.overlap) }));
   }
   return parts.join(" · ");
 }
 
 export function gapLabel(gap: CanonicalReaderGap): string {
-  return `${pagesLabel(gap.pages)}尚未解析（此处没有 Markdown，不补写内容）`;
+  return t("reader.canonical.gapLabel", { pages: pagesLabel(gap.pages) });
 }
 
 export type MarkdownChunk = { kind: "text"; text: string } | { kind: "page"; pageId: number };
@@ -95,9 +101,11 @@ export function splitByPageMarkers(markdown: string): MarkdownChunk[] {
 export function projectionSummary(projection: CanonicalReaderProjection): string {
   const segments = projection.pieces.filter(piece => piece.kind === "segment").length;
   const missing = projection.coverage.missing.reduce((sum, range) => sum + range.to - range.from + 1, 0);
-  const total = projection.total_pages === null ? "总页数未知" : `共 ${projection.total_pages} 页`;
-  const parts = [`统一阅读视图 · 由 ${segments} 个解析快照按页序拼接（只读）`, total];
-  if (missing) parts.push(`${missing} 页尚未解析`);
-  if (projection.skipped.length) parts.push(`${projection.skipped.length} 个快照被更早的快照完全覆盖`);
+  const total = projection.total_pages === null
+    ? t("reader.canonical.totalUnknown")
+    : t("reader.canonical.totalPages", { count: projection.total_pages });
+  const parts = [t("reader.canonical.summaryLead", { segments }), total];
+  if (missing) parts.push(t("reader.canonical.missingPages", { count: missing }));
+  if (projection.skipped.length) parts.push(t("reader.canonical.skippedSnapshots", { count: projection.skipped.length }));
   return parts.join(" · ");
 }

@@ -4,6 +4,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { eventBus } from "../core/events";
+import { t } from "../i18n";
 import { markdownRenderer } from "./markdown";
 import type { MarkdownBlock } from "./selection";
 
@@ -179,7 +180,7 @@ export function computeErrataCoverRange(
   activeErrata: readonly MarkdownBlockErrata[],
 ): ResolvedErrataCover {
   if (firstIdx < 0 || lastIdx < firstIdx || lastIdx >= items.length) {
-    return { ok: false, reason: "选区范围无效，请重新选择正文块。" };
+    return { ok: false, reason: t("reader.errata.invalidRange") };
   }
 
   let startIdx = firstIdx;
@@ -209,7 +210,7 @@ export function computeErrataCoverRange(
 
   const slice = items.slice(startIdx, endIdx + 1);
   if (slice.some((i) => i.block.kind === "page_marker")) {
-    return { ok: false, reason: "所选区间包含 PDF 分页标记，请分段校对且勿跨越分页标记。" };
+    return { ok: false, reason: t("reader.errata.containsPageMarker") };
   }
 
   const lookup = buildBlockErrataLookup(active);
@@ -333,7 +334,7 @@ export function openErrataDiffPopover(options: {
   const pop = document.createElement("div");
   pop.className = "errata-diff-popover";
   pop.setAttribute("role", "dialog");
-  pop.setAttribute("aria-label", "人工校对记录与原 OCR 对比");
+  pop.setAttribute("aria-label", t("reader.errata.diffDialogAria"));
   const stop = (e: Event) => e.stopPropagation();
   pop.addEventListener("click", stop);
   pop.addEventListener("pointerdown", stop);
@@ -342,21 +343,23 @@ export function openErrataDiffPopover(options: {
   const header = document.createElement("div");
   header.className = "errata-diff-header";
   const blockCount = errata.covered_block_ids.length;
-  const titleText = blockCount > 1 ? `已人工校对 · 合并 ${blockCount} 块` : "已人工校对";
+  const titleText = blockCount > 1
+    ? t("reader.errata.diffTitleMerged", { count: blockCount })
+    : t("reader.errata.diffTitleSingle");
   const titleEl = document.createElement("strong");
   titleEl.textContent = titleText;
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "errata-diff-close";
   closeBtn.textContent = "✕";
-  closeBtn.setAttribute("aria-label", "关闭对比浮层");
+  closeBtn.setAttribute("aria-label", t("reader.errata.diffCloseAria"));
   header.append(titleEl, closeBtn);
   pop.append(header);
 
   if (errata.note) {
     const noteEl = document.createElement("p");
     noteEl.className = "errata-diff-note";
-    noteEl.textContent = `备注：${errata.note}`;
+    noteEl.textContent = t("reader.errata.diffNote", { note: errata.note });
     pop.append(noteEl);
   }
 
@@ -382,11 +385,11 @@ export function openErrataDiffPopover(options: {
   const editBtn = document.createElement("button");
   editBtn.type = "button";
   editBtn.className = "errata-btn-primary";
-  editBtn.textContent = "继续编辑";
+  editBtn.textContent = t("reader.errata.continueEdit");
   const revertBtn = document.createElement("button");
   revertBtn.type = "button";
   revertBtn.className = "errata-btn-danger";
-  revertBtn.textContent = "恢复原 OCR";
+  revertBtn.textContent = t("reader.errata.revertOcr");
   actions.append(editBtn, revertBtn);
   pop.append(actions);
 
@@ -397,8 +400,8 @@ export function openErrataDiffPopover(options: {
     if (activeDiffPopover?.el === pop) activeDiffPopover = null;
   };
   const onOutside = (event: Event) => {
-    const t = event.target as Node | null;
-    if (t && (pop.contains(t) || anchor.contains(t))) return;
+    const targetNode = event.target as Node | null;
+    if (targetNode && (pop.contains(targetNode) || anchor.contains(targetNode))) return;
     close();
   };
   const onEsc = (event: KeyboardEvent) => {
@@ -415,12 +418,12 @@ export function openErrataDiffPopover(options: {
   revertBtn.onclick = async () => {
     revertBtn.disabled = editBtn.disabled = true;
     statusEl.hidden = false;
-    statusEl.textContent = "正在恢复原始 OCR…";
+    statusEl.textContent = t("reader.errata.reverting");
     try {
       await onRevert();
       close();
     } catch (error) {
-      statusEl.textContent = `恢复失败：${error instanceof Error ? error.message : String(error)}`;
+      statusEl.textContent = t("reader.errata.revertFailed", { reason: error instanceof Error ? error.message : String(error) });
       revertBtn.disabled = editBtn.disabled = false;
     }
   };
@@ -464,7 +467,7 @@ export class InlineErrataEditorController {
   private currentCard: HTMLElement | null = null;
   private currentAnchor: HTMLElement | null = null;
   private currentPdfButton: HTMLButtonElement | null = null;
-  private currentPdfOpenLabel = "对照 PDF 原页";
+  private currentPdfOpenLabel = "";
   private currentOnClose: (() => void) | undefined;
 
   isOpen(): boolean {
@@ -475,7 +478,9 @@ export class InlineErrataEditorController {
     if (!this.currentPdfButton) return;
     this.currentPdfButton.setAttribute("aria-pressed", String(open));
     this.currentPdfButton.classList.toggle("is-active", open);
-    this.currentPdfButton.textContent = open ? "收起 PDF 对照" : this.currentPdfOpenLabel;
+    this.currentPdfButton.textContent = open
+      ? t("reader.errata.collapsePdf")
+      : (this.currentPdfOpenLabel || t("reader.errata.comparePdfDefault"));
   }
 
   close(silent = false): void {
@@ -511,7 +516,7 @@ export class InlineErrataEditorController {
     const card = document.createElement("section");
     card.className = "errata-inline-editor";
     card.setAttribute("role", "region");
-    card.setAttribute("aria-label", "就地校对 Markdown 块");
+    card.setAttribute("aria-label", t("reader.errata.editorAria"));
 
     const stopBubble = (e: Event) => e.stopPropagation();
     card.addEventListener("click", stopBubble);
@@ -524,10 +529,12 @@ export class InlineErrataEditorController {
     titleGroup.className = "errata-editor-title-group";
     const blockCount = target.coveredBlockIds.length;
     const title = document.createElement("strong");
-    title.textContent = blockCount > 1 ? `✎ 合并校对 ${blockCount} 块` : "✎ 校对当前块";
+    title.textContent = blockCount > 1
+      ? t("reader.errata.editorTitleMulti", { count: blockCount })
+      : t("reader.errata.editorTitleSingle");
     const diffBadge = document.createElement("span");
     diffBadge.className = "errata-editor-diff-badge";
-    diffBadge.textContent = "未修改";
+    diffBadge.textContent = t("reader.errata.unchanged");
     titleGroup.append(title, diffBadge);
 
     const headerActions = document.createElement("div");
@@ -538,20 +545,20 @@ export class InlineErrataEditorController {
       pdfBtn.className = "errata-btn-ghost errata-pdf-toggle-btn";
       this.currentPdfOpenLabel =
         verifiedPdfPage !== undefined && verifiedPdfPage !== null
-          ? `对照 PDF 第 ${verifiedPdfPage + 1} 页`
-          : "对照 PDF 原页";
+          ? t("reader.errata.comparePdfPage", { page: verifiedPdfPage + 1 })
+          : t("reader.errata.comparePdfDefault");
       const initiallyOpen = Boolean(isPdfReferenceOpen?.());
-      pdfBtn.textContent = initiallyOpen ? "收起 PDF 对照" : this.currentPdfOpenLabel;
+      pdfBtn.textContent = initiallyOpen ? t("reader.errata.collapsePdf") : this.currentPdfOpenLabel;
       pdfBtn.setAttribute("aria-pressed", String(initiallyOpen));
       pdfBtn.classList.toggle("is-active", initiallyOpen);
-      pdfBtn.title = "在侧栏展开或收起该块对应的原始 PDF 扫描页";
+      pdfBtn.title = t("reader.errata.pdfToggleTitle");
       pdfBtn.onclick = () => onOpenPdf();
       this.currentPdfButton = pdfBtn;
       headerActions.append(pdfBtn);
     }
     const hint = document.createElement("span");
     hint.className = "errata-editor-shortcut-hint";
-    hint.textContent = "⌘/Ctrl+Enter 保存 · Esc 取消";
+    hint.textContent = t("reader.errata.shortcutHint");
     headerActions.append(hint);
     header.append(titleGroup, headerActions);
 
@@ -562,10 +569,10 @@ export class InlineErrataEditorController {
     sourceCol.className = "errata-editor-col";
     const sourceLabel = document.createElement("label");
     sourceLabel.className = "errata-editor-col-label";
-    sourceLabel.textContent = "Markdown / LaTeX 源码";
+    sourceLabel.textContent = t("reader.errata.sourceLabel");
     const textarea = document.createElement("textarea");
     textarea.className = "errata-editor-input";
-    textarea.setAttribute("aria-label", "校对后的 Markdown 源码");
+    textarea.setAttribute("aria-label", t("reader.errata.sourceAria"));
     textarea.spellcheck = false;
     textarea.value = target.initialText;
     textarea.rows = Math.max(4, Math.min(14, target.initialText.split("\n").length + 2));
@@ -573,8 +580,8 @@ export class InlineErrataEditorController {
     const noteInput = document.createElement("input");
     noteInput.type = "text";
     noteInput.className = "errata-editor-note-input";
-    noteInput.placeholder = "可选备注（例如：核对 PDF 原页，修正下标 n）";
-    noteInput.setAttribute("aria-label", "勘误备注");
+    noteInput.placeholder = t("reader.errata.notePlaceholder");
+    noteInput.setAttribute("aria-label", t("reader.errata.noteAria"));
     if (target.overlappingErrata.length === 1 && target.overlappingErrata[0].note) {
       noteInput.value = target.overlappingErrata[0].note;
     }
@@ -584,7 +591,7 @@ export class InlineErrataEditorController {
     previewCol.className = "errata-editor-col errata-editor-preview-col";
     const previewLabel = document.createElement("div");
     previewLabel.className = "errata-editor-col-label";
-    previewLabel.textContent = "实时渲染预览（Markdown + KaTeX）";
+    previewLabel.textContent = t("reader.errata.previewLabel");
     const katexWarn = document.createElement("div");
     katexWarn.className = "errata-katex-warning";
     katexWarn.hidden = true;
@@ -607,19 +614,19 @@ export class InlineErrataEditorController {
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "errata-btn-ghost";
-    cancelBtn.textContent = "取消";
+    cancelBtn.textContent = t("reader.errata.cancel");
 
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
     saveBtn.className = "errata-btn-primary";
-    saveBtn.textContent = "保存校对";
+    saveBtn.textContent = t("reader.errata.save");
 
     if (target.overlappingErrata.length === 1 && onReverted) {
       const existing = target.overlappingErrata[0];
       const revertBtn = document.createElement("button");
       revertBtn.type = "button";
       revertBtn.className = "errata-btn-danger";
-      revertBtn.textContent = "恢复原 OCR";
+      revertBtn.textContent = t("reader.errata.revertOcr");
       revertBtn.onclick = async () => {
         saveBtn.disabled = cancelBtn.disabled = revertBtn.disabled = true;
         errorEl.hidden = true;
@@ -629,7 +636,7 @@ export class InlineErrataEditorController {
           await onReverted(res);
         } catch (err) {
           errorEl.hidden = false;
-          errorEl.textContent = `恢复失败：${err instanceof Error ? err.message : String(err)}`;
+          errorEl.textContent = t("reader.errata.revertFailed", { reason: err instanceof Error ? err.message : String(err) });
           saveBtn.disabled = cancelBtn.disabled = revertBtn.disabled = false;
         }
       };
@@ -646,7 +653,14 @@ export class InlineErrataEditorController {
     const updatePreviewAndState = () => {
       const val = textarea.value;
       const trimmed = val.trim();
-      previewBox.innerHTML = trimmed ? md.render(val, {}) : '<p class="errata-preview-empty">（正文为空）</p>';
+      if (trimmed) {
+        previewBox.innerHTML = md.render(val, {});
+      } else {
+        const emptyP = document.createElement("p");
+        emptyP.className = "errata-preview-empty";
+        emptyP.textContent = t("reader.errata.previewEmpty");
+        previewBox.replaceChildren(emptyP);
+      }
       previewBox.querySelectorAll("a").forEach((link) => {
         link.removeAttribute("href");
       });
@@ -654,7 +668,7 @@ export class InlineErrataEditorController {
       const katexErrors = previewBox.querySelectorAll(".katex-error");
       if (katexErrors.length > 0) {
         katexWarn.hidden = false;
-        katexWarn.textContent = `检测到 ${katexErrors.length} 处公式语法异常，请核对预览后再保存`;
+        katexWarn.textContent = t("reader.errata.katexError", { count: katexErrors.length });
       } else {
         katexWarn.hidden = true;
         katexWarn.textContent = "";
@@ -667,20 +681,20 @@ export class InlineErrataEditorController {
         noteInput.value.trim();
 
       if (diff.changed) {
-        diffBadge.textContent = `相对原 OCR：+${diff.added} / −${diff.removed} 行`;
+        diffBadge.textContent = t("reader.errata.diffLines", { added: diff.added, removed: diff.removed });
         diffBadge.classList.add("has-changes");
       } else {
-        diffBadge.textContent = "与原 OCR 一致";
+        diffBadge.textContent = t("reader.errata.sameAsOcr");
         diffBadge.classList.remove("has-changes");
       }
 
       if (!trimmed) {
         errorEl.hidden = false;
-        errorEl.textContent = "校对后的正文不能为空。";
+        errorEl.textContent = t("reader.errata.emptyError");
         saveBtn.disabled = true;
       } else if (containsPageMarkerLine(val)) {
         errorEl.hidden = false;
-        errorEl.textContent = "不能包含或伪造 Marker 分页标记行（{N}----------------）。";
+        errorEl.textContent = t("reader.errata.pageMarkerError");
         saveBtn.disabled = true;
       } else {
         errorEl.hidden = true;
@@ -693,7 +707,7 @@ export class InlineErrataEditorController {
       if (saving || saveBtn.disabled) return;
       saving = true;
       saveBtn.disabled = true;
-      saveBtn.textContent = "保存中…";
+      saveBtn.textContent = t("reader.errata.saving");
       errorEl.hidden = true;
       try {
         const liveVerifiedPage = getVerifiedPdfPage?.();
@@ -710,9 +724,9 @@ export class InlineErrataEditorController {
         await onSaved(res);
       } catch (err) {
         saving = false;
-        saveBtn.textContent = "保存校对";
+        saveBtn.textContent = t("reader.errata.save");
         errorEl.hidden = false;
-        errorEl.textContent = `保存失败：${err instanceof Error ? err.message : String(err)}`;
+        errorEl.textContent = t("reader.errata.saveFailed", { reason: err instanceof Error ? err.message : String(err) });
         updatePreviewAndState();
       }
     };

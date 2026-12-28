@@ -15,27 +15,45 @@ import { EDGE_TYPES, NODE_TYPES, type NodeTypeVisual } from "../graph/taxonomy";
 import { graphPalette } from "../graph/theme";
 import { LABEL_HOVER, LABEL_RECESS, LABEL_HOVER_STYLE, LABEL_RECESS_STYLE, refreshLabels, syncNodeLabel } from "../graph/label-hover";
 import { texToPlain, truncatePlain } from "../graph/tex-plain";
-import { t } from "../i18n";
+import { LOCALES, LOCALE_CHANGED, t } from "../i18n";
 import { EP2_TYPE_NOTES } from "../i18n/tutorial-ep2-copy";
 import { getTheme } from "../shell/theme-manager";
 import { inlineMathHtml, markdownHtml } from "./math";
-import { TUTORIAL_EP2_TITLE, buildEpisode2Shots } from "./episode2";
+import { buildEpisode2Shots } from "./episode2";
 import type { TutorialEpisodeId, TutorialProjection } from "./projection";
 import { loadEpisodeProjection, tutorialGraph } from "./projection";
 import type { ShotExtra, TutorialShot } from "./script";
 import { TYPE_NOTES, buildTutorialShots, stripTypePrefix } from "./script";
 
-export const TUTORIAL_TITLE = "教程（一）：两本书讲的是不是同一个东西";
+export const TUTORIAL_TITLE = t("tutorial.ep1.menuTitle");
 
 /** 两条派生虚线：材料 → 从它切出来的那条定义（只标两个“中心”）。 */
 const DERIVED: Record<string, string> = { jia: "jia.u.def", yi: "yi.u.def" };
 
-const SEMANTIC_KIND: Record<string, { name: string; code: string }> = {
-  concept: { name: TYPE_NOTES.concept.name, code: "concept" },
-  declaration: { name: TYPE_NOTES.declaration.name, code: "declaration" },
-  theory: { name: TYPE_NOTES.theory.name, code: "theory" },
-  problem_schema: { name: TYPE_NOTES.problem.name, code: "problem_schema" },
-};
+function semanticKindInfo(kind: string): { name: string; code: string } | undefined {
+  switch (kind) {
+    case "concept": return { name: TYPE_NOTES.concept.name, code: "concept" };
+    case "declaration": return { name: TYPE_NOTES.declaration.name, code: "declaration" };
+    case "theory": return { name: TYPE_NOTES.theory.name, code: "theory" };
+    case "problem_schema": return { name: TYPE_NOTES.problem.name, code: "problem_schema" };
+    default: return undefined;
+  }
+}
+
+function stripDebtPrefix(text: string): string {
+  for (const prefix of [LOCALES["zh-CN"]["tutorial.type.debt.name"], LOCALES.en["tutorial.type.debt.name"]]) {
+    if (text.startsWith(prefix)) {
+      const next = text.charCodeAt(prefix.length);
+      if (next === 0x3a || next === 0xff1a) return text.slice(prefix.length + 1).trimStart();
+    }
+  }
+  return text;
+}
+
+function isFreshLabel(label: string): boolean {
+  return label === LOCALES["zh-CN"]["semantic.study.cat.fresh"]
+    || label === LOCALES.en["semantic.study.cat.fresh"];
+}
 
 export interface TutorialPlayerDeps {
   load?: () => Promise<TutorialProjection>;
@@ -134,6 +152,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text 
 export class TutorialPlayer {
   readonly root: HTMLElement;
   private readonly titleEl: HTMLElement;
+  private readonly switcherEl: HTMLElement;
+  private readonly closeButton: HTMLButtonElement;
   private readonly episodeButtons: Record<TutorialEpisodeId, HTMLButtonElement>;
   private readonly canvas: HTMLElement;
   private readonly card: HTMLElement;
@@ -164,9 +184,9 @@ export class TutorialPlayer {
     this.root.setAttribute("aria-label", t("tutorial.ep1.menuTitle"));
     const header = el("header", "tutorial-header");
     this.titleEl = el("strong", "tutorial-title", t("tutorial.ep1.menuTitle"));
-    const switcher = el("div", "tutorial-episodes");
-    switcher.setAttribute("role", "group");
-    switcher.setAttribute("aria-label", t("tutorial.switcherLabel"));
+    this.switcherEl = el("div", "tutorial-episodes");
+    this.switcherEl.setAttribute("role", "group");
+    this.switcherEl.setAttribute("aria-label", t("tutorial.switcherLabel"));
     const ep1Btn = el("button", "tutorial-episode-btn is-active", t("tutorial.ep1.short"));
     const ep2Btn = el("button", "tutorial-episode-btn", t("tutorial.ep2.short"));
     ep1Btn.type = "button";
@@ -178,20 +198,20 @@ export class TutorialPlayer {
     ep1Btn.addEventListener("click", () => { if (this.episode !== "ep1") void this.open("ep1"); });
     ep2Btn.addEventListener("click", () => { if (this.episode !== "ep2") void this.open("ep2"); });
     this.episodeButtons = { ep1: ep1Btn, ep2: ep2Btn };
-    switcher.append(ep1Btn, ep2Btn);
-    header.append(this.titleEl, switcher);
+    this.switcherEl.append(ep1Btn, ep2Btn);
+    header.append(this.titleEl, this.switcherEl);
     this.provenance = el("span", "tutorial-provenance");
     this.counter = el("span", "tutorial-counter");
-    const close = el("button", "tutorial-close", "关闭教程");
-    close.type = "button";
-    close.addEventListener("click", () => this.close());
-    header.append(this.provenance, this.counter, close);
+    this.closeButton = el("button", "tutorial-close", t("tutorial.player.close"));
+    this.closeButton.type = "button";
+    this.closeButton.addEventListener("click", () => this.close());
+    header.append(this.provenance, this.counter, this.closeButton);
     const stage = el("div", "tutorial-stage");
     const mapWrap = el("div", "tutorial-map-wrap");
     this.canvas = el("div", "tutorial-map");
-    this.canvas.setAttribute("aria-label", "教程地图");
+    this.canvas.setAttribute("aria-label", t("tutorial.player.mapAria"));
     this.legend = el("div", "map-legend tutorial-legend");
-    this.legend.setAttribute("aria-label", "图例");
+    this.legend.setAttribute("aria-label", t("tutorial.player.legendAria"));
     mapWrap.append(this.canvas, this.legend);
     this.card = el("aside", "tutorial-card");
     this.card.setAttribute("aria-live", "polite");
@@ -206,9 +226,9 @@ export class TutorialPlayer {
     this.caption = el("p", "tutorial-caption");
     this.caption.setAttribute("aria-live", "polite");
     const hud = el("footer", "tutorial-hud");
-    this.prevButton = el("button", "tutorial-prev", "‹ 上一步");
-    this.playButton = el("button", "tutorial-play", "暂停");
-    this.nextButton = el("button", "tutorial-next", "下一步 ›");
+    this.prevButton = el("button", "tutorial-prev", t("tutorial.player.prev"));
+    this.playButton = el("button", "tutorial-play", t("tutorial.player.pause"));
+    this.nextButton = el("button", "tutorial-next", t("tutorial.player.next"));
     for (const button of [this.prevButton, this.playButton, this.nextButton]) button.type = "button";
     this.prevButton.addEventListener("click", () => this.go(this.index - 1));
     this.nextButton.addEventListener("click", () => {
@@ -225,7 +245,33 @@ export class TutorialPlayer {
       else if (event.key === "ArrowLeft") this.go(this.index - 1);
     });
     host.append(this.root);
+    window.addEventListener(LOCALE_CHANGED, this.onLocaleChange);
   }
+
+  private readonly onLocaleChange = (): void => {
+    if (!this.root.isConnected) return;
+    const activeTitle = this.episode === "ep2" ? t("tutorial.ep2.menuTitle") : t("tutorial.ep1.menuTitle");
+    this.titleEl.textContent = activeTitle;
+    this.root.setAttribute("aria-label", activeTitle);
+    this.switcherEl.setAttribute("aria-label", t("tutorial.switcherLabel"));
+    this.episodeButtons.ep1.textContent = t("tutorial.ep1.short");
+    this.episodeButtons.ep2.textContent = t("tutorial.ep2.short");
+    this.closeButton.textContent = t("tutorial.player.close");
+    this.canvas.setAttribute("aria-label", t("tutorial.player.mapAria"));
+    this.legend.setAttribute("aria-label", t("tutorial.player.legendAria"));
+    this.prevButton.textContent = t("tutorial.player.prev");
+    this.playButton.textContent = this.playing ? t("tutorial.player.pause") : t("tutorial.player.play");
+    if (!this.isOpen() || !this.projection || this.index < 0) {
+      this.nextButton.textContent = t("tutorial.player.next");
+      return;
+    }
+    const preservedIndex = this.index;
+    const wasPlaying = this.playing;
+    this.shots = this.episode === "ep2" ? buildEpisode2Shots(this.projection) : buildTutorialShots(this.projection);
+    this.mountGraph(this.projection);
+    this.go(Math.min(preservedIndex, this.shots.length - 1));
+    this.setPlaying(wasPlaying);
+  };
 
   private reduced(): boolean {
     return (this.deps.reducedMotion ?? defaultReducedMotion)();
@@ -247,7 +293,7 @@ export class TutorialPlayer {
     const request = ++this.openRequest;
     this.clearTimers();
     this.episode = episode;
-    const activeTitle = episode === "ep2" ? TUTORIAL_EP2_TITLE : t("tutorial.ep1.menuTitle");
+    const activeTitle = episode === "ep2" ? t("tutorial.ep2.menuTitle") : t("tutorial.ep1.menuTitle");
     this.titleEl.textContent = activeTitle;
     this.root.setAttribute("aria-label", activeTitle);
     for (const id of ["ep1", "ep2"] as const) {
@@ -268,7 +314,7 @@ export class TutorialPlayer {
       this.playButton.disabled = true;
       this.nextButton.disabled = true;
       this.card.removeAttribute("data-shot");
-      this.caption.textContent = "正在载入教程…";
+      this.caption.textContent = t("tutorial.player.loading");
       try {
         const loader = episode === "ep1" && this.deps.load
           ? this.deps.load
@@ -286,7 +332,7 @@ export class TutorialPlayer {
         this.legend.replaceChildren();
         this.counter.textContent = "";
         this.provenance.textContent = "";
-        this.caption.textContent = `教程载入失败：${error instanceof Error ? error.message : String(error)}`;
+        this.caption.textContent = t("tutorial.player.loadFailed", { reason: error instanceof Error ? error.message : String(error) });
         return;
       }
       this.projections.set(episode, projection);
@@ -295,8 +341,14 @@ export class TutorialPlayer {
     }
     this.projection = projection;
     this.shots = episode === "ep2" ? buildEpisode2Shots(projection) : buildTutorialShots(projection);
+    this.mountGraph(projection);
+    this.go(0);
+    this.setPlaying(!this.reduced());
+  }
+
+  private mountGraph(projection: TutorialProjection): void {
     this.core?.destroy();
-    this.core = mountCytoscapeGraph(this.canvas, tutorialGraph(this.projection), "semantic", {
+    this.core = mountCytoscapeGraph(this.canvas, tutorialGraph(projection), "semantic", {
       labelHover: { isFull: (node) => node.hasClass(FOCUS) },
     });
     this.decorate(this.core);
@@ -311,8 +363,6 @@ export class TutorialPlayer {
     this.core.autoungrabify(true);
     // 画面上对象少时（前两镜）不要放得太大，节点标签留在画布里。
     this.core.maxZoom(1.4);
-    this.go(0);
-    this.setPlaying(!this.reduced());
   }
 
   private applyTutorialStyles(core: Core): void {
@@ -399,7 +449,7 @@ export class TutorialPlayer {
 
   private setPlaying(playing: boolean): void {
     this.playing = playing;
-    this.playButton.textContent = playing ? "暂停" : "播放";
+    this.playButton.textContent = playing ? t("tutorial.player.pause") : t("tutorial.player.play");
     this.playButton.hidden = this.reduced();
     this.schedule();
   }
@@ -441,7 +491,7 @@ export class TutorialPlayer {
         else if (domainKind === "Debt") type = `${TYPE_NOTES.debt.name} · debt`;
         else if (domainKind === "RepresentationCore") type = `${EP2_TYPE_NOTES.representationCore.name} · representation core`;
         else if (domainKind === "SemanticEntity") {
-          const kind = SEMANTIC_KIND[String(byId.get(node.data("domainId"))?.payload.semantic_kind ?? "")];
+          const kind = semanticKindInfo(String(byId.get(node.data("domainId"))?.payload.semantic_kind ?? ""));
           if (kind) type = `${kind.name} · ${kind.code}`;
         }
         if (!type) {
@@ -454,11 +504,11 @@ export class TutorialPlayer {
           const obligation = byId.get(node.data("domainId"))?.payload.obligation;
           body = typeof obligation === "string"
             ? truncatePlain(texToPlain(obligation), DEBT_FULL_CHARS)
-            : label.replace(/^一笔账：/, "");
+            : stripDebtPrefix(label);
         }
         // 焦点：〔类型〕+ 全名；其他：一行短名（一笔账只写“一笔账”），悬停看全文。
         const compact = domainKind === "Debt" ? TYPE_NOTES.debt.name : truncatePlain(body, COMPACT_CHARS);
-        node.data({ fullLabel: `〔${type}〕\n${body}`, compactLabel: compact, label: compact });
+        node.data({ fullLabel: t("tutorial.player.nodeFullLabel", { type, body }), compactLabel: compact, label: compact });
       });
       core.edges(".alignment-edge").forEach((edge) => {
         if (edge.data("domainKind") === "RepresentationBinding") {
@@ -477,7 +527,7 @@ export class TutorialPlayer {
         if (!source || !target) continue;
         core.add({
           group: "edges", classes: "tutorial-derived-edge",
-          data: { id: `derived~${artifact}`, source: source.id(), target: target.id(), label: "派生", relationId: `derived:${artifact}` },
+          data: { id: `derived~${artifact}`, source: source.id(), target: target.id(), label: t("tutorial.player.derivedEdge"), relationId: `derived:${artifact}` },
         });
       }
     });
@@ -514,7 +564,7 @@ export class TutorialPlayer {
     this.prevButton.disabled = index === 0;
     this.playButton.disabled = false;
     this.nextButton.disabled = false;
-    this.nextButton.textContent = index === this.shots.length - 1 ? "结束 ›" : "下一步 ›";
+    this.nextButton.textContent = index === this.shots.length - 1 ? t("tutorial.player.finish") : t("tutorial.player.next");
     this.schedule();
   }
 
@@ -630,9 +680,9 @@ export class TutorialPlayer {
     node("markdown", TYPE_NOTES.material.name);
     node("semantic_unit", TYPE_NOTES.unit.name);
     const shared = ["concept", "declaration", "problem_schema"].filter((kind) => sharedKinds.has(kind))
-      .map((kind) => `${SEMANTIC_KIND[kind].name} ${kind}`);
+      .map((kind) => `${semanticKindInfo(kind)!.name} ${kind}`);
     if (nodeTypes.has("shared_entity") && shared.length) {
-      items.push(this.legendItem(this.nodeSwatch(NODE_TYPES.shared_entity), `共享对象：${shared.join(" · ")}`));
+      items.push(this.legendItem(this.nodeSwatch(NODE_TYPES.shared_entity), t("tutorial.player.legendShared", { items: shared.join(" · ") })));
     }
     node("shared_theory", `${TYPE_NOTES.theory.name} theory`);
     node("representation_core", t("tutorial.legend.representationCore"));
@@ -644,12 +694,12 @@ export class TutorialPlayer {
     };
     const has = (name: string) => (classes: string[]) => classes.includes(name);
     const derivedSwatch = getTheme() === "parchment" ? "#2a7a7c" : "#7fc5c6";
-    edge(has("tutorial-derived-edge"), derivedSwatch, true, "派生（虚线：来自哪份材料）");
-    edge((classes) => classes.includes("semantic-edge") && !special.some((name) => classes.includes(name)), EDGE_TYPES.relation.color, false, "书内关系（箭头表示方向）");
-    edge((classes) => classes.includes("alignment-edge") && !classes.includes("tutorial-binding-edge"), EDGE_TYPES.alignment.color, false, "对齐线 alignment（线上：关系类型 · 白话）");
+    edge(has("tutorial-derived-edge"), derivedSwatch, true, t("tutorial.player.legendDerived"));
+    edge((classes) => classes.includes("semantic-edge") && !special.some((name) => classes.includes(name)), EDGE_TYPES.relation.color, false, t("tutorial.player.legendRelation"));
+    edge((classes) => classes.includes("alignment-edge") && !classes.includes("tutorial-binding-edge"), EDGE_TYPES.alignment.color, false, t("tutorial.player.legendAlignment"));
     edge(has("tutorial-binding-edge"), "var(--ms-candidate)", true, t("tutorial.legend.representationBinding"));
-    edge(has("semantic-link-edge"), EDGE_TYPES.relation.color, true, "属于理论 / 约定适用于");
-    edge(has("debt-edge"), EDGE_TYPES.debt.color, true, "挂账");
+    edge(has("semantic-link-edge"), EDGE_TYPES.relation.color, true, t("tutorial.player.legendSemanticLink"));
+    edge(has("debt-edge"), EDGE_TYPES.debt.color, true, t("tutorial.player.legendDebt"));
     if (shot?.legendNote) {
       const note = el("span", "tutorial-legend-note");
       note.textContent = shot.legendNote;
@@ -685,8 +735,12 @@ export class TutorialPlayer {
   }
 
   private renderShot(shot: TutorialShot): void {
-    this.counter.textContent = `第 ${this.index + 1} / ${this.shots.length} 镜 · ${shot.title}`;
-    this.provenance.textContent = `数据：${shot.provenance.join(" + ")}`;
+    this.counter.textContent = t("tutorial.player.counter", {
+      current: this.index + 1,
+      total: this.shots.length,
+      title: shot.title,
+    });
+    this.provenance.textContent = t("tutorial.player.provenance", { items: shot.provenance.join(" + ") });
     this.caption.innerHTML = inlineMathHtml(shot.narration);
     this.card.replaceChildren();
     this.card.dataset.shot = shot.id;
@@ -700,12 +754,12 @@ export class TutorialPlayer {
     if (shot.extra) this.card.append(this.renderExtra(shot.extra));
     for (const tag of shot.tags ?? []) {
       const box = el("div", "tutorial-tag-intro");
-      box.append(el("span", `tutorial-learning-label${tag.tag === "新的" ? " is-new" : ""}`, tag.tag), this.html("p", "", inlineMathHtml(tag.text)));
+      box.append(el("span", `tutorial-learning-label${isFreshLabel(tag.tag) ? " is-new" : ""}`, tag.tag), this.html("p", "", inlineMathHtml(tag.text)));
       this.card.append(box);
     }
     if (shot.types.length) {
       const section = el("section", "tutorial-types");
-      section.append(el("h4", "", "这一镜出现的类型"));
+      section.append(el("h4", "", t("tutorial.player.typesHeading")));
       const dl = el("dl");
       for (const type of shot.types) {
         const dt = el("dt");
@@ -754,7 +808,7 @@ export class TutorialPlayer {
         const formulas = el("div", "tutorial-formulas");
         for (const formula of extra.formulas) {
           const row = el("div", "tutorial-formula");
-          row.append(this.html("span", "tutorial-formula-book", inlineMathHtml(`${formula.book}（${formula.range}）`)),
+          row.append(this.html("span", "tutorial-formula-book", inlineMathHtml(`${formula.book}${t("semantic.feedback.detailParen", { detail: formula.range })}`)),
             this.html("span", "tutorial-formula-tex", inlineMathHtml(`$${formula.tex}$`)));
           formulas.append(row);
         }
@@ -787,16 +841,16 @@ export class TutorialPlayer {
         const v1 = el("div", "tutorial-revision-step is-v1");
         v1.append(el("span", "tutorial-revision-version", "v1"), el("code", "", extra.v1.relation), el("span", "", ` · ${extra.v1.plain}`), el("p", "", extra.v1.note));
         const feedback = el("div", "tutorial-revision-step is-feedback");
-        const button = el("button", "secondary-button tutorial-feedback-demo", "反馈给 agent");
+        const button = el("button", "secondary-button tutorial-feedback-demo", t("semantic.feedback.button"));
         button.type = "button";
         button.disabled = true;
-        button.title = "教程里只演示，不会真的发送";
-        feedback.append(button, el("p", "", `「${extra.feedback}」`));
+        button.title = t("tutorial.player.feedbackDemoTitle");
+        feedback.append(button, el("p", "", t("tutorial.player.feedbackQuote", { text: extra.feedback })));
         const v2 = el("div", "tutorial-revision-step is-v2");
         v2.append(el("span", "tutorial-revision-version", "v2"), el("code", "", extra.v2.relation), el("span", "", ` · ${extra.v2.plain}`),
-          this.html("p", "", inlineMathHtml(`对不上的部分：${extra.v2.lost}`)), el("p", "tutorial-revision-note", extra.v2.note));
+          this.html("p", "", inlineMathHtml(t("tutorial.player.revisionLost", { text: extra.v2.lost }))), el("p", "tutorial-revision-note", extra.v2.note));
         wrap.append(v1, el("span", "tutorial-revision-arrow", "↓"), feedback, el("span", "tutorial-revision-arrow", "↓"), v2,
-          this.html("p", "tutorial-extra-note", inlineMathHtml(`为什么改：${extra.why}`)));
+          this.html("p", "tutorial-extra-note", inlineMathHtml(t("tutorial.player.revisionWhy", { text: extra.why }))));
         return wrap;
       }
       case "accept": {
@@ -804,7 +858,7 @@ export class TutorialPlayer {
         const button = el("button", "primary-button tutorial-accept-demo", extra.button);
         button.type = "button";
         button.disabled = true;
-        button.title = "教程里只演示，不会写入地图";
+        button.title = t("tutorial.player.acceptDemoTitle");
         wrap.append(button, el("p", "tutorial-banner", extra.banner), el("span", "tutorial-badge", extra.badge));
         const ul = el("ul", "tutorial-trust-axes");
         for (const axis of extra.axes) ul.append(el("li", "", axis));
@@ -825,7 +879,7 @@ export class TutorialPlayer {
         const ul = el("ul", "tutorial-learning-units");
         for (const unit of extra.units) {
           const li = el("li");
-          li.append(el("span", `tutorial-learning-label${unit.label === "新的" ? " is-new" : ""}`, unit.label), el("span", "", ` ${unit.title}`));
+          li.append(el("span", `tutorial-learning-label${isFreshLabel(unit.label) ? " is-new" : ""}`, unit.label), el("span", "", ` ${unit.title}`));
           if (unit.detail) li.append(el("small", "", ` · ${unit.detail}`));
           if (unit.note) li.append(el("small", "tutorial-learning-note", ` · ${unit.note}`));
           bind(li, unit.focus);
@@ -834,7 +888,7 @@ export class TutorialPlayer {
         wrap.append(ul);
         for (const convention of extra.conventions) {
           const row = el("p", "tutorial-learning-convention");
-          row.append(el("span", "tutorial-learning-label is-convention", "新约定"), this.html("span", "", ` ${inlineMathHtml(convention.text)}`));
+          row.append(el("span", "tutorial-learning-label is-convention", t("semantic.study.newConv")), this.html("span", "", ` ${inlineMathHtml(convention.text)}`));
           bind(row, convention.focus);
           wrap.append(row);
         }

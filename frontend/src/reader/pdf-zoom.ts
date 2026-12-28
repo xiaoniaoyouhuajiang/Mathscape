@@ -3,6 +3,8 @@
  * (fit width, fit page or a fixed scale), resolves it to a PDF.js scale for
  * the current page and viewport, and remembers it per document.
  */
+import { t } from "../i18n";
+
 export type PdfZoomMode = { kind: "fit-width" } | { kind: "fit-page" } | { kind: "scale"; value: number };
 
 export const PDF_ZOOM_MIN = 0.25;
@@ -51,8 +53,8 @@ export function anchoredScroll(scroll: number, anchor: number, before: number, a
 
 export function zoomLabel(mode: PdfZoomMode, scale: number): string {
   const percent = Math.round(scale * 100) + "%";
-  if (mode.kind === "fit-width") return `适合宽度（${percent}）`;
-  if (mode.kind === "fit-page") return `适合页面（${percent}）`;
+  if (mode.kind === "fit-width") return t("reader.pdf.zoomFitWidth", { percent });
+  if (mode.kind === "fit-page") return t("reader.pdf.zoomFitPage", { percent });
   return percent;
 }
 
