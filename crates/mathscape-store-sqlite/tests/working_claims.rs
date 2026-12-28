@@ -255,8 +255,11 @@ fn c2_migration_v38_to_v39_claim_promotion_and_async_review_loop() {
     Connection::open(&db_path)
         .unwrap()
         .execute_batch(
-            "DROP TABLE map_object_review_states;
-             DELETE FROM schema_migrations WHERE version = 39;
+            "DROP TABLE study_asset_writes;
+             DROP TABLE study_asset_links;
+             DROP TABLE study_assets;
+             DROP TABLE map_object_review_states;
+             DELETE FROM schema_migrations WHERE version >= 39;
              PRAGMA user_version = 38;",
         )
         .unwrap();

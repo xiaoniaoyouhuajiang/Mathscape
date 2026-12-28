@@ -93,6 +93,12 @@ import {
 } from "./layout";
 import { dialogueRows } from "./steps";
 import { closePiLab } from "./pi-lab";
+import type { StoredMathScene } from "./scene-card";
+import {
+  locateExcerptUtf8Range,
+  type FocusedInquiryContext,
+} from "../study-assets/api";
+import { openPromoteStudyAssetDialog } from "../study-assets/attach-dialog";
 import type { StoredMathSketch } from "./sketch-card";
 import { createSandboxSideAskController } from "./side-ask-client";
 import { openProposalReview, reviewBeforeLeaving } from "../review/change-sets";
@@ -495,6 +501,18 @@ export class SandboxDialogueDock {
         this.syncInquiryFocus();
       }
       if (detail?.tab) this.setTab(detail.tab);
+      if (detail?.openThreads && this.activeTab === "dialogue") {
+        this.threadList.open();
+      }
+    });
+    eventBus.on("jump-to-dialogue-round", (detail) => {
+      void this.jumpToRound(detail.threadId, detail.roundId, {
+        sessionId: detail.sessionId ?? undefined,
+        sourceStatus: detail.sourceStatus,
+      });
+    });
+    eventBus.on("insert-study-asset-into-receipt", (detail) => {
+      void this.handleInsertStudyAssetIntoReceipt(detail);
     });
     this.root = el("aside", "sandbox-dock");
     this.root.hidden = true;
@@ -703,6 +721,9 @@ export class SandboxDialogueDock {
       onReplay: (drafts, resolve) => this.replay(drafts, resolve),
       onRequestSketchFix: (sketch, errorText) => this.insertSketchFixPrompt(sketch, errorText),
       onQuoteExcerpt: (excerpt) => this.insertQuotedFollowUp(excerpt),
+      onExcerptMessage: (excerpt, fullText, roundId) => this.openExcerptDialog(excerpt, fullText, roundId),
+      onPinSketch: (sketch, roundId) => this.openVisualPinDialog("sketch", sketch.sketch_id, sketch.spec.title, sketch.spec.summary, roundId),
+      onPinScene: (scene, roundId) => this.openVisualPinDialog("math_scene", scene.scene_id, scene.spec.title, scene.spec.subtitle ?? scene.spec.title, roundId),
       onRetryPrompt: (prompt) => void this.retryPromptAsNewRound(prompt),
       onEditResend: (prompt) => this.loadPromptIntoComposer(prompt),
       onLayoutCommit: () => this.onLogLayoutChange(),
@@ -727,6 +748,7 @@ export class SandboxDialogueDock {
       onSendCombined: (prompt) => this.sendOrQueuePrompt(prompt),
       onJumpMessage: (key) => this.navigator.jumpToMessage(key),
       onQuoteSingle: (excerpt) => this.insertQuotedFollowUp(excerpt),
+      onExcerptSelection: (excerpt, messageKey) => this.openSelectionExcerptDialog(excerpt, messageKey),
       onToast: (message, tone) => this.toast(message, tone ?? "success"),
     });
 
@@ -2293,10 +2315,60 @@ export class SandboxDialogueDock {
     return this.sessionId;
   }
 
-  /** Jump from a receipt's listener feedback directly back to its dialogue round. */
-  jumpToRound(threadId: string | null | undefined, roundId: string): void {
+  /** Currently focused (or expanded) inquiry context for floating reference shelf quick-pinning. */
+  getFocusedInquiryContext(): FocusedInquiryContext | null {
+    return this.inquiries.focusedInquiryContext();
+  }
+
+  private async handleInsertStudyAssetIntoReceipt(detail: {
+    text: string;
+    assetId?: string | null;
+    title?: string;
+    inquiryId?: string | null;
+    isSelection?: boolean;
+  }): Promise<void> {
+    if (!this.sessionId && this.pinnedSessionId) {
+      const opened = await this.open(this.pinnedSessionId);
+      if (!opened) return;
+    }
+    if (!this.sessionId) {
+      this.toast(t("studyAssets.toast.noInquiryForReceipt"), "error");
+      return;
+    }
+    const inserted = await this.inquiries.insertStudyAssetIntoReceipt(detail);
+    if (!inserted) return;
+    if (this.root.hidden) {
+      this.floatHandle.hidden = true;
+      this.root.hidden = false;
+      this.root.classList.remove("is-collapsed");
+      this.syncControls();
+      this.applyGeometry();
+    }
+    if (this.activeTab !== "inquiries") {
+      this.setTab("inquiries");
+    }
+    this.inquiries.focusReceiptBody();
+  }
+
+  /** Jump from a receipt, Ink reference, or Map Inspector card directly back to a dialogue round (supports cross-session opening). */
+  async jumpToRound(
+    threadId: string | null | undefined,
+    roundId: string,
+    options?: { sessionId?: string; sourceStatus?: "available" | "changed" | "missing" },
+  ): Promise<void> {
     const targetRound = roundId.trim();
     if (!targetRound) return;
+    if (options?.sourceStatus === "missing") {
+      this.toast(t("studyAssets.toast.jumpMissing"), "error");
+      return;
+    }
+    const targetSession = options?.sessionId?.trim() || null;
+    if (targetSession && targetSession !== this.sessionId) {
+      const opened = await this.open(targetSession);
+      if (!opened) return;
+    } else if (this.root.hidden) {
+      this.expandFromFloat();
+    }
     let resolvedThread = threadId?.trim() || null;
     if (!resolvedThread || !this.threads.some((item) => item.thread_id === resolvedThread)) {
       const fromTranscript = this.transcript.find((entry) => entry.round_id === targetRound)?.thread_id;
@@ -2312,15 +2384,82 @@ export class SandboxDialogueDock {
       const selector = `[data-round-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetRound) : targetRound.replace(/"/g, '\\"')}"]`;
       const target = this.log.querySelector<HTMLElement>(selector);
       if (!target) {
-        this.toast(t("inquiry.receipt.jumpNotFound"), "error");
+        this.toast(
+          options?.sessionId ? t("studyAssets.toast.jumpMissing") : t("inquiry.receipt.jumpNotFound"),
+          "error",
+        );
         return;
       }
       this.scrollSteady.pause();
       target.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (options?.sourceStatus === "changed") {
+        this.toast(t("studyAssets.toast.jumpChanged"), "success");
+        return;
+      }
       target.classList.remove("is-jump-highlight");
       void target.offsetWidth;
       target.classList.add("is-jump-highlight");
       window.setTimeout(() => target.classList.remove("is-jump-highlight"), 2200);
+    });
+  }
+
+  private openSelectionExcerptDialog(excerpt: string, messageKey?: string): void {
+    const row = messageKey
+      ? this.log.querySelector<HTMLElement>(`[data-message-key="${CSS.escape(messageKey)}"]`)
+      : null;
+    const roundId = row?.dataset.roundId || undefined;
+    const entry = roundId
+      ? this.transcript.find((item) => item.round_id === roundId && item.role === "agent")
+      : undefined;
+    this.openExcerptDialog(excerpt, entry?.text ?? excerpt, roundId);
+  }
+
+  private openExcerptDialog(excerpt: string, fullText: string, roundId?: string): void {
+    const clean = excerpt.trim();
+    if (!clean) return;
+    const range = locateExcerptUtf8Range(fullText, clean);
+    const dialogueSource =
+      this.sessionId && roundId
+        ? {
+            session_id: this.sessionId,
+            thread_id: this.viewThreadId,
+            round_id: roundId,
+            speaker: "agent",
+            byte_start: range?.byteStart ?? null,
+            byte_end: range?.byteEnd ?? null,
+          }
+        : null;
+    openPromoteStudyAssetDialog({
+      kind: "dialogue_excerpt",
+      markdownCopy: clean,
+      dialogueSource,
+      onToast: (message, tone) => this.toast(message, tone ?? "success"),
+    });
+  }
+
+  private openVisualPinDialog(
+    kind: "sketch" | "math_scene",
+    externalRefId: string,
+    title: string,
+    summary: string,
+    roundId?: string,
+  ): void {
+    const dialogueSource =
+      this.sessionId && roundId
+        ? {
+            session_id: this.sessionId,
+            thread_id: this.viewThreadId,
+            round_id: roundId,
+            speaker: "agent",
+          }
+        : null;
+    openPromoteStudyAssetDialog({
+      kind,
+      externalRefId,
+      initialTitle: title,
+      initialSummary: summary,
+      dialogueSource,
+      onToast: (message, tone) => this.toast(message, tone ?? "success"),
     });
   }
 

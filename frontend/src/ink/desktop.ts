@@ -68,6 +68,14 @@ import { eventBus } from "../core/events";
 import type { InkSelection } from "./persistence";
 import { errorCode, safeInvoke } from "../core/ipc";
 import {
+  listHostStudyAssets,
+  type ActiveInkAttachContext,
+  type ResolvedStudyAssetLink,
+  type StudyAssetWorldBbox,
+} from "../study-assets/api";
+import { renderStudyAssetCard } from "../study-assets/asset-card";
+import { openAttachLibraryAssetDialog } from "../study-assets/attach-dialog";
+import {
   INK_LINK_ROLES,
   exportInkUnsavedWriting,
   exportInkFile,
@@ -223,6 +231,10 @@ export class DesktopInkWorkspace {
   private noteLinks: InkNoteLink[] = [];
   private anchoredInquiries: InquiryView[] = [];
   private linksRevision = 0;
+  private studyAssets: ResolvedStudyAssetLink[] = [];
+  private studyAssetsRevision = 0;
+  private studyAssetsOpen = false;
+  private studyAssetsFilterPageOnly = false;
   private tabletOnlineCount = 0;
   private lanPresenceTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -245,6 +257,7 @@ export class DesktopInkWorkspace {
       // Block-level Markdown errata updates projected link labels & excerpts live.
       eventBus.on("markdown-errata-changed", () => void this.refreshLinks());
       eventBus.on("inquiries-changed", () => void this.refreshLinks());
+      eventBus.on("study-assets-changed", () => void this.refreshStudyAssets());
       this.outbox = await InkOutbox.openDefault();
       if (!this.outbox.persistent) this.status("本地恢复队列不可用；当前窗口关闭前请保持应用运行。", true);
     }
@@ -332,6 +345,42 @@ export class DesktopInkWorkspace {
   /** N3c: document currently shown in the 手稿 pane (if any). */
   currentDocumentId(): string | undefined { return this.documentState?.document_id; }
 
+  activeAttachContext(): ActiveInkAttachContext | null {
+    const doc = this.documentState;
+    if (!doc || this.trashedView || this.currentSnapshot) return null;
+    const pageId = this.currentPage || doc.pages[0]?.id || "";
+    if (!pageId) return null;
+    const strokeIds = [...(this.board?.selectedIds() ?? this.selectedStrokeIds)];
+    let selectionBbox: StudyAssetWorldBbox | null = null;
+    if (strokeIds.length > 0) {
+      const wanted = new Set(strokeIds);
+      const visible = projectInk(doc).visible.filter(
+        s => s.page_id === pageId && wanted.has(s.id),
+      );
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const stroke of visible) {
+        for (const pt of stroke.points) {
+          if (pt.x < minX) minX = pt.x;
+          if (pt.y < minY) minY = pt.y;
+          if (pt.x > maxX) maxX = pt.x;
+          if (pt.y > maxY) maxY = pt.y;
+        }
+      }
+      if (Number.isFinite(minX)) {
+        selectionBbox = { min_x: minX, min_y: minY, max_x: maxX, max_y: maxY };
+      }
+    }
+    return {
+      documentId: doc.document_id,
+      title: this.note?.title ?? doc.title,
+      pages: doc.pages.map((p, index) => ({ id: p.id, index })),
+      currentPageId: pageId,
+      headSeq: this.confirmedHeads.get(doc.document_id) ?? doc.operations.length,
+      selectedStrokeIds: strokeIds,
+      selectionBbox,
+    };
+  }
+
   /** N3c: active primary link of the open note, if any. */
   primaryLink(): InkNoteLink | undefined {
     return this.noteLinks.find(link => link.is_primary && link.state === "active");
@@ -381,18 +430,31 @@ export class DesktopInkWorkspace {
   }
 
   private render(): void {
+    const studyAssetsNav =
+      `<button id="ink-study-assets-toggle" class="secondary-button" type="button" aria-expanded="false" aria-controls="ink-study-assets-drawer">${t("studyAssets.ink.drawerToggle")}</button>`
+      + `<button id="ink-open-pi-dock" class="secondary-button" type="button" title="${t("studyAssets.action.openPiTitle")}">${t("studyAssets.ink.openPiShort")}</button>`;
     this.host.innerHTML = [
       '<div class="ink-desktop-shell">',
-      '<header class="ink-desktop-header"><div class="ink-document-heading"><span class="eyebrow">手写</span><h2 id="ink-document-heading">未打开手稿</h2><div class="ink-state-row"><span id="ink-mode-badge" class="ink-state-badge">未打开</span><span id="ink-editability-badge" class="ink-state-badge">—</span><span id="ink-save-badge" class="ink-state-badge">正在加载</span></div></div><nav class="ink-document-nav" aria-label="手稿导航"><button id="ink-split-toggle" class="secondary-button" type="button" aria-pressed="false" title="左侧阅读原文，右侧手稿">并排阅读</button><button id="ink-close" class="secondary-button" type="button">返回地图</button></nav>',
+      `<header class="ink-desktop-header"><div class="ink-document-heading"><span class="eyebrow">手写</span><h2 id="ink-document-heading">未打开手稿</h2><div class="ink-state-row"><span id="ink-mode-badge" class="ink-state-badge">未打开</span><span id="ink-editability-badge" class="ink-state-badge">—</span><span id="ink-save-badge" class="ink-state-badge">正在加载</span></div></div><nav class="ink-document-nav" aria-label="手稿导航">${studyAssetsNav}<button id="ink-split-toggle" class="secondary-button" type="button" aria-pressed="false" title="左侧阅读原文，右侧手稿">并排阅读</button><button id="ink-close" class="secondary-button" type="button">返回地图</button></nav>`,
       '<div id="ink-undo-bar" class="ink-undo-bar" role="status" hidden><span id="ink-undo-text"></span><button id="ink-undo-trash" class="secondary-button" type="button">撤销</button></div><div class="ink-desktop-actions"><div class="ink-command-group" role="group" aria-label="手稿管理"><button id="ink-list-toggle" class="secondary-button" type="button" aria-expanded="true" aria-controls="ink-session-panel" title="收起或展开手稿列表（最近手稿、回收站、历史快照）">手稿列表</button><button id="ink-new-document-compact" class="secondary-button" type="button" title="新建手稿" hidden>＋ 新建</button></div><div class="ink-command-group" role="group" aria-label="保存"><button id="ink-save-now" class="secondary-button" type="button">立即保存</button><button id="ink-snapshot" class="secondary-button" type="button">保存快照</button><button id="ink-continue-current" class="secondary-button" type="button" hidden>继续编辑当前手稿</button></div><div class="ink-command-group" role="group" aria-label="平板连接"><button id="ink-lan" class="secondary-button" type="button">平板书写</button><button id="ink-push-tablet" class="secondary-button" type="button" title="把这份手稿推送到已连接的平板">推送到平板</button></div><span id="ink-persistence-status" class="ink-persistence-status">正在加载本地手稿…</span></div></header>',
       '<div class="ink-desktop-body"><aside id="ink-session-panel" class="ink-session-panel" aria-label="手稿列表"><div class="ink-session-heading"><strong>手稿</strong><button id="ink-new-document" class="secondary-button" type="button">新建</button></div><div class="ink-session-tabs" role="tablist" aria-label="手稿列表"><button id="ink-tab-active" role="tab" type="button" aria-selected="true">最近手稿</button><button id="ink-tab-trash" role="tab" type="button" aria-selected="false">回收站</button></div><div class="ink-session-tools"><button id="ink-import-recovery" class="secondary-button" type="button">导入恢复草稿</button><button id="ink-clean-blank" class="secondary-button" type="button">清理空白稿</button></div><div id="ink-session-list" class="ink-session-list"><p>正在读取…</p></div><div class="ink-snapshot-heading"><strong>历史快照</strong></div><div id="ink-snapshot-list" class="ink-session-list"><p>请选择手稿。</p></div></aside>',
       '<main class="ink-desktop-main"><nav class="ink-desktop-toolbar" aria-label="手稿工具"><div class="ink-tool-buttons"><div class="ink-tool-group" role="group" aria-label="书写与选择">',
       '<button id="desktop-ink-pen" class="is-active" type="button" title="笔（P）">笔</button><button id="desktop-ink-erase" type="button" title="整笔擦除（E）">整笔擦除</button><button id="desktop-ink-partial_erase" type="button" title="局部擦除（Shift+E）">局部擦除</button><button id="desktop-ink-select" type="button" title="套索选择（L）；Esc 取消选择">套索选择</button><button id="desktop-ink-pan" type="button" aria-pressed="false" title="手形工具（H）：拖动平移视图，不改动笔迹（也可按住空格临时平移）">平移</button></div><div class="ink-tool-group" role="group" aria-label="编辑历史"><button id="desktop-ink-undo" type="button" disabled title="撤销（Ctrl/⌘+Z）">撤销</button><button id="desktop-ink-redo" type="button" disabled title="重做（Ctrl/⌘+Shift+Z 或 Ctrl+Y）">重做</button>',
       '</div></div><div class="ink-brush-controls"><span id="desktop-ink-palette-host"></span><label title="之后创建的笔迹使用此笔宽">笔宽<input id="desktop-ink-width" type="range" min="1" max="16" step="0.5" value="4" aria-label="笔迹宽度"><output id="desktop-ink-width-value">4</output></label><label class="ink-check-control"><input id="desktop-ink-finger" type="checkbox">手指书写</label></div><div class="ink-page-controls"><label id="desktop-ink-follow-label" hidden><input id="desktop-ink-follow-pad" type="checkbox" checked>跟随平板页</label><select id="desktop-ink-page" aria-label="手稿页面"></select><button id="desktop-ink-add-page" class="secondary-button" type="button">新增页面</button><button id="desktop-ink-zoom-out" class="secondary-button" type="button" aria-label="缩小" title="缩小（Ctrl/⌘+−）">−</button><button id="desktop-ink-fit" class="secondary-button" type="button" title="整页（Ctrl/⌘+0）">整页</button><button id="desktop-ink-zoom-in" class="secondary-button" type="button" aria-label="放大" title="放大（Ctrl/⌘+＋）">＋</button></div></nav>',
-      '<div id="ink-trash-banner" class="ink-trash-banner" role="status" hidden><span>这份手稿在回收站中，只能查看和导出。</span><button id="ink-trash-restore" class="secondary-button" type="button">恢复手稿</button></div><div id="ink-link-bar" class="ink-link-bar" aria-label="手稿关联" hidden></div><div id="desktop-ink-evidence" hidden></div><div id="ink-empty-state" class="ink-empty-state" hidden><p>还没有打开的手稿。</p><button id="ink-empty-create" class="secondary-button" type="button">新建手稿</button></div><div id="desktop-ink-board" class="ink-desktop-board" aria-label="手稿画板"></div><footer class="ink-desktop-footer"><input id="desktop-ink-title" class="ink-desktop-title" maxlength="'+INK_TITLE_MAX+'" value="" placeholder="留空恢复自动标题" aria-label="手稿标题" title="点击改名；回车保存，Esc 取消" readonly><span id="desktop-ink-status">请选择一个手稿或新建手稿。</span><span id="desktop-ink-summary">—</span><div class="ink-export-actions"><button id="desktop-ink-export-json" class="secondary-button" type="button">导出 Ink JSON</button><button id="desktop-ink-export-png" class="secondary-button" type="button">导出 PNG</button></div></footer></main></div><section id="ink-lan-panel" hidden></section><div id="ink-dialog" class="ink-dialog" role="dialog" aria-modal="true" aria-labelledby="ink-dialog-text" hidden><div class="ink-dialog-box"><p id="ink-dialog-text"></p><div id="ink-dialog-extra" class="ink-dialog-extra"></div><div id="ink-dialog-actions" class="ink-dialog-actions"></div></div></div></div>',
+      '<div id="ink-trash-banner" class="ink-trash-banner" role="status" hidden><span>这份手稿在回收站中，只能查看和导出。</span><button id="ink-trash-restore" class="secondary-button" type="button">恢复手稿</button></div><div id="ink-link-bar" class="ink-link-bar" aria-label="手稿关联" hidden></div><div id="desktop-ink-evidence" hidden></div><div id="ink-empty-state" class="ink-empty-state" hidden><p>还没有打开的手稿。</p><button id="ink-empty-create" class="secondary-button" type="button">新建手稿</button></div><div id="desktop-ink-board" class="ink-desktop-board" aria-label="手稿画板"></div><footer class="ink-desktop-footer"><input id="desktop-ink-title" class="ink-desktop-title" maxlength="'+INK_TITLE_MAX+'" value="" placeholder="留空恢复自动标题" aria-label="手稿标题" title="点击改名；回车保存，Esc 取消" readonly><span id="desktop-ink-status">请选择一个手稿或新建手稿。</span><span id="desktop-ink-summary">—</span><div class="ink-export-actions"><button id="desktop-ink-export-json" class="secondary-button" type="button">导出 Ink JSON</button><button id="desktop-ink-export-png" class="secondary-button" type="button">导出 PNG</button></div></footer></main>'
+        + `<aside id="ink-study-assets-drawer" class="ink-study-assets-drawer" aria-label="${t("studyAssets.ink.drawerAria")}" hidden></aside>`
+        + '</div><section id="ink-lan-panel" hidden></section><div id="ink-dialog" class="ink-dialog" role="dialog" aria-modal="true" aria-labelledby="ink-dialog-text" hidden><div class="ink-dialog-box"><p id="ink-dialog-text"></p><div id="ink-dialog-extra" class="ink-dialog-extra"></div><div id="ink-dialog-actions" class="ink-dialog-actions"></div></div></div></div>',
     ].join("");
     this.onFooterMount?.(element(this.host, ".ink-desktop-footer"));
     element<HTMLButtonElement>(this.host, "#ink-close").addEventListener("click", () => void this.close());
+    element<HTMLButtonElement>(this.host, "#ink-study-assets-toggle").addEventListener("click", () => {
+      this.studyAssetsOpen = !this.studyAssetsOpen;
+      this.renderStudyAssetsDrawer();
+      if (this.studyAssetsOpen) void this.refreshStudyAssets();
+    });
+    element<HTMLButtonElement>(this.host, "#ink-open-pi-dock").addEventListener("click", () => {
+      eventBus.emit("reopen-sandbox-dialogue", { tab: "dialogue" });
+    });
     const splitBtn = element<HTMLButtonElement>(this.host, "#ink-split-toggle");
     if (this.listMode === "split") {
       splitBtn.setAttribute("aria-pressed", "true");
@@ -437,6 +499,7 @@ export class DesktopInkWorkspace {
       this.board?.setSelection([]);
       this.board?.fit();
       this.renderSummary();
+      if (this.studyAssetsOpen && this.studyAssetsFilterPageOnly) this.renderStudyAssetsDrawer();
     });
     element<HTMLInputElement>(this.host,"#desktop-ink-follow-pad").onchange=event=>{this.followPadPage=(event.target as HTMLInputElement).checked;};
     // N3.0: shared presets + custom colour; the desktop remembers its own choice.
@@ -658,7 +721,10 @@ export class DesktopInkWorkspace {
     this.noteLinks = [];
     this.anchoredInquiries = [];
     this.linksRevision++;
+    this.studyAssets = [];
+    this.studyAssetsRevision++;
     this.renderLinks();
+    this.renderStudyAssetsDrawer();
     this.renderEmpty();
   }
 
@@ -687,6 +753,158 @@ export class DesktopInkWorkspace {
         inq.anchors.some(a => a.kind === "ink_note" && a.document_id === documentId))
       : [];
     this.renderLinks();
+    void this.refreshStudyAssets();
+  }
+
+  private async refreshStudyAssets(): Promise<void> {
+    const documentId = this.documentState?.document_id;
+    const rev = ++this.studyAssetsRevision;
+    if (!documentId || this.currentSnapshot) {
+      this.studyAssets = [];
+      this.renderStudyAssetsDrawer();
+      return;
+    }
+    try {
+      const items = await listHostStudyAssets("ink_note", documentId);
+      if (rev !== this.studyAssetsRevision || this.documentState?.document_id !== documentId) return;
+      this.studyAssets = items;
+    } catch {
+      if (rev !== this.studyAssetsRevision) return;
+      this.studyAssets = [];
+    }
+    this.renderStudyAssetsDrawer();
+  }
+
+  private locateStudyAssetSelection(item: ResolvedStudyAssetLink): void {
+    const doc = this.documentState;
+    const anchor = item.link.host_anchor;
+    if (!doc || !anchor?.page_id) return;
+    const pageExists = doc.pages.some(p => p.id === anchor.page_id);
+    if (!pageExists) {
+      this.showToast(t("studyAssets.toast.pageMissing"), "error");
+      return;
+    }
+    if (this.currentPage !== anchor.page_id) {
+      this.currentPage = anchor.page_id;
+      const select = element<HTMLSelectElement>(this.host, "#desktop-ink-page");
+      select.value = anchor.page_id;
+      this.board?.fit();
+    }
+    const visibleIds = new Set(
+      projectInk(doc).visible.filter(s => s.page_id === anchor.page_id).map(s => s.id),
+    );
+    const activeIds = (anchor.stroke_ids ?? []).filter(id => visibleIds.has(id));
+    if (activeIds.length > 0 && item.inkAnchorStatus === "selection_active") {
+      this.board?.setSelection(activeIds);
+      this.selectedStrokeIds = activeIds;
+      this.renderSummary();
+    } else if (item.inkAnchorStatus === "selection_erased") {
+      this.board?.setSelection([]);
+      this.showToast(t("studyAssets.toast.selectionErased"), "success");
+    }
+  }
+
+  private renderStudyAssetsDrawer(): void {
+    const toggle = this.host.querySelector<HTMLButtonElement>("#ink-study-assets-toggle");
+    const drawer = this.host.querySelector<HTMLElement>("#ink-study-assets-drawer");
+    if (!toggle || !drawer) return;
+    const doc = this.documentState;
+    const available = Boolean(doc && !this.currentSnapshot);
+    toggle.hidden = !available;
+    toggle.textContent = this.studyAssets.length > 0
+      ? t("studyAssets.ink.drawerToggleCount", { count: this.studyAssets.length })
+      : t("studyAssets.ink.drawerToggle");
+    toggle.setAttribute("aria-expanded", String(available && this.studyAssetsOpen));
+    drawer.hidden = !(available && this.studyAssetsOpen);
+    if (drawer.hidden || !doc) {
+      drawer.replaceChildren();
+      return;
+    }
+
+    const head = document.createElement("header");
+    head.className = "ink-study-assets-head";
+    const heading = document.createElement("strong");
+    heading.textContent = t("studyAssets.ink.drawerTitle");
+    const headBtns = document.createElement("div");
+    headBtns.className = "study-asset-modal-actions";
+    if (!this.trashedView) {
+      const attachBtn = document.createElement("button");
+      attachBtn.type = "button";
+      attachBtn.className = "secondary-button";
+      attachBtn.id = "ink-attach-study-asset";
+      attachBtn.textContent = `+ ${t("studyAssets.action.attachLibrary")}`;
+      attachBtn.onclick = () => {
+        const ctx = this.activeAttachContext();
+        openAttachLibraryAssetDialog({
+          hostKind: "ink_note",
+          hostId: doc.document_id,
+          hostLabel: this.note?.title ?? doc.title,
+          defaultAnchor: { page_id: this.currentPage || doc.pages[0]?.id || null },
+          activeInkSelection: ctx && ctx.selectedStrokeIds.length > 0
+            ? {
+                pageId: ctx.currentPageId,
+                headSeq: ctx.headSeq,
+                strokeIds: ctx.selectedStrokeIds,
+                bbox: ctx.selectionBbox,
+              }
+            : null,
+          onToast: (message, tone) => this.showToast(message, tone ?? "success"),
+          onAttached: () => void this.refreshStudyAssets(),
+        });
+      };
+      headBtns.append(attachBtn);
+    }
+    const openPiBtn = document.createElement("button");
+    openPiBtn.type = "button";
+    openPiBtn.className = "secondary-button";
+    openPiBtn.textContent = t("studyAssets.action.openPi");
+    openPiBtn.onclick = () => eventBus.emit("reopen-sandbox-dialogue", { tab: "dialogue" });
+    headBtns.append(openPiBtn);
+    head.append(heading, headBtns);
+
+    const subbar = document.createElement("div");
+    subbar.className = "ink-study-assets-subbar";
+    const filterAll = document.createElement("button");
+    filterAll.type = "button";
+    filterAll.className = `study-asset-filter-btn${!this.studyAssetsFilterPageOnly ? " is-active" : ""}`;
+    filterAll.textContent = t("studyAssets.ink.filterAll");
+    filterAll.onclick = () => {
+      this.studyAssetsFilterPageOnly = false;
+      this.renderStudyAssetsDrawer();
+    };
+    const filterPage = document.createElement("button");
+    filterPage.type = "button";
+    filterPage.className = `study-asset-filter-btn${this.studyAssetsFilterPageOnly ? " is-active" : ""}`;
+    filterPage.textContent = t("studyAssets.ink.filterCurrentPage");
+    filterPage.onclick = () => {
+      this.studyAssetsFilterPageOnly = true;
+      this.renderStudyAssetsDrawer();
+    };
+    subbar.append(filterAll, filterPage);
+
+    const list = document.createElement("div");
+    list.className = "ink-study-assets-list";
+    const visibleItems = this.studyAssetsFilterPageOnly
+      ? this.studyAssets.filter(item => item.link.host_anchor?.page_id === this.currentPage)
+      : this.studyAssets;
+
+    if (visibleItems.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "study-asset-muted";
+      empty.textContent = t("studyAssets.ink.empty");
+      list.append(empty);
+    } else {
+      for (const item of visibleItems) {
+        list.append(renderStudyAssetCard({
+          item,
+          onToast: (message, tone) => this.showToast(message, tone ?? "success"),
+          onChanged: () => void this.refreshStudyAssets(),
+          onLocateSelection: (target) => this.locateStudyAssetSelection(target),
+        }));
+      }
+    }
+
+    drawer.replaceChildren(head, subbar, list);
   }
 
   private renderLinks(): void {
@@ -1419,7 +1637,7 @@ export class DesktopInkWorkspace {
       onCollect: () => this.selectionTools.collecting && this.stageSelectionToPi(),
       selectionShape: () => this.selectionTools.shape,
       onBandStart: active => this.selectionTools.markStart(active),
-      onSelection: ids => { this.selectedStrokeIds = ids; this.selectionMode = "lasso"; this.evidencePanel?.update(); this.lassoMenu?.update(); this.renderSummary(); },
+      onSelection: ids => { this.selectedStrokeIds = ids; this.selectionMode = "lasso"; this.evidencePanel?.update(); this.lassoMenu?.update(); this.renderSummary(); eventBus.emit("study-shelf-context-changed"); },
       fitButton: element(this.host, "#desktop-ink-fit"),
       onViewportChange: () => this.lassoMenu?.update(),
       onGestureChange: active => { this.gestureActive = active; if (active) this.lassoMenu?.hide(); else this.lassoMenu?.update(); },
@@ -1435,6 +1653,7 @@ export class DesktopInkWorkspace {
     this.renderPanState();
     this.renderSummary();
     this.setReadOnlyControls(readOnly);
+    eventBus.emit("study-shelf-context-changed");
     void this.refreshLinks();
     const evidenceHost = element(this.host, "#desktop-ink-evidence");
     evidenceHost.hidden = !snapshot;

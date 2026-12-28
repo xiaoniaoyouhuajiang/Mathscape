@@ -15,6 +15,7 @@ mod ink_lan;
 mod ink_link;
 mod ink_problem_card;
 mod inquiries;
+mod study_assets;
 mod study_reading;
 pub use ink_link::{
     CreateInkNoteFromContextRequest, InkLinkTargetRequest, InkMarkdownLinks,
@@ -1446,6 +1447,13 @@ pub fn run() {
             inquiries::read_math_sketch,
             inquiries::read_math_scene,
             inquiries::read_sage_receipt,
+            study_assets::create_or_attach_study_asset,
+            study_assets::attach_study_asset,
+            study_assets::update_study_asset_link,
+            study_assets::unlink_study_asset,
+            study_assets::delete_study_asset,
+            study_assets::list_host_study_assets,
+            study_assets::list_study_asset_library,
             curation_import::pick_curation_directory,
             sandbox_dialogue::submit_pi_ink_turn,
             sandbox_dialogue::sandbox_answer_question,

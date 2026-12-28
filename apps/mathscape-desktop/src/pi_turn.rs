@@ -437,6 +437,8 @@ fn freeze_inner(
     .map_err(io)?;
 
     let linked_targets = collect_linked_targets(&store, &request.document_id);
+    let linked_study_assets =
+        crate::study_assets::collect_ink_study_assets_json(&store, &request.document_id);
     let document_title = truncate_text(&stored.document.title, MAX_TITLE_CHARS);
 
     let label = posture_label(&request.posture);
@@ -451,7 +453,13 @@ fn freeze_inner(
     };
     Ok(FrozenPiTurn {
         images,
-        note: context_note(request, skill_dir, &document_title, &linked_targets),
+        note: context_note(
+            request,
+            skill_dir,
+            &document_title,
+            &linked_targets,
+            &linked_study_assets,
+        ),
         user_text,
         new_thread: request.thread_mode == "new",
     })
@@ -469,6 +477,7 @@ pub(crate) fn context_note(
     skill_dir: Option<&Path>,
     document_title: &str,
     linked_targets: &[LinkedTargetContext],
+    linked_study_assets: &[Value],
 ) -> ContextNote {
     let clips: Vec<Value> = request
         .clips
@@ -525,6 +534,16 @@ pub(crate) fn context_note(
             })
             .collect();
         payload.insert("linked_targets".into(), Value::Array(targets));
+    }
+    if !linked_study_assets.is_empty() {
+        payload.insert(
+            "linked_study_assets".into(),
+            Value::Array(linked_study_assets.to_vec()),
+        );
+        payload.insert(
+            "linked_study_assets_guard".into(),
+            json!("小π历史直观解释与图解支架（pi_scaffold）及用户个人注记，仅供衔接上下文参考，不可当作教材原文、形式化证明或本人演绎回执。"),
+        );
     }
     payload.insert("clips".into(), Value::Array(clips));
     payload.insert(

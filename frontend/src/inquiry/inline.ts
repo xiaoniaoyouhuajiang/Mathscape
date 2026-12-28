@@ -45,6 +45,13 @@ import {
   type ReceiptGroup,
 } from "./model";
 import { listInkDocuments, type StoredInkDocumentSummary } from "../ink/persistence";
+import {
+  listHostStudyAssets,
+  type FocusedInquiryContext,
+  type ResolvedStudyAssetLink,
+} from "../study-assets/api";
+import { renderStudyAssetCard } from "../study-assets/asset-card";
+import { openAttachLibraryAssetDialog } from "../study-assets/attach-dialog";
 import { offerCard, RoutePanel } from "./route-panel";
 import { WorkingClaimPanel } from "./working-claim";
 import { newRoute, type RouteOffer } from "./study-route";
@@ -204,6 +211,9 @@ export class InquiryDock {
   /** Cached active ink documents for 「关联手稿」 chips and picker. */
   private inkDocsCache: StoredInkDocumentSummary[] | null = null;
   private inkPickerForInquiry: string | null = null;
+  /** Cached Batch 4A study assets attached to inquiries (rendered in place to protect receipt drafts). */
+  private readonly studyAssetsCache = new Map<string, ResolvedStudyAssetLink[]>();
+  private readonly studyAssetsTokens = new Map<string, number>();
   /** Unsent text of the new-question box, kept across re-renders. */
   private newText = "";
   /** Background updates wait for typing or a pending button click to finish. */
@@ -305,6 +315,16 @@ export class InquiryDock {
       this.inkDocsCache = null;
       if (this.isOpen && this.expandedId) this.render();
     });
+    eventBus.on("study-assets-changed", (detail) => {
+      if (detail && detail.hostKind === "inquiry" && detail.hostId) {
+        this.studyAssetsCache.delete(detail.hostId);
+      } else {
+        this.studyAssetsCache.clear();
+      }
+      if (this.isOpen && this.expandedId) {
+        this.refreshStudyAssetsSectionInPlace(this.expandedId);
+      }
+    });
     this.panel.addEventListener("focusout", () => this.flushAfterInteraction());
     this.claimBarSlot.addEventListener("focusout", () => this.flushAfterInteraction());
     // WebKit can focus the panel instead of a pressed button. Keep the target
@@ -357,6 +377,90 @@ export class InquiryDock {
     if (!view) return null;
     const raw = questionText(view).trim();
     return raw ? summary(raw) : null;
+  }
+
+  /** Active inquiry context (focused question, falling back to expanded detail card) for quick-pinning. */
+  focusedInquiryContext(): FocusedInquiryContext | null {
+    const view =
+      this.focusedView() ??
+      (this.expandedId
+        ? this.board?.inquiries.find((item) => item.inquiry_id === this.expandedId) ?? null
+        : null);
+    if (!view) return null;
+    const raw = questionText(view).trim();
+    return { inquiryId: view.inquiry_id, label: raw ? summary(raw) : view.inquiry_id };
+  }
+
+  private resolveReceiptTargetInquiryId(explicitInquiryId?: string | null): string | null {
+    const inquiries = this.board?.inquiries ?? [];
+    const has = (id: string | null | undefined): id is string =>
+      Boolean(id && inquiries.some((item) => item.inquiry_id === id));
+    if (has(explicitInquiryId)) return explicitInquiryId;
+    if (this.draft && has(this.draft.inquiryId)) return this.draft.inquiryId;
+    if (has(this.focused)) return this.focused;
+    if (has(this.expandedId)) return this.expandedId;
+    return null;
+  }
+
+  /**
+   * Inserts a study-asset excerpt (or highlighted sub-selection) into the target
+   * inquiry's editable deduction receipt draft for learner rewriting.
+   * Never auto-saves a receipt.
+   */
+  async insertStudyAssetIntoReceipt(detail: {
+    text: string;
+    inquiryId?: string | null;
+    isSelection?: boolean;
+  }): Promise<boolean> {
+    const snippet = detail.text.trim();
+    if (!snippet) return false;
+    if (!this.board && this.investigationId) {
+      await this.reload(true);
+    }
+    const targetId = this.resolveReceiptTargetInquiryId(detail.inquiryId);
+    if (!targetId) {
+      this.toast(t("studyAssets.toast.noInquiryForReceipt"), "error");
+      return false;
+    }
+    this.expandedId = targetId;
+    if (this.draft && this.draft.inquiryId === targetId) {
+      const existing = this.draft.body.trimEnd();
+      this.draft.body = existing ? `${existing}\n\n${snippet}` : snippet;
+    } else {
+      this.draft = {
+        inquiryId: targetId,
+        group: "explanation",
+        form: "explain_back",
+        body: snippet,
+        snapshotId: null,
+        referencedShelfPaths: [],
+      };
+    }
+    if (!this.isOpen) this.setOpen(true);
+    this.render();
+    eventBus.emit("study-shelf-context-changed");
+    this.focusReceiptBody();
+    this.toast(
+      detail.isSelection
+        ? t("studyAssets.toast.insertedSelectionToReceipt")
+        : t("studyAssets.toast.insertedToReceipt"),
+      "success",
+    );
+    return true;
+  }
+
+  /** Focuses the active deduction receipt textarea and places the caret at the end. */
+  focusReceiptBody(): void {
+    const ta = this.inner.querySelector<HTMLTextAreaElement>(".inquiry-receipt-body");
+    if (!ta) return;
+    ta.focus();
+    const end = ta.value.length;
+    try {
+      ta.setSelectionRange(end, end);
+    } catch {
+      /* Ignore selection errors on detached controls. */
+    }
+    ta.scrollIntoView({ block: "nearest" });
   }
 
   /** Programmatically focuses a question (e.g. curation handoff to 小π). */
@@ -457,6 +561,8 @@ export class InquiryDock {
     this.board = null;
     this.draft = null;
     this.curationDraft = null;
+    this.studyAssetsCache.clear();
+    this.studyAssetsTokens.clear();
     this.setLens(null);
     this.resolving = null;
     this.focused = investigationId ? localStorage.getItem(FOCUS_KEY + investigationId) : null;
@@ -464,6 +570,7 @@ export class InquiryDock {
     this.extras.onCountChange?.(0);
     this.collapse(false);
     this.renderCapsule(false);
+    eventBus.emit("study-shelf-context-changed");
     if (investigationId) void this.reload();
   }
 
@@ -523,6 +630,7 @@ export class InquiryDock {
     if (this.lensId) this.setLens(this.board.inquiries.find(item => item.inquiry_id === this.lensId) ?? null, true);
     this.render();
     this.renderCapsule(false);
+    eventBus.emit("study-shelf-context-changed");
     if (this.claims) {
       if (this.focused) void this.claims.load(this.focused);
       if (this.expandedId && this.expandedId !== this.focused) void this.claims.load(this.expandedId);
@@ -552,6 +660,7 @@ export class InquiryDock {
       else localStorage.removeItem(FOCUS_KEY + this.investigationId);
     }
     this.renderCapsule(pulse);
+    eventBus.emit("study-shelf-context-changed");
     if (inquiryId && this.claims) void this.claims.load(inquiryId);
     if (this.isOpen) this.render();
   }
@@ -793,6 +902,7 @@ export class InquiryDock {
     const more = button("⋯", "inquiry-row-more", () => {
       this.expandedId = open ? null : inquiry.inquiry_id;
       this.render();
+      eventBus.emit("study-shelf-context-changed");
     });
     more.setAttribute("aria-expanded", String(open));
     more.setAttribute("aria-label", t("inquiry.action.details"));
@@ -895,8 +1005,119 @@ export class InquiryDock {
     if (experiments) details.append(experiments);
     if (this.routes) details.append(this.routes.section(inquiry));
     if (this.claims) details.append(this.claims.section(inquiry));
-    details.append(this.receiptSection(inquiry), this.resolveSection(inquiry));
+    details.append(this.studyAssetsSection(inquiry), this.receiptSection(inquiry), this.resolveSection(inquiry));
     return details;
+  }
+
+  /** Batch 4A study references attached directly to this inquiry (`host_kind = "inquiry"`). */
+  private studyAssetsSection(inquiry: InquiryView): HTMLElement {
+    const section = el("div", "inquiry-study-assets");
+    section.dataset.inquiryId = inquiry.inquiry_id;
+
+    const head = el("div", "inquiry-study-assets-head");
+    const cached = this.studyAssetsCache.get(inquiry.inquiry_id);
+    const title = el(
+      "div",
+      "inquiry-inline-heading inquiry-study-assets-title",
+      cached && cached.length > 0
+        ? t("studyAssets.inquiry.headingCount", { count: cached.length })
+        : t("studyAssets.inquiry.heading"),
+    );
+    const actions = el("div", "inquiry-study-assets-actions");
+    const attachBtn = button(
+      `+ ${t("studyAssets.action.attachLibrary")}`,
+      "sandbox-btn sandbox-btn-quiet inquiry-study-assets-attach",
+      () => {
+        openAttachLibraryAssetDialog({
+          hostKind: "inquiry",
+          hostId: inquiry.inquiry_id,
+          hostLabel: questionText(inquiry),
+          onToast: (message, tone) => this.toast(message, tone ?? "success"),
+          onAttached: () => this.refreshStudyAssetsSectionInPlace(inquiry.inquiry_id),
+        });
+      },
+    );
+    const shelfBtn = button(
+      t("studyAssets.inquiry.openShelf"),
+      "sandbox-btn sandbox-btn-quiet inquiry-study-assets-shelf",
+      () => eventBus.emit("toggle-study-shelf", { open: true }),
+    );
+    shelfBtn.title = t("studyAssets.shelf.triggerTitle");
+    actions.append(attachBtn, shelfBtn);
+    head.append(title, actions);
+
+    const guard = el("p", "inquiry-inline-hint", t("studyAssets.inquiry.guard"));
+    const list = el("div", "inquiry-study-assets-list");
+    section.append(head, guard, list);
+
+    if (cached !== undefined) {
+      this.populateStudyAssetsSection(section, inquiry.inquiry_id, cached);
+    } else {
+      void this.loadStudyAssetsForSection(section, inquiry.inquiry_id);
+    }
+    return section;
+  }
+
+  private populateStudyAssetsSection(
+    section: HTMLElement,
+    inquiryId: string,
+    items: ResolvedStudyAssetLink[],
+  ): void {
+    const title = section.querySelector<HTMLElement>(".inquiry-study-assets-title");
+    if (title) {
+      title.textContent =
+        items.length > 0
+          ? t("studyAssets.inquiry.headingCount", { count: items.length })
+          : t("studyAssets.inquiry.heading");
+    }
+    const list = section.querySelector<HTMLElement>(".inquiry-study-assets-list");
+    if (!list) return;
+    list.replaceChildren();
+    if (items.length === 0) {
+      list.append(el("p", "inquiry-inline-hint", t("studyAssets.inquiry.empty")));
+      return;
+    }
+    for (const item of items) {
+      list.append(
+        renderStudyAssetCard({
+          item,
+          onToast: (message, tone) => this.toast(message, tone ?? "success"),
+          onChanged: () => this.refreshStudyAssetsSectionInPlace(inquiryId),
+          onInsertIntoReceipt: ({ text, isSelection }) => {
+            void this.insertStudyAssetIntoReceipt({
+              text,
+              inquiryId,
+              isSelection,
+            });
+          },
+        }),
+      );
+    }
+  }
+
+  private async loadStudyAssetsForSection(section: HTMLElement, inquiryId: string): Promise<void> {
+    const token = (this.studyAssetsTokens.get(inquiryId) ?? 0) + 1;
+    this.studyAssetsTokens.set(inquiryId, token);
+    try {
+      const items = await listHostStudyAssets("inquiry", inquiryId, this.investigationId);
+      if (this.studyAssetsTokens.get(inquiryId) !== token) return;
+      this.studyAssetsCache.set(inquiryId, items);
+      if (section.isConnected) {
+        this.populateStudyAssetsSection(section, inquiryId, items);
+      }
+    } catch {
+      /* Non-fatal: keep inquiry panel usable even if reference lookup fails. */
+    }
+  }
+
+  private refreshStudyAssetsSectionInPlace(inquiryId: string): void {
+    this.studyAssetsCache.delete(inquiryId);
+    const sections = this.inner.querySelectorAll<HTMLElement>(".inquiry-study-assets");
+    for (const section of sections) {
+      if (section.dataset.inquiryId === inquiryId) {
+        void this.loadStudyAssetsForSection(section, inquiryId);
+      }
+    }
   }
 
   /** Clickable `ink_note` anchors (own + inherited from ancestors) + inline "+ 关联手稿" picker. */
@@ -1914,7 +2135,16 @@ export class InquiryDock {
 
   private receiptForm(inquiry: InquiryView, draft: ReceiptDraft): HTMLElement {
     const form = el("div", "inquiry-receipt-draft");
-    form.append(el("div", "inquiry-inline-heading", t("inquiry.receipt.newHeading")));
+    const draftHead = el("div", "inquiry-receipt-draft-head");
+    draftHead.append(el("div", "inquiry-inline-heading", t("inquiry.receipt.newHeading")));
+    const shelfBtn = button(
+      t("studyAssets.shelf.openFromReceipt"),
+      "sandbox-btn sandbox-btn-quiet inquiry-receipt-open-shelf",
+      () => eventBus.emit("toggle-study-shelf", { open: true }),
+    );
+    shelfBtn.title = t("studyAssets.shelf.openFromReceiptTitle");
+    draftHead.append(shelfBtn);
+    form.append(draftHead);
     form.append(this.labelled(t("inquiry.receipt.field.group"), segmented<ReceiptGroup>(RECEIPT_GROUPS, draft.group, groupLabel, value => {
       if (value === draft.group) return;
       draft.group = value;

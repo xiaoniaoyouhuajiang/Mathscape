@@ -1159,6 +1159,40 @@ impl MathSketchStore {
             .map_err(|err| SceneError::InvalidArg(format!("corrupt sketch artifact: {err}")))
     }
 
+    /// Lists all persisted sketches in this workspace, newest first.
+    pub fn list_all(&self) -> Result<Vec<StoredMathSketch>, SceneError> {
+        if !self.root.is_dir() {
+            return Ok(Vec::new());
+        }
+        let entries = fs::read_dir(&self.root).map_err(|source| SceneError::Io {
+            path: self.root.clone(),
+            source,
+        })?;
+        let mut all = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.') || !name.ends_with(".json") {
+                continue;
+            }
+            let Ok(raw) = fs::read(&path) else {
+                continue;
+            };
+            let Ok(stored) = serde_json::from_slice::<StoredMathSketch>(&raw) else {
+                continue;
+            };
+            all.push(stored);
+        }
+        all.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| a.sketch_id.cmp(&b.sketch_id))
+        });
+        Ok(all)
+    }
+
     /// Lists all persisted sketches anchored to a specific `inquiry_id`, oldest first.
     pub fn list_for_inquiry(&self, inquiry_id: &str) -> Result<Vec<StoredMathSketch>, SceneError> {
         let target = inquiry_id.trim();

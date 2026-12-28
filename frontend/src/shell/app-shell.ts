@@ -56,6 +56,7 @@ export interface AppElements {
   sandboxHost: HTMLElement;
   sandboxButton: HTMLButtonElement;
   inkButton: HTMLButtonElement;
+  studyShelfButton: HTMLButtonElement;
   searchButton: HTMLButtonElement;
   helpButton: HTMLButtonElement;
   helpMenu: HTMLElement;
@@ -191,6 +192,7 @@ export class AppShell {
         <span id="service-state" class="service-state">${t("shell.service.connecting")}</span>
         <button id="workspace-search-button" class="secondary-button workspace-search-button" type="button" data-i18n-title="shell.search.title" title="${t("shell.search.title")}" aria-keyshortcuts="Meta+K Control+K"><svg class="topbar-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span data-i18n="shell.search.button">${t("shell.search.button")}</span></button>
         <button id="ink-button" class="secondary-button" type="button" data-i18n="shell.ink.button" data-i18n-title="shell.ink.title" title="${t("shell.ink.title")}">${t("shell.ink.button")}</button>
+        <button id="study-shelf-button" class="secondary-button study-shelf-trigger" type="button" data-i18n-title="studyAssets.shelf.triggerTitle" data-i18n-aria="studyAssets.shelf.trigger" title="${t("studyAssets.shelf.triggerTitle")}" aria-label="${t("studyAssets.shelf.trigger")}" aria-expanded="false" aria-controls="study-shelf-window"><svg class="topbar-icon" viewBox="0 0 18 18" aria-hidden="true"><path d="M5.25 3.75h7.5a.75.75 0 0 1 .75.75v9.75L9 11.4 4.5 14.25V4.5a.75.75 0 0 1 .75-.75Z" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n="studyAssets.shelf.trigger">${t("studyAssets.shelf.trigger")}</span></button>
         <button id="sandbox-button" class="secondary-button" type="button" data-i18n="shell.sandbox.button" data-i18n-title="shell.sandbox.title" title="${t("shell.sandbox.title")}">${t("shell.sandbox.button")}</button>
         <button id="locale-toggle-button" class="icon-button locale-toggle-button" type="button"></button>
         <button id="theme-toggle-button" class="icon-button" type="button" aria-label="${t("theme.toggleAriaLabel", { label: "" })}"><svg class="topbar-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 3.5a6.5 6.5 0 0 0 0 13Z" fill="currentColor"/></svg></button>
@@ -418,6 +420,7 @@ export class AppShell {
       sandboxHost: requiredElement<HTMLElement>("#sandbox-host", root),
       sandboxButton: requiredElement<HTMLButtonElement>("#sandbox-button", root),
       inkButton: requiredElement<HTMLButtonElement>("#ink-button", root),
+      studyShelfButton: requiredElement<HTMLButtonElement>("#study-shelf-button", root),
       searchButton: requiredElement<HTMLButtonElement>("#workspace-search-button", root),
       helpButton: requiredElement<HTMLButtonElement>("#help-button", root),
       helpMenu: requiredElement<HTMLElement>("#help-menu", root),

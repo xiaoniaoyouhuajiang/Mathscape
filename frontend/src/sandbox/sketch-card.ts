@@ -69,6 +69,7 @@ export interface RenderSketchCardOptions {
   defaultCollapsed?: boolean;
   onOpenLab?: (sketch: StoredMathSketch) => void;
   onRequestFix?: (sketch: StoredMathSketch, errorMessage: string) => void;
+  onPinAsset?: (sketch: StoredMathSketch) => void;
 }
 
 const persistedCollapsed = new Map<string, boolean>();
@@ -1134,6 +1135,14 @@ export function renderSketchCard(
     collapseBtn.type = "button";
     collapseBtn.setAttribute("aria-expanded", String(!collapsed));
     headActions.append(collapseBtn);
+  }
+
+  if (mode === "inline" && options.onPinAsset) {
+    const pinBtn = el("button", "sandbox-scene-lab-btn sandbox-asset-pin-btn", t("studyAssets.action.pinVisual"));
+    pinBtn.type = "button";
+    pinBtn.title = t("studyAssets.action.pinVisualTitle");
+    pinBtn.onclick = () => options.onPinAsset?.(sketch);
+    headActions.append(pinBtn);
   }
 
   if (mode === "inline" && options.onOpenLab) {

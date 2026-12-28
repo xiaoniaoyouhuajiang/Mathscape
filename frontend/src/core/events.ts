@@ -63,8 +63,33 @@ export interface MathscapeEventMap {
   "open-ink-split-from-reader": { title?: string } | void;
   /** Collapse the sandbox dialogue dock into its floating handle (e.g. when opening a reading). */
   "collapse-sandbox-dialogue": void;
-  /** Reopen the sandbox dialogue dock from its floating handle (e.g. from the reader's study banner). */
-  "reopen-sandbox-dialogue": { tab?: "dialogue" | "inquiries"; inquiryId?: string | null } | void;
+  /** Reopen the sandbox dialogue dock from its floating handle (e.g. from the reader's study banner or Ink toolbar). */
+  "reopen-sandbox-dialogue": { tab?: "dialogue" | "inquiries"; inquiryId?: string | null; openThreads?: boolean } | void;
+  /** Batch 4A: jump to a specific dialogue round across sessions/threads (opening Xiao-Pi dock if collapsed). */
+  "jump-to-dialogue-round": {
+    sessionId?: string | null;
+    threadId?: string | null;
+    roundId: string;
+    sourceStatus?: "available" | "changed" | "missing";
+  };
+  /** Batch 4A: study asset library or host attachments changed. */
+  "study-assets-changed": {
+    hostKind?: "ink_note" | "map_object" | "inquiry";
+    hostId?: string;
+    assetId?: string;
+  } | void;
+  /** Batch 4A: open, close, or toggle the global floating Study Reference Shelf window. */
+  "toggle-study-shelf": { open?: boolean } | void;
+  /** Batch 4A: insert an excerpt (or highlighted sub-selection) into a learner deduction receipt draft (never auto-saves). */
+  "insert-study-asset-into-receipt": {
+    text: string;
+    assetId?: string | null;
+    title?: string;
+    inquiryId?: string | null;
+    isSelection?: boolean;
+  };
+  /** Batch 4A: active Ink note, selected Map node, or focused Inquiry changed; floating shelf refreshes quick-pin targets. */
+  "study-shelf-context-changed": void;
   /** An inquiry was created or updated outside the dock (e.g. from the ink workspace). */
   "inquiries-changed": { focusInquiryId?: string | null; source?: "dock" | "ink" } | void;
   /** N3d: open the workspace search panel (⌘K / Ctrl+K, 搜索 buttons). */

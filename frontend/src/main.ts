@@ -18,6 +18,14 @@ import { LlmSettingsController } from "./llm/settings";
 import { mountSandboxChrome } from "./sandbox/chrome";
 import { SandboxDialogueDock } from "./sandbox/dialogue";
 import { INK_NOTE_CITE_PREFIX, type CiteTarget } from "./sandbox/cite";
+import {
+  registerActiveInkContextProvider,
+  registerActiveInvestigationProvider,
+  registerFocusedInquiryProvider,
+  registerMapNodesProvider,
+  registerSelectedMapNodeProvider,
+} from "./study-assets/api";
+import { StudyShelfWindow } from "./study-assets/shelf-window";
 import { SandboxPanelController } from "./sandbox/panel";
 import { DesktopInkWorkspace } from "./ink/desktop";
 import { listInkDocuments } from "./ink/persistence";
@@ -435,6 +443,7 @@ const closeInkWorkspace = () => {
     window.dispatchEvent(new Event("resize"));
   });
   loadInkOverlay();
+  eventBus.emit("study-shelf-context-changed");
 };
 inkWorkspace = new DesktopInkWorkspace(el.inkHost, closeInkWorkspace, (message, kind) => shell.showToast(message, kind), reserveDiscoveryTaskSpace, () => currentSnapshot?.workspace_root ?? "");
 inkSplitHandle = mountInkSplitResizer(el.inkWorkspace, el.inkSplitReader, el.inkSplitResizer);
@@ -452,6 +461,7 @@ function openInkWorkspaceFromButton(): Promise<void> {
   el.workspaceGrid.hidden = true;
   el.inkWorkspace.hidden = false;
   el.inkButton.textContent = "返回地图";
+  eventBus.emit("study-shelf-context-changed");
   return inkWorkspace.open();
 }
 el.inkButton.addEventListener("click", () => {
@@ -815,6 +825,7 @@ function showInkWorkspace(opts: { enterSplitWithReader?: boolean; anchor?: Reade
   if (autoSplit) {
     setInkSplit(true, { anchor });
   }
+  eventBus.emit("study-shelf-context-changed");
 }
 eventBus.on("open-ink-document", ({ documentId }) => {
   if (inkSplit && inkOpen) {
@@ -1065,6 +1076,39 @@ sandboxDock.setCiteContext({
     },
   },
 });
+
+registerActiveInkContextProvider(() => (inkOpen ? inkWorkspace.activeAttachContext() : null));
+registerMapNodesProvider(() =>
+  (currentSnapshot?.landscape_graph.nodes ?? [])
+    .filter((node) => node.element_kind === "entity" && node.domain_id !== null)
+    .map((node) => ({
+      objectId: node.domain_id!,
+      label: node.label,
+      kind: node.domain_kind ?? "Object",
+      revision: null,
+    })),
+);
+registerSelectedMapNodeProvider(() => {
+  const node = inspectorController.getSelectedNode();
+  if (!node || !node.domain_id) return null;
+  return {
+    objectId: node.domain_id,
+    label: node.label,
+    kind: node.domain_kind ?? "Object",
+    revision: null,
+  };
+});
+registerFocusedInquiryProvider(() => sandboxDock.getFocusedInquiryContext());
+registerActiveInvestigationProvider(() => {
+  const sid = sandboxDock.getSessionId();
+  return sid && sid !== "workspace" ? sid : null;
+});
+
+const studyShelf = new StudyShelfWindow({
+  onToast: (message, tone) => shell.showToast(message, tone ?? "success"),
+  triggerButton: el.studyShelfButton,
+});
+el.studyShelfButton.addEventListener("click", () => studyShelf.toggle());
 
 /** Open a source result in the map-page reader (non-split). Resolves
  * source objects to their material + focus first (as in PR #7). */

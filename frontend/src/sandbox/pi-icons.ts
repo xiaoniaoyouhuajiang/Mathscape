@@ -47,7 +47,8 @@ export type PiIconName =
   | "arrow-down"
   | "return-anchor"
   | "pause"
-  | "slash";
+  | "slash"
+  | "bookmark";
 
 const PATHS: Record<PiIconName, readonly string[]> = {
   threads: [
@@ -219,6 +220,9 @@ const PATHS: Record<PiIconName, readonly string[]> = {
   ],
   slash: [
     "M11.5 3.75 6.5 14.25",
+  ],
+  bookmark: [
+    "M5.25 3.75h7.5a.75.75 0 0 1 .75.75v9.75L9 11.4 4.5 14.25V4.5a.75.75 0 0 1 .75-.75Z",
   ],
 };
 
