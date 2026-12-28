@@ -53,8 +53,13 @@ Mathscape is a local recording instrument built around that loop:
 ## The workspace
 
 <p align="center">
-  <img src="docs/assets/screenshots/03-review-map-linked.png" alt="High-resolution Mathscape workspace: map canvas on the left, side-by-side proposal review against original KaTeX textbook text in the center, and Xiao-Pi discussion on the right." width="100%">
-  <br><em>Native 2× capture — inspecting a staged convergence condition beside the original text before deciding what enters the map.</em>
+  <img src="docs/assets/screenshots/real-study-reader-ink-pi.png" alt="Real Mathscape study session: textbook exercises with PDF anchor on the left, tablet-mirrored dark blackboard Ink derivation in the center, and Xiao-Pi conceptual discussion on the right." width="100%">
+  <br><em>Real study session — reading textbook exercises with exact PDF anchors, deriving by hand on a tablet-mirrored blackboard, and discussing geometric vs. algebraic structure with Xiao-Pi.</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/real-map-inspector-sage.png" alt="Real Mathscape knowledge map: linked textbook problem and handwritten attempt nodes on the left, original PDF excerpt in the inspector, and a SageMath exact-symbolic receipt (23/23 assertions passed) with interactive explainer on the right." width="100%">
+  <br><em>Real knowledge map — tracing a node straight to its PDF excerpt and handwritten attempt, alongside a SageMath exact-symbolic receipt (23/23 assertions passed) and interactive explainer.</em>
 </p>
 
 <details>
@@ -72,15 +77,15 @@ Mathscape is a local recording instrument built around that loop:
 
 #### Additional high-resolution views (2880 × 1800)
 
-| Warm Parchment workbench | Obsidian workbench |
+| Map-linked proposal review | Warm Parchment workbench |
 | --- | --- |
-| <img src="docs/assets/screenshots/01-workbench-parchment.png" alt="Warm Parchment workspace" width="100%"> | <img src="docs/assets/screenshots/02-workbench-obsidian.png" alt="Obsidian dark workspace" width="100%"> |
-| **Dark blackboard Ink & references** | **Markdown Reader & study route** |
-| <img src="docs/assets/screenshots/05-ink-blackboard-and-assets.png" alt="Dark blackboard Ink canvas" width="100%"> | <img src="docs/assets/screenshots/06-reader-route-and-claims.png" alt="Markdown Reader and saved study route" width="100%"> |
-| **Interactive 3D & Sage probe** | **Slate workbench** |
-| <img src="docs/assets/screenshots/04-interactive-math-tools.png" alt="Interactive 3D scene and Sage probe" width="100%"> | <img src="docs/assets/screenshots/07-workbench-slate.png" alt="Slate workspace" width="100%"> |
+| <img src="docs/assets/screenshots/03-review-map-linked.png" alt="Map-linked split proposal review" width="100%"> | <img src="docs/assets/screenshots/01-workbench-parchment.png" alt="Warm Parchment workspace" width="100%"> |
+| **Obsidian workbench** | **Dark blackboard Ink & references** |
+| <img src="docs/assets/screenshots/02-workbench-obsidian.png" alt="Obsidian dark workspace" width="100%"> | <img src="docs/assets/screenshots/05-ink-blackboard-and-assets.png" alt="Dark blackboard Ink canvas" width="100%"> |
+| **Markdown Reader & study route** | **Interactive 3D & Sage probe** |
+| <img src="docs/assets/screenshots/06-reader-route-and-claims.png" alt="Markdown Reader and saved study route" width="100%"> | <img src="docs/assets/screenshots/04-interactive-math-tools.png" alt="Interactive 3D scene and Sage probe" width="100%"> |
 
-*Three-theme overview: [00-theme-showcase.png](docs/assets/screenshots/00-theme-showcase.png).*
+*Also available: [Slate workbench](docs/assets/screenshots/07-workbench-slate.png) · [Three-theme overview](docs/assets/screenshots/00-theme-showcase.png).*
 
 #### Epistemic & storage boundary
 
@@ -108,6 +113,10 @@ Click **Help (`?`)** in the top bar to walk through two **read-only interactive 
 Switch between Chinese and English UI using the top-bar `中 / EN` toggle (English coverage continues to expand module by module).
 
 ### 2. Optional local tools
+
+<p align="center">
+  <img src="docs/assets/mathscape-tools.png" alt="Mathscape — On the shoulders of giants. Lean 4 · mathlib · SageMath · Marker · LLM." width="100%">
+</p>
 
 Reading, Ink handwriting, and map navigation work fully offline. Connect external tools only when needed—Mathscape bundles no third-party models and never uploads your workspace by default:
 

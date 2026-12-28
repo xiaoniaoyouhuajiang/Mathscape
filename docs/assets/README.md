@@ -11,25 +11,36 @@ Light/dark adaptive horizontal masthead lockups pairing the authoritative squirc
 | [readme-lockup-light.svg](brand/readme-lockup-light.svg) | Light-background README masthead (`#142338` wordmark on transparent background) |
 | [readme-lockup-dark.svg](brand/readme-lockup-dark.svg) | Dark-background README masthead (`#eef4ff` wordmark + subtle cool icon rim on transparent background) |
 
-## Hero banners (`1600 × 900`)
+## Editorial banners (`1600 × 900`)
 
-Pure-title `c-understanding` ("亲手补桥") v2 editorial posters from `mathscape-studio/artwork/readme/hero-studies/` (editable layered SVG masters and original illustrations remain in `mathscape-studio` / external media archive):
+Exported from `mathscape-studio/artwork/readme/hero-studies/` v2 (editable layered SVG masters and original illustrations remain in `mathscape-studio` / external media archive):
 
-| Asset | Copy | Use |
+| Asset | Theme & Copy | Use |
 | --- | --- | --- |
-| [mathscape-hero.png](mathscape-hero.png) | *AI can answer. You make sense of it.* | [README.md](../../README.md) |
-| [mathscape-hero.zh-CN.png](mathscape-hero.zh-CN.png) | *AI 能给答案。想通的是你。* | [README.zh-CN.md](../../README.zh-CN.md) |
+| [mathscape-hero.png](mathscape-hero.png) | C (`c-understanding`, pure title) — *AI can answer. You make sense of it.* | Top Hero in [README.md](../../README.md) |
+| [mathscape-hero.zh-CN.png](mathscape-hero.zh-CN.png) | C (`c-understanding`, pure title) — *AI 能给答案。想通的是你。* | Top Hero in [README.zh-CN.md](../../README.zh-CN.md) |
+| [mathscape-tools.png](mathscape-tools.png) | D (`d-giants`) — *On the shoulders of giants.* (`Lean 4 · mathlib · SageMath · Marker · LLM`) | Optional local tools section in [README.md](../../README.md) |
+| [mathscape-tools.zh-CN.png](mathscape-tools.zh-CN.png) | D (`d-giants`) — *站在巨人的肩膀上。* (`Lean 4 · mathlib · SageMath · Marker · LLM`) | Optional local tools section in [README.zh-CN.md](../../README.zh-CN.md) |
 
-## Real UI screenshots (`screenshots/`, native 2× Retina HD)
+## Real UI screenshots (`screenshots/`)
 
-Captured directly from the Mathscape desktop frontend (`main@f706097`, including PR #154 map-linked review, PR #155 Batch 4A, and PR #157 i18n) over synthetic two-book generating-functions sample data (no personal workspace data):
+### Featured real study captures (maintainer sessions)
+
+| Asset | Resolution | Contents |
+| --- | --- | --- |
+| [real-study-reader-ink-pi.png](screenshots/real-study-reader-ink-pi.png) | 2932 × 1830 | Three-pane study session: textbook exercises + tablet-mirrored blackboard Ink + Xiao-Pi discussion |
+| [real-map-inspector-sage.png](screenshots/real-map-inspector-sage.png) | 2940 × 1836 | Knowledge map + PDF excerpt inspector + SageMath exact-symbolic receipt (`23/23` assertions passed) & explainer |
+
+### Fixture-based native 2× Retina captures (`main@f706097`)
+
+Captured directly from the Mathscape desktop frontend (`main@f706097`, including PR #154 map-linked review, PR #155 Batch 4A, and PR #157 i18n) over synthetic two-book generating-functions sample data:
 
 | Asset | Resolution | Contents |
 | --- | --- | --- |
 | [00-theme-showcase.png](screenshots/00-theme-showcase.png) | 2880 × 1620 | Three-theme overview (Obsidian, Warm Parchment, Slate) |
 | [01-workbench-parchment.png](screenshots/01-workbench-parchment.png) | 2880 × 1800 | Warm Parchment workbench (map, inspector, Xiao-Pi dock) |
 | [02-workbench-obsidian.png](screenshots/02-workbench-obsidian.png) | 2880 × 1800 | Obsidian dark workbench |
-| [03-review-map-linked.png](screenshots/03-review-map-linked.png) | 2880 × 1800 | Flagship README screenshot: map-linked split proposal review with KaTeX source text |
+| [03-review-map-linked.png](screenshots/03-review-map-linked.png) | 2880 × 1800 | Map-linked split proposal review with KaTeX source text |
 | [04-interactive-math-tools.png](screenshots/04-interactive-math-tools.png) | 2880 × 1800 | Obsidian map + interactive Three.js 3D vector space & Sage probe |
 | [05-ink-blackboard-and-assets.png](screenshots/05-ink-blackboard-and-assets.png) | 2880 × 1800 | Dark blackboard infinite Ink canvas + Xiao-Pi dock & reference entry |
 | [06-reader-route-and-claims.png](screenshots/06-reader-route-and-claims.png) | 2880 × 1800 | Markdown Reader with KaTeX + node inspector + saved study route |

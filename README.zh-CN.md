@@ -51,8 +51,13 @@ Mathscape 本质上是一把服务于这个循环的**本地记录工具**：
 ## 真实工作台
 
 <p align="center">
-  <img src="docs/assets/screenshots/03-review-map-linked.png" alt="Mathscape 高清实机工作台：左侧数学地图，中间对照教材 KaTeX 原文逐条审阅收敛条件提案，右侧为小π对话。" width="100%">
-  <br><em>原生 2× 高清实机截图 — 对照教材原文逐条核对收敛边界，确认后再决定哪些内容写入地图。</em>
+  <img src="docs/assets/screenshots/real-study-reader-ink-pi.png" alt="Mathscape 真实学习实录：左侧精读教材习题与 PDF 原文定位，中间为平板镜像黑板手写推导，右侧与小π辨析几何直觉与代数结构。" width="100%">
+  <br><em>真实学习实录 — 左侧精读教材习题与原文定位，中间经平板镜像在黑板手稿中推导，右侧与小π辨析几何直觉与代数结构。</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/real-map-inspector-sage.png" alt="Mathscape 真实知识地图：左侧关联习题节点与个人手稿尝试，中间检查器直连教材原页，右侧展示 SageMath 精确符号验算回执（23/23 断言通过）与交互式图解。" width="100%">
+  <br><em>真实知识地图 — 左侧关联习题节点与手稿尝试，中间检查器直连教材原页，右侧呈现 SageMath 精确符号验算回执（23/23 断言通过）与交互式图解。</em>
 </p>
 
 <details>
@@ -70,15 +75,15 @@ Mathscape 本质上是一把服务于这个循环的**本地记录工具**：
 
 #### 更多高清工作台截图（2880 × 1800）
 
-| 暖宣手稿工作台 | 曜石深蓝工作台 |
+| 地图联动分屏提案审核 | 暖宣手稿工作台 |
 | --- | --- |
-| <img src="docs/assets/screenshots/01-workbench-parchment.png" alt="暖宣手稿工作台" width="100%"> | <img src="docs/assets/screenshots/02-workbench-obsidian.png" alt="曜石深蓝工作台" width="100%"> |
-| **黑板无边手稿与参考入口** | **Markdown 阅读器与学习路线** |
-| <img src="docs/assets/screenshots/05-ink-blackboard-and-assets.png" alt="黑板无边手稿画布" width="100%"> | <img src="docs/assets/screenshots/06-reader-route-and-claims.png" alt="Markdown 阅读器与学习路线" width="100%"> |
-| **3D 数学场景与符号探针** | **青岩静夜工作台** |
-| <img src="docs/assets/screenshots/04-interactive-math-tools.png" alt="3D 场景与 Sage 符号探针" width="100%"> | <img src="docs/assets/screenshots/07-workbench-slate.png" alt="青岩静夜工作台" width="100%"> |
+| <img src="docs/assets/screenshots/03-review-map-linked.png" alt="地图联动分屏提案审核" width="100%"> | <img src="docs/assets/screenshots/01-workbench-parchment.png" alt="暖宣手稿工作台" width="100%"> |
+| **曜石深蓝工作台** | **黑板无边手稿与参考入口** |
+| <img src="docs/assets/screenshots/02-workbench-obsidian.png" alt="曜石深蓝工作台" width="100%"> | <img src="docs/assets/screenshots/05-ink-blackboard-and-assets.png" alt="黑板无边手稿画布" width="100%"> |
+| **Markdown 阅读器与学习路线** | **3D 数学场景与符号探针** |
+| <img src="docs/assets/screenshots/06-reader-route-and-claims.png" alt="Markdown 阅读器与学习路线" width="100%"> | <img src="docs/assets/screenshots/04-interactive-math-tools.png" alt="3D 场景与 Sage 符号探针" width="100%"> |
 
-*三套主题总览图：[00-theme-showcase.png](docs/assets/screenshots/00-theme-showcase.png)。*
+*另附：[青岩静夜工作台](docs/assets/screenshots/07-workbench-slate.png) · [三套主题总览图](docs/assets/screenshots/00-theme-showcase.png)。*
 
 #### 核心架构与认识论边界
 
@@ -106,6 +111,10 @@ Mathscape 本质上是一把服务于这个循环的**本地记录工具**：
 顶栏 `中 / EN` 按钮可切换中英文界面（英文翻译持续按模块补齐）。
 
 ### 2. 按需接入本地工具
+
+<p align="center">
+  <img src="docs/assets/mathscape-tools.zh-CN.png" alt="Mathscape — 站在巨人的肩膀上。Lean 4 · mathlib · SageMath · Marker · LLM。" width="100%">
+</p>
 
 阅读、手稿与地图均可完全离线使用；需要 AI 或计算引擎时按需接入——Mathscape 不捆绑第三方模型，默认不上传工作区材料：
 
