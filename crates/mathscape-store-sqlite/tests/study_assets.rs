@@ -193,7 +193,12 @@ fn create_attach_multi_host_idempotent_retry_and_independent_unlink() {
         .delete_study_asset("req-del-1", &first.asset.asset_id)
         .unwrap();
     assert_eq!(deleted.removed_links, 1);
-    assert!(store.list_active_study_assets(None, None).unwrap().is_empty());
+    assert!(
+        store
+            .list_active_study_assets(None, None)
+            .unwrap()
+            .is_empty()
+    );
     assert!(
         store
             .list_study_assets_for_host(

@@ -336,7 +336,12 @@ fn validate_anchor(
     let mut normalized = StudyAssetHostAnchor::default();
     match host_kind {
         StudyAssetHostKind::InkNote => {
-            if let Some(page_id) = raw.page_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(page_id) = raw
+                .page_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 normalized.page_id = Some(page_id.to_owned());
             }
             normalized.captured_head_seq = raw.captured_head_seq;
@@ -429,9 +434,15 @@ fn read_link_row(row: &rusqlite::Row<'_>) -> Result<StudyAssetLinkRecord, rusqli
     })?;
     let anchor_json: Option<String> = row.get(5)?;
     let host_anchor = match anchor_json {
-        Some(raw) => Some(serde_json::from_str::<StudyAssetHostAnchor>(&raw).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
-        })?),
+        Some(raw) => Some(
+            serde_json::from_str::<StudyAssetHostAnchor>(&raw).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    5,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?,
+        ),
         None => None,
     };
     Ok(StudyAssetLinkRecord {
@@ -983,17 +994,15 @@ pub fn list_study_assets_for_host(
         let source_byte_start: Option<i64> = row.get(22)?;
         let source_byte_end: Option<i64> = row.get(23)?;
         let dialogue_source = match (source_session_id, source_thread_id, source_round_id) {
-            (Some(session_id), Some(thread_id), Some(round_id)) => {
-                Some(StudyAssetDialogueSource {
-                    session_id,
-                    thread_id,
-                    round_id,
-                    speaker: source_speaker.unwrap_or_else(|| "agent".to_owned()),
-                    content_hash: source_content_hash,
-                    byte_start: source_byte_start.and_then(|v| u64::try_from(v).ok()),
-                    byte_end: source_byte_end.and_then(|v| u64::try_from(v).ok()),
-                })
-            }
+            (Some(session_id), Some(thread_id), Some(round_id)) => Some(StudyAssetDialogueSource {
+                session_id,
+                thread_id,
+                round_id,
+                speaker: source_speaker.unwrap_or_else(|| "agent".to_owned()),
+                content_hash: source_content_hash,
+                byte_start: source_byte_start.and_then(|v| u64::try_from(v).ok()),
+                byte_end: source_byte_end.and_then(|v| u64::try_from(v).ok()),
+            }),
             _ => None,
         };
         let asset = StudyAssetRecord {
@@ -1060,11 +1069,7 @@ pub fn list_active_study_assets(
                 "{} {} {} {} {}",
                 asset.title.to_lowercase(),
                 asset.summary.to_lowercase(),
-                asset
-                    .markdown_copy
-                    .as_deref()
-                    .unwrap_or("")
-                    .to_lowercase(),
+                asset.markdown_copy.as_deref().unwrap_or("").to_lowercase(),
                 asset
                     .external_ref_id
                     .as_deref()

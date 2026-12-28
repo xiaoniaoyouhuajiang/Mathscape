@@ -205,10 +205,10 @@ fn resolve_source_status(
             }) else {
                 return StudyAssetSourceStatus::Missing;
             };
-            if let Some(expected_hash) = src.content_hash.as_deref() {
-                if sha256_hex(&entry.text) != expected_hash {
-                    return StudyAssetSourceStatus::Changed;
-                }
+            if let Some(expected_hash) = src.content_hash.as_deref()
+                && sha256_hex(&entry.text) != expected_hash
+            {
+                return StudyAssetSourceStatus::Changed;
             }
             if let (Some(start), Some(end)) = (src.byte_start, src.byte_end) {
                 let s = start as usize;
@@ -469,81 +469,81 @@ pub fn list_library_in(
         .filter(|q| !q.is_empty());
 
     // Surface workspace sketches that haven't been promoted to study_assets yet.
-    if kind_filter.is_none() || kind_filter == Some(StudyAssetKind::Sketch) {
-        if let Ok(sketches) = MathSketchStore::for_workspace(root).list_all() {
-            for sketch in sketches {
-                if seen_external.contains(&(StudyAssetKind::Sketch, sketch.sketch_id.clone())) {
+    if (kind_filter.is_none() || kind_filter == Some(StudyAssetKind::Sketch))
+        && let Ok(sketches) = MathSketchStore::for_workspace(root).list_all()
+    {
+        for sketch in sketches {
+            if seen_external.contains(&(StudyAssetKind::Sketch, sketch.sketch_id.clone())) {
+                continue;
+            }
+            if let Some(ref q) = needle {
+                let hay = format!(
+                    "{} {} {}",
+                    sketch.spec.title.to_lowercase(),
+                    sketch.spec.summary.to_lowercase(),
+                    sketch.sketch_id.to_lowercase()
+                );
+                if !hay.contains(q.as_str()) {
                     continue;
                 }
-                if let Some(ref q) = needle {
-                    let hay = format!(
-                        "{} {} {}",
-                        sketch.spec.title.to_lowercase(),
-                        sketch.spec.summary.to_lowercase(),
-                        sketch.sketch_id.to_lowercase()
-                    );
-                    if !hay.contains(q.as_str()) {
-                        continue;
-                    }
-                }
-                items.push(StudyAssetLibraryItem {
-                    asset_id: None,
-                    kind: StudyAssetKind::Sketch,
-                    title: sketch.spec.title,
-                    summary: sketch.spec.summary,
-                    author_attribution: "小π".to_owned(),
-                    epistemic_role: EPISTEMIC_ROLE_PI_SCAFFOLD.to_owned(),
-                    markdown_copy: None,
-                    external_ref_id: Some(sketch.sketch_id),
-                    dialogue_source: None,
-                    source_status: StudyAssetSourceStatus::Available,
-                    promoted: false,
-                    active_link_count: 0,
-                    created_at_label: sketch.created_at,
-                });
             }
+            items.push(StudyAssetLibraryItem {
+                asset_id: None,
+                kind: StudyAssetKind::Sketch,
+                title: sketch.spec.title,
+                summary: sketch.spec.summary,
+                author_attribution: "小π".to_owned(),
+                epistemic_role: EPISTEMIC_ROLE_PI_SCAFFOLD.to_owned(),
+                markdown_copy: None,
+                external_ref_id: Some(sketch.sketch_id),
+                dialogue_source: None,
+                source_status: StudyAssetSourceStatus::Available,
+                promoted: false,
+                active_link_count: 0,
+                created_at_label: sketch.created_at,
+            });
         }
     }
 
     // Surface workspace math scenes that haven't been promoted yet.
-    if kind_filter.is_none() || kind_filter == Some(StudyAssetKind::MathScene) {
-        if let Ok(scenes) = MathSceneStore::for_workspace(root).list_all() {
-            for scene in scenes {
-                if seen_external.contains(&(StudyAssetKind::MathScene, scene.scene_id.clone())) {
+    if (kind_filter.is_none() || kind_filter == Some(StudyAssetKind::MathScene))
+        && let Ok(scenes) = MathSceneStore::for_workspace(root).list_all()
+    {
+        for scene in scenes {
+            if seen_external.contains(&(StudyAssetKind::MathScene, scene.scene_id.clone())) {
+                continue;
+            }
+            let summary = scene
+                .spec
+                .subtitle
+                .clone()
+                .unwrap_or_else(|| scene.spec.title.clone());
+            if let Some(ref q) = needle {
+                let hay = format!(
+                    "{} {} {}",
+                    scene.spec.title.to_lowercase(),
+                    summary.to_lowercase(),
+                    scene.scene_id.to_lowercase()
+                );
+                if !hay.contains(q.as_str()) {
                     continue;
                 }
-                let summary = scene
-                    .spec
-                    .subtitle
-                    .clone()
-                    .unwrap_or_else(|| scene.spec.title.clone());
-                if let Some(ref q) = needle {
-                    let hay = format!(
-                        "{} {} {}",
-                        scene.spec.title.to_lowercase(),
-                        summary.to_lowercase(),
-                        scene.scene_id.to_lowercase()
-                    );
-                    if !hay.contains(q.as_str()) {
-                        continue;
-                    }
-                }
-                items.push(StudyAssetLibraryItem {
-                    asset_id: None,
-                    kind: StudyAssetKind::MathScene,
-                    title: scene.spec.title,
-                    summary,
-                    author_attribution: "小π".to_owned(),
-                    epistemic_role: EPISTEMIC_ROLE_PI_SCAFFOLD.to_owned(),
-                    markdown_copy: None,
-                    external_ref_id: Some(scene.scene_id),
-                    dialogue_source: None,
-                    source_status: StudyAssetSourceStatus::Available,
-                    promoted: false,
-                    active_link_count: 0,
-                    created_at_label: scene.created_at,
-                });
             }
+            items.push(StudyAssetLibraryItem {
+                asset_id: None,
+                kind: StudyAssetKind::MathScene,
+                title: scene.spec.title,
+                summary,
+                author_attribution: "小π".to_owned(),
+                epistemic_role: EPISTEMIC_ROLE_PI_SCAFFOLD.to_owned(),
+                markdown_copy: None,
+                external_ref_id: Some(scene.scene_id),
+                dialogue_source: None,
+                source_status: StudyAssetSourceStatus::Available,
+                promoted: false,
+                active_link_count: 0,
+                created_at_label: scene.created_at,
+            });
         }
     }
 
@@ -552,7 +552,13 @@ pub fn list_library_in(
 
 fn truncate_clean(raw: &str, max_chars: usize) -> String {
     raw.chars()
-        .map(|ch| if ch.is_control() && ch != '\n' { ' ' } else { ch })
+        .map(|ch| {
+            if ch.is_control() && ch != '\n' {
+                ' '
+            } else {
+                ch
+            }
+        })
         .collect::<String>()
         .trim()
         .chars()
@@ -678,7 +684,9 @@ pub async fn create_or_attach_study_asset(
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
     let home = sandbox.home();
     blocking(move || {
-        let guard = home.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = home
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         create_or_attach_in(&root, &guard, request)
     })
     .await
@@ -694,7 +702,9 @@ pub async fn attach_study_asset(
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
     let home = sandbox.home();
     blocking(move || {
-        let guard = home.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = home
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         attach_in(&root, &guard, request)
     })
     .await
@@ -761,7 +771,9 @@ pub async fn list_host_study_assets(
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
     let home = sandbox.home();
     blocking(move || {
-        let guard = home.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = home
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         list_host_in(&root, &guard, host_kind, &host_id)
     })
     .await
@@ -778,7 +790,9 @@ pub async fn list_study_asset_library(
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
     let home = sandbox.home();
     blocking(move || {
-        let guard = home.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = home
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         list_library_in(&root, &guard, query.as_deref(), kind_filter)
     })
     .await
@@ -831,7 +845,12 @@ mod tests {
         .unwrap();
         let session_id = format!("sess-{doc_id}");
         store
-            .create_ink_document(&doc, &session_id, "desktop-local", &json!({"source": "desktop"}))
+            .create_ink_document(
+                &doc,
+                &session_id,
+                "desktop-local",
+                &json!({"source": "desktop"}),
+            )
             .unwrap();
         let stroke_op: InkLabOperation = serde_json::from_value(json!({
             "seq": 1,

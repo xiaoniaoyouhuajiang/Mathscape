@@ -25,6 +25,10 @@
   overflow: hidden;
 }
 
+.study-asset-modal [hidden] {
+  display: none !important;
+}
+
 .study-asset-preview-modal {
   width: min(760px, 100%);
 }
@@ -115,6 +119,10 @@
   gap: 12px;
 }
 
+.study-asset-modal-body > * {
+  flex-shrink: 0;
+}
+
 .study-asset-modal-footer {
   display: flex;
   align-items: center;
@@ -178,6 +186,7 @@
 }
 
 .study-asset-excerpt-preview {
+  min-height: 44px;
   max-height: 170px;
   overflow-y: auto;
 }

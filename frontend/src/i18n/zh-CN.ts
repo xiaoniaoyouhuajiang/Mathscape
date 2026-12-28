@@ -1754,6 +1754,7 @@ export const zhCN = {
   "studyAssets.dialog.inkPageLabel": "目标页",
   "studyAssets.dialog.inkPageOption": "第 {index} 页",
   "studyAssets.dialog.inkIncludeSelection": "附带当前页套索圈选（{count} 笔）",
+  "studyAssets.dialog.inkSelectionHint": "当前未在该手稿页套索圈选笔迹（将挂载到整页）；如需绑定具体笔迹，请先打开手稿页用套索圈选，再滑出小π摘录或点「挂接参考」。",
   "studyAssets.dialog.mapSection": "数学地图节点",
   "studyAssets.dialog.mapSearchPlaceholder": "按名称或类型筛选地图节点…",
   "studyAssets.dialog.inquirySection": "我的问题（可选）",

@@ -1752,6 +1752,7 @@ export const en: Messages = {
   "studyAssets.dialog.inkPageLabel": "Target page",
   "studyAssets.dialog.inkPageOption": "Page {index}",
   "studyAssets.dialog.inkIncludeSelection": "Include current lasso selection ({count} strokes)",
+  "studyAssets.dialog.inkSelectionHint": "No active lasso selection on this Ink page (will attach at page level). To bind specific strokes, lasso-select them in Ink first and then excerpt or attach.",
   "studyAssets.dialog.mapSection": "Math map nodes",
   "studyAssets.dialog.mapSearchPlaceholder": "Filter map nodes by title or kind…",
   "studyAssets.dialog.inquirySection": "My question (optional)",

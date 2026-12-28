@@ -49,6 +49,10 @@ test.describe("Batch 4A · Study assets (Pi excerpts + interactive visuals acros
     const dialog = page.locator('[data-study-asset-dialog="promote"]');
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("小π直观解释 · 非正式证明");
+    // Excerpt preview must not collapse to zero height in flex layout, and inactive selection checkbox stays truly hidden.
+    const previewBox = await dialog.locator(".study-asset-excerpt-preview").boundingBox();
+    expect(previewBox && previewBox.height).toBeGreaterThanOrEqual(40);
+    await expect(dialog.locator(".study-asset-selection-opt")).toBeHidden();
 
     // Customize short title & personal note, select Ink note + Map node (`引理 1.4`).
     await dialog.locator("input.study-asset-input").first().fill("正交分解双分量直觉");

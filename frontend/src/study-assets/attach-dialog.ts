@@ -178,9 +178,12 @@ export function openPromoteStudyAssetDialog(options: PromoteStudyAssetOptions): 
   selectionRow.append(includeSelectionCheckbox, selectionLabelText);
   selectionRow.hidden = true;
 
+  const selectionHint = el("p", "study-asset-muted", t("studyAssets.dialog.inkSelectionHint"));
+  selectionHint.hidden = true;
+
   const inkEmpty = el("p", "study-asset-muted", t("studyAssets.dialog.noWritableInk"));
   inkEmpty.hidden = true;
-  inkControls.append(inkSelect, pageSelect, selectionRow, inkEmpty);
+  inkControls.append(inkSelect, pageSelect, selectionRow, selectionHint, inkEmpty);
   inkSection.append(inkControls);
   body.append(inkSection);
 
@@ -191,6 +194,7 @@ export function openPromoteStudyAssetDialog(options: PromoteStudyAssetOptions): 
       pageSelect.value === activeInk!.currentPageId &&
       activeInk!.selectedStrokeIds.length > 0;
     selectionRow.hidden = !matchesActive;
+    selectionHint.hidden = matchesActive || !inkSelect.value || inkSelect.hidden;
     if (matchesActive) {
       selectionLabelText.textContent = t("studyAssets.dialog.inkIncludeSelection", {
         count: activeInk!.selectedStrokeIds.length,
