@@ -1,5 +1,6 @@
 import type { Messages } from "./zh-CN";
 import { shellMessagesEn } from "./shell-messages";
+import { graphWorkspaceMessagesEn } from "./graph-workspace-messages";
 
 export const en: Messages = {
   "theme.obsidian": "Obsidian",
@@ -1712,4 +1713,5 @@ export const en: Messages = {
   "sandbox.nav.formulaTag": "Math",
   "sandbox.nav.cardTag": "Visual",
   ...shellMessagesEn,
+  ...graphWorkspaceMessagesEn,
 };

@@ -16,6 +16,7 @@ import type {
   UserChangeRequest,
 } from "./types";
 import { generateRequestId } from "./api";
+import { t, type MessageKey } from "../i18n";
 
 // ---------------------------------------------------------------------------
 // Edit / Retire action buttons (inserted into read-only Inspector)
@@ -39,7 +40,7 @@ export function renderEditActions(
     const editButton = document.createElement("button");
     editButton.type = "button";
     editButton.className = "parse-button edit-button";
-    editButton.textContent = "编辑";
+    editButton.textContent = t("mapEdit.action.edit");
     editButton.onclick = onEdit;
     actions.append(editButton);
   }
@@ -48,7 +49,7 @@ export function renderEditActions(
     const retireButton = document.createElement("button");
     retireButton.type = "button";
     retireButton.className = "retire-button";
-    retireButton.textContent = "退役";
+    retireButton.textContent = t("mapEdit.action.retire");
     retireButton.onclick = onRetire;
     actions.append(retireButton);
   }
@@ -80,7 +81,7 @@ export function renderEditForm(
 
   const heading = document.createElement("span");
   heading.className = "eyebrow";
-  heading.textContent = editContext.kind === "SourceSemanticUnit" ? "编辑内容单元" : "编辑来源关系";
+  heading.textContent = editContext.kind === "SourceSemanticUnit" ? t("mapEdit.editUnit") : t("mapEdit.editRelation");
   form.append(heading);
 
   // Render each editable field
@@ -95,10 +96,10 @@ export function renderEditForm(
   const reasonField = document.createElement("label");
   reasonField.className = "form-field";
   const reasonLabel = document.createElement("span");
-  reasonLabel.textContent = "变更原因";
+  reasonLabel.textContent = t("mapEdit.reasonLabel");
   const reasonInput = document.createElement("input");
   reasonInput.type = "text";
-  reasonInput.placeholder = "例如：修正标题拼写";
+  reasonInput.placeholder = t("mapEdit.reasonPlaceholderEdit");
   reasonInput.required = true;
   reasonField.append(reasonLabel, reasonInput);
   form.append(reasonField);
@@ -109,11 +110,11 @@ export function renderEditForm(
   const previewButton = document.createElement("button");
   previewButton.type = "submit";
   previewButton.className = "parse-button";
-  previewButton.textContent = "预览变更";
+  previewButton.textContent = t("mapEdit.previewChanges");
   const cancelButton = document.createElement("button");
   cancelButton.type = "button";
   cancelButton.className = "retire-button cancel-button";
-  cancelButton.textContent = "取消";
+  cancelButton.textContent = t("mapEdit.cancel");
   cancelButton.onclick = onCancel;
   buttonGroup.append(previewButton, cancelButton);
   form.append(buttonGroup);
@@ -147,40 +148,46 @@ export function renderCreateUnitForm(
 ): HTMLFormElement {
   const form = document.createElement("form");
   form.className = "edit-form";
-  form.append(makeText("span", "eyebrow", parentId ? "新建子内容单元" : "新建根内容单元"));
+  form.append(makeText("span", "eyebrow", parentId ? t("mapEdit.newChildUnit") : t("mapEdit.newRootUnit")));
 
   const title = document.createElement("input");
   title.type = "text";
-  title.placeholder = "例如：定理的一个推论";
-  appendLabeled(form, "显示标题", title);
+  title.placeholder = t("mapEdit.titlePlaceholder");
+  appendLabeled(form, t("mapEdit.displayTitle"), title);
 
   const kind = document.createElement("select");
-  for (const [value, label] of [
-    ["section", "章节"], ["definition", "定义"], ["statement", "命题/定理"],
-    ["proof", "证明"], ["proof_step", "证明步骤"], ["problem", "问题"],
-    ["hint", "提示"], ["solution", "解答"], ["example", "例子"],
-    ["remark", "注记"], ["method", "方法"], ["notation", "记号"], ["narrative", "叙述"],
-  ] as const) kind.append(new Option(label, value));
-  appendLabeled(form, "单元类型", kind);
+  for (const [value, key] of [
+    ["section", "mapEdit.unitKind.section"], ["definition", "mapEdit.unitKind.definition"], ["statement", "mapEdit.unitKind.statement"],
+    ["proof", "mapEdit.unitKind.proof"], ["proof_step", "mapEdit.unitKind.proof_step"], ["problem", "mapEdit.unitKind.problem"],
+    ["hint", "mapEdit.unitKind.hint"], ["solution", "mapEdit.unitKind.solution"], ["example", "mapEdit.unitKind.example"],
+    ["remark", "mapEdit.unitKind.remark"], ["method", "mapEdit.unitKind.method"], ["notation", "mapEdit.unitKind.notation"], ["narrative", "mapEdit.unitKind.narrative"],
+  ] as const) kind.append(new Option(t(key), value));
+  appendLabeled(form, t("mapEdit.unitKind"), kind);
 
   const parent = document.createElement("select");
-  parent.append(new Option("（根节点）", ""));
+  parent.append(new Option(t("mapEdit.rootOption"), ""));
   for (const option of context.available_parents) parent.append(new Option(option.label, option.object_id));
   parent.value = parentId ?? "";
-  appendLabeled(form, "父单元", parent);
+  appendLabeled(form, t("mapEdit.parentUnit"), parent);
 
   const spans = createCreateSpanSelector(context.evidence_spans);
   form.append(spans.element);
 
   const completeness = document.createElement("select");
-  for (const [value, label] of [["complete", "完整"], ["left_truncated", "左侧截断"], ["right_truncated", "右侧截断"], ["internally_missing", "内部缺失"], ["uncertain", "边界待确认"]] as const) completeness.append(new Option(label, value));
+  for (const [value, key] of [
+    ["complete", "mapEdit.completeness.complete"],
+    ["left_truncated", "mapEdit.completeness.left_truncated"],
+    ["right_truncated", "mapEdit.completeness.right_truncated"],
+    ["internally_missing", "mapEdit.completeness.internally_missing"],
+    ["uncertain", "mapEdit.completeness.uncertain"],
+  ] as const) completeness.append(new Option(t(key), value));
   completeness.value = "complete";
-  appendLabeled(form, "完整性", completeness);
+  appendLabeled(form, t("mapEdit.completeness"), completeness);
 
   const reason = document.createElement("input");
-  reason.type = "text"; reason.required = true; reason.placeholder = "例如：补充遗漏的推论单元";
-  appendLabeled(form, "变更原因", reason);
-  appendFormButtons(form, "预览新建", onCancel, () => {
+  reason.type = "text"; reason.required = true; reason.placeholder = t("mapEdit.reasonPlaceholderUnit");
+  appendLabeled(form, t("mapEdit.reasonLabel"), reason);
+  appendFormButtons(form, t("mapEdit.previewCreate"), onCancel, () => {
     const draft: SourceUnitDraft = {
       kind: kind.value,
       display_title: title.value.trim() || null,
@@ -204,20 +211,23 @@ export function renderCreateRelationForm(
 ): HTMLFormElement {
   const form = document.createElement("form");
   form.className = "edit-form";
-  form.append(makeText("span", "eyebrow", "新建来源关系"));
+  form.append(makeText("span", "eyebrow", t("mapEdit.newRelation")));
   const endpoints = document.createElement("p");
   endpoints.className = "form-note";
-  endpoints.textContent = `源：${sourceId}  →  目标：${targetId}`;
+  endpoints.textContent = t("mapEdit.relationEndpoints", { source: sourceId, target: targetId });
   form.append(endpoints);
   const relation = document.createElement("select");
-  for (const [value, label] of [["proves", "证明"], ["solves", "解决"], ["hints", "提示"], ["explains", "解释"], ["cites", "引用"], ["applies_method", "应用方法"]] as const) relation.append(new Option(label, value));
-  appendLabeled(form, "关系类型", relation);
+  for (const [value, key] of [
+    ["proves", "mapEdit.rel.proves"], ["solves", "mapEdit.rel.solves"], ["hints", "mapEdit.rel.hints"],
+    ["explains", "mapEdit.rel.explains"], ["cites", "mapEdit.rel.cites"], ["applies_method", "mapEdit.rel.applies_method"],
+  ] as const) relation.append(new Option(t(key), value));
+  appendLabeled(form, t("mapEdit.relationKind"), relation);
   const spans = createCreateSpanSelector(context.evidence_spans);
   form.append(spans.element);
   const reason = document.createElement("input");
-  reason.type = "text"; reason.required = true; reason.placeholder = "例如：补充材料中的明确引用";
-  appendLabeled(form, "变更原因", reason);
-  appendFormButtons(form, "预览新建", onCancel, () => {
+  reason.type = "text"; reason.required = true; reason.placeholder = t("mapEdit.reasonPlaceholderRel");
+  appendLabeled(form, t("mapEdit.reasonLabel"), reason);
+  appendFormButtons(form, t("mapEdit.previewCreate"), onCancel, () => {
     const draft: SourceRelationDraft = { relation: relation.value, source: sourceId, target: targetId, evidence_spans: spans.getValue() };
     if (draft.evidence_spans.length === 0 || !reason.value.trim()) return;
     onPreview({ request_id: generateRequestId(), base_commit: context.base_commit, reason: reason.value.trim(), operations: [{ operation: "create_source_relation", object_id: `mathscape:source-relation/${crypto.randomUUID()}`, draft }] });
@@ -232,13 +242,13 @@ function appendLabeled(host: HTMLElement, labelText: string, control: HTMLElemen
 function appendFormButtons(form: HTMLFormElement, submitText: string, onCancel: () => void, submit: () => void): void {
   const buttons = document.createElement("div"); buttons.className = "edit-actions";
   const ok = document.createElement("button"); ok.type = "submit"; ok.className = "parse-button"; ok.textContent = submitText;
-  const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "retire-button cancel-button"; cancel.textContent = "取消"; cancel.onclick = onCancel;
+  const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "retire-button cancel-button"; cancel.textContent = t("mapEdit.cancel"); cancel.onclick = onCancel;
   buttons.append(ok, cancel); form.append(buttons);
   form.addEventListener("submit", (event) => { event.preventDefault(); submit(); });
 }
 function createCreateSpanSelector(options: EditOption[]): { element: HTMLElement; getValue: () => string[] } {
   const wrapper = document.createElement("div"); wrapper.className = "form-field span-list-field";
-  wrapper.append(makeText("span", "", "原文证据（至少选择一段）"));
+  wrapper.append(makeText("span", "", t("mapEdit.spansRequired")));
   const checks: Array<{ id: string; input: HTMLInputElement }> = [];
   for (const option of options) {
     const row = document.createElement("label"); row.className = "span-checkbox-item";
@@ -300,7 +310,7 @@ function createNullableTextControl(field: EditableField): FieldControl {
   const input = document.createElement("input");
   input.type = "text";
   input.value = typeof field.value === "string" ? field.value : "";
-  input.placeholder = "(空)";
+  input.placeholder = t("mapEdit.emptyPlaceholder");
 
   const clearRow = document.createElement("label");
   clearRow.className = "field-clear-row";
@@ -308,7 +318,7 @@ function createNullableTextControl(field: EditableField): FieldControl {
   clearBox.type = "checkbox";
   clearBox.checked = field.value === null;
   const clearLabel = document.createElement("span");
-  clearLabel.textContent = "清空";
+  clearLabel.textContent = t("mapEdit.clear");
   clearRow.append(clearBox, clearLabel);
 
   clearBox.onchange = () => {
@@ -344,7 +354,7 @@ function createSelectControl(
 
   const select = document.createElement("select");
   if (nullable) {
-    const none = new Option("（无）", "__clear__");
+    const none = new Option(t("mapEdit.noneOption"), "__clear__");
     select.append(none);
   }
   for (const opt of options) {
@@ -383,14 +393,14 @@ function createCompletenessControl(field: EditableField): FieldControl {
   label.textContent = fieldLabel(field.name);
 
   const select = document.createElement("select");
-  for (const [value, label_text] of [
-    ["complete", "完整"],
-    ["left_truncated", "左侧截断"],
-    ["right_truncated", "右侧截断"],
-    ["internally_missing", "内部缺失"],
-    ["uncertain", "边界待确认"],
+  for (const [value, key] of [
+    ["complete", "mapEdit.completeness.complete"],
+    ["left_truncated", "mapEdit.completeness.left_truncated"],
+    ["right_truncated", "mapEdit.completeness.right_truncated"],
+    ["internally_missing", "mapEdit.completeness.internally_missing"],
+    ["uncertain", "mapEdit.completeness.uncertain"],
   ] as const) {
-    select.append(new Option(label_text, value));
+    select.append(new Option(t(key), value));
   }
   // Keep the wire value aligned with UnitCompleteness in mathscape-domain.
   // `partial` and `fragment` were never valid domain values.
@@ -416,7 +426,7 @@ function createRelationKindControl(field: EditableField): FieldControl {
   if (field.constraints.length > 0) {
     const hint = document.createElement("span");
     hint.className = "form-note";
-    hint.textContent = field.constraints.join("；");
+    hint.textContent = field.constraints.join(t("mapEdit.constraintSep"));
     label.append(hint);
   }
 
@@ -564,24 +574,24 @@ export function renderRetireForm(
 
   const heading = document.createElement("span");
   heading.className = "eyebrow";
-  heading.textContent = "退役对象";
+  heading.textContent = t("mapEdit.retireHeading");
   form.append(heading);
 
   const note = document.createElement("p");
   note.className = "form-note";
   note.textContent =
     editContext.kind === "SourceSemanticUnit"
-      ? "将退役此内容单元；相关关系会一并退役，子单元与原文证据默认保留。"
-      : "将退役此来源关系；两端的内容单元与原文证据默认保留。";
+      ? t("mapEdit.retireUnitNote")
+      : t("mapEdit.retireRelNote");
   form.append(note);
 
   const reasonField = document.createElement("label");
   reasonField.className = "form-field";
   const reasonLabel = document.createElement("span");
-  reasonLabel.textContent = "退役原因";
+  reasonLabel.textContent = t("mapEdit.retireReasonLabel");
   const reasonInput = document.createElement("input");
   reasonInput.type = "text";
-  reasonInput.placeholder = "例如：单元划分有误";
+  reasonInput.placeholder = t("mapEdit.retireReasonPlaceholder");
   reasonInput.required = true;
   reasonField.append(reasonLabel, reasonInput);
   form.append(reasonField);
@@ -591,11 +601,11 @@ export function renderRetireForm(
   const previewButton = document.createElement("button");
   previewButton.type = "submit";
   previewButton.className = "retire-button";
-  previewButton.textContent = "预览退役影响";
+  previewButton.textContent = t("mapEdit.previewRetire");
   const cancelButton = document.createElement("button");
   cancelButton.type = "button";
   cancelButton.className = "retire-button cancel-button";
-  cancelButton.textContent = "取消";
+  cancelButton.textContent = t("mapEdit.cancel");
   cancelButton.onclick = onCancel;
   buttonGroup.append(previewButton, cancelButton);
   form.append(buttonGroup);
@@ -637,16 +647,17 @@ export function buildRetireRequest(
 // Helpers
 // ---------------------------------------------------------------------------
 
-const FIELD_LABELS: Record<string, string> = {
-  display_title: "显示标题",
-  parent: "父单元",
-  completeness: "完整性",
-  relation: "关系类型",
-  source: "源节点",
-  target: "目标节点",
-  evidence_spans: "证据引用",
+const FIELD_LABEL_KEYS: Record<string, MessageKey> = {
+  display_title: "mapEdit.displayTitle",
+  parent: "mapEdit.parentUnit",
+  completeness: "mapEdit.completeness",
+  relation: "mapEdit.relationKind",
+  source: "mapEdit.field.source",
+  target: "mapEdit.field.target",
+  evidence_spans: "mapEdit.field.evidenceSpans",
 };
 
 function fieldLabel(name: string): string {
-  return FIELD_LABELS[name] ?? name;
+  const key = FIELD_LABEL_KEYS[name];
+  return key ? t(key) : name;
 }

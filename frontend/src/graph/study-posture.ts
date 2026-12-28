@@ -13,8 +13,10 @@ import type {
   StudyOutlineUnit,
   StudyStatus,
 } from "../semantic/api";
+import { t } from "../i18n";
 import { findSourceArtifactNode } from "../reader/openable";
 import { relationLabel } from "../semantic/labels";
+import { isTheorySummaryOrLabel } from "./taxonomy";
 import type { MapPoint } from "./layout";
 import type { IncidenceEdge, IncidenceGraph, IncidenceNode, RelationKind } from "./projection";
 
@@ -174,7 +176,7 @@ function isTheoryNode(node: IncidenceNode | undefined): boolean {
   return (
     node?.element_kind === "entity" &&
     node.domain_kind === "SemanticEntity" &&
-    Boolean(node.summary?.startsWith("理论") || node.label.startsWith("理论："))
+    isTheorySummaryOrLabel(node.summary, node.label)
   );
 }
 
@@ -878,8 +880,8 @@ export function buildStudyNodeBriefing(
       const relLbl =
         kind === "has_part"
           ? direction === "incoming"
-            ? "所属章节"
-            : "下属单元"
+            ? t("graph.study.parentSection")
+            : t("graph.study.childUnit")
           : rel.node.label;
       intraBookNeighbors.push({
         nodeId: other.id,
@@ -898,19 +900,19 @@ export function buildStudyNodeBriefing(
     let alignmentBadge: string;
     let alignmentTone: StudyNodeBriefing["alignmentTone"];
     if (matchedUnit.category === "unaligned") {
-      alignmentBadge = "尚未对齐语义对象";
+      alignmentBadge = t("graph.study.unaligned");
       alignmentTone = "unaligned";
     } else if (matchedUnit.category === "mastered_elsewhere") {
-      alignmentBadge = "跨书共指 · 他处已掌握";
+      alignmentBadge = t("graph.study.crossBookMastered");
       alignmentTone = "cross";
     } else if (isCross) {
-      alignmentBadge = "跨书共指 · 别的材料里见过";
+      alignmentBadge = t("graph.study.crossBookSeen");
       alignmentTone = "cross";
     } else if (hasDiff) {
-      alignmentBadge = "已对齐 · 含局部条件差异";
+      alignmentBadge = t("graph.study.alignedWithDiff");
       alignmentTone = "diff";
     } else {
-      alignmentBadge = "已对齐共享语义";
+      alignmentBadge = t("graph.study.aligned");
       alignmentTone = "aligned";
     }
 
@@ -990,10 +992,10 @@ export function buildStudyNodeBriefing(
       studyStatus: null,
       alignmentBadge:
         node.domain_kind === "Debt"
-          ? "未还清的数学账"
+          ? t("graph.study.debtFallback")
           : node.domain_kind === "DialectScope"
-            ? "局部记号与编号约定"
-            : node.summary ?? "共享数学语义对象",
+            ? t("graph.study.scopeFallback")
+            : node.summary ?? t("graph.study.entityFallback"),
       alignmentTone: node.domain_kind === "Debt" ? "debt" : "semantic",
       targets: [],
       intraBookNeighbors: alignedUnits.slice(0, 8),

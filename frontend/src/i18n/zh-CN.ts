@@ -3,6 +3,7 @@
  * 键名按模块分段（`theme.*`、`reader.*`、`scene.*`、`error.*`），`{name}` 是插值占位符。
  */
 import { shellMessagesZh } from "./shell-messages";
+import { graphWorkspaceMessagesZh } from "./graph-workspace-messages";
 
 export const zhCN = {
   "theme.obsidian": "深空星图 · Obsidian",
@@ -1715,6 +1716,7 @@ export const zhCN = {
   "sandbox.nav.formulaTag": "公式",
   "sandbox.nav.cardTag": "图解",
   ...shellMessagesZh,
+  ...graphWorkspaceMessagesZh,
 } satisfies Record<string, string>;
 
 export type MessageKey = keyof typeof zhCN;

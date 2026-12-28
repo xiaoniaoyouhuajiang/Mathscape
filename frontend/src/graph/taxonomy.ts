@@ -1,6 +1,15 @@
-import { t } from "../i18n";
+import { LOCALES, t, type MessageKey } from "../i18n";
 import { FOCUS_CONTRACTION_KIND } from "./focus";
 import type { IncidenceNode } from "./projection";
+
+/** Matches backend-generated Theory summary/label prefixes across all supported locales. */
+export function isTheorySummaryOrLabel(summary?: string | null, label?: string | null): boolean {
+  const zhTheory = LOCALES["zh-CN"]["graph.node.sharedTheory"];
+  const enTheory = LOCALES.en["graph.node.sharedTheory"];
+  if (summary && (summary.startsWith(zhTheory) || summary.startsWith(enTheory))) return true;
+  if (label && (label.startsWith(`${zhTheory}：`) || label.startsWith(`${enTheory}:`))) return true;
+  return false;
+}
 
 /**
  * Single source of truth for user-visible type names and visual encoding.
@@ -69,10 +78,54 @@ export interface NodeTypeVisual {
   fontSize: number;
 }
 
+const NODE_LABEL_KEYS: Record<NodeTypeKey, MessageKey> = {
+  pdf: "graph.node.pdf",
+  markdown: "graph.node.markdown",
+  parse_metadata: "graph.node.parseMetadata",
+  ink_snapshot: "graph.node.inkSnapshot",
+  parse_image: "graph.node.parseImage",
+  attachment: "graph.node.attachment",
+  artifact: "graph.node.artifact",
+  semantic_unit: "graph.node.semanticUnit",
+  source_span: "graph.node.sourceSpan",
+  conversion_run: "graph.node.conversionRun",
+  source_relation: "graph.node.sourceRelation",
+  evidence_relation: "graph.node.evidenceRelation",
+  focus_contraction: "graph.node.focusContraction",
+  shared_entity: "graph.node.sharedEntity",
+  shared_theory: "graph.node.sharedTheory",
+  representation_core: "semantic.kind.representation_core",
+  dialect_scope: "graph.node.dialectScope",
+  debt: "graph.node.debt",
+  proof_context: "semantic.kind.proof_context",
+  proof_state: "semantic.kind.proof_state",
+  proof_transition: "semantic.kind.proof_transition",
+  expression_candidate: "semantic.kind.expression_candidate",
+  evidence: "semantic.kind.evidence",
+  operational_profile: "semantic.kind.operational_profile",
+  theory_adapter: "semantic.kind.theory_adapter",
+  inference: "semantic.kind.inference",
+  transport: "semantic.kind.transport",
+  macro: "semantic.kind.macro",
+  alignment_relation: "graph.node.alignmentRelation",
+  representation_binding: "semantic.kind.representation_binding",
+  semantic_link: "graph.node.semanticLink",
+  unknown_entity: "graph.node.unknownEntity",
+  unknown_relation: "graph.node.unknownRelation",
+};
+
+function nodeSpec(key: NodeTypeKey, rest: Omit<NodeTypeVisual, "label">): NodeTypeVisual {
+  return {
+    get label() {
+      return t(NODE_LABEL_KEYS[key]);
+    },
+    ...rest,
+  };
+}
+
 /** Declaration order doubles as legend order. */
 export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
-  pdf: {
-    label: "PDF",
+  pdf: nodeSpec("pdf", {
     shape: "round-rectangle",
     width: 22,
     height: 15,
@@ -81,9 +134,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 11,
-  },
-  markdown: {
-    label: "Markdown 正文",
+  }),
+  markdown: nodeSpec("markdown", {
     shape: "cut-rectangle",
     width: 20,
     height: 13,
@@ -92,9 +144,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 11,
-  },
-  parse_metadata: {
-    label: "解析元数据",
+  }),
+  parse_metadata: nodeSpec("parse_metadata", {
     shape: "hexagon",
     width: 21,
     height: 16,
@@ -103,13 +154,12 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 9,
-  },
-  ink_snapshot: {
-    label: "手稿快照", shape: "round-rectangle", width: 30, height: 20,
+  }),
+  ink_snapshot: nodeSpec("ink_snapshot", {
+    shape: "round-rectangle", width: 30, height: 20,
     background: "var(--ms-candidate)", border: "var(--ms-candidate)", borderStyle: "solid", backgroundOpacity: 0.25, fontSize: 10,
-  },
-  parse_image: {
-    label: "解析图片",
+  }),
+  parse_image: nodeSpec("parse_image", {
     shape: "barrel",
     width: 22,
     height: 17,
@@ -118,9 +168,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 9,
-  },
-  attachment: {
-    label: "附件",
+  }),
+  attachment: nodeSpec("attachment", {
     shape: "rectangle",
     width: 21,
     height: 16,
@@ -129,9 +178,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 9,
-  },
-  artifact: {
-    label: "材料文件",
+  }),
+  artifact: nodeSpec("artifact", {
     shape: "round-rectangle",
     width: 29,
     height: 18,
@@ -140,9 +188,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 11,
-  },
-  semantic_unit: {
-    label: "内容单元",
+  }),
+  semantic_unit: nodeSpec("semantic_unit", {
     shape: "ellipse",
     width: 13,
     height: 13,
@@ -151,9 +198,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 11,
-  },
-  source_span: {
-    label: "原文证据",
+  }),
+  source_span: nodeSpec("source_span", {
     shape: "round-rectangle",
     width: 12,
     height: 8,
@@ -162,9 +208,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "dashed",
     backgroundOpacity: 0.25,
     fontSize: 9,
-  },
-  conversion_run: {
-    label: "转换任务",
+  }),
+  conversion_run: nodeSpec("conversion_run", {
     shape: "diamond",
     width: 22,
     height: 22,
@@ -173,9 +218,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 10,
-  },
-  source_relation: {
-    label: "来源关系",
+  }),
+  source_relation: nodeSpec("source_relation", {
     shape: "diamond",
     width: 21,
     height: 21,
@@ -184,9 +228,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 10,
-  },
-  evidence_relation: {
-    label: "证据关系",
+  }),
+  evidence_relation: nodeSpec("evidence_relation", {
     shape: "diamond",
     width: 18,
     height: 18,
@@ -195,9 +238,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "dashed",
     backgroundOpacity: 0.25,
     fontSize: 9,
-  },
-  focus_contraction: {
-    label: "已折叠的派生路径",
+  }),
+  focus_contraction: nodeSpec("focus_contraction", {
     shape: "diamond",
     width: 17,
     height: 17,
@@ -206,10 +248,9 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "dashed",
     backgroundOpacity: 0.25,
     fontSize: 9,
-  },
+  }),
   // 语义层（docs/semantic-write-contract.md S9）：白话名字只在这里定义。
-  shared_entity: {
-    label: "共享对象",
+  shared_entity: nodeSpec("shared_entity", {
     shape: "star",
     width: 16,
     height: 16,
@@ -218,9 +259,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.95,
     fontSize: 11,
-  },
-  shared_theory: {
-    label: "理论",
+  }),
+  shared_theory: nodeSpec("shared_theory", {
     shape: "round-octagon",
     width: 18,
     height: 16,
@@ -229,9 +269,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 11,
-  },
-  representation_core: {
-    label: t("semantic.kind.representation_core"),
+  }),
+  representation_core: nodeSpec("representation_core", {
     shape: "hexagon",
     width: 19,
     height: 17,
@@ -240,9 +279,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.85,
     fontSize: 11,
-  },
-  dialect_scope: {
-    label: "约定卡",
+  }),
+  dialect_scope: nodeSpec("dialect_scope", {
     shape: "rectangle",
     width: 26,
     height: 17,
@@ -251,9 +289,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 10,
-  },
-  debt: {
-    label: "一笔账",
+  }),
+  debt: nodeSpec("debt", {
     shape: "tag",
     width: 20,
     height: 14,
@@ -262,9 +299,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "dashed",
     backgroundOpacity: 0.08,
     fontSize: 9,
-  },
-  proof_context: {
-    label: t("semantic.kind.proof_context"),
+  }),
+  proof_context: nodeSpec("proof_context", {
     shape: "tag",
     width: 22,
     height: 15,
@@ -273,9 +309,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "dashed",
     backgroundOpacity: 0.14,
     fontSize: 9,
-  },
-  proof_state: {
-    label: t("semantic.kind.proof_state"),
+  }),
+  proof_state: nodeSpec("proof_state", {
     shape: "round-rectangle",
     width: 20,
     height: 14,
@@ -284,9 +319,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "dashed",
     backgroundOpacity: 0.16,
     fontSize: 9,
-  },
-  proof_transition: {
-    label: t("semantic.kind.proof_transition"),
+  }),
+  proof_transition: nodeSpec("proof_transition", {
     shape: "diamond",
     width: 18,
     height: 18,
@@ -295,9 +329,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.2,
     fontSize: 9,
-  },
-  expression_candidate: {
-    label: t("semantic.kind.expression_candidate"),
+  }),
+  expression_candidate: nodeSpec("expression_candidate", {
     shape: "round-octagon",
     width: 20,
     height: 14,
@@ -306,9 +339,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "dashed",
     backgroundOpacity: 0.14,
     fontSize: 9,
-  },
-  evidence: {
-    label: t("semantic.kind.evidence"),
+  }),
+  evidence: nodeSpec("evidence", {
     shape: "round-rectangle",
     width: 22,
     height: 16,
@@ -317,9 +349,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.16,
     fontSize: 9,
-  },
-  operational_profile: {
-    label: t("semantic.kind.operational_profile"),
+  }),
+  operational_profile: nodeSpec("operational_profile", {
     shape: "tag",
     width: 22,
     height: 16,
@@ -328,9 +359,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.15,
     fontSize: 9,
-  },
-  theory_adapter: {
-    label: t("semantic.kind.theory_adapter"),
+  }),
+  theory_adapter: nodeSpec("theory_adapter", {
     shape: "hexagon",
     width: 24,
     height: 20,
@@ -339,9 +369,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.18,
     fontSize: 9,
-  },
-  inference: {
-    label: t("semantic.kind.inference"),
+  }),
+  inference: nodeSpec("inference", {
     shape: "diamond",
     width: 22,
     height: 22,
@@ -350,9 +379,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.16,
     fontSize: 9,
-  },
-  transport: {
-    label: t("semantic.kind.transport"),
+  }),
+  transport: nodeSpec("transport", {
     shape: "round-octagon",
     width: 24,
     height: 20,
@@ -361,9 +389,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.18,
     fontSize: 9,
-  },
-  macro: {
-    label: t("semantic.kind.macro"),
+  }),
+  macro: nodeSpec("macro", {
     shape: "barrel",
     width: 24,
     height: 18,
@@ -372,9 +399,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "dashed",
     backgroundOpacity: 0.16,
     fontSize: 9,
-  },
-  alignment_relation: {
-    label: "对齐线",
+  }),
+  alignment_relation: nodeSpec("alignment_relation", {
     shape: "diamond",
     width: 18,
     height: 18,
@@ -383,9 +409,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 10,
-  },
-  representation_binding: {
-    label: t("semantic.kind.representation_binding"),
+  }),
+  representation_binding: nodeSpec("representation_binding", {
     shape: "diamond",
     width: 18,
     height: 18,
@@ -394,9 +419,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 10,
-  },
-  semantic_link: {
-    label: "语义连接",
+  }),
+  semantic_link: nodeSpec("semantic_link", {
     shape: "diamond",
     width: 14,
     height: 14,
@@ -405,9 +429,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "dashed",
     backgroundOpacity: 0.25,
     fontSize: 9,
-  },
-  unknown_entity: {
-    label: "未分类对象",
+  }),
+  unknown_entity: nodeSpec("unknown_entity", {
     shape: "ellipse",
     width: 21,
     height: 21,
@@ -416,9 +439,8 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 11,
-  },
-  unknown_relation: {
-    label: "未分类关系",
+  }),
+  unknown_relation: nodeSpec("unknown_relation", {
     shape: "diamond",
     width: 20,
     height: 20,
@@ -427,7 +449,7 @@ export const NODE_TYPES: Record<NodeTypeKey, NodeTypeVisual> = {
     borderStyle: "solid",
     backgroundOpacity: 0.25,
     fontSize: 10,
-  },
+  }),
 };
 
 export const NODE_TYPE_ORDER = Object.keys(NODE_TYPES) as NodeTypeKey[];
@@ -453,45 +475,56 @@ export interface EdgeTypeVisual {
   dashed: boolean;
 }
 
+function edgeSpec(labelKey: MessageKey, color: string, dashed: boolean): EdgeTypeVisual {
+  return {
+    get label() {
+      return t(labelKey);
+    },
+    color,
+    dashed,
+  };
+}
+
 export const EDGE_TYPES: Record<EdgeTypeKey, EdgeTypeVisual> = {
-  relation: { label: "关系（箭头表示方向）", color: "var(--ms-map-edge-secondary)", dashed: false },
-  alignment: { label: "对齐线（教材内容 → 共享对象）", color: "var(--ms-map-edge-primary)", dashed: false },
-  debt: { label: "挂账（还欠的检查）", color: "var(--ms-warning)", dashed: true },
-  evidence: { label: "原文证据链接", color: "var(--ms-text-muted)", dashed: true },
-  contracted: { label: "派生自（路径已折叠）", color: "var(--ms-map-edge-secondary)", dashed: true },
-  incidence: { label: "超边端点连接", color: "var(--ms-map-edge-secondary)", dashed: false },
+  relation: edgeSpec("graph.edge.relation", "var(--ms-map-edge-secondary)", false),
+  alignment: edgeSpec("graph.edge.alignment", "var(--ms-map-edge-primary)", false),
+  debt: edgeSpec("graph.edge.debt", "var(--ms-warning)", true),
+  evidence: edgeSpec("graph.edge.evidence", "var(--ms-text-muted)", true),
+  contracted: edgeSpec("graph.edge.contracted", "var(--ms-map-edge-secondary)", true),
+  incidence: edgeSpec("graph.edge.incidence", "var(--ms-map-edge-secondary)", false),
 };
 
-/** Chinese names for raw `domain_kind` values, used when no finer type applies. */
-const DOMAIN_KIND_LABELS: Record<string, string> = {
-  SourceArtifact: "材料文件",
-  ConversionRun: "转换任务",
-  SourceSpan: "原文证据",
-  SourceSemanticUnit: "内容单元",
-  SourceUnitRelation: "来源关系",
-  Evidence: t("semantic.kind.evidence"),
-  FocusContraction: "已折叠的派生路径",
-  SemanticEntity: "共享对象",
-  RepresentationCore: t("semantic.kind.representation_core"),
-  Alignment: "对齐线",
-  RepresentationBinding: t("semantic.kind.representation_binding"),
-  Debt: "一笔账",
-  DialectScope: "约定卡",
-  ProofContext: t("semantic.kind.proof_context"),
-  ProofState: t("semantic.kind.proof_state"),
-  ProofTransition: t("semantic.kind.proof_transition"),
-  ExpressionCandidate: t("semantic.kind.expression_candidate"),
-  OperationalProfile: t("semantic.kind.operational_profile"),
-  TheoryAdapter: t("semantic.kind.theory_adapter"),
-  Inference: t("semantic.kind.inference"),
-  Transport: t("semantic.kind.transport"),
-  Macro: t("semantic.kind.macro"),
-  InkNote: "手稿",
+/** Localized names for raw `domain_kind` values, used when no finer type applies. */
+const DOMAIN_KIND_LABEL_KEYS: Record<string, MessageKey> = {
+  SourceArtifact: "graph.node.artifact",
+  ConversionRun: "graph.node.conversionRun",
+  SourceSpan: "graph.node.sourceSpan",
+  SourceSemanticUnit: "graph.node.semanticUnit",
+  SourceUnitRelation: "graph.node.sourceRelation",
+  Evidence: "semantic.kind.evidence",
+  FocusContraction: "graph.node.focusContraction",
+  SemanticEntity: "graph.node.sharedEntity",
+  RepresentationCore: "semantic.kind.representation_core",
+  Alignment: "graph.node.alignmentRelation",
+  RepresentationBinding: "semantic.kind.representation_binding",
+  Debt: "graph.node.debt",
+  DialectScope: "graph.node.dialectScope",
+  ProofContext: "semantic.kind.proof_context",
+  ProofState: "semantic.kind.proof_state",
+  ProofTransition: "semantic.kind.proof_transition",
+  ExpressionCandidate: "semantic.kind.expression_candidate",
+  OperationalProfile: "semantic.kind.operational_profile",
+  TheoryAdapter: "semantic.kind.theory_adapter",
+  Inference: "semantic.kind.inference",
+  Transport: "semantic.kind.transport",
+  Macro: "semantic.kind.macro",
+  InkNote: "graph.node.inkNote",
 };
 
 export function domainKindLabel(kind: string | null): string {
   if (kind === null) return "—";
-  return DOMAIN_KIND_LABELS[kind] ?? kind;
+  const key = DOMAIN_KIND_LABEL_KEYS[kind];
+  return key ? t(key) : kind;
 }
 
 export function nodeTypeKey(node: IncidenceNode): NodeTypeKey {
@@ -535,7 +568,7 @@ export function nodeTypeKey(node: IncidenceNode): NodeTypeKey {
     case "SourceArtifact":
       return artifactTypeKey(node.summary);
     case "SemanticEntity":
-      return node.summary?.startsWith("理论") ? "shared_theory" : "shared_entity";
+      return isTheorySummaryOrLabel(node.summary, node.label) ? "shared_theory" : "shared_entity";
     case "RepresentationCore":
       return "representation_core";
     case "DialectScope":
