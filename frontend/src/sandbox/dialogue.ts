@@ -94,7 +94,10 @@ import {
 import { dialogueRows } from "./steps";
 import { closePiLab } from "./pi-lab";
 import type { StoredMathScene } from "./scene-card";
-import { locateExcerptUtf8Range } from "../study-assets/api";
+import {
+  locateExcerptUtf8Range,
+  type FocusedInquiryContext,
+} from "../study-assets/api";
 import { openPromoteStudyAssetDialog } from "../study-assets/attach-dialog";
 import type { StoredMathSketch } from "./sketch-card";
 import { createSandboxSideAskController } from "./side-ask-client";
@@ -507,6 +510,9 @@ export class SandboxDialogueDock {
         sessionId: detail.sessionId ?? undefined,
         sourceStatus: detail.sourceStatus,
       });
+    });
+    eventBus.on("insert-study-asset-into-receipt", (detail) => {
+      void this.handleInsertStudyAssetIntoReceipt(detail);
     });
     this.root = el("aside", "sandbox-dock");
     this.root.hidden = true;
@@ -2307,6 +2313,41 @@ export class SandboxDialogueDock {
   /** Active sandbox / workspace dialogue session id, if open. */
   getSessionId(): string | null {
     return this.sessionId;
+  }
+
+  /** Currently focused (or expanded) inquiry context for floating reference shelf quick-pinning. */
+  getFocusedInquiryContext(): FocusedInquiryContext | null {
+    return this.inquiries.focusedInquiryContext();
+  }
+
+  private async handleInsertStudyAssetIntoReceipt(detail: {
+    text: string;
+    assetId?: string | null;
+    title?: string;
+    inquiryId?: string | null;
+    isSelection?: boolean;
+  }): Promise<void> {
+    if (!this.sessionId && this.pinnedSessionId) {
+      const opened = await this.open(this.pinnedSessionId);
+      if (!opened) return;
+    }
+    if (!this.sessionId) {
+      this.toast(t("studyAssets.toast.noInquiryForReceipt"), "error");
+      return;
+    }
+    const inserted = await this.inquiries.insertStudyAssetIntoReceipt(detail);
+    if (!inserted) return;
+    if (this.root.hidden) {
+      this.floatHandle.hidden = true;
+      this.root.hidden = false;
+      this.root.classList.remove("is-collapsed");
+      this.syncControls();
+      this.applyGeometry();
+    }
+    if (this.activeTab !== "inquiries") {
+      this.setTab("inquiries");
+    }
+    this.inquiries.focusReceiptBody();
   }
 
   /** Jump from a receipt, Ink reference, or Map Inspector card directly back to a dialogue round (supports cross-session opening). */

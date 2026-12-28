@@ -1637,7 +1637,7 @@ export class DesktopInkWorkspace {
       onCollect: () => this.selectionTools.collecting && this.stageSelectionToPi(),
       selectionShape: () => this.selectionTools.shape,
       onBandStart: active => this.selectionTools.markStart(active),
-      onSelection: ids => { this.selectedStrokeIds = ids; this.selectionMode = "lasso"; this.evidencePanel?.update(); this.lassoMenu?.update(); this.renderSummary(); },
+      onSelection: ids => { this.selectedStrokeIds = ids; this.selectionMode = "lasso"; this.evidencePanel?.update(); this.lassoMenu?.update(); this.renderSummary(); eventBus.emit("study-shelf-context-changed"); },
       fitButton: element(this.host, "#desktop-ink-fit"),
       onViewportChange: () => this.lassoMenu?.update(),
       onGestureChange: active => { this.gestureActive = active; if (active) this.lassoMenu?.hide(); else this.lassoMenu?.update(); },
@@ -1653,6 +1653,7 @@ export class DesktopInkWorkspace {
     this.renderPanState();
     this.renderSummary();
     this.setReadOnlyControls(readOnly);
+    eventBus.emit("study-shelf-context-changed");
     void this.refreshLinks();
     const evidenceHost = element(this.host, "#desktop-ink-evidence");
     evidenceHost.hidden = !snapshot;

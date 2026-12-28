@@ -1,11 +1,12 @@
 /**
- * Shared compact study-asset reference card rendered inside both the Ink
- * workspace「本稿参考」drawer and the Map Inspector「学习参考」section.
+ * Shared compact study-asset reference card rendered inside the Ink workspace
+ *「本稿参考」drawer, Map Inspector「学习参考」section, and Inquiry「学习参考」section.
  */
 import { eventBus } from "../core/events";
 import { errorMessage } from "../core/ipc";
 import { t } from "../i18n/core";
 import { markdownRenderer } from "../reader/markdown";
+import { extractDialogueSelectionMarkdown } from "../sandbox/formula-copy";
 import {
   createStudyAssetRequestId,
   unlinkStudyAsset,
@@ -18,6 +19,50 @@ export interface RenderStudyAssetCardOptions {
   onToast: (message: string, tone?: "success" | "error") => void;
   onChanged?: () => void;
   onLocateSelection?: (item: ResolvedStudyAssetLink) => void;
+  /** Optional Inquiry-context action: insert highlighted sub-selection or full excerpt into receipt draft. */
+  onInsertIntoReceipt?: (
+    payload: { text: string; isSelection: boolean },
+    item: ResolvedStudyAssetLink,
+  ) => void;
+}
+
+/**
+ * Extracts a non-collapsed user selection strictly inside `container`, restoring
+ * `$...$` / `$$...$$` LaTeX source when KaTeX atoms are selected.
+ */
+export function extractSelectionFromElement(
+  container: HTMLElement | null,
+): { text: string; isSelection: boolean } | null {
+  if (!container || container.hidden) return null;
+  const sel = container.ownerDocument.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!container.contains(range.startContainer) || !container.contains(range.endContainer)) {
+    return null;
+  }
+  const rich = extractDialogueSelectionMarkdown(range);
+  if (rich && rich.trim()) return { text: rich.trim(), isSelection: true };
+  const plain = range.toString().trim();
+  return plain ? { text: plain, isSelection: true } : null;
+}
+
+/** Ensures native `⌘/Ctrl+C` over rendered KaTeX inside study-asset cards copies clean LaTeX source. */
+export function bindStudyAssetMathCopy(container: HTMLElement): () => void {
+  const onCopy = (event: ClipboardEvent): void => {
+    if (event.defaultPrevented || !event.clipboardData) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("input, textarea, [contenteditable]")) return;
+    const sel = container.ownerDocument.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount !== 1) return;
+    const range = sel.getRangeAt(0);
+    if (!container.contains(range.startContainer) || !container.contains(range.endContainer)) return;
+    const rich = extractDialogueSelectionMarkdown(range);
+    if (!rich) return;
+    event.clipboardData.setData("text/plain", rich);
+    event.preventDefault();
+  };
+  container.addEventListener("copy", onCopy);
+  return () => container.removeEventListener("copy", onCopy);
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -93,6 +138,7 @@ export function renderStudyAssetCard(options: RenderStudyAssetCardOptions): HTML
   if (item.asset.kind === "dialogue_excerpt" && item.asset.markdown_copy) {
     inlineBody = el("div", "study-asset-card-body markdown-body");
     inlineBody.hidden = true;
+    bindStudyAssetMathCopy(inlineBody);
     card.append(inlineBody);
   }
 
@@ -111,6 +157,20 @@ export function renderStudyAssetCard(options: RenderStudyAssetCardOptions): HTML
       inlineBody.hidden = !inlineBody.hidden;
     };
     actions.append(toggleBtn);
+
+    if (options.onInsertIntoReceipt) {
+      const insertBtn = el("button", "secondary-button study-asset-insert-receipt-btn", t("studyAssets.shelf.insertReceipt"));
+      insertBtn.type = "button";
+      insertBtn.title = t("studyAssets.shelf.insertReceiptTitle");
+      insertBtn.addEventListener("mousedown", (event) => event.preventDefault());
+      insertBtn.onclick = () => {
+        const picked = extractSelectionFromElement(inlineBody);
+        const text = picked?.text ?? (item.asset.markdown_copy ?? "").trim();
+        if (!text) return;
+        options.onInsertIntoReceipt?.({ text, isSelection: Boolean(picked?.isSelection) }, item);
+      };
+      actions.append(insertBtn);
+    }
   } else {
     const replayBtn = el("button", "secondary-button", t("studyAssets.action.replay"));
     replayBtn.type = "button";

@@ -166,8 +166,15 @@ export interface MapNodeOption {
   revision?: string | null;
 }
 
+export interface FocusedInquiryContext {
+  inquiryId: string;
+  label: string;
+}
+
 let activeInkContextProvider: (() => ActiveInkAttachContext | null) | null = null;
 let mapNodesProvider: (() => MapNodeOption[]) | null = null;
+let selectedMapNodeProvider: (() => MapNodeOption | null) | null = null;
+let focusedInquiryProvider: (() => FocusedInquiryContext | null) | null = null;
 let activeInvestigationProvider: (() => string | null) | null = null;
 
 export function registerActiveInkContextProvider(
@@ -186,6 +193,26 @@ export function registerMapNodesProvider(provider: () => MapNodeOption[]): void 
 
 export function getMapNodeOptions(): MapNodeOption[] {
   return mapNodesProvider?.() ?? [];
+}
+
+export function registerSelectedMapNodeProvider(
+  provider: () => MapNodeOption | null,
+): void {
+  selectedMapNodeProvider = provider;
+}
+
+export function getSelectedMapNode(): MapNodeOption | null {
+  return selectedMapNodeProvider?.() ?? null;
+}
+
+export function registerFocusedInquiryProvider(
+  provider: () => FocusedInquiryContext | null,
+): void {
+  focusedInquiryProvider = provider;
+}
+
+export function getFocusedInquiryContext(): FocusedInquiryContext | null {
+  return focusedInquiryProvider?.() ?? null;
 }
 
 export function registerActiveInvestigationProvider(

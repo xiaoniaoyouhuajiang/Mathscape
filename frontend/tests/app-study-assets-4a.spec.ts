@@ -283,4 +283,123 @@ test.describe("Batch 4A · Study assets (Pi excerpts + interactive visuals acros
     await expect(modal).toBeHidden();
     await expect(card).toHaveCount(0);
   });
+
+  test("floating Reference Shelf quick-pins to focused inquiry and inserts highlighted LaTeX selection into receipt draft without auto-saving", async ({
+    page,
+  }) => {
+    const dock = await openAppWithDialogue(page);
+
+    // Seed an excerpt in the study reference library + a workspace sketch.
+    await page.evaluate(async () => {
+      window.appHarness.registerSketch({
+        schema_version: "math_sketch_artifact v0",
+        sketch_id: "mathscape:sketch/shelf-proj",
+        spec: {
+          title: "投影垂足动态图解",
+          summary: "拖动向量观察投影与残差正交",
+          html: "<div>Sketch</div>",
+          epistemic_status: "illustration",
+          caveats: [],
+        },
+        created_at: "2026-12-28T01:00:00Z",
+      });
+      const { createOrAttachStudyAsset } = await import("../src/study-assets/api");
+      await createOrAttachStudyAsset({
+        request_id: "req-shelf-seed-1",
+        kind: "dialogue_excerpt",
+        title: "最佳逼近与垂足条件",
+        author_attribution: "小π",
+        markdown_copy:
+          "第一段铺垫说明。\n\n关键性质：投影满足 $v - p \\perp U$ 且距离最小。\n\n第三段补充说明。",
+        targets: [],
+      });
+    });
+
+    // Create a question in「我的问题」; creating auto-focuses it and returns to dialogue, so reopen「我的问题」.
+    await dock.getByRole("button", { name: /我的问题/ }).click();
+    const inquiryInput = dock.locator(".inquiry-inline-text");
+    await expect(inquiryInput).toBeVisible();
+    await inquiryInput.fill("为什么最佳逼近等价于残差正交？");
+    await inquiryInput.press("Enter");
+    await expect(dock.locator(".inquiry-focus-capsule")).toContainText("为什么最佳逼近等价于残差正交？");
+    await dock.getByRole("button", { name: /我的问题/ }).click();
+
+    const row = dock.locator(".inquiry-row", { hasText: "为什么最佳逼近等价于残差正交？" });
+    await expect(row).toBeVisible();
+    // Expand details and verify「学习参考」section sits above receipts with epistemic guard.
+    await row.locator(".inquiry-row-more").click();
+    const inquiryRefSection = row.locator(".inquiry-study-assets");
+    await expect(inquiryRefSection).toBeVisible();
+    await expect(inquiryRefSection).toContainText("不替代下方本人演绎回执");
+
+    // Open the global floating Reference Shelf from the topbar trigger button.
+    const shelfTrigger = page.locator("#study-shelf-button");
+    await expect(shelfTrigger).toBeVisible();
+    await shelfTrigger.click();
+
+    const shelf = page.locator("#study-shelf-window");
+    await expect(shelf).toBeVisible();
+    await expect(shelf.locator(".study-shelf-context-strip")).toContainText("为什么最佳逼近等价于残差正交？");
+    await expect(shelf.locator(".study-shelf-card")).toHaveCount(2);
+
+    // Filter to「小π摘录」and verify only the excerpt remains.
+    await shelf.locator(".study-shelf-filters").getByRole("button", { name: "小π摘录" }).click();
+    await expect(shelf.locator(".study-shelf-card")).toHaveCount(1);
+
+    const excerptCard = shelf.locator(".study-shelf-card", { hasText: "最佳逼近与垂足条件" });
+    await expect(excerptCard).toBeVisible();
+
+    // One-click「挂到当前问题」pins it directly to the expanded inquiry in place!
+    await excerptCard.getByRole("button", { name: "挂到当前问题" }).click();
+    await expect(inquiryRefSection).toContainText("学习参考（1）");
+    await expect(inquiryRefSection.locator(".study-asset-card", { hasText: "最佳逼近与垂足条件" })).toBeVisible();
+
+    // Expand excerpt body inside the floating shelf, select ONLY the middle paragraph with KaTeX!
+    await excerptCard.getByRole("button", { name: "展开正文" }).click();
+    const shelfBody = excerptCard.locator(".study-shelf-card-body");
+    await expect(shelfBody.locator(".katex")).toHaveCount(1);
+
+    await page.evaluate(() => {
+      const body = document.querySelector("#study-shelf-window .study-shelf-card-body");
+      if (!body) throw new Error("missing shelf body");
+      const paragraphs = body.querySelectorAll("p");
+      const mid = paragraphs[1];
+      if (!mid) throw new Error("missing middle paragraph");
+      const range = document.createRange();
+      range.selectNodeContents(mid);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    });
+
+    // Click「插入回执草稿」-> inserts ONLY the highlighted LaTeX fragment into editable textarea, NEVER auto-saves!
+    await excerptCard.getByRole("button", { name: "插入回执草稿" }).click();
+    const receiptTextarea = dock.locator(".inquiry-receipt-body");
+    await expect(receiptTextarea).toBeVisible();
+    const draftValue = await receiptTextarea.inputValue();
+    expect(draftValue).toContain("关键性质");
+    expect(draftValue).toContain("$v - p \\perp U$");
+    expect(draftValue).not.toContain("第一段铺垫说明");
+    expect(draftValue).not.toContain("第三段补充说明");
+
+    // Verify ZERO receipts were auto-saved by inserting.
+    expect(
+      await page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "create_receipt").length),
+    ).toBe(0);
+
+    // Close the shelf, verify「从参考夹取用」inside the receipt form re-opens it cleanly.
+    await shelf.locator(".study-shelf-close-btn").click();
+    await expect(shelf).toBeHidden();
+    await dock.locator(".inquiry-receipt-open-shelf").click();
+    await expect(shelf).toBeVisible();
+
+    // Learner rewrites in their own words and saves manually -> receipt persists!
+    await shelf.locator(".study-shelf-close-btn").click();
+    await receiptTextarea.fill(`${draftValue}\n\n我自己的推导：展开 ||v - (p + u)||^2 交叉项消失。`);
+    await dock.locator(".inquiry-receipt-save").click();
+    await expect(dock.locator(".inquiry-receipt")).toHaveCount(1);
+    expect(
+      await page.evaluate(() => window.appHarness.sandboxCalls.filter((c) => c.command === "create_receipt").length),
+    ).toBe(1);
+  });
 });

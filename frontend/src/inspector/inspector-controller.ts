@@ -109,12 +109,14 @@ export class InspectorController {
       (artifact) => artifact.artifact_id === model.domain_id,
     );
     this.renderNodeDetail(model, pdf, snapshot.marker);
+    eventBus.emit("study-shelf-context-changed");
   }
 
   clearSelection(): void {
     if (this.inspectorLocked) return;
     this.selectedNode = undefined;
     this.restoreNodeDetail();
+    eventBus.emit("study-shelf-context-changed");
   }
 
   refreshIfUnlocked(): void {

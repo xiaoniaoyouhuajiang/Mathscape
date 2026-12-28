@@ -565,3 +565,186 @@
   flex-direction: column;
   gap: 8px;
 }
+
+/* Global floating Study Reference Shelf window ("学习参考夹") */
+.study-shelf-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.study-shelf-trigger.is-active {
+  border-color: var(--ms-accent);
+  color: var(--ms-accent);
+}
+
+.study-shelf-window {
+  position: fixed;
+  z-index: 68;
+  width: min(376px, calc(100vw - 16px));
+  max-height: min(74vh, 640px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--ms-control-border);
+  background: var(--ms-panel);
+  color: var(--ms-text);
+  box-shadow: 0 20px 52px rgb(0 0 0 / 34%);
+  overflow: hidden;
+}
+
+.study-shelf-window[hidden],
+.study-shelf-window [hidden] {
+  display: none !important;
+}
+
+.study-shelf-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ms-border);
+  background: color-mix(in srgb, var(--ms-panel-deep) 55%, var(--ms-panel));
+  cursor: grab;
+  user-select: none;
+}
+
+.study-shelf-header:active {
+  cursor: grabbing;
+}
+
+.study-shelf-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.study-shelf-title-icon {
+  flex: 0 0 auto;
+  color: var(--ms-accent);
+}
+
+.study-shelf-title {
+  font-size: 13.5px;
+  color: var(--ms-text);
+  white-space: nowrap;
+}
+
+.study-shelf-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.study-shelf-icon-btn {
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+
+.study-shelf-close-btn {
+  min-width: 26px;
+  padding: 2px 7px;
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.study-shelf-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--ms-border);
+  background: color-mix(in srgb, var(--ms-panel-deep) 35%, var(--ms-panel));
+}
+
+.study-shelf-guard {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ms-text-secondary);
+}
+
+.study-shelf-context-strip {
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px dashed var(--ms-border);
+  background: var(--ms-panel);
+  color: var(--ms-text);
+}
+
+.study-shelf-context-strip.is-empty {
+  color: var(--ms-text-secondary);
+}
+
+.study-shelf-body {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.study-shelf-body > * {
+  flex-shrink: 0;
+}
+
+.study-shelf-card-body {
+  max-height: 210px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.study-shelf-pin-row {
+  padding-top: 5px;
+  border-top: 1px dashed var(--ms-border);
+}
+
+.study-shelf-pin-btn {
+  border-color: color-mix(in srgb, var(--ms-accent) 42%, var(--ms-control-border));
+}
+
+/* Inquiry Detail Card section ("学习参考") & Receipt Form shortcut */
+.inquiry-study-assets {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ms-border);
+  background: color-mix(in srgb, var(--ms-panel-deep) 45%, var(--ms-panel));
+}
+
+.inquiry-study-assets-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.inquiry-study-assets-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.inquiry-study-assets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.inquiry-receipt-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
