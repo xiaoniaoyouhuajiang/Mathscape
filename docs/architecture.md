@@ -1,6 +1,6 @@
 # 架构
 
-Mathscape 是面向数学学习者和研究者的本地优先桌面应用。当前实现覆盖材料摄取、来源发现、人工审核、来源图，以及首条 EMIR 语义提案 → 接受 → 地图 / 学习视图路径；这不等于完整数学理解或跨领域推理已经实现。
+Mathscape 是面向数学学习者和研究者的本地优先桌面应用。当前实现（基线 `main@d9347cb`，至 #154）覆盖材料摄取与阅读、来源发现、宽屏地图联动分屏审核（含接受前修订 R4）、EMIR 语义写入与联测（E1–E5）、小π工作区对话与数学 `/` 工具（PI-1–PI-3）、共识草稿与评议闭环（C1–C2）、问题学习路线、Sage 符号探针与交互式 2D/3D 场景，以及虚拟化无边手稿与平板 InkPad 局域网同步；这不等于端到端自动化 Lean 证明编排或完整数学理解已经实现。
 
 ## 软件目标
 
@@ -24,18 +24,21 @@ Mathscape 是面向数学学习者和研究者的本地优先桌面应用。当�
 
 | 模块 | 职责与边界 |
 | --- | --- |
-| `mathscape-domain` | 身份、修订、来源与语义实体、角色化超边、MapPatch 和传输契约；不依赖 UI、数据库或供应商 |
-| `mathscape-store-sqlite` | 目录、发现运行、接受决定、来源与语义对象的持久化、事务与类型化读取 |
+| `mathscape-domain` | 身份、修订、来源与语义实体（含 E1–E5 证明局部/运输/宏与共识草稿）、角色化超边、MapPatch 和传输契约；不依赖 UI、数据库或供应商 |
+| `mathscape-store-sqlite` | 目录、发现运行、提案与接受前修订、来源与语义对象、问题/路线/草稿/手稿的持久化、事务与类型化读取（当前至 migration 39） |
 | `mathscape-artifact` | Workspace、不可变受管字节、导入、完整性检查；调用存储层登记目录 |
-| `mathscape-pdf` / `mathscape-tool-marker` | PDF 检查与选区 / 外部转换进程；无地图写入权限 |
-| `mathscape-llm` | 供应商中立调用契约、凭据解析和传输适配；不决定任务或可信性 |
-| `mathscape-orchestrator` | 输入准备、模型任务、确定性验证、修订、来源登记计划和转换产物提升 |
-| `mathscape-query` / `mathscape-graph` | 从权威快照构建只读视图 / 超边展开与运行时索引 |
-| `apps/mathscape-desktop` / `frontend` | Tauri 用例与事件 / 阅读、审核、设置和 Cytoscape 渲染 |
+| `mathscape-pdf` / `mathscape-tool-marker` | PDF 检查、目录/页面图像与选区 / 外部 Marker 2.x 转换进程；无地图写入权限 |
+| `mathscape-tool-sage` / `mathscape-scene` | 常驻 SageMath/SymPy 符号与数值探针（含浮点污染告警与不可变回执）/ 声明式 2D/3D Math Scene IR 与受控 HTML Sketch 存储 |
+| `mathscape-tool-lean` | 受管 Lean/mathlib profile、环境探测、声明导出、本地 Loogle 适配与隔离 scratch `lean.check` |
+| `mathscape-llm` / `mathscape-agent` | 供应商中立 LLM 调用与系统钥匙串凭据 / 本地 Agent 执行器（`CodexExecutor`、`OpenCodeExecutor`）与外部能力探测 |
+| `mathscape-sandbox` / `mathscape-resident` / `mathscape-mcp` | 隔离工作区会话边界 / 常驻子进程托管 / 面向 Agent 暴露的受控只读与暂存 MCP 工具（不直接写权威地图） |
+| `mathscape-orchestrator` | 输入准备、模型任务、确定性验证、修订、来源/语义登记计划、审核原子与转换产物提升 |
+| `mathscape-query` / `mathscape-graph` / `mathscape-ink-raster` | 从权威快照构建只读视图 / 超边展开与运行时索引 / 手稿笔迹离线栅格化 |
+| `apps/mathscape-desktop` / `apps/mathscape-cli` / `frontend` | Tauri 用例、LAN InkPad 服务与 CLI 入口 / Cytoscape 地图、KaTeX 阅读器、Three.js 场景、无边手稿与小π对话前端 |
 
 依赖从应用指向上述能力模块，领域层不反向依赖应用。前端通过 Tauri 命令操作，不能直接访问 SQLite 或任意主机文件。实际依赖以各 crate 的 Cargo.toml 为准。
 
-`mathscape-tool-lean` 已具备第一切片的项目配置、受管 Lean/mathlib profile、环境探测、环境指纹和 argv-safe runner；并已实现受 fingerprint 约束的声明 exporter、本地 Loogle adapter、隔离 scratch 上的 `lean.check` 核心和 profile-local 的不可变验收回执。回执中的源文件使用现有 `mathscape:artifact/sha256/<digest>` stable id，当前仍保存在 profile-local receipt store，尚未登记到 Workspace 的 ArtifactPool。`mathscape-mcp` 已追加 `mathlib.search`、`lean.check`、绑定 round 的 `artifact.stage`，以及 Phase2-0 的 `propose_changes` / `get_change_set`；前两者是只读工具，`artifact.stage` 只写 Workspace staging，Phase2 工具暂存和回读来源及语义层提案（共享对象、对齐线、Debt、最小 DialectScope；语义对象可提议退役），不写 ArtifactPool、地图或 accepted 图。通用文件暂存契约见 [`artifact-staging-contract.md`](artifact-staging-contract.md)，写路径契约见 [`phase2-write-contract.md`](phase2-write-contract.md)。探测在缺少 `lake-manifest.json` 时不会调用可能创建 manifest 的 `lake env`，以保持用户工程只读。当前开发 profile 固定 Lean 4.33.1 与 mathlib v4.33.1，profile metadata、编译缓存和 Lean 回执位于 Mathscape 管理目录。Lean 工具契约已冻结于 [`lean-tool-contract.md`](lean-tool-contract.md)。`mathscape-validation`、`mathscape-fixture` 仍是模块占位；校验实际位于 domain、orchestrator 和 store 中。CLI 仍是基础操作入口，尚未接入完整 workflow。
+`mathscape-tool-lean` 已具备受管 Lean/mathlib profile、环境探测、环境指纹、argv-safe runner、声明 exporter、本地 Loogle adapter、隔离 scratch 上的 `lean.check` 核心和 profile-local 不可变验收回执（当前默认开发 profile 为 Lean 4.33.1 / mathlib v4.33.1；回执源文件使用 `mathscape:artifact/sha256/<digest>` stable id，尚未登记到 Workspace ArtifactPool）。`mathscape-mcp` 已注册覆盖阅读/检索（`workspace.search`、`material.read/grep/locate`、`pdf.outline/page_image`、`ink.page_image`、`graph.get/neighborhood`、`inquiry.list`）、计算与场景（`sage.docs/probe`、`scene.propose/get`、`sketch.propose/get`、`mathlib.search`、`lean.check`）、协作与暂存（`user.ask`、`curation.request`、`ingest.propose`、`claim.upsert`、`review.record_verdict`、`artifact.stage`、`propose_changes`、`get_change_set`）等受控工具；任何工具均不绕过审核直接写权威地图。通用文件暂存契约见 [`artifact-staging-contract.md`](artifact-staging-contract.md)，写路径契约见 [`phase2-write-contract.md`](phase2-write-contract.md) 与 [`semantic-write-contract.md`](semantic-write-contract.md)，Lean 工具契约见 [`lean-tool-contract.md`](lean-tool-contract.md)。`mathscape-validation`、`mathscape-fixture` 仍是模块占位；校验实际位于 domain、orchestrator 和 store 中。
 
 ## 当前主流程
 
@@ -67,7 +70,7 @@ Planner 分配事实 owner 和可提取范围；每批 B 仍可阅读完整授�
 
 当前 Desktop 在工作流返回或取消后保存检查点，未实现每阶段实时落盘、崩溃恢复、历史运行浏览或从磁盘续跑入口。同一内存 workflow 可显式续跑。活动任务锁覆盖 A/B/修订，切换阅读页不释放锁；取消会丢弃在途 future，再保留已有结果。
 
-当前接受入口是人工选择；设置中的 automatic candidate 不等于已经自动登记。已实现部分结果接受与正式来源登记，未实现提案编辑、拒绝意见、自动补上下文和跨文献语义对齐。
+当前接受入口始终由人工逐项确认；设置中的 automatic candidate 不等于自动登记。提案审核现已支持宽屏地图联动分屏（#153–#154）、三层摘要折叠、接受前编辑暂存条目并将修订差异与署名回传给下一轮 Agent（R4，#136–#137），以及用户共识草稿到正式提案的溯源与异步评议（C1–C2，#140/#152）；接受仍不提升数学可信状态。
 
 ## 视图边界
 
@@ -92,4 +95,4 @@ P3 的 Axum HTTPS/WSS 服务属于 DesktopService，静态画板随应用打包�
 - 语义路径：[领域对象](../crates/mathscape-domain/src/semantic/mod.rs)、[提案编译](../crates/mathscape-mcp/src/tools/propose/semantic.rs)、[语义投影](../crates/mathscape-query/src/semantic_graph.rs)、[Desktop 详情与学习视图](../apps/mathscape-desktop/src/semantic.rs)。
 - 版本化任务：[prompts](../prompts/README.md)。单阶段 v3 留作离线回放与比较，非 Desktop 默认路径。
 
-共享数学实体、对齐线、Debt、DialectScope、RepresentationCore 和 RepresentationBinding 已接通提案路径（见[语义写契约 §S14](semantic-write-contract.md)）。ProofContext 与完整证明状态编排、完整 R/D/T/X 构建及 Lean 联动验证仍未形成端到端应用能力。当前 A/B 流程是来源发现的实现现状，不是未来数学理解必须遵循的顺序。
+EMIR 核心写入（E1–E5：共享数学实体、局部证明上下文与状态、对齐线、推理/运输/宏关系与守卫/失败见证、Debt、DialectScope、RepresentationCore 与 RepresentationBinding）均已接通提案、审阅与读回路径（见[语义写契约](semantic-write-contract.md)与[核心写入矩阵](proposals/emir-proposal-coverage-v0.1.md)）。端到端自动化 Lean 证明编排与完整自动化 R/D/T/X 证明综合仍未实现。当前 A/B 流程是来源发现的实现现状，不是未来数学理解必须遵循的顺序。

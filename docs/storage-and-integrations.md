@@ -26,7 +26,9 @@ migration 25 的 `study_marks` 保存用户本地 `unread` / `studying` / `maste
 
 migration 29 的 `inquiries` / `inquiry_links` 保存用户自己的学习问题及服务它的提案（含探索记录）；migration 30 的 `inquiry_receipts` 保存用户的演绎回执（冻结的正文与来源、自评、倾听反馈），并给问题加上状态历史与「已理解」结论。这些都是用户层侧车，不写地图对象、不产生地图修订；Agent 只能通过只读 `inquiry.list` 读取，倾听反馈由 Desktop 在回合结束时写入。见 [以问题为锚的学习地图提案](proposals/inquiry-anchored-learning-map-v0.1.md) §2、§4。
 
-migration 31 的 `curation_requests` / `curation_items` / `curation_grants` 保存取材请求（批准的目录、网址 / 搜索主题、是否联网、本轮上限）、取材轮次提交的清单与每项的入库结果，以及「本问题」时长的目录授权；入库的材料照常走不可变快照管线，出处详情记录取材请求与原路径或网址。见 [取材提案](proposals/inquiry-curation-v0.1.md)。
+migration 31–34（`curation_*`、`inquiry_dossier`、`inquiry_slice_g`）保存取材请求、资料架、父子问题只读继承与子级冻结边界；入库材料照常走不可变快照管线。见 [取材提案 v0.1](proposals/inquiry-curation-v0.1.md) 与 [资料工作台 v0.2](proposals/inquiry-curation-v0.2.md)。
+
+migration 35–39 补齐用户侧学习与协作状态：`0035_receipt_object_covers`（R3）将回执覆盖粒度细化到已入图对象的具体修订；`0036_study_routes` 在问题下持久化可调整顺序的短学习路线；`0037_working_claims`（C1）保存用户可自由编辑的共识草稿；`0038_ink_clip_trays` 支持手稿套索剪贴托盘与黑板/无边画布扩展；`0039_c2_review_loop`（C2）记录草稿提升到正式提案的 `origin_draft_id` 溯源与非阻塞异步评议状态。以上用户侧表均不绕过审阅直接修改权威地图。
 
 受影响来源单元的非阻塞审核确认存入 `markdown_errata_unit_reviews`，决定为 `acknowledged` / `sent_to_sandbox`，不创建地图提交。Desktop 提供 `list_markdown_errata` / `list_markdown_errata_history` / `save_markdown_errata` / `revert_markdown_errata` 和单元审核入口。Reader 及 MCP 的 read / grep / locate 使用有效校对正文，定位仍映射到物理快照；详见 [canonical 契约](canonical-markdown.md)。代码：[Desktop 校对服务](../apps/mathscape-desktop/src/markdown_errata.rs)、[发现校对接入](../apps/mathscape-desktop/src/markdown_patch.rs)、[叠加与字节映射](../crates/mathscape-orchestrator/src/markdown_errata.rs)。
 
@@ -62,7 +64,7 @@ Runner 仅拥有本次 staging 子目录，保留日志，区分失败、超时�
 
 代码：[PDF](../crates/mathscape-pdf/src/lib.rs)、[Marker](../crates/mathscape-tool-marker/src/lib.rs)、[产物提升](../crates/mathscape-orchestrator/src/marker_promotion.rs)、[阅读服务](../apps/mathscape-desktop/src/content.rs)。
 
-## LLM 与 Lean
+## LLM、本地 Agent、Sage/Scene 与 Lean
 
 `LlmBackend` 抽象一次普通或流式调用；`GenaiBackend` 隔离供应商 SDK、协议、endpoint 和错误转换。协议由 profile 显式指定，不根据模型名猜测。能力声明不等于供应商实测保证。
 
@@ -72,6 +74,10 @@ Profile 保存凭据引用；Desktop 使用系统钥匙串，API key 不进入 S
 
 Prompt、manifest 与 Schema 有独立版本和指纹；模型配置和生成参数也影响可重放性。旧 prompt 包因回放、比较和测试保留，不能因主文档精简而删除。
 
-Lean 当前已完成受管 Lean/mathlib profile、环境配置、Lean/Lake 探测、环境指纹、受限进程 runner、声明 exporter、本地 Loogle adapter、隔离 scratch 上的 `lean.check` 核心和 profile-local 的源文件/验收回执存储；回执源文件使用现有 `mathscape:artifact/sha256/<digest>` stable id，但尚未登记到 Workspace ArtifactPool。`mathscape-mcp` 已注册 `mathlib.search` / `lean.check`、绑定 round 的 `artifact.stage` 和 Phase2-0 的 `propose_changes` / `get_change_set`；前两者读取 profile，`artifact.stage` 只写 Workspace staging，Phase2 工具暂存和回读来源及语义层提案（共享对象、对齐线、Debt、最小 DialectScope；语义对象可提议退役），接受仍须用户显式操作。Lean 工具契约见 [`lean-tool-contract.md`](lean-tool-contract.md)，通用文件暂存契约见 [`artifact-staging-contract.md`](artifact-staging-contract.md)，写路径契约见 [`phase2-write-contract.md`](phase2-write-contract.md) 及 [语义扩展](semantic-write-contract.md)。与 LLM 联动的 workflow 应用仍未完成。未来形式有效性、来源翻译忠实性和人工审核须独立记录，不能把任一工具结果当作全局数学认证。
+**本地 Agent 与 MCP（`mathscape-agent` / `mathscape-mcp`）**：工作区小π复用用户本机登录的外部 CLI，当前实现 `CodexExecutor`（`codex app-server`，具备最强工作区隔离）与 `OpenCodeExecutor`（ACP 协议，通过审批层做路径检查并禁用 shell/网络工具，系统隔离弱于 Codex；详见 [OpenCode 执行器说明](opencode-acp-executor.md) 与 [Codex 会话持久化](codex-session-persistence.md)）。Agent 通过 `mathscape-mcp` 访问受控工具（只读检索、计算探针、场景生成与提案暂存），无权直接写权威地图。
 
-代码：[LLM](../crates/mathscape-llm/src/lib.rs)、[设置与凭据](../apps/mathscape-desktop/src/llm_settings.rs)、[版本化任务](../prompts/README.md)、[Lean 基础切片](../crates/mathscape-tool-lean/src/lib.rs)。
+**SageMath / SymPy 与交互式数学场景（`mathscape-tool-sage` / `mathscape-scene`）**：`SageResident` 以受管常驻进程方式提供运行时 API 检索（`sage.docs`）与符号/数值探针（`sage.probe`），可通过 `MATHSCAPE_SAGE_BINARY` / `MATHSCAPE_SAGE_PYTHON` 指定路径；探针内置语法检查、浮点污染告警，并将结果保存为按内容寻址的不可变 `SageProbeReceipt`（与形式证明严格区分）。`mathscape-scene` 对声明式 2D/3D 场景 IR（`matrix_stepper`、`vector_space_3d`、`composite`）及受限 HTML `Sketch` 执行结构与认识论校验后落盘，禁止在声明式 IR 中夹带任意可执行脚本。
+
+**Lean 4 / mathlib（`mathscape-tool-lean`）**：已完成受管 Lean/mathlib profile、环境配置（`MATHSCAPE_LEAN_PROFILE_ROOT` / `MATHSCAPE_LEAN_PROJECT` / `MATHSCAPE_LEAN_EXECUTABLE` / `MATHSCAPE_LEAN_CACHE`）、Lean/Lake 探测、环境指纹、受限进程 runner、声明 exporter、本地 Loogle adapter、隔离 scratch 上的 `lean.check` 核心和 profile-local 的源文件/验收回执存储；回执源文件使用 `mathscape:artifact/sha256/<digest>` stable id，尚未登记到 Workspace ArtifactPool。`mathscape-mcp` 已注册 `mathlib.search` / `lean.check` 等工具，但端到端自动化 Lean 证明编排仍未完成。未来形式有效性、来源翻译忠实性和人工审核须独立记录，不能把任一工具结果当作全局数学认证。
+
+代码：[LLM](../crates/mathscape-llm/src/lib.rs)、[Agent](../crates/mathscape-agent/src/lib.rs)、[Sage](../crates/mathscape-tool-sage/src/lib.rs)、[Scene](../crates/mathscape-scene/src/lib.rs)、[设置与凭据](../apps/mathscape-desktop/src/llm_settings.rs)、[版本化任务](../prompts/README.md)、[Lean 基础切片](../crates/mathscape-tool-lean/src/lib.rs)。
