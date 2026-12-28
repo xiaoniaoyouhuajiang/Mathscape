@@ -39,6 +39,14 @@ Mathscape 是面向数学学习者和研究者的本地优先桌面应用。当�
 
 ## 当前主流程
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/architecture-loop-dark.zh-CN.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/diagrams/architecture-loop.zh-CN.png">
+    <img src="assets/diagrams/architecture-loop.zh-CN.png" alt="Mathscape 核心架构与认识论闭环：本地材料与手稿 → 小π工作区与工具 → 确定性校验与人工审阅 → 可追溯 EMIR 知识地图。" width="100%">
+  </picture>
+</p>
+
 ```text
 本地 PDF → Managed Artifact → PDF 选区 → Marker → Managed Markdown 与派生产物
                                                      ↓

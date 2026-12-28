@@ -1,0 +1,218 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440" role="img" aria-label="Mathscape 小π 三主题品牌角色矩阵">
+  <title>Mathscape 小π · 三主题品牌角色母版 v0.1</title>
+  <defs>
+    <radialGradient id="trio-bg" cx="50%" cy="28%" r="78%">
+      <stop offset="0%" stop-color="#10203a"/>
+      <stop offset="100%" stop-color="#050810"/>
+    </radialGradient>
+    <radialGradient id="trio-obsidian-bg" cx="36%" cy="26%" r="72%">
+      <stop offset="0%" stop-color="#162440"/>
+      <stop offset="58%" stop-color="#0a101e"/>
+      <stop offset="100%" stop-color="#050811"/>
+    </radialGradient>
+    <linearGradient id="trio-obsidian-pi" x1="18%" y1="12%" x2="82%" y2="92%">
+      <stop offset="0%" stop-color="#ffe8b0"/>
+      <stop offset="52%" stop-color="#eab665"/>
+      <stop offset="100%" stop-color="#b97c28"/>
+    </linearGradient>
+    <linearGradient id="trio-obsidian-head" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#1b2c4b"/>
+      <stop offset="100%" stop-color="#0e172a"/>
+    </linearGradient>
+    <radialGradient id="trio-obsidian-flare" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffd678" stop-opacity="0.76"/>
+      <stop offset="100%" stop-color="#ffd678" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="trio-parchment-bg" cx="36%" cy="26%" r="72%">
+      <stop offset="0%" stop-color="#fdfcf8"/>
+      <stop offset="58%" stop-color="#f3ede0"/>
+      <stop offset="100%" stop-color="#e3dac6"/>
+    </radialGradient>
+    <linearGradient id="trio-parchment-pi" x1="18%" y1="12%" x2="82%" y2="92%">
+      <stop offset="0%" stop-color="#3368ad"/>
+      <stop offset="52%" stop-color="#234b80"/>
+      <stop offset="100%" stop-color="#17345b"/>
+    </linearGradient>
+    <linearGradient id="trio-parchment-head" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#fbf8f0"/>
+      <stop offset="100%" stop-color="#e7dfd0"/>
+    </linearGradient>
+    <radialGradient id="trio-parchment-flare" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e5a93c" stop-opacity="0.76"/>
+      <stop offset="100%" stop-color="#e5a93c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="trio-slate-bg" cx="36%" cy="26%" r="72%">
+      <stop offset="0%" stop-color="#1d303d"/>
+      <stop offset="58%" stop-color="#111c24"/>
+      <stop offset="100%" stop-color="#091015"/>
+    </radialGradient>
+    <linearGradient id="trio-slate-pi" x1="18%" y1="12%" x2="82%" y2="92%">
+      <stop offset="0%" stop-color="#9beadd"/>
+      <stop offset="52%" stop-color="#5bb8aa"/>
+      <stop offset="100%" stop-color="#357d72"/>
+    </linearGradient>
+    <linearGradient id="trio-slate-head" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#213543"/>
+      <stop offset="100%" stop-color="#132029"/>
+    </linearGradient>
+    <radialGradient id="trio-slate-flare" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#66bdb0" stop-opacity="0.76"/>
+      <stop offset="100%" stop-color="#66bdb0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="440" fill="url(#trio-bg)"/>
+  <text x="72" y="54" font-family="'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif" font-size="22" font-weight="600" fill="#edf3ff">小π（Pi-Automaton）· 三主题品牌角色母版</text>
+  <text x="1128" y="54" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="13" fill="#8ec0ff">PI-MASCOT · V0.1 · SELF-CONTAINED SVG</text>
+  <line x1="72" y1="72" x2="1128" y2="72" stroke="#8ec0ff" stroke-opacity="0.22" stroke-width="1"/>
+  <g id="card-obsidian">
+    <rect x="72" y="94" width="328" height="304" rx="18" fill="#080f1d" stroke="#1f3557" stroke-width="1.4"/>
+    <g transform="translate(148, 118) scale(2.75)">
+    <g id="mascot-obsidian">
+      <circle cx="32" cy="32" r="30.5" fill="url(#trio-obsidian-bg)" stroke="#8ec0ff" stroke-opacity="0.46" stroke-width="1.35"/>
+      <circle cx="32" cy="32" r="27.2" fill="none" stroke="#8ec0ff" stroke-opacity="0.18" stroke-width="0.85"/>
+      <polyline points="11.8,21.5 15.2,14.8 21.2,12.2" fill="none" stroke="#8ec0ff" stroke-opacity="0.34" stroke-width="0.85" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="11.8" cy="21.5" r="0.9" fill="#dceaff" fill-opacity="0.82"/>
+      <circle cx="15.2" cy="14.8" r="1.05" fill="#ffe29e" fill-opacity="0.88"/>
+      <circle cx="21.2" cy="12.2" r="0.8" fill="#8ec0ff" fill-opacity="0.75"/>
+      <circle cx="51.6" cy="20.2" r="1.05" fill="#ffe29e" fill-opacity="0.82"/>
+      <circle cx="49.5" cy="46.2" r="0.85" fill="#8ec0ff" fill-opacity="0.68"/>
+      <ellipse cx="32" cy="55.2" rx="11.2" ry="1.8" fill="#000000" fill-opacity="0.55"/>
+      <g id="character-obsidian">
+        <line x1="32" y1="11.6" x2="32" y2="15.6" stroke="#eab665" stroke-width="1.65" stroke-linecap="round"/>
+        <circle cx="32" cy="9.8" r="6.5" fill="url(#trio-obsidian-flare)"/>
+        <path d="M 32 5.2 L 33.3 8.5 L 36.6 9.8 L 33.3 11.1 L 32 14.4 L 30.7 11.1 L 27.4 9.8 L 30.7 8.5 Z" fill="#ffe39f"/>
+        <path d="M 24.4 36.2 L 28.5 36.2 C 28.2 42.4, 26.8 47.9, 24.1 52.1 C 23.3 53.3, 21.4 53.4, 20.9 52.1 C 20.5 51.1, 21.1 50.0, 21.8 48.8 C 23.6 45.8, 24.3 41.6, 24.4 36.2 Z" fill="url(#trio-obsidian-pi)" stroke="#fff2ce" stroke-width="0.65" stroke-linejoin="round"/>
+        <path d="M 35.5 36.2 L 39.6 36.2 L 39.6 47.1 C 39.6 48.9, 40.4 49.7, 41.7 49.7 C 42.7 49.7, 43.5 49.0, 44.2 48.0 C 44.8 47.2, 46.0 47.7, 45.6 48.9 C 44.6 51.5, 42.6 53.1, 40.1 53.1 C 37.2 53.1, 35.5 51.1, 35.5 47.5 Z" fill="url(#trio-obsidian-pi)" stroke="#fff2ce" stroke-width="0.65" stroke-linejoin="round"/>
+        <path d="M 24.7 40.3 H 28.0 M 35.9 40.3 H 39.2" stroke="#fffdf5" stroke-opacity="0.45" stroke-width="0.8" stroke-linecap="round"/>
+        <rect x="14.2" y="25.2" width="3.6" height="8.4" rx="1.8" fill="#15233c" stroke="#7fb4ff" stroke-width="0.9"/>
+        <rect x="46.2" y="25.2" width="3.6" height="8.4" rx="1.8" fill="#15233c" stroke="#7fb4ff" stroke-width="0.9"/>
+        <circle cx="16.0" cy="29.4" r="0.7" fill="#eab665"/>
+        <circle cx="48.0" cy="29.4" r="0.7" fill="#eab665"/>
+        <path d="M 12.1 29.4 H 14.2 M 49.8 29.4 H 51.9" stroke="#eab665" stroke-width="1.25" stroke-linecap="round"/>
+        <rect x="17.5" y="18.8" width="29.0" height="19.4" rx="7.2" fill="url(#trio-obsidian-head)" stroke="#7fb4ff" stroke-width="1.15"/>
+        <path d="M 20.5 20.4 H 43.5" stroke="#dceaff" stroke-opacity="0.42" stroke-width="0.85" stroke-linecap="round"/>
+        <rect x="20.4" y="21.9" width="23.2" height="13.2" rx="4.8" fill="#050811" stroke="#2c436b" stroke-width="0.9"/>
+        <path d="M 23.0 23.3 H 31.5" stroke="#ffffff" stroke-opacity="0.12" stroke-width="0.8" stroke-linecap="round"/>
+        <g id="eyes-obsidian">
+          <rect x="24.4" y="25.1" width="4.1" height="5.5" rx="2.05" fill="#98cbff"/>
+          <rect x="35.5" y="25.1" width="4.1" height="5.5" rx="2.05" fill="#98cbff"/>
+          <circle cx="27.2" cy="26.6" r="0.92" fill="#ffffff" fill-opacity="0.94"/>
+          <circle cx="38.3" cy="26.6" r="0.92" fill="#ffffff" fill-opacity="0.94"/>
+          <circle cx="25.6" cy="29.4" r="0.48" fill="#dceaff" fill-opacity="0.78"/>
+          <circle cx="36.7" cy="29.4" r="0.48" fill="#dceaff" fill-opacity="0.78"/>
+          <path d="M 30.1 31.9 Q 32 33.5 33.9 31.9" fill="none" stroke="#eab665" stroke-width="1.35" stroke-linecap="round"/>
+        </g>
+        <path d="M 11.4 22.0 C 13.0 16.8, 16.8 15.2, 22.4 15.2 L 45.0 15.2 C 48.0 15.2, 50.3 14.4, 52.0 13.0 C 52.7 12.5, 53.5 13.2, 53.0 14.2 C 51.2 17.8, 48.0 19.5, 43.6 19.5 L 20.4 19.5 C 17.1 19.5, 14.8 20.4, 13.1 22.6 C 12.4 23.4, 11.1 22.8, 11.4 22.0 Z" fill="url(#trio-obsidian-pi)" stroke="#fff2ce" stroke-width="0.7" stroke-linejoin="round"/>
+        <path d="M 19.0 16.6 H 43.0" stroke="#fffdf5" stroke-opacity="0.45" stroke-width="0.75" stroke-linecap="round"/>
+      </g>
+    </g>
+    </g>
+    <text x="236" y="314" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif" font-size="18" font-weight="600" fill="#edf3ff">曜石深蓝 · Obsidian</text>
+    <text x="236" y="337" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif" font-size="13" fill="#9eb2d0">金冠蓝眼 · 深空星图模式</text>
+      <rect x="134" y="352" width="14" height="14" rx="3" fill="#eab665" stroke="#1f3557" stroke-width="0.9"/>
+      <text x="154" y="363" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="11" fill="#9eb2d0">#eab665</text>
+      <rect x="212" y="352" width="14" height="14" rx="3" fill="#98cbff" stroke="#1f3557" stroke-width="0.9"/>
+      <text x="232" y="363" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="11" fill="#9eb2d0">#98cbff</text>
+      <rect x="290" y="352" width="14" height="14" rx="3" fill="#162440" stroke="#1f3557" stroke-width="0.9"/>
+      <text x="310" y="363" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="11" fill="#9eb2d0">#162440</text>
+  </g>
+  <g id="card-parchment">
+    <rect x="436" y="94" width="328" height="304" rx="18" fill="#f7f5ef" stroke="#d7d0c0" stroke-width="1.4"/>
+    <g transform="translate(512, 118) scale(2.75)">
+    <g id="mascot-parchment">
+      <circle cx="32" cy="32" r="30.5" fill="url(#trio-parchment-bg)" stroke="#b5791f" stroke-opacity="0.64" stroke-width="1.35"/>
+      <circle cx="32" cy="32" r="27.2" fill="none" stroke="#26538d" stroke-opacity="0.24" stroke-width="0.85"/>
+      <path d="M 32 4.8 V 6.7 M 32 57.3 V 59.2 M 4.8 32 H 6.7 M 57.3 32 H 59.2" stroke="#b5791f" stroke-opacity="0.48" stroke-width="1.05" stroke-linecap="round"/>
+      <path d="M 18.4 8.5 L 19.3 10.0 M 45.6 8.5 L 44.7 10.0 M 8.5 18.4 L 10.0 19.3 M 55.5 18.4 L 54.0 19.3 M 8.5 45.6 L 10.0 44.7 M 55.5 45.6 L 54.0 44.7 M 18.4 55.5 L 19.3 54.0 M 45.6 55.5 L 44.7 54.0" stroke="#26538d" stroke-opacity="0.28" stroke-width="0.85" stroke-linecap="round"/>
+      <ellipse cx="32" cy="55.2" rx="11.2" ry="1.8" fill="#5c4928" fill-opacity="0.22"/>
+      <g id="character-parchment">
+        <line x1="32" y1="11.6" x2="32" y2="15.6" stroke="#234b80" stroke-width="1.65" stroke-linecap="round"/>
+        <circle cx="32" cy="9.8" r="6.5" fill="url(#trio-parchment-flare)"/>
+        <path d="M 32 5.2 L 33.3 8.5 L 36.6 9.8 L 33.3 11.1 L 32 14.4 L 30.7 11.1 L 27.4 9.8 L 30.7 8.5 Z" fill="#c2811f"/>
+        <path d="M 24.4 36.2 L 28.5 36.2 C 28.2 42.4, 26.8 47.9, 24.1 52.1 C 23.3 53.3, 21.4 53.4, 20.9 52.1 C 20.5 51.1, 21.1 50.0, 21.8 48.8 C 23.6 45.8, 24.3 41.6, 24.4 36.2 Z" fill="url(#trio-parchment-pi)" stroke="#b5791f" stroke-width="0.65" stroke-linejoin="round"/>
+        <path d="M 35.5 36.2 L 39.6 36.2 L 39.6 47.1 C 39.6 48.9, 40.4 49.7, 41.7 49.7 C 42.7 49.7, 43.5 49.0, 44.2 48.0 C 44.8 47.2, 46.0 47.7, 45.6 48.9 C 44.6 51.5, 42.6 53.1, 40.1 53.1 C 37.2 53.1, 35.5 51.1, 35.5 47.5 Z" fill="url(#trio-parchment-pi)" stroke="#b5791f" stroke-width="0.65" stroke-linejoin="round"/>
+        <path d="M 24.7 40.3 H 28.0 M 35.9 40.3 H 39.2" stroke="#9ec5f8" stroke-opacity="0.45" stroke-width="0.8" stroke-linecap="round"/>
+        <rect x="14.2" y="25.2" width="3.6" height="8.4" rx="1.8" fill="#ede5d4" stroke="#9c6b1e" stroke-width="0.9"/>
+        <rect x="46.2" y="25.2" width="3.6" height="8.4" rx="1.8" fill="#ede5d4" stroke="#9c6b1e" stroke-width="0.9"/>
+        <circle cx="16.0" cy="29.4" r="0.7" fill="#b5791f"/>
+        <circle cx="48.0" cy="29.4" r="0.7" fill="#b5791f"/>
+        <path d="M 12.1 29.4 H 14.2 M 49.8 29.4 H 51.9" stroke="#b5791f" stroke-width="1.25" stroke-linecap="round"/>
+        <rect x="17.5" y="18.8" width="29.0" height="19.4" rx="7.2" fill="url(#trio-parchment-head)" stroke="#9c6b1e" stroke-width="1.15"/>
+        <path d="M 20.5 20.4 H 43.5" stroke="#ffffff" stroke-opacity="0.42" stroke-width="0.85" stroke-linecap="round"/>
+        <rect x="20.4" y="21.9" width="23.2" height="13.2" rx="4.8" fill="#182638" stroke="#b5791f" stroke-width="0.9"/>
+        <path d="M 23.0 23.3 H 31.5" stroke="#ffffff" stroke-opacity="0.12" stroke-width="0.8" stroke-linecap="round"/>
+        <g id="eyes-parchment">
+          <rect x="24.4" y="25.1" width="4.1" height="5.5" rx="2.05" fill="#ffe094"/>
+          <rect x="35.5" y="25.1" width="4.1" height="5.5" rx="2.05" fill="#ffe094"/>
+          <circle cx="27.2" cy="26.6" r="0.92" fill="#ffffff" fill-opacity="0.94"/>
+          <circle cx="38.3" cy="26.6" r="0.92" fill="#ffffff" fill-opacity="0.94"/>
+          <circle cx="25.6" cy="29.4" r="0.48" fill="#fffdf7" fill-opacity="0.78"/>
+          <circle cx="36.7" cy="29.4" r="0.48" fill="#fffdf7" fill-opacity="0.78"/>
+          <path d="M 30.1 31.9 Q 32 33.5 33.9 31.9" fill="none" stroke="#f3c567" stroke-width="1.35" stroke-linecap="round"/>
+        </g>
+        <path d="M 11.4 22.0 C 13.0 16.8, 16.8 15.2, 22.4 15.2 L 45.0 15.2 C 48.0 15.2, 50.3 14.4, 52.0 13.0 C 52.7 12.5, 53.5 13.2, 53.0 14.2 C 51.2 17.8, 48.0 19.5, 43.6 19.5 L 20.4 19.5 C 17.1 19.5, 14.8 20.4, 13.1 22.6 C 12.4 23.4, 11.1 22.8, 11.4 22.0 Z" fill="url(#trio-parchment-pi)" stroke="#b5791f" stroke-width="0.7" stroke-linejoin="round"/>
+        <path d="M 19.0 16.6 H 43.0" stroke="#9ec5f8" stroke-opacity="0.45" stroke-width="0.75" stroke-linecap="round"/>
+      </g>
+    </g>
+    </g>
+    <text x="600" y="314" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif" font-size="18" font-weight="600" fill="#1a2433">暖宣手稿 · Parchment</text>
+    <text x="600" y="337" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif" font-size="13" fill="#4c5a6e">墨蓝冠暖眼 · 日间阅读模式</text>
+      <rect x="498" y="352" width="14" height="14" rx="3" fill="#234b80" stroke="#d7d0c0" stroke-width="0.9"/>
+      <text x="518" y="363" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="11" fill="#4c5a6e">#234b80</text>
+      <rect x="576" y="352" width="14" height="14" rx="3" fill="#b5791f" stroke="#d7d0c0" stroke-width="0.9"/>
+      <text x="596" y="363" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="11" fill="#4c5a6e">#b5791f</text>
+      <rect x="654" y="352" width="14" height="14" rx="3" fill="#f3ede0" stroke="#d7d0c0" stroke-width="0.9"/>
+      <text x="674" y="363" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="11" fill="#4c5a6e">#f3ede0</text>
+  </g>
+  <g id="card-slate">
+    <rect x="800" y="94" width="328" height="304" rx="18" fill="#0f181f" stroke="#243b46" stroke-width="1.4"/>
+    <g transform="translate(876, 118) scale(2.75)">
+    <g id="mascot-slate">
+      <circle cx="32" cy="32" r="30.5" fill="url(#trio-slate-bg)" stroke="#66bdb0" stroke-opacity="0.52" stroke-width="1.35"/>
+      <circle cx="32" cy="32" r="27.2" fill="none" stroke="#e0be74" stroke-opacity="0.20" stroke-width="0.85"/>
+      <path d="M 10.4 31.0 A 21.6 21.6 0 0 1 16.4 17.0" fill="none" stroke="#66bdb0" stroke-opacity="0.34" stroke-width="1.0" stroke-linecap="round"/>
+      <path d="M 53.6 33.0 A 21.6 21.6 0 0 1 47.6 47.0" fill="none" stroke="#66bdb0" stroke-opacity="0.34" stroke-width="1.0" stroke-linecap="round"/>
+      <path d="M 13.4 34.0 A 18.8 18.8 0 0 1 17.6 21.8" fill="none" stroke="#e0be74" stroke-opacity="0.22" stroke-width="0.8" stroke-linecap="round"/>
+      <circle cx="14.2" cy="44.8" r="0.95" fill="#e0be74" fill-opacity="0.75"/>
+      <circle cx="50.4" cy="18.6" r="0.95" fill="#9beadd" fill-opacity="0.78"/>
+      <ellipse cx="32" cy="55.2" rx="11.2" ry="1.8" fill="#000000" fill-opacity="0.50"/>
+      <g id="character-slate">
+        <line x1="32" y1="11.6" x2="32" y2="15.6" stroke="#5bb8aa" stroke-width="1.65" stroke-linecap="round"/>
+        <circle cx="32" cy="9.8" r="6.5" fill="url(#trio-slate-flare)"/>
+        <path d="M 32 5.2 L 33.3 8.5 L 36.6 9.8 L 33.3 11.1 L 32 14.4 L 30.7 11.1 L 27.4 9.8 L 30.7 8.5 Z" fill="#e8ca84"/>
+        <path d="M 24.4 36.2 L 28.5 36.2 C 28.2 42.4, 26.8 47.9, 24.1 52.1 C 23.3 53.3, 21.4 53.4, 20.9 52.1 C 20.5 51.1, 21.1 50.0, 21.8 48.8 C 23.6 45.8, 24.3 41.6, 24.4 36.2 Z" fill="url(#trio-slate-pi)" stroke="#d8fbf5" stroke-width="0.65" stroke-linejoin="round"/>
+        <path d="M 35.5 36.2 L 39.6 36.2 L 39.6 47.1 C 39.6 48.9, 40.4 49.7, 41.7 49.7 C 42.7 49.7, 43.5 49.0, 44.2 48.0 C 44.8 47.2, 46.0 47.7, 45.6 48.9 C 44.6 51.5, 42.6 53.1, 40.1 53.1 C 37.2 53.1, 35.5 51.1, 35.5 47.5 Z" fill="url(#trio-slate-pi)" stroke="#d8fbf5" stroke-width="0.65" stroke-linejoin="round"/>
+        <path d="M 24.7 40.3 H 28.0 M 35.9 40.3 H 39.2" stroke="#eafffc" stroke-opacity="0.45" stroke-width="0.8" stroke-linecap="round"/>
+        <rect x="14.2" y="25.2" width="3.6" height="8.4" rx="1.8" fill="#192a35" stroke="#66bdb0" stroke-width="0.9"/>
+        <rect x="46.2" y="25.2" width="3.6" height="8.4" rx="1.8" fill="#192a35" stroke="#66bdb0" stroke-width="0.9"/>
+        <circle cx="16.0" cy="29.4" r="0.7" fill="#e0be74"/>
+        <circle cx="48.0" cy="29.4" r="0.7" fill="#e0be74"/>
+        <path d="M 12.1 29.4 H 14.2 M 49.8 29.4 H 51.9" stroke="#e0be74" stroke-width="1.25" stroke-linecap="round"/>
+        <rect x="17.5" y="18.8" width="29.0" height="19.4" rx="7.2" fill="url(#trio-slate-head)" stroke="#66bdb0" stroke-width="1.15"/>
+        <path d="M 20.5 20.4 H 43.5" stroke="#d4f7f1" stroke-opacity="0.42" stroke-width="0.85" stroke-linecap="round"/>
+        <rect x="20.4" y="21.9" width="23.2" height="13.2" rx="4.8" fill="#071015" stroke="#355963" stroke-width="0.9"/>
+        <path d="M 23.0 23.3 H 31.5" stroke="#ffffff" stroke-opacity="0.12" stroke-width="0.8" stroke-linecap="round"/>
+        <g id="eyes-slate">
+          <rect x="24.4" y="25.1" width="4.1" height="5.5" rx="2.05" fill="#a8f3e6"/>
+          <rect x="35.5" y="25.1" width="4.1" height="5.5" rx="2.05" fill="#a8f3e6"/>
+          <circle cx="27.2" cy="26.6" r="0.92" fill="#ffffff" fill-opacity="0.94"/>
+          <circle cx="38.3" cy="26.6" r="0.92" fill="#ffffff" fill-opacity="0.94"/>
+          <circle cx="25.6" cy="29.4" r="0.48" fill="#e6fffb" fill-opacity="0.78"/>
+          <circle cx="36.7" cy="29.4" r="0.48" fill="#e6fffb" fill-opacity="0.78"/>
+          <path d="M 30.1 31.9 Q 32 33.5 33.9 31.9" fill="none" stroke="#e0be74" stroke-width="1.35" stroke-linecap="round"/>
+        </g>
+        <path d="M 11.4 22.0 C 13.0 16.8, 16.8 15.2, 22.4 15.2 L 45.0 15.2 C 48.0 15.2, 50.3 14.4, 52.0 13.0 C 52.7 12.5, 53.5 13.2, 53.0 14.2 C 51.2 17.8, 48.0 19.5, 43.6 19.5 L 20.4 19.5 C 17.1 19.5, 14.8 20.4, 13.1 22.6 C 12.4 23.4, 11.1 22.8, 11.4 22.0 Z" fill="url(#trio-slate-pi)" stroke="#d8fbf5" stroke-width="0.7" stroke-linejoin="round"/>
+        <path d="M 19.0 16.6 H 43.0" stroke="#eafffc" stroke-opacity="0.45" stroke-width="0.75" stroke-linecap="round"/>
+      </g>
+    </g>
+    </g>
+    <text x="964" y="314" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif" font-size="18" font-weight="600" fill="#e6eff0">青岩静夜 · Slate</text>
+    <text x="964" y="337" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif" font-size="13" fill="#9ab2b7">松石青冠暖砂金 · 低反差专注模式</text>
+      <rect x="862" y="352" width="14" height="14" rx="3" fill="#5bb8aa" stroke="#243b46" stroke-width="0.9"/>
+      <text x="882" y="363" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="11" fill="#9ab2b7">#5bb8aa</text>
+      <rect x="940" y="352" width="14" height="14" rx="3" fill="#e0be74" stroke="#243b46" stroke-width="0.9"/>
+      <text x="960" y="363" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="11" fill="#9ab2b7">#e0be74</text>
+      <rect x="1018" y="352" width="14" height="14" rx="3" fill="#111c24" stroke="#243b46" stroke-width="0.9"/>
+      <text x="1038" y="363" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="11" fill="#9ab2b7">#111c24</text>
+  </g>
+</svg>

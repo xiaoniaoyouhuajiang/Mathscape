@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/assets/mathscape-hero.zh-CN.png" alt="Mathscape 数学景观：展开的数学图册长成折纸山峦，金色 M 形星路从书页通向山顶。此图为概念插画，非应用截图。" width="100%">
+  <img src="docs/assets/mathscape-hero.zh-CN.png" alt="Mathscape 数学景观：展开的数学图册化作折纸山峦，左峰金星点亮的七星 M 形星路贯穿山脊。此图为概念插画，非应用截图。" width="100%">
 </p>
 
 <h1 align="center">Mathscape · 数学景观</h1>
 
 <p align="center">
-  <strong>让散落的数学材料，成为可以探索的知识景观。</strong><br>
-  阅读材料，追溯关联，构建自己的数学地图。
+  <strong>面向数学的本地优先 Agent 笔记与可追溯知识景观。</strong><br>
+  阅读原文，与小π推演，审阅后再写入自己的数学地图。
 </p>
 
 <p align="center">
@@ -18,6 +18,8 @@
 <p align="center">
   <a href="README.md">English</a> ·
   <a href="#现在可以做什么">当前能力</a> ·
+  <a href="#实机交互演示">实机演示</a> ·
+  <a href="#核心架构与认识论闭环">核心架构</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#文档导航">文档</a> ·
   <a href="CONTRIBUTING.md">贡献</a>
@@ -27,37 +29,80 @@
 
 ## 数学本就相连，阅读不必孤立。
 
-一本书里的定义，另一篇论文里的证明，还有那个似曾相识、却一时想不起的联系。
+一本书里的定义，另一篇论文里的证明，还有那条代值时差点忽略的收敛边界。
 
-Mathscape 是面向数学学习者和研究者的**本地优先桌面工具**，目标是将数学材料转成**可追溯的超图**：在材料与关系之间来回探索，组织笔记、理解证明，逐步看清跨领域的关联。
+Mathscape 是面向数学学习者和研究者的**本地优先桌面工作区**，目标是将散落的数学材料转成**可追溯的超图**：把定义、定理、推导手稿与跨教材关联组织在同一张地图上，并始终保留回溯到原文的锚点，而不是把思考埋进一条不断滚动的聊天记录。
 
-**以来源为依据，让 AI 提议，由人来审核。** LLM 提出候选，程序验证与用户审核控制登记；接受一条提案，不等于它已经获得数学验证。
+**以来源为依据，让 AI 提议，由人来审核。** 工作区助手**小π**可以做不泄题引导、调起符号计算与交互式数学场景并拟定变更提案，而确定性校验与人工逐条审核控制地图的每一次写入。**接受一条提案，不等于它已经获得形式化数学验证。**
 
-> **当前处于实验阶段。** 材料到来源图的流程已经可用，但这不等于完整数学理解或自动证明验证已经实现。页首宣发图是概念插画，并非应用截图。
+> **当前处于实验阶段。** 材料到来源图、地图联动分屏审核、小π工作区工具、交互式 2D/3D 场景以及无边手稿画布均已可用；但这不等于完整数学理解或自动证明验证已经实现。页首宣发图是概念插画，并非应用截图。
 
 ## 现在可以做什么
 
-| 带入自己的材料 | 保留可追溯的依据 | 审慎建立关联 |
-| --- | --- | --- |
-| 导入 PDF，按需使用 Marker 转换。 | 阅读材料、选取片段，查看带有来源的发现结果。 | 审核候选后再登记，在来源图中浏览关联。 |
+| 带入本地材料 | 与小π一起推演 | 对照原文审阅入图 | 无边黑板与多主题 |
+| --- | --- | --- | --- |
+| 本地导入 PDF 与 Markdown，按需调用 Marker 转换，支持 KaTeX 渲染与粘性目录阅读。 | 不泄题引导提问、运行 Sage 符号探针、操控交互式 2D/3D 数学场景并跟踪学习路线。 | 在地图旁分屏逐条审核 AI 提案、核对原文选区，从任意节点一键跳回原始出处。 | 在无边手稿画布（含黑板模式与平板 InkPad 配对）自由推演，并挂载摘录参考。 |
 
-### 从一份材料，到一张可以探索的地图
-
-1. **导入材料**：把数学来源放进本地工作区。
-2. **阅读与发现**：结合阅读选区与 LLM 辅助来源发现，产生候选。
-3. **审核与登记**：对照来源依据审阅候选，再决定是否登记。
-4. **探索与回看**：浏览关联图，返回关系背后的原始材料。
-
-### 看看实际工作区
+### 三套桌面主题，同一套可追溯工作区
 
 <p align="center">
-  <img src="docs/assets/workspace-parchment.png" alt="Mathscape 暖宣手稿主题的真实桌面截图：左侧来源目录、中间已填充的 Fibonacci 关联图、右侧节点详情。" width="100%">
-  <br><em>真实桌面截图 · 暖宣手稿主题 · 双教材 Fibonacci 示例数据。</em>
+  <img src="docs/assets/screenshots/00-theme-showcase.png" alt="Mathscape 桌面端内置三套主题总览：曜石深蓝（左）、暖宣手稿（中）、石板灰蓝（右）。" width="100%">
+  <br><em>内置三套主题（曜石深蓝 · 暖宣手稿 · 石板灰蓝）——基于双教材母函数示例工作区真实渲染。</em>
 </p>
 
-首条 **EMIR 语义工作流**还支持共享对象、对齐线、Debt 与最小 DialectScope 的提案、人工接受，以及地图 / 学习视图。接受**不会提升可信状态**。
+### 实机交互演示
 
-**尚未端到端实现**：完整证明工作流、R/D/T/X 构建和 Lean 编排。实现边界详见[架构与当前能力](docs/architecture.md)。
+以下三段均直接录制自 Mathscape 桌面前端真实交互（使用双教材合成示例数据，无脚本重绘界面）：
+
+#### 1. 小π `/` 数学工具：Sage 符号验算与可交互 3D 正交投影场景
+<p align="center">
+  <img src="docs/assets/demos/demo-01-pi-math-tools.gif" alt="曜石主题实机演示：唤起小π数学工具，查看 Sage 符号验算回执，并实时拖动参数 alpha 与旋转三维正交投影场景。" width="100%">
+</p>
+
+#### 2. 地图联动分屏审阅：对照原文 KaTeX → 逐条接受入图 → 节点直跳原文
+<p align="center">
+  <img src="docs/assets/demos/demo-02-review-to-map.gif" alt="暖宣主题实机演示：打开小π拟定的变更提案，对照原文逐条审核并接受所选条目入图，随后从地图节点跳回 Markdown 原文阅读器。" width="100%">
+</p>
+
+#### 3. 黑板无边手稿画布、小π点拨与摘录参考
+<p align="center">
+  <img src="docs/assets/demos/demo-03-ink-and-assets.gif" alt="黑板无边手稿实机演示：手写等比级数推导、展开小π不泄题点拨表格并挂载摘录参考。" width="100%">
+</p>
+
+<details>
+<summary><strong>展开更多工作区高分截图（6 个核心视角）</strong></summary>
+<br>
+
+| 暖宣手稿工作台 | 曜石深蓝星夜工作台 |
+| --- | --- |
+| <img src="docs/assets/screenshots/01-workbench-parchment.png" alt="暖宣手稿主题：数学地图、节点详情与小π对话停靠栏" width="100%"> | <img src="docs/assets/screenshots/02-workbench-obsidian.png" alt="曜石深蓝主题：数学地图、节点详情与小π对话停靠栏" width="100%"> |
+| **地图联动分屏提案审核（PR #154）** | **交互式 3D 数学场景与符号探针** |
+| <img src="docs/assets/screenshots/03-review-map-linked.png" alt="宽屏地图联动分屏审核界面与 KaTeX 单元原文对照" width="100%"> | <img src="docs/assets/screenshots/04-interactive-math-tools.png" alt="曜石主题地图配合可拖拽参数的三维正交投影场景" width="100%"> |
+| **黑板无边手稿与本稿参考** | **Markdown 阅读器与已存学习路线** |
+| <img src="docs/assets/screenshots/05-ink-blackboard-and-assets.png" alt="黑板无边画布上的粉笔推导、本稿参考入口与小π停靠栏" width="100%"> | <img src="docs/assets/screenshots/06-reader-route-and-claims.png" alt="Markdown KaTeX 原文阅读器、节点详情与分步学习路线" width="100%"> |
+
+*另附第三套主题全貌：[石板灰蓝主题工作台截图](docs/assets/screenshots/07-workbench-slate.png)。*
+
+</details>
+
+## 核心架构与认识论闭环
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/architecture-loop-dark.zh-CN.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/diagrams/architecture-loop.zh-CN.png">
+    <img src="docs/assets/diagrams/architecture-loop.zh-CN.png" alt="Mathscape 四阶段认识论闭环：本地材料与手稿 → 小π工作区与工具 → 确定性校验与人工审阅 → 可追溯 EMIR 知识地图。" width="100%">
+  </picture>
+</p>
+
+1. **导入与落笔**：将 PDF、Markdown 与无边手稿快照纳入不可变的本地工作区对象池。
+2. **阅读与探索**：在阅读器与手稿中提出困惑，借助小π获取不泄题提示、运行可选 Sage/Lean 工具或操控 2D/3D 场景。
+3. **审核与登记**：AI 产出的来源单元、语义对齐、Debt 与表示绑定均先暂存为提案，对照原文人工确认后才写入权威库。
+4. **漫游与回溯**：在 EMIR 知识地图中探索跨教材联系，随时一键跳回原始页码、段落或最初触发该记录的问题。
+
+首条 **EMIR 语义工作流**支持共享对象、对齐线、Debt、表示核/表示绑定与最小 DialectScope 的提案、人工接受，以及地图 / 学习视图。接受**不会提升可信状态**。
+
+**尚未端到端实现**：完整证明工作流、完整 R/D/T/X 构建和自动化 Lean 编排。实现边界详见[架构与当前能力](docs/architecture.md)。
 
 ## 快速开始
 
@@ -103,6 +148,7 @@ Mathscape **不分发 Marker**。[Marker 2.x](https://pypi.org/project/marker-pd
 | 持久化与外部工具 | [存储与集成](docs/storage-and-integrations.md) |
 | 开发环境与验证方法 | [开发与验证](docs/development.md) |
 | 设计提案与推进状态 | [提案索引](docs/proposals/README.md) |
+| 视觉素材、SVG 源文件与出处 | [视觉资产目录](docs/assets/README.md) |
 
 <details>
 <summary><strong>仓库结构与开发检查</strong></summary>
@@ -136,4 +182,4 @@ cargo test --workspace
 
 ## 开源协议
 
-Mathscape 采用 [Apache-2.0 协议](LICENSE)，版权声明见 [NOTICE](NOTICE)。[可编辑的宣发图源文件](docs/assets/README.md)一并保存在仓库中。
+Mathscape 采用 [Apache-2.0 协议](LICENSE)，版权声明见 [NOTICE](NOTICE)。可编辑的宣发图、架构图、小π矢量与实机演示素材清单见 [docs/assets/README.md](docs/assets/README.md)。
