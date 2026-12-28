@@ -159,13 +159,13 @@ export function buildStudyContextBanner(ctx: ReaderStudyContext): HTMLElement {
     if (ctx.stepCriterion?.trim()) {
       const crit = element("div");
       crit.className = "reader-study-banner-meta";
-      crit.append(element("strong", `${t("route.criteria")}：`), safeStudyRich(ctx.stepCriterion, true));
+      crit.append(element("strong", t("review.colonPair", { label: t("route.criteria"), value: "" })), safeStudyRich(ctx.stepCriterion, true));
       body.append(crit);
     }
     if (ctx.stepNote?.trim()) {
       const note = element("blockquote");
       note.className = "reader-study-banner-note";
-      note.textContent = `${t("route.note.label")}：${ctx.stepNote.trim()}`;
+      note.textContent = t("review.colonPair", { label: t("route.note.label"), value: ctx.stepNote.trim() });
       body.append(note);
     }
     if (ctx.routeGoal?.trim()) {
@@ -339,8 +339,8 @@ export class ArtifactReader {
 
     const pane = element("aside");
     pane.className = "errata-pdf-reference-pane";
-    pane.setAttribute("aria-label", "原书 PDF 对照面板");
-    const loadingLine = element("p", "正在加载原书 PDF 对照页…");
+    pane.setAttribute("aria-label", t("reader.view.pdfRefPaneAria"));
+    const loadingLine = element("p", t("reader.view.pdfRefLoading"));
     loadingLine.className = "errata-pdf-ref-loading";
     pane.append(loadingLine);
 
@@ -352,7 +352,7 @@ export class ArtifactReader {
       const pdfInfo = await contentInfo(target.pdfArtifactId);
       if (parentGeneration !== this.generation || refGen !== this.pdfRefGeneration) return false;
       if (pdfInfo.media_type !== "application/pdf") {
-        throw new Error(`关联来源不是 PDF（${pdfInfo.media_type}）`);
+        throw new Error(t("reader.view.notPdfError", { type: pdfInfo.media_type }));
       }
       loadingLine.remove();
       const mounted = await mountPdfViewer(
@@ -365,7 +365,7 @@ export class ArtifactReader {
           backlinkNote: target.backlinkNote,
           focusExcerpt: target.focusExcerpt,
           referenceMode: true,
-          referenceTitle: target.title ?? `对照 PDF 第 ${target.pdfPageIndex + 1} 页`,
+          referenceTitle: target.title ?? t("reader.errata.comparePdfPage", { page: target.pdfPageIndex + 1 }),
           onCloseReference: () => this.closeErrataPdfReference(),
         },
       );
@@ -380,14 +380,14 @@ export class ArtifactReader {
         pane.replaceChildren();
         const header = element("div");
         header.className = "errata-pdf-ref-header";
-        const heading = element("strong", "原书 PDF 对照");
+        const heading = element("strong", t("reader.pdf.refDefaultTitle"));
         heading.className = "errata-pdf-ref-title";
-        const closeBtn = element("button", "✕ 关闭对照");
+        const closeBtn = element("button", t("reader.pdf.refCloseBtn"));
         closeBtn.type = "button";
         closeBtn.className = "errata-pdf-ref-close";
         closeBtn.onclick = () => this.closeErrataPdfReference();
         header.append(heading, closeBtn);
-        const msg = element("p", `无法加载 PDF 原页：${error instanceof Error ? error.message : String(error)}`);
+        const msg = element("p", t("reader.view.pdfRefLoadFailed", { reason: error instanceof Error ? error.message : String(error) }));
         msg.className = "errata-pdf-ref-error";
         pane.append(header, msg);
       }
@@ -447,11 +447,11 @@ export class ArtifactReader {
     mainPane.className = "reader-main-pane";
     this.mainPane = mainPane;
     const heading = element("h2", title);
-    const status = element("p", "正在读取…");
+    const status = element("p", t("reader.view.loading"));
     if (this.overlayCloseHandler && this.host.parentElement?.id !== "ink-split-reader") {
       const headerRow = element("div");
       headerRow.className = "reader-heading-row";
-      const closeBtn = element("button", "← 返回当前地图");
+      const closeBtn = element("button", t("reader.view.backToMap"));
       closeBtn.type = "button";
       closeBtn.className = "reader-close-overlay-btn";
       closeBtn.onclick = () => this.overlayCloseHandler?.();
@@ -494,7 +494,7 @@ export class ArtifactReader {
       if (info.ink_snapshot_id) {
         const snapshot = await openInkSnapshot(info.ink_snapshot_id);
         if (generation !== this.generation) return false;
-        if (!snapshot || snapshot.artifact_id !== id) throw new Error("Ink 快照与所选 Artifact 不一致");
+        if (!snapshot || snapshot.artifact_id !== id) throw new Error(t("reader.view.inkMismatch"));
         this.disposeDocument = mountInkSnapshotReader(mainPane, snapshot, options.inkFocus);
         this.inkOpen = true;
       } else if (info.media_type === "application/pdf") {
@@ -516,7 +516,7 @@ export class ArtifactReader {
         img.alt = title;
         mainPane.append(img);
       } else {
-        throw new Error("当前不支持此文件类型：" + info.media_type);
+        throw new Error(t("reader.view.unsupportedType", { type: info.media_type }));
       }
       if (generation !== this.generation) return false;
       if (this.error) throw new Error(this.error);
@@ -1109,10 +1109,10 @@ export class ArtifactReader {
     const controls = element("div"); controls.className = "reader-controls";
     const summary = element("span", projectionSummary(projection));
     controls.append(summary);
-    const openRootPdf = element("button", "打开原始 PDF");
+    const openRootPdf = element("button", t("reader.view.openRootPdf"));
     openRootPdf.type = "button";
-    openRootPdf.onclick = () => void this.open(projection.source_pdf_artifact_id, `${title} · 原始 PDF`, {
-      returnTo: { id, title, label: "返回规范解析正文" },
+    openRootPdf.onclick = () => void this.open(projection.source_pdf_artifact_id, t("reader.view.rootPdfTitle", { title }), {
+      returnTo: { id, title, label: t("reader.view.returnCanonical") },
     });
     const article = element("article"); article.className = "markdown-body canonical-reader";
     article.dataset.canonicalId = projection.canonical_id;
@@ -1139,14 +1139,14 @@ export class ArtifactReader {
     container.append(controls, statusHint, layout);
 
     const openCanonicalPdfPage = (pageIndex: number, candidatePages?: number[], returnFocus?: ReaderFocus) => {
-      void this.open(projection.source_pdf_artifact_id, `${title} · PDF 原页`, {
+      void this.open(projection.source_pdf_artifact_id, t("reader.view.pdfOriginTitle", { title }), {
         pdfPageIndex: pageIndex,
         candidatePages,
         returnTo: {
           id,
           title,
           options: returnFocus ? { focus: returnFocus } : undefined,
-          label: "返回规范解析正文",
+          label: t("reader.view.returnCanonical"),
         },
       });
     };
@@ -1206,9 +1206,9 @@ export class ArtifactReader {
           }
           const stored = context ? null : snapshotResourceArtifact(info, placeholder.dataset.imageRef ?? "");
           if (stored) candidates.add(stored);
-          if (candidates.size !== 1) throw new Error("图片映射缺失或不明确");
+          if (candidates.size !== 1) throw new Error(t("reader.view.imageMappingMissing"));
           const imageInfo = await contentInfo([...candidates][0]);
-          if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(imageInfo.media_type)) throw new Error("不支持的图片类型");
+          if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(imageInfo.media_type)) throw new Error(t("reader.view.unsupportedImage"));
           const data = await readSmallFile(imageInfo);
           if (generation !== this.generation) return false;
           const img = element("img"); img.alt = placeholder.textContent ?? "";
@@ -1267,17 +1267,17 @@ export class ArtifactReader {
         if (!wrapper.innerHTML.trim()) wrapper.append(element("pre", effectiveText));
         wrapper.querySelectorAll("a").forEach((link) => {
           link.removeAttribute("href");
-          link.title = "链接导航尚未启用";
+          link.title = t("reader.view.linkNavDisabled");
         });
 
         if (activeErrata) {
           wrapper.classList.add("has-errata");
           wrapper.dataset.errataId = activeErrata.errata_id;
-          const badge = element("button", "已校对");
+          const badge = element("button", t("reader.view.errataBadge"));
           badge.type = "button";
           badge.className = "errata-block-badge";
-          badge.title = "查看原 OCR 对比、继续编辑或一键恢复原版";
-          badge.setAttribute("aria-label", "已校对，点击查看原 OCR 对比");
+          badge.title = t("reader.view.errataBadgeTitle");
+          badge.setAttribute("aria-label", t("reader.view.errataBadgeAria"));
           const blockIdx = i;
           badge.addEventListener("click", (event) => {
             event.stopPropagation();
@@ -1291,7 +1291,7 @@ export class ArtifactReader {
                 applyErrataUpdate(seg.segment.artifact_id, undefined, [res.errata.errata_id]);
                 renderCanonicalSegmentBlocks(seg, true);
                 this.host.scrollTop = prevScroll;
-                setStatusHint("已恢复该块的原始 OCR 文本。");
+                setStatusHint(t("reader.view.errataRevertedHint"));
               },
             });
           });
@@ -1333,18 +1333,18 @@ export class ArtifactReader {
       const header = element("div"); header.className = "canonical-segment-header";
       const headerActions = element("div"); headerActions.className = "canonical-segment-actions";
       if (piece.pages) {
-        const jumpPdf = element("button", `查看 PDF ${pagesLabel(piece.pages)}`);
+        const jumpPdf = element("button", t("reader.view.viewPdfPages", { pages: pagesLabel(piece.pages) }));
         jumpPdf.type = "button";
-        jumpPdf.title = "打开此分段对应的原始 PDF 页面";
+        jumpPdf.title = t("reader.view.viewPdfSegmentTitle");
         const spanPages = piece.pages.to - piece.pages.from <= 7
           ? Array.from({ length: piece.pages.to - piece.pages.from + 1 }, (_, k) => piece.pages!.from - 1 + k)
           : undefined;
         jumpPdf.onclick = () => openCanonicalPdfPage(piece.pages!.from - 1, spanPages);
         headerActions.append(jumpPdf);
       }
-      const open = element("button", "打开此快照");
+      const open = element("button", t("reader.view.openSnapshotBtn"));
       open.type = "button";
-      open.title = "单独打开此物理快照，可用于发起 LLM 内容发现";
+      open.title = t("reader.view.openSnapshotTitle");
       open.onclick = () => void this.open(piece.artifact_id, title + " · " + segLbl);
       headerActions.append(open);
       header.append(element("span", segLbl), headerActions);
@@ -1370,9 +1370,9 @@ export class ArtifactReader {
             marker.dataset.sourceBlock = b.id;
             const pageNum = pageMatch !== undefined ? Number(pageMatch) : activePageIndex;
             if (pageNum !== null) marker.dataset.pdfPageIndex = String(pageNum);
-            marker.append(element("span", pageNum !== null ? `PDF 第 ${pageNum + 1} 页` : "PDF 页边界"));
+            marker.append(element("span", pageNum !== null ? t("reader.pdfPage", { page: pageNum + 1 }) : t("reader.view.pdfPageBoundary")));
             if (pageNum !== null) {
-              const jump = element("button", "查看原页 ↗");
+              const jump = element("button", t("reader.view.viewOriginalPage"));
               jump.type = "button";
               jump.className = "page-marker-jump";
               const targetIdx = pageNum;
@@ -1428,8 +1428,8 @@ export class ArtifactReader {
             activePageIndex = chunk.pageId;
             const marker = element("div"); marker.className = "source-block source-page-marker";
             marker.dataset.pdfPageIndex = String(chunk.pageId);
-            marker.append(element("span", `PDF 第 ${chunk.pageId + 1} 页`));
-            const jump = element("button", "查看原页 ↗");
+            marker.append(element("span", t("reader.pdfPage", { page: chunk.pageId + 1 })));
+            const jump = element("button", t("reader.view.viewOriginalPage"));
             jump.type = "button";
             jump.className = "page-marker-jump";
             const targetIdx = chunk.pageId;
@@ -1494,8 +1494,8 @@ export class ArtifactReader {
         state.labelled = index;
         state.allBlocks.forEach((entry, blockOrdinal) => {
           if (entry.block.kind === "page_marker") return;
-          entry.wrapper.setAttribute("aria-label", `分段 ${index + 1} 原文块 ${blockOrdinal + 1}`);
-          entry.wrapper.title = `分段 ${index + 1} · 第 ${blockOrdinal + 1} 块 · 单击选择，Shift+单击连选多块，按 E 就地校对，右键手写或反查 PDF`;
+          entry.wrapper.setAttribute("aria-label", t("reader.view.canonicalBlockAria", { seg: index + 1, block: blockOrdinal + 1 }));
+          entry.wrapper.title = t("reader.view.canonicalBlockTitle", { seg: index + 1, block: blockOrdinal + 1 });
         });
       }
     };
@@ -1522,7 +1522,7 @@ export class ArtifactReader {
           });
           if (generation !== this.generation) return;
           if (backlink.pdf_artifact_id && backlink.pdf_page_indices?.length) {
-            await this.open(backlink.pdf_artifact_id, `${title} · PDF 原页`, {
+            await this.open(backlink.pdf_artifact_id, t("reader.view.pdfOriginTitle", { title }), {
               pdfPageIndex: backlink.pdf_page_indices[0],
               candidatePages: backlink.pdf_page_indices,
               backlinkNote: backlink.kind === "candidate_pdf_pages" ? backlink.reason : undefined,
@@ -1531,7 +1531,7 @@ export class ArtifactReader {
                 id,
                 title,
                 options: { focus: returnFocus },
-                label: "返回规范解析正文",
+                label: t("reader.view.returnCanonical"),
               },
             });
             return;
@@ -1542,7 +1542,7 @@ export class ArtifactReader {
         if (firstItem.fallbackPdfPageIndex !== null) {
           openCanonicalPdfPage(firstItem.fallbackPdfPageIndex, undefined, returnFocus);
         } else {
-          setStatusHint("当前段落没有对应的 PDF 页映射。");
+          setStatusHint(t("reader.view.noPdfMapping"));
         }
       })();
     };
@@ -1610,7 +1610,7 @@ export class ArtifactReader {
             }
           }
           if (!pdfArtifactId || targetPage === null) {
-            setStatusHint("当前段落没有对应的 PDF 页映射。");
+            setStatusHint(t("reader.view.noPdfMapping"));
             return;
           }
           errataEditor.setPdfReferenceOpen(true);
@@ -1621,7 +1621,7 @@ export class ArtifactReader {
               candidatePages,
               backlinkNote,
               focusExcerpt: cover.initialText.slice(0, 240),
-              title: `对照 PDF 第 ${targetPage + 1} 页`,
+              title: t("reader.errata.comparePdfPage", { page: targetPage + 1 }),
             },
             generation,
             () => errataEditor.setPdfReferenceOpen(false),
@@ -1648,9 +1648,9 @@ export class ArtifactReader {
           renderCanonicalSegmentBlocks(seg, true);
           scroller.scrollTop = prevScroll;
           const unitHint = res.affected_unit_ids.length > 0
-            ? `（关联 ${res.affected_unit_ids.length} 个已入图节点，随时可在详情面板复核）`
+            ? t("reader.view.errataAffectedUnits", { count: res.affected_unit_ids.length })
             : "";
-          setStatusHint(`已保存块级校对，当前正文与关联锚点已同步生效${unitHint}。`);
+          setStatusHint(t("reader.view.errataSavedHint", { units: unitHint }));
         },
         onReverted: (res) => {
           const scroller = this.scrollContainer();
@@ -1658,7 +1658,7 @@ export class ArtifactReader {
           applyErrataUpdate(seg.segment.artifact_id, undefined, [res.errata.errata_id]);
           renderCanonicalSegmentBlocks(seg, true);
           scroller.scrollTop = prevScroll;
-          setStatusHint("已恢复该块的原始 OCR 文本。");
+          setStatusHint(t("reader.view.errataRevertedHint"));
         },
       });
     };
@@ -1775,13 +1775,13 @@ export class ArtifactReader {
         if (pageAttr !== undefined) {
           const idx = Number(pageAttr);
           items.push({
-            label: `定位对应 PDF 原页（第 ${idx + 1} 页）`,
+            label: t("reader.ink.menuLocatePdfPage", { page: idx + 1 }),
             onSelect: () => { clearHighlight(); openCanonicalPdfPage(idx); },
           });
         }
         if (segArt) {
           items.push({
-            label: "打开所属物理快照",
+            label: t("reader.ink.menuOpenSnapshot"),
             onSelect: () => { clearHighlight(); void this.open(segArt, `${title} · ${segLbl}`); },
           });
         }
@@ -1854,7 +1854,7 @@ export class ArtifactReader {
     const elapsedTimer = setInterval(() => { for (const card of gapCards.keys()) tickGapCards(card); }, 1000);
 
     const disableLinks = (root: HTMLElement): void => {
-      root.querySelectorAll("a").forEach(link => { link.removeAttribute("href"); link.title = "链接导航尚未启用"; });
+      root.querySelectorAll("a").forEach(link => { link.removeAttribute("href"); link.title = t("reader.view.linkNavDisabled"); });
     };
 
     /** First block on screen: what the reader is looking at. */
@@ -2039,7 +2039,7 @@ export class ArtifactReader {
       clearInterval(elapsedTimer);
     };
 
-    if (!projection.pieces.length) article.append(element("p", "规范解析正文暂无可读快照。"));
+    if (!projection.pieces.length) article.append(element("p", t("reader.view.noReadableSnapshot")));
     renderGaps();
     const arrivedAt = landingTarget();
     if (focus && arrivedAt) {
@@ -2121,10 +2121,10 @@ export class ArtifactReader {
     let activeErrata: MarkdownBlockErrata[] = initialErrata.filter((e) => e.status === "active");
     if (generation !== this.generation) return;
     const controls = element("div"); controls.className = "reader-controls";
-    const raw = element("button", "查看原文");
+    const raw = element("button", t("reader.view.viewRaw"));
     const contextSelect = element("select");
-    contextSelect.setAttribute("aria-label", "转换来源");
-    info.contexts.forEach((context, i) => contextSelect.add(new Option("转换来源 " + (i + 1), String(i))));
+    contextSelect.setAttribute("aria-label", t("reader.view.conversionSourceAria"));
+    info.contexts.forEach((context, i) => contextSelect.add(new Option(t("reader.view.conversionSourceOption", { index: i + 1 }), String(i))));
     if (conversionId) {
       const idx = info.contexts.findIndex(c => c.conversion_id === conversionId);
       if (idx >= 0) contextSelect.value = String(idx);
@@ -2278,7 +2278,7 @@ export class ArtifactReader {
     const openPdfForRange = async (range: { first: number; last: number }, preferredPageIndex?: number): Promise<void> => {
       const contentBlocks = document.blocks.slice(range.first, range.last + 1).filter(b => b.kind !== "page_marker");
       if (!contentBlocks.length) {
-        selection.notifyFeedback("所选范围仅包含分页标记，请选择具体正文块。");
+        selection.notifyFeedback(t("reader.view.onlyPageMarkersFeedback"));
         return;
       }
       const start = contentBlocks[0].range.start;
@@ -2294,7 +2294,7 @@ export class ArtifactReader {
         });
         if (generation !== this.generation) return;
         if (backlink.kind === "markdown_only" || !backlink.pdf_artifact_id || !backlink.pdf_page_indices?.length) {
-          selection.notifyFeedback(backlink.reason ?? "当前段落没有对应的 PDF 页映射。");
+          selection.notifyFeedback(backlink.reason ?? t("reader.view.noPdfMapping"));
           return;
         }
         const pages = backlink.pdf_page_indices;
@@ -2310,7 +2310,7 @@ export class ArtifactReader {
           const excerptBytes = new TextEncoder().encode(document.source).subarray(start, Math.min(end, start + 360));
           try { focusExcerpt = new TextDecoder("utf-8", { fatal: false }).decode(excerptBytes); } catch { /* optional */ }
         }
-        await this.open(backlink.pdf_artifact_id, `${title} · PDF 原页`, {
+        await this.open(backlink.pdf_artifact_id, t("reader.view.pdfOriginTitle", { title }), {
           pdfPageIndex: targetPage,
           candidatePages: pages,
           backlinkNote: backlink.kind === "candidate_pdf_pages" ? backlink.reason : undefined,
@@ -2322,12 +2322,12 @@ export class ArtifactReader {
               conversionId: currentConversionId(),
               focus: { start, end, blockIds },
             },
-            label: "返回 Markdown 原文",
+            label: t("reader.pdf.returnMarkdownDefault"),
           },
         });
       } catch (error) {
         if (generation === this.generation) {
-          selection.notifyFeedback("PDF 回链查询失败：" + (error instanceof Error ? error.message : String(error)));
+          selection.notifyFeedback(t("reader.view.pdfBacklinkFailed", { reason: error instanceof Error ? error.message : String(error) }));
         }
       }
     };
@@ -2384,7 +2384,7 @@ export class ArtifactReader {
             });
             if (generation !== this.generation) return;
             if (backlink.kind === "markdown_only" || !backlink.pdf_artifact_id || !backlink.pdf_page_indices?.length) {
-              selection.notifyFeedback(backlink.reason ?? "当前段落没有对应的 PDF 页映射。");
+              selection.notifyFeedback(backlink.reason ?? t("reader.view.noPdfMapping"));
               return;
             }
             const pages = backlink.pdf_page_indices;
@@ -2397,14 +2397,14 @@ export class ArtifactReader {
                 candidatePages: pages,
                 backlinkNote: backlink.kind === "candidate_pdf_pages" ? backlink.reason : undefined,
                 focusExcerpt: cover.initialText.slice(0, 240),
-                title: `对照 PDF 第 ${targetPage + 1} 页`,
+                title: t("reader.errata.comparePdfPage", { page: targetPage + 1 }),
               },
               generation,
               () => errataEditor.setPdfReferenceOpen(false),
             );
           } catch (error) {
             if (generation === this.generation) {
-              selection.notifyFeedback("PDF 回链查询失败：" + (error instanceof Error ? error.message : String(error)));
+              selection.notifyFeedback(t("reader.view.pdfBacklinkFailed", { reason: error instanceof Error ? error.message : String(error) }));
             }
           }
         })();
@@ -2427,9 +2427,9 @@ export class ArtifactReader {
           await render();
           scroller.scrollTop = prevScroll;
           const unitHint = res.affected_unit_ids.length > 0
-            ? `（关联 ${res.affected_unit_ids.length} 个已入图节点，随时可在详情面板复核）`
+            ? t("reader.view.errataAffectedUnits", { count: res.affected_unit_ids.length })
             : "";
-          selection.notifyFeedback(`已保存块级校对，当前正文与关联锚点已同步生效${unitHint}。`);
+          selection.notifyFeedback(t("reader.view.errataSavedHint", { units: unitHint }));
         },
         onReverted: async (res) => {
           const scroller = this.scrollContainer();
@@ -2437,7 +2437,7 @@ export class ArtifactReader {
           applyLocalErrataState(undefined, [res.errata.errata_id]);
           await render();
           scroller.scrollTop = prevScroll;
-          selection.notifyFeedback("已恢复该块的原始 OCR 文本。");
+          selection.notifyFeedback(t("reader.view.errataRevertedHint"));
         },
       });
     };
@@ -2556,17 +2556,17 @@ export class ArtifactReader {
         );
         if (isFocused) wrapper.classList.add("source-block-focus");
         wrapper.tabIndex = 0;
-        wrapper.setAttribute("aria-label", `原文块 ${i + 1}`);
-        wrapper.title = `第 ${i + 1} 块 · 单击选择，按住 Shift 单击连选多块，按 E 就地校对，右键手写或反查 PDF`;
+        wrapper.setAttribute("aria-label", t("reader.view.sourceBlockAria", { index: i + 1 }));
+        wrapper.title = t("reader.view.sourceBlockTitle", { index: i + 1 });
         const text = decoder.decode(sourceBytes.subarray(block.range.start, block.range.end));
         if (block.kind === "page_marker") {
           const page = /^\s*\{(\d+)\}-{16,}\s*$/.exec(text)?.[1];
           wrapper.classList.add("source-page-marker");
-          wrapper.setAttribute("aria-label", page ? `PDF 第 ${Number(page) + 1} 页` : "PDF 页边界");
-          wrapper.title = page ? `PDF 第 ${Number(page) + 1} 页（Marker page_id=${page}）` : "PDF 页边界";
-          wrapper.append(element("span", page ? `PDF 第 ${Number(page) + 1} 页` : "PDF 页边界"));
+          wrapper.setAttribute("aria-label", page ? t("reader.pdfPage", { page: Number(page) + 1 }) : t("reader.view.pdfPageBoundary"));
+          wrapper.title = page ? t("reader.view.pageMarkerTitle", { page: Number(page) + 1, id: page }) : t("reader.view.pdfPageBoundary");
+          wrapper.append(element("span", page ? t("reader.pdfPage", { page: Number(page) + 1 }) : t("reader.view.pdfPageBoundary")));
           if (page !== undefined && info.contexts.length > 0) {
-            const jump = element("button", "查看原页 ↗");
+            const jump = element("button", t("reader.view.viewOriginalPage"));
             jump.type = "button";
             jump.className = "page-marker-jump";
             jump.onclick = (event) => {
@@ -2581,7 +2581,7 @@ export class ArtifactReader {
                 }
               }
               if (adj >= 0) void openPdfForRange({ first: adj, last: adj }, Number(page));
-              else selection.notifyFeedback("当前文档没有可用于验证页映射的正文块。");
+              else selection.notifyFeedback(t("reader.view.noContentBlocksForMapping"));
             };
             wrapper.append(jump);
           }
@@ -2600,11 +2600,11 @@ export class ArtifactReader {
         if (blockErrata) {
           wrapper.classList.add("has-errata");
           wrapper.dataset.errataId = blockErrata.errata_id;
-          const badge = element("button", "已校对");
+          const badge = element("button", t("reader.view.errataBadge"));
           badge.type = "button";
           badge.className = "errata-block-badge";
-          badge.title = "查看原 OCR 对比、继续编辑或一键恢复原版";
-          badge.setAttribute("aria-label", "已校对，点击查看原 OCR 对比");
+          badge.title = t("reader.view.errataBadgeTitle");
+          badge.setAttribute("aria-label", t("reader.view.errataBadgeAria"));
           const blockIdx = i;
           badge.addEventListener("click", (event) => {
             event.stopPropagation();
@@ -2618,7 +2618,7 @@ export class ArtifactReader {
                 applyLocalErrataState(undefined, [res.errata.errata_id]);
                 await render();
                 this.host.scrollTop = prevScroll;
-                selection.notifyFeedback("已恢复该块的原始 OCR 文本。");
+                selection.notifyFeedback(t("reader.view.errataRevertedHint"));
               },
             });
           });
@@ -2655,7 +2655,7 @@ export class ArtifactReader {
       inkLinks?.decorate();
       article.querySelectorAll("a").forEach(link => {
         link.removeAttribute("href");
-        link.title = "链接导航尚未启用";
+        link.title = t("reader.view.linkNavDisabled");
       });
       const context = info.contexts[Number(contextSelect.value) || 0];
       const bases = context?.paths.filter(p => p.artifact_id === info.artifact_id) ?? [];
@@ -2675,9 +2675,9 @@ export class ArtifactReader {
             context?.paths.filter(p => p.path === path).forEach(p => candidates.add(p.artifact_id));
           }
           if (stored) candidates.add(stored);
-          if (candidates.size !== 1) throw new Error("图片映射缺失或不明确");
+          if (candidates.size !== 1) throw new Error(t("reader.view.imageMappingMissing"));
           const imageInfo = await contentInfo([...candidates][0]);
-          if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(imageInfo.media_type)) throw new Error("不支持的图片类型");
+          if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(imageInfo.media_type)) throw new Error(t("reader.view.unsupportedImage"));
           const data = await readSmallFile(imageInfo);
           if (generation !== this.generation || current !== version) return;
           const img = element("img"); img.alt = placeholder.textContent ?? "";
@@ -2688,14 +2688,14 @@ export class ArtifactReader {
         }
       }
     };
-    raw.onclick = () => { rawMode = !rawMode; raw.textContent = rawMode ? "查看渲染" : "查看原文"; void render(); };
+    raw.onclick = () => { rawMode = !rawMode; raw.textContent = rawMode ? t("reader.view.viewRendered") : t("reader.view.viewRaw"); void render(); };
     contextSelect.onchange = () => {
       const current = ++version;
       errataEditor.close();
       closeErrataDiffPopover();
       selection.dispose();
       this.revokeImages();
-      article.textContent = "正在切换转换来源…";
+      article.textContent = t("reader.view.switchingConversion");
       raw.disabled = true;
       void markdownDocument(info.artifact_id, info.contexts[Number(contextSelect.value)]?.conversion_id ?? null).then(data => {
         if (generation !== this.generation || current !== version) return;

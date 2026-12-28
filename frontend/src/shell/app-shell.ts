@@ -1,6 +1,7 @@
 import { mountDetailResizer } from "./panel-resizer";
 import { requiredElement } from "../core/dom";
-import { t } from "../i18n";
+import { LOCALE_CHANGED, getLocale, setLocale, t } from "../i18n";
+import { applyDomI18n } from "../i18n/dom";
 import { mountThemeToggle } from "./theme-manager";
 
 export interface AppElements {
@@ -70,8 +71,18 @@ export interface AppElements {
 
 export class AppShell {
   readonly elements: AppElements;
+  private readonly root: HTMLElement;
   private toastTimer: number | undefined;
   private isParseActive: () => boolean;
+  private serviceReady = false;
+  private lastWorkspaceInfo: {
+    artifactCount: number;
+    conversionCount: number;
+    workspaceId: string;
+    workspaceRoot: string;
+  } | null = null;
+  private syncSidebarCopy: (() => void) | null = null;
+  private syncLocaleToggle: (() => void) | null = null;
 
   constructor(
     root: HTMLElement,
@@ -79,13 +90,64 @@ export class AppShell {
       isParseActive?: () => boolean;
     } = {},
   ) {
+    this.root = root;
     this.isParseActive = options.isParseActive ?? (() => false);
     this.elements = this.mount(root);
     mountThemeToggle(requiredElement<HTMLButtonElement>("#theme-toggle-button", root));
+    this.initLocaleToggle(requiredElement<HTMLButtonElement>("#locale-toggle-button", root));
     this.initSidebarToggle();
     this.initCanvasToolbar();
     const detailPanel = this.elements.workspaceGrid.querySelector<HTMLElement>(".detail-panel");
     if (detailPanel) mountDetailResizer(this.elements.workspaceGrid, detailPanel);
+    this.applyLocale();
+    window.addEventListener(LOCALE_CHANGED, () => this.applyLocale());
+  }
+
+  private initLocaleToggle(button: HTMLButtonElement): void {
+    const zhSpan = document.createElement("span");
+    zhSpan.className = "locale-pill-zh";
+    zhSpan.textContent = t("locale.shortZh");
+    const sep = document.createElement("span");
+    sep.className = "locale-pill-sep";
+    sep.textContent = "/";
+    sep.setAttribute("aria-hidden", "true");
+    const enSpan = document.createElement("span");
+    enSpan.className = "locale-pill-en";
+    enSpan.textContent = t("locale.shortEn");
+    button.replaceChildren(zhSpan, sep, enSpan);
+
+    const sync = () => {
+      const current = getLocale();
+      const label = current === "en" ? t("locale.en") : t("locale.zhCN");
+      button.dataset.locale = current;
+      zhSpan.classList.toggle("is-active", current === "zh-CN");
+      enSpan.classList.toggle("is-active", current === "en");
+      button.title = t("locale.toggleTitle", { label });
+      button.setAttribute("aria-label", t("locale.toggleAriaLabel", { label }));
+    };
+    this.syncLocaleToggle = sync;
+    sync();
+    button.addEventListener("click", () => {
+      void setLocale(getLocale() === "zh-CN" ? "en" : "zh-CN");
+    });
+  }
+
+  private applyLocale(): void {
+    applyDomI18n(this.root);
+    this.syncLocaleToggle?.();
+    this.syncSidebarCopy?.();
+    if (this.serviceReady && !this.elements.importMoreButton.disabled) {
+      this.elements.serviceState.textContent = t("shell.service.connected");
+    }
+    if (this.lastWorkspaceInfo) {
+      this.renderWorkspaceInfo(this.lastWorkspaceInfo);
+    } else {
+      this.elements.workspaceName.textContent = t("shell.workspace.defaultName");
+    }
+    if (this.elements.nodeDetail.classList.contains("empty-detail")) {
+      const p = this.elements.nodeDetail.querySelector("p");
+      if (p) p.textContent = t("shell.inspector.empty");
+    }
   }
 
   private mount(root: HTMLElement): AppElements {
@@ -122,41 +184,42 @@ export class AppShell {
 </svg>
         <div>
           <div class="brand">Mathscape</div>
-          <div class="tagline">数学景观 · 来源视图</div>
+          <div class="tagline" data-i18n="shell.tagline">${t("shell.tagline")}</div>
         </div>
       </div>
       <div class="topbar-actions">
-        <span id="service-state" class="service-state">正在连接本地内核</span>
-        <button id="workspace-search-button" class="secondary-button workspace-search-button" type="button" title="搜索手稿、材料、来源单元和命名快照（⌘K / Ctrl+K）" aria-keyshortcuts="Meta+K Control+K"><svg class="topbar-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>搜索</span></button>
-        <button id="ink-button" class="secondary-button" type="button" title="手写：打开手稿工作区">手写</button>
-        <button id="sandbox-button" class="secondary-button" type="button" title="沙箱：从检查点复制隔离工作区，可丢弃或导出">沙箱</button>
-        <button id="theme-toggle-button" class="icon-button" type="button" aria-label="切换主题"><svg class="topbar-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 3.5a6.5 6.5 0 0 0 0 13Z" fill="currentColor"/></svg></button>
-        <button id="llm-settings-button" class="icon-button settings-button" type="button" title="设置">
+        <span id="service-state" class="service-state">${t("shell.service.connecting")}</span>
+        <button id="workspace-search-button" class="secondary-button workspace-search-button" type="button" data-i18n-title="shell.search.title" title="${t("shell.search.title")}" aria-keyshortcuts="Meta+K Control+K"><svg class="topbar-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span data-i18n="shell.search.button">${t("shell.search.button")}</span></button>
+        <button id="ink-button" class="secondary-button" type="button" data-i18n="shell.ink.button" data-i18n-title="shell.ink.title" title="${t("shell.ink.title")}">${t("shell.ink.button")}</button>
+        <button id="sandbox-button" class="secondary-button" type="button" data-i18n="shell.sandbox.button" data-i18n-title="shell.sandbox.title" title="${t("shell.sandbox.title")}">${t("shell.sandbox.button")}</button>
+        <button id="locale-toggle-button" class="icon-button locale-toggle-button" type="button"></button>
+        <button id="theme-toggle-button" class="icon-button" type="button" aria-label="${t("theme.toggleAriaLabel", { label: "" })}"><svg class="topbar-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 3.5a6.5 6.5 0 0 0 0 13Z" fill="currentColor"/></svg></button>
+        <button id="llm-settings-button" class="icon-button settings-button" type="button" data-i18n-title="shell.settings.button" title="${t("shell.settings.button")}">
           <span aria-hidden="true">⚙</span>
-          <span id="llm-settings-label" class="sr-only">设置</span>
+          <span id="llm-settings-label" class="sr-only" data-i18n="shell.settings.button">${t("shell.settings.button")}</span>
         </button>
         <div class="help-menu">
-          <button id="help-button" class="icon-button" type="button" title="帮助" aria-label="帮助" aria-haspopup="menu" aria-expanded="false" aria-controls="help-menu"><span aria-hidden="true">?</span></button>
+          <button id="help-button" class="icon-button" type="button" data-i18n-title="shell.help.button" data-i18n-aria="shell.help.button" title="${t("shell.help.button")}" aria-label="${t("shell.help.button")}" aria-haspopup="menu" aria-expanded="false" aria-controls="help-menu"><span aria-hidden="true">?</span></button>
           <div id="help-menu" class="help-menu-list" role="menu" hidden>
-            <button id="tutorial-menu-item" type="button" role="menuitem">${t("tutorial.ep1.menuTitle")}</button>
-            <button id="tutorial-ep2-menu-item" type="button" role="menuitem">${t("tutorial.ep2.menuTitle")}</button>
+            <button id="tutorial-menu-item" type="button" role="menuitem" data-i18n="tutorial.ep1.menuTitle">${t("tutorial.ep1.menuTitle")}</button>
+            <button id="tutorial-ep2-menu-item" type="button" role="menuitem" data-i18n="tutorial.ep2.menuTitle">${t("tutorial.ep2.menuTitle")}</button>
           </div>
         </div>
         <div id="import-menu-root" class="help-menu import-menu">
-          <button id="import-more" class="primary-button import-trigger" type="button" title="${t("import.menu.more")}" aria-haspopup="menu" aria-expanded="false" aria-controls="import-menu">
-            <span aria-hidden="true">＋</span> <span>${t("import.menu.trigger")}</span> <span class="import-trigger-caret" aria-hidden="true">▾</span>
+          <button id="import-more" class="primary-button import-trigger" type="button" data-i18n-title="import.menu.more" title="${t("import.menu.more")}" aria-haspopup="menu" aria-expanded="false" aria-controls="import-menu">
+            <span aria-hidden="true">＋</span> <span data-i18n="import.menu.trigger">${t("import.menu.trigger")}</span> <span class="import-trigger-caret" aria-hidden="true">▾</span>
           </button>
           <div id="import-menu" class="help-menu-list" role="menu" hidden>
-            <button id="import-pdf" type="button" role="menuitem">${t("import.menu.pdf")}</button>
-            <button id="import-markdown" type="button" role="menuitem">${t("import.menu.markdown")}</button>
-            <p class="import-menu-hint">${t("import.menu.dropHint")}</p>
+            <button id="import-pdf" type="button" role="menuitem" data-i18n="import.menu.pdf">${t("import.menu.pdf")}</button>
+            <button id="import-markdown" type="button" role="menuitem" data-i18n="import.menu.markdown">${t("import.menu.markdown")}</button>
+            <p class="import-menu-hint" data-i18n="import.menu.dropHint">${t("import.menu.dropHint")}</p>
             <form id="import-web-form" class="import-web-form">
-              <label for="import-web-url">${t("import.menu.web")}</label>
+              <label for="import-web-url" data-i18n="import.menu.web">${t("import.menu.web")}</label>
               <div class="import-web-row">
-                <input id="import-web-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" required placeholder="${t("import.menu.webPlaceholder")}">
-                <button id="import-web-submit" type="submit">${t("import.menu.webSubmit")}</button>
+                <input id="import-web-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" required data-i18n-placeholder="import.menu.webPlaceholder" placeholder="${t("import.menu.webPlaceholder")}">
+                <button id="import-web-submit" type="submit" data-i18n="import.menu.webSubmit">${t("import.menu.webSubmit")}</button>
               </div>
-              <p class="import-menu-hint">${t("import.menu.webHint")}</p>
+              <p class="import-menu-hint" data-i18n="import.menu.webHint">${t("import.menu.webHint")}</p>
             </form>
           </div>
         </div>
@@ -165,136 +228,136 @@ export class AppShell {
 
     <main class="workspace-grid">
       <aside class="panel source-panel">
-        <button id="toggle-sources" type="button" aria-expanded="true" aria-label="折叠来源目录">‹</button>
+        <button id="toggle-sources" type="button" aria-expanded="true" aria-label="${t("shell.sources.collapse")}">‹</button>
         <div class="panel-heading">
           <span class="eyebrow">SOURCE LAYER</span>
-          <h1>来源目录</h1>
+          <h1 data-i18n="shell.sources.heading">${t("shell.sources.heading")}</h1>
         </div>
         <div class="stat-grid">
           <article class="stat-card">
-            <span>Artifacts</span>
+            <span data-i18n="shell.sources.artifacts">${t("shell.sources.artifacts")}</span>
             <strong id="artifact-count">—</strong>
           </article>
           <article class="stat-card">
-            <span>Conversions</span>
+            <span data-i18n="shell.sources.conversions">${t("shell.sources.conversions")}</span>
             <strong id="conversion-count">—</strong>
           </article>
         </div>
         <section class="workspace-card">
-          <span class="field-label">Workspace</span>
-          <strong id="workspace-name" class="import-name">我的数学景观</strong>
+          <span class="field-label" data-i18n="shell.workspace.label">${t("shell.workspace.label")}</span>
+          <strong id="workspace-name" class="import-name">${t("shell.workspace.defaultName")}</strong>
           <details class="technical-details">
-          <summary>技术详情</summary>
-          <code id="workspace-id">正在初始化…</code>
-          <button id="copy-workspace-id" class="copy-button" type="button">复制 ID</button>
-          <span class="field-label">本地路径</span>
+          <summary data-i18n="shell.workspace.techDetails">${t("shell.workspace.techDetails")}</summary>
+          <code id="workspace-id">${t("shell.workspace.initializing")}</code>
+          <button id="copy-workspace-id" class="copy-button" type="button" data-i18n="shell.workspace.copyId">${t("shell.workspace.copyId")}</button>
+          <span class="field-label" data-i18n="shell.workspace.localPath">${t("shell.workspace.localPath")}</span>
           <p id="workspace-root" class="path-value">—</p>
           </details>
         </section>
         <section class="marker-card">
           <div class="runtime-heading">
-            <span class="field-label">Marker Runtime</span>
-            <span id="marker-state" class="runtime-state">检查中</span>
+            <span class="field-label" data-i18n="shell.marker.label">${t("shell.marker.label")}</span>
+            <span id="marker-state" class="runtime-state">${t("shell.marker.checking")}</span>
           </div>
           <strong id="marker-version" class="runtime-version">—</strong>
-          <p id="marker-problem" class="runtime-problem">正在探测本地 Marker 环境。</p>
+          <p id="marker-problem" class="runtime-problem">${t("shell.marker.probing")}</p>
         </section>
         <section class="lean-card" aria-label="Lean Profile">
           <div class="runtime-heading">
-            <span class="field-label">Lean Profile · 环境 / 外部库</span>
-            <span id="lean-state" class="runtime-state">检查中</span>
+            <span class="field-label" data-i18n="shell.lean.label">${t("shell.lean.label")}</span>
+            <span id="lean-state" class="runtime-state">${t("shell.lean.checking")}</span>
           </div>
           <strong id="lean-summary" class="runtime-version">—</strong>
           <ul id="lean-profiles" class="lean-profile-list"></ul>
-          <p id="lean-problem" class="runtime-problem">正在读取 Lean profile 记录。</p>
+          <p id="lean-problem" class="runtime-problem">${t("shell.lean.loading")}</p>
         </section>
         <section id="last-import" class="import-card is-empty">
-          <span class="field-label">最近一次导入</span>
-          <p>选择一份 PDF 或 Markdown，将其复制到自包含 Artifact Pool。</p>
+          <span class="field-label" data-i18n="shell.lastImport.heading">${t("shell.lastImport.heading")}</span>
+          <p data-i18n="shell.lastImport.empty">${t("shell.lastImport.empty")}</p>
         </section>
         <section id="material-list" class="import-card material-list" hidden></section>
         <section id="last-parse" class="import-card is-empty">
-          <span class="field-label">最近一次解析</span>
-          <p>选择图中的 PDF 节点以配置连续页码范围。</p>
+          <span class="field-label" data-i18n="shell.lastParse.heading">${t("shell.lastParse.heading")}</span>
+          <p data-i18n="shell.lastParse.empty">${t("shell.lastParse.empty")}</p>
         </section>
         <section id="discovery-ledger" class="discovery-ledger">
           <div class="ledger-heading">
-            <span class="field-label">内容发现记录</span>
-            <button id="refresh-discovery-runs" class="copy-button" type="button">刷新</button>
+            <span class="field-label" data-i18n="shell.ledger.heading">${t("shell.ledger.heading")}</span>
+            <button id="refresh-discovery-runs" class="copy-button" type="button" data-i18n="shell.ledger.refresh">${t("shell.ledger.refresh")}</button>
           </div>
           <div id="discovery-runs-list" class="discovery-runs-list">
-            <p class="ledger-empty">正在读取运行记录…</p>
+            <p class="ledger-empty">${t("shell.ledger.loading")}</p>
           </div>
         </section>
       </aside>
 
-      <section class="canvas-panel" aria-label="数学地图">
+      <section class="canvas-panel" data-i18n-aria="shell.map.aria" aria-label="${t("shell.map.aria")}">
         <div class="canvas-toolbar">
           <div>
             <span class="eyebrow">MAP</span>
-            <h2 id="graph-view-title">数学地图</h2>
+            <h2 id="graph-view-title" data-i18n="shell.map.heading">${t("shell.map.heading")}</h2>
           </div>
-          <div class="graph-controls" aria-label="过滤">
+          <div class="graph-controls" data-i18n-aria="shell.map.filterAria" aria-label="${t("shell.map.filterAria")}">
             <div class="preset-group">
-              <button class="preset-button" data-preset="source" type="button">来源内容</button>
-              <button class="preset-button" data-preset="material" type="button">材料</button>
-              <button class="preset-button" data-preset="overview" type="button">总览</button>
-              <button class="preset-button" data-preset="study" type="button" title="研读透镜：按材料章节顺序动态展开双轨线性书脊与共享语义伴星">研读</button>
+              <button class="preset-button" data-preset="source" type="button" data-i18n="shell.map.preset.source">${t("shell.map.preset.source")}</button>
+              <button class="preset-button" data-preset="material" type="button" data-i18n="shell.map.preset.material">${t("shell.map.preset.material")}</button>
+              <button class="preset-button" data-preset="overview" type="button" data-i18n="shell.map.preset.overview">${t("shell.map.preset.overview")}</button>
+              <button class="preset-button" data-preset="study" type="button" data-i18n="shell.map.preset.study" data-i18n-title="shell.map.preset.studyTitle" title="${t("shell.map.preset.studyTitle")}">${t("shell.map.preset.study")}</button>
             </div>
             <span class="filter-divider">│</span>
             <div class="filter-group" id="node-filter-group">
-              <label class="graph-evidence-toggle"><input type="checkbox" data-node-kind="SourceArtifact"> 材料文件</label>
-              <label class="graph-evidence-toggle"><input type="checkbox" data-node-kind="SourceSemanticUnit"> 内容单元</label>
-              <label class="graph-evidence-toggle"><input type="checkbox" data-node-kind="SourceSpan"> 原文证据</label>
-              <label class="graph-evidence-toggle"><input type="checkbox" data-node-kind="SemanticEntity"> 共享对象</label>
+              <label class="graph-evidence-toggle"><input type="checkbox" data-node-kind="SourceArtifact"> <span data-i18n="shell.map.filter.artifact">${t("shell.map.filter.artifact")}</span></label>
+              <label class="graph-evidence-toggle"><input type="checkbox" data-node-kind="SourceSemanticUnit"> <span data-i18n="shell.map.filter.unit">${t("shell.map.filter.unit")}</span></label>
+              <label class="graph-evidence-toggle"><input type="checkbox" data-node-kind="SourceSpan"> <span data-i18n="shell.map.filter.span">${t("shell.map.filter.span")}</span></label>
+              <label class="graph-evidence-toggle"><input type="checkbox" data-node-kind="SemanticEntity"> <span data-i18n="shell.map.filter.semantic">${t("shell.map.filter.semantic")}</span></label>
             </div>
             <span class="filter-divider">│</span>
-            <label class="graph-evidence-toggle"><input id="render-mode-toggle" type="checkbox" checked> 语义边</label>
+            <label class="graph-evidence-toggle"><input id="render-mode-toggle" type="checkbox" checked> <span data-i18n="shell.map.filter.semanticEdge">${t("shell.map.filter.semanticEdge")}</span></label>
           </div>
         </div>
         <div id="graph" class="graph-canvas"></div>
-        <div id="focus-bar" class="focus-bar" aria-label="聚焦范围" hidden>
-          <span class="focus-label">聚焦：<strong id="focus-root">—</strong></span>
-          <span class="focus-depth" aria-label="聚焦视角">
-            视角
-            <button class="lens-button" data-lens="heuristic" type="button" title="跨书启发邻域：穿透共享对象关联其他教材与引理，理论书架止步防爆炸">启发关联</button>
-            <button class="lens-button" data-lens="structural" type="button" title="仅展开单份材料内部的章节与书内证明关系">来源结构</button>
-            <button class="lens-button" data-lens="semantic_only" type="button" title="仅展示共享对象、理论与挂账组成的抽象语义骨架">纯语义网</button>
+        <div id="focus-bar" class="focus-bar" data-i18n-aria="shell.focus.aria" aria-label="${t("shell.focus.aria")}" hidden>
+          <span class="focus-label"><span data-i18n="shell.focus.prefix">${t("shell.focus.prefix")}</span><strong id="focus-root">—</strong></span>
+          <span class="focus-depth" data-i18n-aria="shell.focus.lensAria" aria-label="${t("shell.focus.lensAria")}">
+            <span data-i18n="shell.focus.lensLabel">${t("shell.focus.lensLabel")}</span>
+            <button class="lens-button" data-lens="heuristic" type="button" data-i18n="shell.focus.lens.heuristic" data-i18n-title="shell.focus.lens.heuristicTitle" title="${t("shell.focus.lens.heuristicTitle")}">${t("shell.focus.lens.heuristic")}</button>
+            <button class="lens-button" data-lens="structural" type="button" data-i18n="shell.focus.lens.structural" data-i18n-title="shell.focus.lens.structuralTitle" title="${t("shell.focus.lens.structuralTitle")}">${t("shell.focus.lens.structural")}</button>
+            <button class="lens-button" data-lens="semantic_only" type="button" data-i18n="shell.focus.lens.semanticOnly" data-i18n-title="shell.focus.lens.semanticOnlyTitle" title="${t("shell.focus.lens.semanticOnlyTitle")}">${t("shell.focus.lens.semanticOnly")}</button>
           </span>
           <span class="focus-depth">
-            深度
+            <span data-i18n="shell.focus.depthLabel">${t("shell.focus.depthLabel")}</span>
             <button class="depth-button" data-depth="1" type="button">1</button>
             <button class="depth-button" data-depth="2" type="button">2</button>
-            <button class="depth-button" data-depth="all" type="button">全部</button>
+            <button class="depth-button" data-depth="all" type="button" data-i18n="shell.focus.depthAll">${t("shell.focus.depthAll")}</button>
           </span>
           <span id="focus-summary" class="focus-summary"></span>
-          <button id="exit-focus" class="focus-exit" type="button">返回全图</button>
+          <button id="exit-focus" class="focus-exit" type="button" data-i18n="shell.focus.exit">${t("shell.focus.exit")}</button>
         </div>
-        <div id="graph-legend" class="map-legend" aria-label="图例"></div>
-        <section id="reader" class="reader-panel" aria-label="文件阅读器" hidden></section>
+        <div id="graph-legend" class="map-legend" data-i18n-aria="shell.map.legendAria" aria-label="${t("shell.map.legendAria")}"></div>
+        <section id="reader" class="reader-panel" data-i18n-aria="shell.reader.aria" aria-label="${t("shell.reader.aria")}" hidden></section>
         <section id="review-workspace" hidden></section>
         <div id="empty-state" class="empty-state">
-          <strong id="empty-state-title">尚未导入材料</strong>
-          <span id="empty-state-message">导入第一份 PDF 或 Markdown 后，节点会出现在这里。</span>
+          <strong id="empty-state-title">${t("shell.empty.title")}</strong>
+          <span id="empty-state-message">${t("shell.empty.message")}</span>
         </div>
       </section>
 
       <aside class="panel detail-panel">
         <div class="panel-heading">
           <span class="eyebrow">INSPECTOR</span>
-          <h2>节点详情</h2>
+          <h2 data-i18n="shell.inspector.heading">${t("shell.inspector.heading")}</h2>
         </div>
         <div id="node-detail" class="node-detail empty-detail">
           <div class="detail-symbol">⌁</div>
-          <p>点击图中的节点以查看它在来源层中的身份和状态。</p>
+          <p>${t("shell.inspector.empty")}</p>
         </div>
       </aside>
     </main>
 
-    <section id="ink-workspace" class="ink-workspace" hidden aria-label="手稿工作区">
-      <div id="ink-split-reader" class="ink-split-reader" hidden aria-label="并排阅读原文"></div>
+    <section id="ink-workspace" class="ink-workspace" hidden data-i18n-aria="shell.ink.workspaceAria" aria-label="${t("shell.ink.workspaceAria")}">
+      <div id="ink-split-reader" class="ink-split-reader" hidden data-i18n-aria="shell.ink.splitReaderAria" aria-label="${t("shell.ink.splitReaderAria")}"></div>
       <div id="ink-split-resizer" class="ink-split-resizer" hidden></div>
-      <div id="ink-desktop-host" class="ink-desktop-host" aria-label="手稿"></div>
+      <div id="ink-desktop-host" class="ink-desktop-host" data-i18n-aria="shell.ink.hostAria" aria-label="${t("shell.ink.hostAria")}"></div>
     </section>
 
     <div id="llm-settings-host"></div>
@@ -391,8 +454,12 @@ export class AppShell {
       workspaceGrid.classList.toggle("sources-collapsed", collapsed);
       sourceToggle.textContent = collapsed ? "›" : "‹";
       sourceToggle.setAttribute("aria-expanded", String(!collapsed));
-      sourceToggle.setAttribute("aria-label", collapsed ? "展开来源目录" : "折叠来源目录");
+      sourceToggle.setAttribute("aria-label", collapsed ? t("shell.sources.expand") : t("shell.sources.collapse"));
       if (changed) window.dispatchEvent(new Event("resize"));
+    };
+    this.syncSidebarCopy = () => {
+      const collapsed = workspaceGrid.classList.contains("sources-collapsed");
+      sourceToggle.setAttribute("aria-label", collapsed ? t("shell.sources.expand") : t("shell.sources.collapse"));
     };
     update();
     sourceToggle.onclick = () => {
@@ -464,14 +531,15 @@ export class AppShell {
     importWebSubmit.disabled = busy;
     if (busy) {
       serviceState.textContent = message;
-    } else if (!serviceState.textContent?.includes("失败")) {
-      serviceState.textContent = "本地内核已连接";
+    } else if (this.serviceReady) {
+      serviceState.textContent = t("shell.service.connected");
     }
   }
 
   updateServiceState(text: string, isReady = false): void {
     const { serviceState } = this.elements;
-    serviceState.textContent = text;
+    this.serviceReady = isReady;
+    serviceState.textContent = isReady ? t("shell.service.connected") : text;
     serviceState.classList.toggle("is-ready", isReady);
   }
 
@@ -481,11 +549,12 @@ export class AppShell {
     workspaceId: string;
     workspaceRoot: string;
   }): void {
+    this.lastWorkspaceInfo = info;
     this.elements.artifactCount.textContent = info.artifactCount.toString();
     this.elements.conversionCount.textContent = info.conversionCount.toString();
     this.elements.workspaceId.textContent = info.workspaceId;
     const folder = info.workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1);
-    this.elements.workspaceName.textContent = !folder || folder === "workspace" ? "我的数学景观" : folder;
+    this.elements.workspaceName.textContent = !folder || folder === "workspace" ? t("shell.workspace.defaultName") : folder;
     this.elements.workspaceName.title = this.elements.workspaceName.textContent;
     this.elements.workspaceRoot.textContent = info.workspaceRoot;
   }
@@ -493,9 +562,9 @@ export class AppShell {
   async copyIdentifier(value: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(value);
-      this.showToast("已复制完整 ID", "success");
+      this.showToast(t("shell.workspace.copiedId"), "success");
     } catch {
-      this.showToast("剪贴板不可用，请展开技术详情后选择 ID 复制。", "error");
+      this.showToast(t("shell.workspace.clipboardUnavailable"), "error");
     }
   }
 }

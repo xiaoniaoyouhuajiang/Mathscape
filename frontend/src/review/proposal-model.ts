@@ -11,7 +11,7 @@ import type { AnchoredMarkdown } from "../reader/selection";
 import { alignmentPlainLabel, entityPlainLabel, representationBindingPlainLabel, reviewItemLabel } from "../semantic/labels";
 import { collectSemanticSpanRefs } from "../semantic/review-model";
 import { effectiveProposalPayload, unwrapFieldChange } from "../semantic/semantic-diff";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { relationLabel } from "./labels";
 import type { DiscoveryOutcome, SourceReviewAnchor, SourceReviewProjection, SourceReviewUnit } from "./types";
 
@@ -752,27 +752,31 @@ function scalarText(value: unknown): string | null {
 function plainText(value: unknown): string {
   const scalar = scalarText(value);
   if (scalar !== null) return scalar;
-  if (Array.isArray(value)) return value.map(plainText).filter(Boolean).join("；");
+  if (Array.isArray(value)) return value.map(plainText).filter(Boolean).join(t("review.sep.semi"));
   if (value && typeof value === "object") {
     return Object.entries(value as Record<string, unknown>)
-      .map(([key, entry]) => { const text = plainText(entry); return text ? `${key}：${text}` : ""; })
-      .filter(Boolean).join("；");
+      .map(([key, entry]) => { const text = plainText(entry); return text ? t("review.colonPair", { label: key, value: text }) : ""; })
+      .filter(Boolean).join(t("review.sep.semi"));
   }
   return "";
 }
 
 export function debtView(debt: ProposalDebt & { debt_id?: string }): DebtView {
-  const origin = debt.kind === "agent_declared" ? "Agent 声明" : debt.kind === "unresolved" ? "未解决" : "校验";
+  const origin = debt.kind === "agent_declared"
+    ? t("review.debtOrigin.agent")
+    : debt.kind === "unresolved"
+      ? t("review.debtOrigin.unresolved")
+      : t("review.debtOrigin.check");
   if (debt.kind === "agent_declared" || debt.kind === "unresolved") {
     const value = debt.value;
     if (value && typeof value === "object" && !Array.isArray(value)) {
       const record = value as Record<string, unknown>;
       const bodyKey = DEBT_TEXT_KEYS.find(key => scalarText(record[key]) !== null);
       const rest = Object.fromEntries(Object.entries(record).filter(([key]) => key !== bodyKey && key !== "kind" && key !== "id"));
-      const body = [bodyKey ? scalarText(record[bodyKey])! : "", plainText(rest)].filter(Boolean).join("；");
-      return { origin, tag: scalarText(record.kind), body: body || "（无说明）", id: scalarText(record.id) };
+      const body = [bodyKey ? scalarText(record[bodyKey])! : "", plainText(rest)].filter(Boolean).join(t("review.sep.semi"));
+      return { origin, tag: scalarText(record.kind), body: body || t("review.debt.noNote"), id: scalarText(record.id) };
     }
-    return { origin, tag: null, body: plainText(value) || "（无说明）", id: null };
+    return { origin, tag: null, body: plainText(value) || t("review.debt.noNote"), id: null };
   }
   return { origin, tag: debt.code ? diagnosticLabel(debt.code) : null, body: debt.message ?? "", id: debt.debt_id ?? null };
 }
@@ -782,43 +786,43 @@ export function debtLabel(debt: ProposalDebt): string {
   return [view.origin, view.tag, view.body].filter(Boolean).join(" · ");
 }
 
-const DIAGNOSTIC_LABELS: Record<string, string> = {
-  quote_mismatch: "引文与字节范围不符",
-  page_mapping_unavailable: "无法唯一映射到 PDF 页",
-  block_locator_unavailable: "范围内没有 canonical 块",
-  span_inactive: "同 id 证据已退役",
-  dangling_staged_ref: "引用的对象不存在",
-  dependency_blocked: "依赖的提案已阻塞",
-  dependency_superseded: "依赖的提案已被替换",
-  dependency_discarded: "依赖的提案已丢弃",
-  dependency_not_accepted: "依赖的提案尚未接受",
-  change_set_dependency_cycle: "提案依赖成环",
-  span_already_exists: "证据已存在，将直接引用",
-  span_too_long: "证据范围超过 4KB",
-  head_integrity: "工作区已有对象存在问题（不阻塞）",
-  invalid_locator: "原文证据缺少物理定位",
-  page_markers_absent: "快照没有分页标记",
+const DIAGNOSTIC_LABEL_KEYS: Record<string, MessageKey> = {
+  quote_mismatch: "review.diag.quote_mismatch",
+  page_mapping_unavailable: "review.diag.page_mapping_unavailable",
+  block_locator_unavailable: "review.diag.block_locator_unavailable",
+  span_inactive: "review.diag.span_inactive",
+  dangling_staged_ref: "review.diag.dangling_staged_ref",
+  dependency_blocked: "review.diag.dependency_blocked",
+  dependency_superseded: "review.diag.dependency_superseded",
+  dependency_discarded: "review.diag.dependency_discarded",
+  dependency_not_accepted: "review.diag.dependency_not_accepted",
+  change_set_dependency_cycle: "review.diag.change_set_dependency_cycle",
+  span_already_exists: "review.diag.span_already_exists",
+  span_too_long: "review.diag.span_too_long",
+  head_integrity: "review.diag.head_integrity",
+  invalid_locator: "review.diag.invalid_locator",
+  page_markers_absent: "review.diag.page_markers_absent",
   // SemanticLayer (docs/semantic-write-contract.md S5)
-  same_as_forbidden: "不能写“同一个”（same_as），请改写成说的就是 / 部分重合，并写清对不上的部分",
-  invalid_relation: "关系不在 11 种之内",
-  forbidden_alignment_status: "Agent 不能自设审阅结论",
-  forbidden_debt_status: "Agent 不能自设已还清 / 已免除",
-  forbidden_baseline_status: "mathlib 核对结果只能由本机核对写入",
-  forbidden_trust_claim: "提案不能写可信度",
-  identity_field_edit: "不能改身份字段（要改请新建对象）",
-  invalid_reference_kind: "引用的对象种类不对",
-  missing_required_field: "缺少必填内容",
-  relation_detail_missing: "特例 / 推广没写清参数对照或对不上的部分",
-  overlap_scope_missing: "部分重合没写清哪里对不上",
-  certificate_debt_suggested: "这种关系需要证明，建议补一笔账",
-  dialect_scope_mismatch: "约定卡不覆盖这条来源",
-  uncontextualized: "这条来源没有约定卡",
-  duplicate_alignment: "同一条来源对同一个共享对象有两条对齐线",
-  inferred_convention: "约定是推断出来的，书里没明说",
-  mathlib_baseline_unchecked: "mathlib 名称还没在本机核对",
-  multi_target_change_set: "一个提案涉及多个目标对象",
-  theory_aliases_missing: "理论没有写检索同义词，后续按别称可能不容易搜到",
-  theory_name_too_specific: "理论名称里带有具体算式或公式符号，建议改成专题名",
+  same_as_forbidden: "review.diag.same_as_forbidden",
+  invalid_relation: "review.diag.invalid_relation",
+  forbidden_alignment_status: "review.diag.forbidden_alignment_status",
+  forbidden_debt_status: "review.diag.forbidden_debt_status",
+  forbidden_baseline_status: "review.diag.forbidden_baseline_status",
+  forbidden_trust_claim: "review.diag.forbidden_trust_claim",
+  identity_field_edit: "review.diag.identity_field_edit",
+  invalid_reference_kind: "review.diag.invalid_reference_kind",
+  missing_required_field: "review.diag.missing_required_field",
+  relation_detail_missing: "review.diag.relation_detail_missing",
+  overlap_scope_missing: "review.diag.overlap_scope_missing",
+  certificate_debt_suggested: "review.diag.certificate_debt_suggested",
+  dialect_scope_mismatch: "review.diag.dialect_scope_mismatch",
+  uncontextualized: "review.diag.uncontextualized",
+  duplicate_alignment: "review.diag.duplicate_alignment",
+  inferred_convention: "review.diag.inferred_convention",
+  mathlib_baseline_unchecked: "review.diag.mathlib_baseline_unchecked",
+  multi_target_change_set: "review.diag.multi_target_change_set",
+  theory_aliases_missing: "review.diag.theory_aliases_missing",
+  theory_name_too_specific: "review.diag.theory_name_too_specific",
 };
 
 export function diagnosticLabel(code: string | undefined): string {
@@ -829,7 +833,8 @@ export function diagnosticLabel(code: string | undefined): string {
   if (code === "origin_draft_not_converged") return t("review.originDraft.notConverged");
   if (code === "origin_draft_inquiry_mismatch") return t("review.originDraft.inquiryMismatch");
   if (code === "dependency_identity_amended") return t("review.dependency_identity_amended");
-  return (code && DIAGNOSTIC_LABELS[code]) || reviewItemLabel(code) || code || "";
+  const key = code ? DIAGNOSTIC_LABEL_KEYS[code] : undefined;
+  return (key && t(key)) || reviewItemLabel(code) || code || "";
 }
 
 /** One snapshot's slice of a proposal in the SourceReviewProjection shape. */
@@ -1539,11 +1544,18 @@ export function targetDiagnosticGroups(item: PendingChangeSet): TargetDiagnostic
 /** One-line impact summary for the impact column. */
 export function impactSummary(plan: ImpactPlan | null | undefined): string {
   if (!plan) return "—";
-  if (plan.status !== "ready") return `阻塞：${plan.diagnostics.map(item => diagnosticLabel(item.code) || item.message).join("；") || "无法接受"}`;
+  if (plan.status !== "ready") {
+    const reasons = plan.diagnostics.map(item => diagnosticLabel(item.code) || item.message).join(t("review.sep.semi")) || t("review.impact.unacceptable");
+    return t("review.impact.blocked", { reasons });
+  }
   const created = plan.direct_changes.filter(item => item.action === "create").length;
   const edited = plan.direct_changes.length - created;
-  const parts = [created ? `新建 ${created}` : "", edited ? `修改 ${edited}` : "", plan.affected_objects.length ? `波及 ${plan.affected_objects.length}` : ""].filter(Boolean);
-  return parts.join(" · ") || "无变化";
+  const parts = [
+    created ? t("review.impact.created", { count: created }) : "",
+    edited ? t("review.impact.edited", { count: edited }) : "",
+    plan.affected_objects.length ? t("review.impact.affected", { count: plan.affected_objects.length }) : "",
+  ].filter(Boolean);
+  return parts.join(" · ") || t("review.impact.noChange");
 }
 
 /**
@@ -1662,9 +1674,18 @@ export interface ProposalWorkspaceMeta {
   controller: ProposalWorkspaceController;
 }
 
+const STATE_LABEL_KEYS: Record<string, MessageKey> = {
+  staged: "review.state.staged",
+  blocked: "review.state.blocked",
+  superseded: "review.state.superseded",
+  discarded: "review.state.discarded",
+  accepted: "review.state.accepted",
+};
+
 /** Display label of a version state. */
 export function stateLabel(state: string): string {
-  return ({ staged: "未审批", blocked: "阻塞", superseded: "已替换", discarded: "已丢弃", accepted: "已接受" } as Record<string, string>)[state] ?? state;
+  const key = STATE_LABEL_KEYS[state];
+  return key ? t(key) : state;
 }
 
 /** Human-readable author tag distinguishing user amendments, system splits, and Agent proposals (R4). */
@@ -1788,7 +1809,7 @@ export function buildAskPiReviewQuote(
       .slice(0, 4)
       .map(d => `${d.field}: ${compactDiffValue(d.before)} -> ${compactDiffValue(d.after)}`)
       .join("; ");
-    const reasonPart = summary.reason ? `（${summary.reason}）` : "";
+    const reasonPart = summary.reason ? t("review.amend.reasonParen", { reason: summary.reason }) : "";
     lines.push(`> [${summary.kind} ${summary.localRef}] ${changes}${reasonPart}`);
   }
   lines.push(t("review.amend.askPiTail"));

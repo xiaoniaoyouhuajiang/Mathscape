@@ -1,4 +1,5 @@
 import { PDFDataRangeTransport } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { t } from "../i18n";
 
 /** IPC reads cannot be cancelled, but their late results must not reach PDF.js. */
 export class ArtifactPdfTransport extends PDFDataRangeTransport {
@@ -23,16 +24,16 @@ export class ArtifactPdfTransport extends PDFDataRangeTransport {
   }
 
   private async deliver(begin: number, end: number): Promise<void> {
-    let phase = "读取字节";
+    let phase = t("reader.pdf.transportReadPhase");
     try {
       const bytes = await this.read(begin, end - begin);
       if (this.stopped) return;
-      phase = "投递 PDF.js";
+      phase = t("reader.pdf.transportDeliverPhase");
       this.onDataRange(begin, bytes);
     } catch (cause) {
       if (this.stopped) return;
       this.abort(); // Stop all other callbacks before reporting the first failure.
-      this.fail(new Error(`PDF 读取失败（${phase}，字节 [${begin}, ${end})）：${String(cause)}`));
+      this.fail(new Error(t("reader.pdf.transportFailed", { phase, begin, end, cause: String(cause) })));
     }
   }
 }

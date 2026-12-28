@@ -1,4 +1,5 @@
 import { graphPalette, resolveGraphColor, watchGraphAppearance } from "./theme";
+import { t } from "../i18n";
 import { getMapStyle } from "../shell/map-style";
 import cytoscape, {
   type Core,
@@ -357,7 +358,7 @@ function addEvidenceEdge(
   anchor: string,
   relationDomainId: string,
   ordinal: number,
-  label = "证据",
+  label = t("graph.edge.evidenceShort"),
 ): void {
   result.push({
     group: "edges",

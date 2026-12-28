@@ -8,6 +8,8 @@ import {
   type IncidenceNode,
   type RelationKind,
 } from "./projection";
+import { isTheorySummaryOrLabel } from "./taxonomy";
+import { t } from "../i18n";
 
 export type FocusDepth = 1 | 2 | "all";
 export type FocusLens = "heuristic" | "structural" | "semantic_only";
@@ -88,7 +90,7 @@ function isTheoryEntity(node: IncidenceNode | undefined): boolean {
   return (
     node?.element_kind === "entity" &&
     node.domain_kind === "SemanticEntity" &&
-    Boolean(node.summary?.startsWith("理论"))
+    isTheorySummaryOrLabel(node.summary, node.label)
   );
 }
 
@@ -245,8 +247,8 @@ export function focusSubgraph(
     }
     for (const link of rawLinks) {
       const label = link.contracted
-        ? "派生自"
-        : (relations.get(link.relationId)?.node.label ?? "派生自");
+        ? t("graph.focus.derivedFrom")
+        : (relations.get(link.relationId)?.node.label ?? t("graph.focus.derivedFrom"));
       appendContraction(nodes, edges, nodesById, from, link.to, label);
     }
   }
@@ -684,7 +686,7 @@ function appendContraction(
     relation_kind: null,
     layer: nodesById.get(from)?.layer ?? "source",
     label,
-    summary: "已折叠的派生路径",
+    summary: t("graph.focus.contractedSummary"),
     lifecycle: null,
     parent: null,
     boundary: false,

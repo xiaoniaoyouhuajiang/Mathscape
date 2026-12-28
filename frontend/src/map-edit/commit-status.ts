@@ -3,6 +3,7 @@
  * Inspector panel during and after a map change commit.
  */
 import type { CommitReceipt } from "./types";
+import { t } from "../i18n";
 
 /**
  * Render a "committing…" loading state that blocks the Inspector.
@@ -14,7 +15,7 @@ export function renderCommitting(host: HTMLElement): void {
   const spinner = document.createElement("div");
   spinner.className = "commit-spinner";
   const text = document.createElement("p");
-  text.textContent = "正在提交变更…";
+  text.textContent = t("mapEdit.commit.loading");
   wrapper.append(spinner, text);
   host.append(wrapper);
 }
@@ -33,12 +34,12 @@ export function renderCommitSuccess(
 
   const heading = document.createElement("span");
   heading.className = "eyebrow";
-  heading.textContent = "提交成功";
+  heading.textContent = t("mapEdit.commit.successHeading");
   wrapper.append(heading);
 
   const badge = document.createElement("div");
   badge.className = "impact-status impact-status--ready";
-  badge.textContent = "✓ 已提交";
+  badge.textContent = t("mapEdit.commit.successBadge");
   wrapper.append(badge);
 
   // Summary
@@ -46,12 +47,12 @@ export function renderCommitSuccess(
   const revised = receipt.objects.filter((o) => o.action === "revise").length;
   const retired = receipt.objects.filter((o) => o.action === "retire").length;
   const parts: string[] = [];
-  if (created > 0) parts.push(`创建 ${created}`);
-  if (revised > 0) parts.push(`修订 ${revised}`);
-  if (retired > 0) parts.push(`退役 ${retired}`);
+  if (created > 0) parts.push(t("mapEdit.commit.created", { count: created }));
+  if (revised > 0) parts.push(t("mapEdit.commit.revised", { count: revised }));
+  if (retired > 0) parts.push(t("mapEdit.commit.retired", { count: retired }));
   const summary = document.createElement("p");
   summary.className = "form-note";
-  summary.textContent = parts.length > 0 ? parts.join("，") : "无变更";
+  summary.textContent = parts.length > 0 ? parts.join(t("mapEdit.commit.sep")) : t("mapEdit.commit.noChanges");
   wrapper.append(summary);
 
   // Commit ID
@@ -64,7 +65,7 @@ export function renderCommitSuccess(
   const dismiss = document.createElement("button");
   dismiss.type = "button";
   dismiss.className = "parse-button";
-  dismiss.textContent = "完成";
+  dismiss.textContent = t("mapEdit.commit.done");
   dismiss.onclick = onDismiss;
   wrapper.append(dismiss);
 
@@ -86,11 +87,11 @@ export function renderCommitError(
 
   const heading = document.createElement("span");
   heading.className = "eyebrow";
-  heading.textContent = "提交失败";
+  heading.textContent = t("mapEdit.commit.failHeading");
 
   const badge = document.createElement("div");
   badge.className = "impact-status impact-status--conflicted";
-  badge.textContent = "提交未成功";
+  badge.textContent = t("mapEdit.commit.failBadge");
 
   const msg = document.createElement("p");
   msg.className = "detail-error";
@@ -101,12 +102,12 @@ export function renderCommitError(
   const retryButton = document.createElement("button");
   retryButton.type = "button";
   retryButton.className = "parse-button";
-  retryButton.textContent = "重新预览";
+  retryButton.textContent = t("mapEdit.commit.retry");
   retryButton.onclick = onRetry;
   const cancelButton = document.createElement("button");
   cancelButton.type = "button";
   cancelButton.className = "retire-button cancel-button";
-  cancelButton.textContent = "取消";
+  cancelButton.textContent = t("mapEdit.cancel");
   cancelButton.onclick = onCancel;
   actions.append(retryButton, cancelButton);
 

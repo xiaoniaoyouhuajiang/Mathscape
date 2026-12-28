@@ -16,10 +16,8 @@ import {
   type DiscoveryAdmissionPreference,
   type WorkspaceSettings,
 } from "../workspace-settings";
-import { t } from "../i18n";
-
-const LOOGLE_RESIDENT_NOTE =
-  "打开后，mathlib.search 第一次查询会启动一个常驻 Loogle（约 11–36 秒，常驻约 5.5GB 内存），之后每次查询通常不到 1 秒；空闲 15 分钟自动关闭。关闭后每次查询单独启动 Loogle（约 11 秒）。";
+import { LOCALE_CHANGED, getLocale, setLocale, t, type Locale } from "../i18n";
+import { applyDomI18n } from "../i18n/dom";
 
 type WireProtocol =
   | "open_ai_chat_completions"
@@ -75,6 +73,7 @@ const presets: Record<string, { protocol: WireProtocol; needsEndpoint: boolean }
 };
 
 export class LlmSettingsController {
+  private readonly host: HTMLElement;
   private readonly overlay: HTMLElement;
   private readonly form: HTMLFormElement;
   private readonly workspaceForm: HTMLFormElement;
@@ -107,6 +106,10 @@ export class LlmSettingsController {
   private draftId = "desktop-default";
   private profileSelect!: HTMLSelectElement;
   private profileName!: HTMLInputElement;
+  private loogleStatusMode: "default" | "forcedOff" | "unavailable" = "default";
+  private syncLocaleButtons: (() => void) | null = null;
+  private themePickerRefresh: (() => void) | null = null;
+  private mapStylePickerRefresh: (() => void) | null = null;
 
   constructor(
     host: HTMLElement,
@@ -114,128 +117,137 @@ export class LlmSettingsController {
     private readonly triggerLabel: HTMLElement,
     private readonly toast: Toast,
   ) {
+    this.host = host;
     host.innerHTML = `
       <div class="settings-overlay" hidden>
         <section class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="mathscape-settings-title">
           <header class="settings-header">
             <div>
               <span class="settings-eyebrow">WORKSPACE CONTROL</span>
-              <h2 id="mathscape-settings-title">Mathscape 设置</h2>
-              <p>运行策略随当前 Workspace 保存；API key 仅存入系统钥匙串。</p>
+              <h2 id="mathscape-settings-title" data-i18n="settings.title">${t("settings.title")}</h2>
+              <p data-i18n="settings.subtitle">${t("settings.subtitle")}</p>
             </div>
-            <button class="settings-close" type="button" aria-label="关闭">×</button>
+            <button class="settings-close" type="button" data-i18n-aria="settings.close" aria-label="${t("settings.close")}">×</button>
           </header>
           <section class="motion-settings settings-section">
             <div class="settings-section-heading">
               <div>
                 <span class="settings-eyebrow">DISPLAY</span>
-                <h3>界面</h3>
+                <h3 data-i18n="settings.display.heading">${t("settings.display.heading")}</h3>
               </div>
-              <span class="settings-scope">本机</span>
+              <span class="settings-scope" data-i18n="settings.display.scope">${t("settings.display.scope")}</span>
+            </div>
+            <div class="settings-field locale-picker-field">
+              <span id="settings-locale-heading" data-i18n="locale.settingsHeading">${t("locale.settingsHeading")}</span>
+              <div class="locale-picker-group" role="radiogroup" aria-labelledby="settings-locale-heading">
+                <button type="button" role="radio" class="locale-choice-pill" data-locale-choice="zh-CN" aria-checked="true">${t("locale.zhCN")}</button>
+                <button type="button" role="radio" class="locale-choice-pill" data-locale-choice="en" aria-checked="false">${t("locale.en")}</button>
+              </div>
+              <small data-i18n="locale.settingsHint">${t("locale.settingsHint")}</small>
             </div>
             <div class="settings-field display-picker-field">
-              <span id="settings-theme-heading">显示主题</span>
+              <span id="settings-theme-heading" data-i18n="settings.theme.heading">${t("settings.theme.heading")}</span>
               <div class="theme-picker-mount"></div>
-              <small>立即生效，自动记住本机的选择。</small>
+              <small data-i18n="settings.theme.hint">${t("settings.theme.hint")}</small>
             </div>
             <div class="settings-field display-picker-field">
-              <span id="settings-mapstyle-heading">地图风格</span>
+              <span id="settings-mapstyle-heading" data-i18n="settings.mapStyle.heading">${t("settings.mapStyle.heading")}</span>
               <div class="mapstyle-picker-mount"></div>
-              <small>独立于显示主题，立即生效并自动记住。</small>
+              <small data-i18n="settings.mapStyle.hint">${t("settings.mapStyle.hint")}</small>
             </div>
             <label class="settings-field">
-              <span>减少动效</span>
+              <span data-i18n="settings.motion.heading">${t("settings.motion.heading")}</span>
               <select name="reduce-motion">
-                <option value="system">跟随系统（默认）</option>
-                <option value="on">开启：状态直接切换</option>
-                <option value="off">关闭：播放完整动画</option>
+                <option value="system" data-i18n="settings.motion.system">${t("settings.motion.system")}</option>
+                <option value="on" data-i18n="settings.motion.on">${t("settings.motion.on")}</option>
+                <option value="off" data-i18n="settings.motion.off">${t("settings.motion.off")}</option>
               </select>
-              <small>影响沙箱会话在地图上的工具场景：开启后不做收拢、镜头平移、打字机与逐条出现，但仍显示每一步的状态。立即生效。</small>
+              <small data-i18n="settings.motion.hint">${t("settings.motion.hint")}</small>
             </label>
           </section>
           <form class="workspace-settings-form settings-section">
             <div class="settings-section-heading">
               <div>
                 <span class="settings-eyebrow">MAP CONSTRUCTION</span>
-                <h3>内容发现运行策略</h3>
+                <h3 data-i18n="settings.discovery.heading">${t("settings.discovery.heading")}</h3>
               </div>
               <span class="settings-scope">Workspace</span>
             </div>
             <label class="settings-field">
-              <span>默认审核方式</span>
+              <span data-i18n="settings.discovery.admission">${t("settings.discovery.admission")}</span>
               <select name="discovery-admission">
-                <option value="review_before_publish">始终先人工审核（推荐）</option>
-                <option value="automatic_candidate">后续登记：验证后自动 candidate</option>
-                <option value="ask_each_run">每次运行时选择</option>
+                <option value="review_before_publish" data-i18n="settings.discovery.admission.review">${t("settings.discovery.admission.review")}</option>
+                <option value="automatic_candidate" data-i18n="settings.discovery.admission.auto">${t("settings.discovery.admission.auto")}</option>
+                <option value="ask_each_run" data-i18n="settings.discovery.admission.ask">${t("settings.discovery.admission.ask")}</option>
               </select>
-              <small>本阶段记录审核偏好但仍只展示提案；未来登记实现后，自动模式仍必须通过确定性验证且不会直接产生 canonical 实体。</small>
+              <small data-i18n="settings.discovery.admissionHint">${t("settings.discovery.admissionHint")}</small>
             </label>
             <label class="settings-field">
-              <span>内容发现请求总超时（秒）</span>
+              <span data-i18n="settings.discovery.timeout">${t("settings.discovery.timeout")}</span>
               <input name="discovery-timeout" type="number" min="30" max="1800" step="1" required />
-              <small>默认 600 秒。超时不会自动重试，以免产生不可见的重复费用。</small>
+              <small data-i18n="settings.discovery.timeoutHint">${t("settings.discovery.timeoutHint")}</small>
             </label>
             <details class="settings-advanced">
-              <summary>高级连接设置</summary>
+              <summary data-i18n="settings.discovery.advanced">${t("settings.discovery.advanced")}</summary>
               <label class="settings-field">
-                <span>连接超时（秒）</span>
+                <span data-i18n="settings.discovery.connectTimeout">${t("settings.discovery.connectTimeout")}</span>
                 <input name="connect-timeout" type="number" min="5" max="60" step="1" required />
-                <small>只限制建立网络连接的时间，不限制模型推理时长。</small>
+                <small data-i18n="settings.discovery.connectTimeoutHint">${t("settings.discovery.connectTimeoutHint")}</small>
               </label>
             </details>
             <div class="settings-field loogle-resident-setting">
               <label class="clear-key-field">
                 <input name="loogle-resident" type="checkbox" />
-                <span>Loogle 常驻模式</span>
+                <span data-i18n="settings.loogle.label">${t("settings.loogle.label")}</span>
               </label>
-              <small class="loogle-resident-note">${LOOGLE_RESIDENT_NOTE}</small>
+              <small class="loogle-resident-note">${t("settings.loogle.note")}</small>
             </div>
             <fieldset class="settings-field curation-settings">
-              <legend>${t("settings.curation.heading")}</legend>
+              <legend data-i18n="settings.curation.heading">${t("settings.curation.heading")}</legend>
               <label class="settings-field">
-                <span>${t("settings.curation.network")}</span>
+                <span data-i18n="settings.curation.network">${t("settings.curation.network")}</span>
                 <select name="curation-network">
-                  <option value="allowed">${t("settings.curation.network.allowed")}</option>
-                  <option value="off">${t("settings.curation.network.off")}</option>
+                  <option value="allowed" data-i18n="settings.curation.network.allowed">${t("settings.curation.network.allowed")}</option>
+                  <option value="off" data-i18n="settings.curation.network.off">${t("settings.curation.network.off")}</option>
                 </select>
               </label>
               <label class="settings-field">
-                <span>${t("settings.curation.grantScope")}</span>
+                <span data-i18n="settings.curation.grantScope">${t("settings.curation.grantScope")}</span>
                 <select name="curation-grant-scope">
-                  <option value="round">${t("settings.curation.grantScope.round")}</option>
-                  <option value="session">${t("settings.curation.grantScope.session")}</option>
-                  <option value="inquiry">${t("settings.curation.grantScope.inquiry")}</option>
+                  <option value="round" data-i18n="settings.curation.grantScope.round">${t("settings.curation.grantScope.round")}</option>
+                  <option value="session" data-i18n="settings.curation.grantScope.session">${t("settings.curation.grantScope.session")}</option>
+                  <option value="inquiry" data-i18n="settings.curation.grantScope.inquiry">${t("settings.curation.grantScope.inquiry")}</option>
                 </select>
-                <small>${t("settings.curation.grantHint")}</small>
+                <small data-i18n="settings.curation.grantHint">${t("settings.curation.grantHint")}</small>
               </label>
               <label class="settings-field">
-                <span>${t("settings.curation.maxItems")}</span>
+                <span data-i18n="settings.curation.maxItems">${t("settings.curation.maxItems")}</span>
                 <input name="curation-max-items" type="number" min="1" max="200" step="1" required />
               </label>
               <label class="settings-field">
-                <span>${t("settings.curation.maxFileMib")}</span>
+                <span data-i18n="settings.curation.maxFileMib">${t("settings.curation.maxFileMib")}</span>
                 <input name="curation-max-file-mib" type="number" min="1" max="64" step="1" required />
               </label>
             </fieldset>
             <div class="workspace-settings-result settings-result" aria-live="polite" hidden></div>
             <footer class="settings-actions compact-actions">
-              <button class="settings-primary save-workspace-settings" type="submit">保存运行策略</button>
+              <button class="settings-primary save-workspace-settings" type="submit" data-i18n="settings.workspace.save">${t("settings.workspace.save")}</button>
             </footer>
           </form>
           <form class="llm-settings-form">
             <div class="settings-section-heading">
               <div>
                 <span class="settings-eyebrow">MODEL RUNTIME</span>
-                <h3>模型连接</h3>
+                <h3 data-i18n="settings.llm.heading">${t("settings.llm.heading")}</h3>
               </div>
               <span class="settings-scope">Workspace + Keychain</span>
             </div>
-            <label class="settings-field"><span>已有配置（选择以编辑）</span><select name="saved-profile"></select></label>
-            <div class="settings-actions"><button type="button" class="new-profile">新增配置</button><button type="button" class="default-profile">将所选配置设为默认</button></div>
-            <label class="settings-field"><span>配置名称</span><input name="profile-name" maxlength="120" required placeholder="例如：APINOMA · 主力模型" /></label>
+            <label class="settings-field"><span data-i18n="settings.llm.savedProfile">${t("settings.llm.savedProfile")}</span><select name="saved-profile"></select></label>
+            <div class="settings-actions"><button type="button" class="new-profile" data-i18n="settings.llm.newProfileBtn">${t("settings.llm.newProfileBtn")}</button><button type="button" class="default-profile" data-i18n="settings.llm.setDefaultBtn">${t("settings.llm.setDefaultBtn")}</button></div>
+            <label class="settings-field"><span data-i18n="settings.llm.profileName">${t("settings.llm.profileName")}</span><input name="profile-name" maxlength="120" required data-i18n-placeholder="settings.llm.profileNamePlaceholder" placeholder="${t("settings.llm.profileNamePlaceholder")}" /></label>
             <div class="settings-grid">
               <label class="settings-field">
-                <span>供应商</span>
+                <span data-i18n="settings.llm.provider">${t("settings.llm.provider")}</span>
                 <select name="provider">
                   <option value="openai">OpenAI</option>
                   <option value="anthropic">Anthropic</option>
@@ -244,19 +256,19 @@ export class LlmSettingsController {
                   <option value="groq">Groq</option>
                   <option value="openrouter">OpenRouter</option>
                   <option value="moonshot">Moonshot</option>
-                  <option value="aliyun">阿里云百炼</option>
-                  <option value="zai">智谱 Z.AI</option>
+                  <option value="aliyun" data-i18n="settings.llm.provider.aliyun">${t("settings.llm.provider.aliyun")}</option>
+                  <option value="zai" data-i18n="settings.llm.provider.zai">${t("settings.llm.provider.zai")}</option>
                   <option value="xai">xAI</option>
                   <option value="together">Together AI</option>
                   <option value="fireworks">Fireworks AI</option>
                   <option value="aihubmix">AIHubMix</option>
                   <option value="minimax">MiniMax</option>
-                  <option value="ollama">Ollama（本地）</option>
-                  <option value="custom-relay">OpenAI-compatible 中转站</option>
+                  <option value="ollama" data-i18n="settings.llm.provider.ollama">${t("settings.llm.provider.ollama")}</option>
+                  <option value="custom-relay" data-i18n="settings.llm.provider.customRelay">${t("settings.llm.provider.customRelay")}</option>
                 </select>
               </label>
               <label class="settings-field">
-                <span>通信协议</span>
+                <span data-i18n="settings.llm.protocol">${t("settings.llm.protocol")}</span>
                 <select name="protocol">
                   <option value="open_ai_chat_completions">OpenAI Chat Completions</option>
                   <option value="open_ai_responses">OpenAI Responses</option>
@@ -267,41 +279,60 @@ export class LlmSettingsController {
               </label>
             </div>
             <label class="settings-field">
-              <span>模型 ID</span>
+              <span data-i18n="settings.llm.modelId">${t("settings.llm.modelId")}</span>
               <input name="model" type="text" autocomplete="off" required
-                placeholder="填写供应商或中转站提供的精确模型 ID" />
+                data-i18n-placeholder="settings.llm.modelIdPlaceholder" placeholder="${t("settings.llm.modelIdPlaceholder")}" />
             </label>
             <label class="settings-field">
-              <span>Base URL（可选）</span>
+              <span data-i18n="settings.llm.endpoint">${t("settings.llm.endpoint")}</span>
               <input name="endpoint" type="url" inputmode="url" autocomplete="off"
                 placeholder="https://relay.example/v1/" />
-              <small class="endpoint-note">官方供应商可留空。</small>
+              <small class="endpoint-note">${t("settings.llm.endpointDefaultNote")}</small>
             </label>
             <label class="settings-field">
-              <span>API key</span>
+              <span data-i18n="settings.llm.apiKey">${t("settings.llm.apiKey")}</span>
               <input name="api-key" type="password" autocomplete="new-password"
-                placeholder="输入新密钥；留空则保留已保存的密钥" />
-              <small class="credential-state">尚未保存密钥</small>
+                data-i18n-placeholder="settings.llm.apiKeyPlaceholder" placeholder="${t("settings.llm.apiKeyPlaceholder")}" />
+              <small class="credential-state">${t("settings.llm.credInitial")}</small>
             </label>
             <label class="clear-key-field">
               <input name="clear-key" type="checkbox" />
-              <span>清除当前 profile 的已保存密钥</span>
+              <span data-i18n="settings.llm.clearKey">${t("settings.llm.clearKey")}</span>
             </label>
-            <p class="connection-test-note">“保存并测试”会向所选模型发送一个最多 128 output tokens 的短请求。</p>
+            <p class="connection-test-note" data-i18n="settings.llm.testNote">${t("settings.llm.testNote")}</p>
             <div class="llm-settings-result settings-result" aria-live="polite" hidden></div>
             <footer class="settings-actions">
-              <button class="settings-secondary cancel-settings" type="button">取消</button>
-              <button class="settings-secondary test-settings" type="button">保存并测试</button>
-              <button class="settings-primary save-settings" type="submit">保存配置</button>
+              <button class="settings-secondary cancel-settings" type="button" data-i18n="settings.llm.cancel">${t("settings.llm.cancel")}</button>
+              <button class="settings-secondary test-settings" type="button" data-i18n="settings.llm.saveAndTest">${t("settings.llm.saveAndTest")}</button>
+              <button class="settings-primary save-settings" type="submit" data-i18n="settings.llm.save">${t("settings.llm.save")}</button>
             </footer>
           </form>
         </section>
       </div>
     `;
     this.overlay = required<HTMLElement>(host, ".settings-overlay");
+    const localeButtons = [...host.querySelectorAll<HTMLButtonElement>(".locale-choice-pill")];
+    const syncLocale = () => {
+      const current = getLocale();
+      for (const btn of localeButtons) {
+        const active = btn.dataset.localeChoice === current;
+        btn.classList.toggle("is-selected", active);
+        btn.setAttribute("aria-checked", String(active));
+      }
+    };
+    for (const btn of localeButtons) {
+      btn.addEventListener("click", () => {
+        const next = btn.dataset.localeChoice as Locale | undefined;
+        if (next && next !== getLocale()) void setLocale(next);
+      });
+    }
+    this.syncLocaleButtons = syncLocale;
+    syncLocale();
+
     const themePicker = createThemePickerCards((next) => setTheme(next));
     themePicker.element.setAttribute("aria-labelledby", "settings-theme-heading");
     required<HTMLElement>(host, ".theme-picker-mount").replaceWith(themePicker.element);
+    this.themePickerRefresh = () => themePicker.refreshLocale();
     const syncTheme = () => themePicker.sync(getTheme());
     syncTheme();
     window.addEventListener(THEME_CHANGED, syncTheme);
@@ -309,6 +340,7 @@ export class LlmSettingsController {
     const mapStylePicker = createMapStylePickerCards((next) => setMapStyle(next));
     mapStylePicker.element.setAttribute("aria-labelledby", "settings-mapstyle-heading");
     required<HTMLElement>(host, ".mapstyle-picker-mount").replaceWith(mapStylePicker.element);
+    this.mapStylePickerRefresh = () => mapStylePicker.refreshLocale();
     const syncMapStyle = () => mapStylePicker.sync(getMapStyle());
     syncMapStyle();
     window.addEventListener(MAP_STYLE_CHANGED, syncMapStyle);
@@ -358,11 +390,11 @@ export class LlmSettingsController {
       this.profileName.focus();
     };
     required<HTMLButtonElement>(host, ".default-profile").onclick = async () => {
-      if (!this.current) { this.showResult("请先保存新配置。", false); return; }
-      this.setBusy(true, "正在切换默认配置…");
+      if (!this.current) { this.showResult(t("settings.llm.saveFirst"), false); return; }
+      this.setBusy(true, t("settings.llm.switchingDefault"));
       try {
         this.applySnapshot(await invoke<LlmSettingsSnapshot>("set_default_llm_profile", { profileId: this.current.id }));
-        this.showResult("默认模型已切换，仅影响后续新任务。", true);
+        this.showResult(t("settings.llm.switchedDefault"), true);
       } catch (error) { this.showResult(errorMessage(error), false); }
       finally { this.setBusy(false); }
     };
@@ -385,6 +417,36 @@ export class LlmSettingsController {
       void this.saveWorkspacePolicy();
     };
     this.testButton.onclick = () => void this.save(true);
+    window.addEventListener(LOCALE_CHANGED, () => this.refreshLocaleCopy());
+  }
+
+  private refreshLocaleCopy(): void {
+    applyDomI18n(this.host);
+    this.syncLocaleButtons?.();
+    this.themePickerRefresh?.();
+    this.mapStylePickerRefresh?.();
+    this.triggerLabel.textContent = t("shell.settings.button");
+    this.renderProfileSelectOptions();
+    this.populateCredentialState();
+    this.applyProviderPreset(false);
+    this.renderLoogleNote();
+  }
+
+  private renderLoogleNote(): void {
+    this.loogleResidentNote.textContent = this.loogleStatusMode === "forcedOff"
+      ? t("settings.loogle.forcedOff")
+      : this.loogleStatusMode === "unavailable"
+        ? t("settings.loogle.unavailable")
+        : t("settings.loogle.note");
+  }
+
+  private renderProfileSelectOptions(): void {
+    const selected = this.profileSelect.value || this.current?.id || "";
+    this.profileSelect.replaceChildren(
+      new Option(t("settings.llm.newProfileOption"), ""),
+      ...this.profiles.map(p => new Option(`${p.display_name ?? p.model}${p.id === this.defaultId ? t("settings.llm.defaultSuffix") : ""}`, p.id)),
+    );
+    this.profileSelect.value = selected;
   }
 
   async loadSummary(): Promise<void> {
@@ -392,9 +454,9 @@ export class LlmSettingsController {
       const snapshot = await invoke<LlmSettingsSnapshot>("get_llm_settings");
       this.applySnapshot(snapshot);
       this.trigger.classList.toggle("is-configured", this.current !== null);
-      this.triggerLabel.textContent = "设置";
+      this.triggerLabel.textContent = t("shell.settings.button");
     } catch {
-      this.triggerLabel.textContent = "设置";
+      this.triggerLabel.textContent = t("shell.settings.button");
       this.trigger.classList.remove("is-configured");
     }
   }
@@ -405,6 +467,7 @@ export class LlmSettingsController {
     this.result.hidden = true;
     this.workspaceResult.hidden = true;
     this.motion.value = motionPreference();
+    this.refreshLocaleCopy();
     this.overlay.hidden = false;
     this.admission.focus();
     try {
@@ -425,11 +488,8 @@ export class LlmSettingsController {
     const forcedOff = status?.forced_off === true;
     const unavailable = status?.available === false;
     this.loogleResident.disabled = forcedOff || unavailable;
-    this.loogleResidentNote.textContent = forcedOff
-      ? "已被环境变量 MATHSCAPE_LOOGLE_RESIDENT 关闭，mathlib.search 每次单独启动 Loogle。"
-      : unavailable
-        ? "当前平台不支持常驻 Loogle，mathlib.search 每次单独启动 Loogle。"
-        : LOOGLE_RESIDENT_NOTE;
+    this.loogleStatusMode = forcedOff ? "forcedOff" : unavailable ? "unavailable" : "default";
+    this.renderLoogleNote();
   }
 
   private close(): void {
@@ -444,7 +504,7 @@ export class LlmSettingsController {
       (profile) => profile.id === snapshot.default_profile_id,
     ) ?? snapshot.profiles[0] ?? null;
     this.draftId = this.current?.id ?? this.draftId;
-    this.profileSelect.replaceChildren(new Option("新增配置…", ""), ...this.profiles.map(p => new Option(`${p.display_name ?? p.model}${p.id === this.defaultId ? " · 默认" : ""}`, p.id)));
+    this.renderProfileSelectOptions();
     this.profileSelect.value = this.current?.id ?? "";
   }
 
@@ -459,9 +519,7 @@ export class LlmSettingsController {
     this.apiKey.value = "";
     this.clearKey.checked = false;
     this.apiKey.disabled = false;
-    this.credentialState.textContent = profile?.has_credential
-      ? "系统钥匙串中已有密钥引用；留空保持不变。"
-      : "尚未保存密钥；Ollama 等无鉴权服务可留空。";
+    this.populateCredentialState();
     this.applyProviderPreset(false);
   }
 
@@ -479,8 +537,8 @@ export class LlmSettingsController {
   private async saveWorkspacePolicy(): Promise<void> {
     if (!this.workspaceForm.reportValidity()) return;
     this.workspaceSaveButton.disabled = true;
-    this.workspaceSaveButton.textContent = "正在保存…";
-    this.showWorkspaceResult("正在保存 Workspace 运行策略…", true);
+    this.workspaceSaveButton.textContent = t("settings.workspace.saving");
+    this.showWorkspaceResult(t("settings.workspace.savingNotice"), true);
     try {
       const settings = await saveWorkspaceSettings({
         discovery_admission: this.admission.value as DiscoveryAdmissionPreference,
@@ -494,15 +552,15 @@ export class LlmSettingsController {
       });
       this.populateWorkspaceForm(settings);
       announceWorkspaceSettings(settings);
-      this.showWorkspaceResult("运行策略已保存，后续内容发现任务将使用新超时。", true);
-      this.toast("Workspace 运行策略已保存。", "success");
+      this.showWorkspaceResult(t("settings.workspace.savedNotice"), true);
+      this.toast(t("settings.workspace.savedToast"), "success");
     } catch (error: unknown) {
       const message = errorMessage(error);
       this.showWorkspaceResult(message, false);
       this.toast(message, "error");
     } finally {
       this.workspaceSaveButton.disabled = false;
-      this.workspaceSaveButton.textContent = "保存运行策略";
+      this.workspaceSaveButton.textContent = t("settings.workspace.save");
     }
   }
 
@@ -517,13 +575,13 @@ export class LlmSettingsController {
     if (changeProtocol) this.protocol.value = preset.protocol;
     this.endpoint.required = preset.needsEndpoint;
     this.endpointNote.textContent = preset.needsEndpoint
-      ? "中转站必须填写完整 API 前缀；结尾的 / 会自动补齐。"
-      : "使用官方地址时留空；也可填写兼容服务的完整 API 前缀。";
+      ? t("settings.llm.endpointRelayNote")
+      : t("settings.llm.endpointOptionalNote");
   }
 
   private async save(testAfterSave: boolean): Promise<void> {
     if (!this.form.reportValidity()) return;
-    this.setBusy(true, testAfterSave ? "正在保存并连接模型…" : "正在保存配置…");
+    this.setBusy(true, testAfterSave ? t("settings.llm.savingAndTesting") : t("settings.llm.saving"));
     try {
       const snapshot = await invoke<LlmSettingsSnapshot>("save_llm_profile", {
         request: {
@@ -548,13 +606,17 @@ export class LlmSettingsController {
           profileId: this.current?.id ?? null,
         });
         this.showResult(
-          `连接成功 · ${tested.provider_model} · ${formatDuration(tested.elapsed_ms)}\n${tested.response_preview}`,
+          t("settings.llm.testSuccess", {
+            model: tested.provider_model,
+            duration: formatDuration(tested.elapsed_ms),
+            preview: tested.response_preview,
+          }),
           true,
         );
-        this.toast("LLM 配置已保存，连接测试成功。", "success");
+        this.toast(t("settings.llm.testSuccessToast"), "success");
       } else {
-        this.showResult("配置已保存。API key 未写入 Workspace 数据库。", true);
-        this.toast("LLM 配置已保存。", "success");
+        this.showResult(t("settings.llm.savedNotice"), true);
+        this.toast(t("settings.llm.savedToast"), "success");
       }
       this.populateCredentialState();
     } catch (error: unknown) {
@@ -568,8 +630,8 @@ export class LlmSettingsController {
 
   private populateCredentialState(): void {
     this.credentialState.textContent = this.current?.has_credential
-      ? "系统钥匙串中已有密钥引用；留空保持不变。"
-      : "尚未保存密钥；Ollama 等无鉴权服务可留空。";
+      ? t("settings.llm.credSaved")
+      : t("settings.llm.credUnsaved");
   }
 
   private showResult(message: string, success: boolean): void {
@@ -583,7 +645,7 @@ export class LlmSettingsController {
     if (!busy) this.apiKey.disabled = this.clearKey.checked;
     this.saveButton.disabled = busy;
     this.testButton.disabled = busy;
-    this.saveButton.textContent = busy ? "请稍候…" : "保存配置";
+    this.saveButton.textContent = busy ? t("settings.llm.busy") : t("settings.llm.save");
     if (busy) this.showResult(message, true);
   }
 }
@@ -594,29 +656,8 @@ function required<T extends Element>(host: ParentNode, selector: string): T {
   return element;
 }
 
-function providerLabel(provider: string): string {
-  return {
-    openai: "OpenAI",
-    anthropic: "Anthropic",
-    gemini: "Gemini",
-    deepseek: "DeepSeek",
-    groq: "Groq",
-    openrouter: "OpenRouter",
-    moonshot: "Moonshot",
-    aliyun: "阿里云",
-    zai: "Z.AI",
-    xai: "xAI",
-    together: "Together",
-    fireworks: "Fireworks",
-    aihubmix: "AIHubMix",
-    minimax: "MiniMax",
-    ollama: "Ollama",
-    "custom-relay": "中转站",
-  }[provider] ?? provider;
-}
-
 function errorMessage(error: unknown): string {
-  return typeof error === "string" ? error : "LLM 配置操作失败";
+  return typeof error === "string" ? error : t("settings.llm.opFailed");
 }
 
 function formatDuration(milliseconds: number): string {

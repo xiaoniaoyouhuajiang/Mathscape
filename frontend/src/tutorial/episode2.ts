@@ -82,13 +82,16 @@ function buildBindingsPanel(
   const operations = list(corePayload.operations).map((op) => {
     const sig = str(record(op.signature).text);
     const note = str(op.note);
-    return note ? `\`${str(op.name)}\`（${note}）：${sig}` : `\`${str(op.name)}\`：${sig}`;
+    const nameLabel = note
+      ? `\`${str(op.name)}\`${t("semantic.feedback.detailParen", { detail: note })}`
+      : `\`${str(op.name)}\``;
+    return t("review.colonPair", { label: nameLabel, value: sig });
   });
   const buildItem = (bindingLocal: string, book: string) => {
     const p = payloadOf(projection, bindingLocal);
     const attached = debtsAttachedTo(projection.objects, projection.refs[bindingLocal]);
     const debt = attached[0]
-      ? `${attached[0].obligation}（${debtStatusLabel(attached[0].status)}）`
+      ? `${attached[0].obligation}${t("semantic.feedback.detailParen", { detail: debtStatusLabel(attached[0].status) })}`
       : undefined;
     return {
       bindingLocal,
@@ -135,8 +138,8 @@ function buildBranchesPanel(
     return {
       branchId: str(b.branch_id),
       label: str(b.label),
-      guardPredicate: guards.map((g) => g.predicate).filter(Boolean).join("；"),
-      guardLabel: guards.map((g) => g.label).filter(Boolean).join("、"),
+      guardPredicate: guards.map((g) => g.predicate).filter(Boolean).join(t("review.sep.semi")),
+      guardLabel: guards.map((g) => g.label).filter(Boolean).join(t("review.sep.list")),
       conclusion: str(record(b.conclusion).text),
       isDegenerate: Boolean(b.is_degenerate),
     };
@@ -161,12 +164,12 @@ function buildBranchesPanel(
       {
         label: EP2_SHOTS.branches.evalRegularLabel,
         formula: EP2_SHOTS.branches.evalRegularFormula,
-        note: `${EP2_SHOTS.branches.evalRegularNote}（= ${reg.value}）`,
+        note: t("tutorial.player.evalResult", { note: EP2_SHOTS.branches.evalRegularNote, value: reg.value }),
       },
       {
         label: EP2_SHOTS.branches.evalDegenerateLabel,
         formula: EP2_SHOTS.branches.evalDegenerateFormula,
-        note: `${EP2_SHOTS.branches.evalDegenerateNote}（= ${deg.value}）`,
+        note: t("tutorial.player.evalResult", { note: EP2_SHOTS.branches.evalDegenerateNote, value: deg.value }),
       },
     ],
   };

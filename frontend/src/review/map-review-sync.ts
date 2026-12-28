@@ -5,6 +5,7 @@
  */
 import type { IncidenceGraph, IncidenceNode } from "../graph/projection";
 import { SEMANTIC_PROPOSAL_KINDS } from "../semantic/labels";
+import { t } from "../i18n";
 import { dependencyGroups, keyOf, titleOf, type PendingChangeSet } from "./proposal-model";
 
 export interface ProposalMapScope {
@@ -47,8 +48,8 @@ export function computeProposalMapScope(
   }
 
   const label = activeGroup.length > 1
-    ? `地图联动审核：依赖组（${activeGroup.length} 份提案）· 当前「${titleOf(activeItem)}」`
-    : `地图联动审核：「${titleOf(activeItem)}」v${activeItem.version}`;
+    ? t("review.mapSync.chain", { count: activeGroup.length, title: titleOf(activeItem) })
+    : t("review.mapSync.single", { title: titleOf(activeItem), version: activeItem.version });
   return { ...computeDomainMapScope(graph, touchedDomains), description: label };
 }
 

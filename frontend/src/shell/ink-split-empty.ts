@@ -29,7 +29,7 @@ export function ensureSplitEmptyHost(parent: HTMLElement): HTMLElement {
     host.id = "ink-split-empty";
     host.className = "ink-split-empty";
     host.hidden = true;
-    host.setAttribute("aria-label", "并排阅读选原文");
+    host.setAttribute("aria-label", t("shell.splitEmpty.aria"));
     parent.prepend(host);
   }
   return host;
@@ -41,14 +41,14 @@ export function showSplitEmpty(host: HTMLElement, options: SplitEmptyOptions): v
   const card = document.createElement("div");
   card.className = "ink-split-empty-card";
   const title = document.createElement("h3");
-  title.textContent = "并排阅读";
+  title.textContent = t("shell.splitEmpty.heading");
   const blurb = document.createElement("p");
-  blurb.textContent = "左侧显示原文，右侧继续写手稿。当前还没有打开的阅读文档。";
+  blurb.textContent = t("shell.splitEmpty.blurb");
   card.append(title, blurb);
   if (options.error) {
     const error = document.createElement("p");
     error.setAttribute("role", "alert");
-    error.textContent = `原文打开失败：${options.error}。可以重试或选择其他材料。`;
+    error.textContent = t("shell.splitEmpty.openFailed", { error: options.error });
     card.append(error);
   }
 
@@ -58,8 +58,8 @@ export function showSplitEmpty(host: HTMLElement, options: SplitEmptyOptions): v
     primary.className = "primary-button";
     primary.dataset.action = "primary";
     primary.textContent = options.primaryOpenable
-      ? `打开主关联「${options.primaryLabel}」`
-      : `主关联「${options.primaryLabel}」（请从下方选择原文）`;
+      ? t("shell.splitEmpty.openPrimary", { label: options.primaryLabel })
+      : t("shell.splitEmpty.primaryNotOpenable", { label: options.primaryLabel });
     primary.disabled = !options.primaryOpenable;
     if (options.primaryOpenable) primary.onclick = () => options.onOpenPrimary();
     card.append(primary);
@@ -67,7 +67,7 @@ export function showSplitEmpty(host: HTMLElement, options: SplitEmptyOptions): v
 
   if (options.sources.length) {
     const heading = document.createElement("h4");
-    heading.textContent = "来源材料";
+    heading.textContent = t("shell.splitEmpty.sourcesHeading");
     const list = document.createElement("ul");
     list.className = "ink-split-empty-sources";
     for (const item of options.sources) {
@@ -84,7 +84,7 @@ export function showSplitEmpty(host: HTMLElement, options: SplitEmptyOptions): v
   } else {
     const none = document.createElement("p");
     none.className = "ink-split-empty-hint";
-    none.textContent = "工作区里还没有可打开的 PDF / Markdown。可以导入，或回地图从节点打开。";
+    none.textContent = t("shell.splitEmpty.noSources");
     card.append(none);
   }
 
@@ -93,7 +93,7 @@ export function showSplitEmpty(host: HTMLElement, options: SplitEmptyOptions): v
   const importBtn = document.createElement("button");
   importBtn.type = "button";
   importBtn.className = "secondary-button";
-  importBtn.textContent = "导入 PDF";
+  importBtn.textContent = t("shell.splitEmpty.importPdf");
   importBtn.onclick = () => options.onImportPdf();
   const importMarkdownBtn = document.createElement("button");
   importMarkdownBtn.type = "button";
@@ -103,7 +103,7 @@ export function showSplitEmpty(host: HTMLElement, options: SplitEmptyOptions): v
   const mapBtn = document.createElement("button");
   mapBtn.type = "button";
   mapBtn.className = "secondary-button";
-  mapBtn.textContent = "回地图选材料";
+  mapBtn.textContent = t("shell.splitEmpty.backToMap");
   mapBtn.onclick = () => options.onBackToMap();
   actions.append(importBtn, importMarkdownBtn, mapBtn);
   card.append(actions);

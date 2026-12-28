@@ -1,5 +1,6 @@
 /** 语义层 Desktop 命令的类型化包装：对象详情、材料研读概览（学习视图）、本地学习进度侧车与 mathlib 核对。 */
 import { safeInvoke } from "../core/ipc";
+import { t } from "../i18n";
 import type { ObjectOwnership } from "../map-edit/types";
 
 export interface StagedSemanticMeta {
@@ -46,7 +47,7 @@ export interface LearningUnit {
   entity_id: string;
   entity_label: string;
   relation: string;
-  label: "新的" | "别的材料里见过" | string;
+  label: string;
   seen_in: string[];
   only_differs_by: string[];
 }
@@ -136,15 +137,33 @@ export const recheckMathlibBaselines = () =>
 export function recheckSummary(report: BaselineRecheckReport): string {
   switch (report.status) {
     case "unavailable":
-      return `没有核对：${report.reason ?? "没有可用的 Lean profile"}。mathlib 名称保持“未核对”。`;
+      return t("semantic.recheck.unavailable", {
+        reason: report.reason ?? t("semantic.recheck.noProfile"),
+      });
     case "nothing_to_check":
-      return "地图上没有写了 mathlib 名称的共享对象。";
+      return t("semantic.recheck.nothing");
     default: {
-      const where = `profile ${report.profile_id ?? "?"}（mathlib ${report.mathlib_version ?? "?"}）`;
-      const found = report.confirmed.length ? `找到 ${report.confirmed.join("、")}` : "";
-      const missing = report.not_found.length ? `没找到 ${report.not_found.join("、")}` : "";
-      const result = [found, missing].filter(Boolean).join("；") || "没有名称";
-      return `在 ${where} 中核对了 ${report.checked} 个名称：${result}。${report.status === "unchanged" ? "结果与上次相同，没有写入。" : "已写入地图。"}只说明名字存在，不说明与教材命题是一回事。`;
+      const listSep = t("review.sep.list");
+      const where = t("semantic.recheck.where", {
+        profile: report.profile_id ?? "?",
+        version: report.mathlib_version ?? "?",
+      });
+      const found = report.confirmed.length
+        ? t("semantic.recheck.found", { names: report.confirmed.join(listSep) })
+        : "";
+      const missing = report.not_found.length
+        ? t("semantic.recheck.missing", { names: report.not_found.join(listSep) })
+        : "";
+      const result = [found, missing].filter(Boolean).join(t("review.sep.semi")) || t("semantic.recheck.noNames");
+      const writeNote = report.status === "unchanged"
+        ? t("semantic.recheck.unchanged")
+        : t("semantic.recheck.written");
+      return t("semantic.recheck.done", {
+        where,
+        checked: report.checked,
+        result,
+        writeNote,
+      });
     }
   }
 }

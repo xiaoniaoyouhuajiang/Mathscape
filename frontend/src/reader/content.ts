@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { t } from "../i18n";
 import type { SourceBacklinkView } from "./backlink";
 
 export interface ProductPath { path: string; artifact_id: string }
@@ -101,7 +102,7 @@ export async function readRange(id: string, offset: number, length: number): Pro
     const count = Math.min(4 * 1024 * 1024, length - position);
     const data = await invoke<ArrayBuffer>("read_artifact_bytes", { artifactId: id, offset: offset + position, length: count });
     const chunk = new Uint8Array(data);
-    if (chunk.byteLength !== count) throw new Error("文件长度已改变，请重新打开。");
+    if (chunk.byteLength !== count) throw new Error(t("reader.content.sizeChanged"));
     result.set(chunk, position);
     position += count;
   }
@@ -109,7 +110,7 @@ export async function readRange(id: string, offset: number, length: number): Pro
 }
 
 export async function readSmallFile(info: ContentInfo): Promise<Uint8Array> {
-  if (info.byte_size > 16 * 1024 * 1024) throw new Error("文本或图片超过 16 MiB，当前阅读视图暂不加载。");
+  if (info.byte_size > 16 * 1024 * 1024) throw new Error(t("reader.content.tooLarge"));
   return readRange(info.artifact_id, 0, info.byte_size);
 }
 

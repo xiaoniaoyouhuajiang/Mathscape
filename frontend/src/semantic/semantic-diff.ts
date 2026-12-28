@@ -6,7 +6,7 @@
  */
 import { textElement } from "../core/dom";
 import { texToPlain } from "../graph/tex-plain";
-import { hasMessage, t } from "../i18n";
+import { hasMessage, t, type MessageKey } from "../i18n";
 import type { markdownRenderer } from "../reader/markdown";
 import type { PendingChangeSet, ProposalAnchor, ProposedObject } from "../review/proposal-model";
 
@@ -38,23 +38,34 @@ const str = (value: unknown): string | null => (typeof value === "string" ? valu
 const arr = (value: unknown): Json[] =>
   Array.isArray(value) ? value.filter((v): v is Json => v !== null && typeof v === "object") : [];
 
-export const DECLARATION_KIND_LABELS: Record<string, string> = {
-  definition: "定义",
-  axiom: "公理",
-  theorem: "定理",
-  lemma: "引理",
-  proposition: "命题",
-  conjecture: "猜想",
-};
+function liveLabelMap(keys: Record<string, MessageKey>): Record<string, string> {
+  const target: Record<string, string> = {};
+  for (const [field, msgKey] of Object.entries(keys)) {
+    Object.defineProperty(target, field, {
+      enumerable: true,
+      get: () => t(msgKey),
+    });
+  }
+  return target;
+}
 
-export const BINDER_ROLE_LABELS: Record<string, string> = {
-  universal: "全称变量",
-  index: "指标",
-  parameter: "参数",
-};
+export const DECLARATION_KIND_LABELS: Record<string, string> = liveLabelMap({
+  definition: "semantic.declKind.definition",
+  axiom: "semantic.declKind.axiom",
+  theorem: "semantic.declKind.theorem",
+  lemma: "semantic.declKind.lemma",
+  proposition: "semantic.declKind.proposition",
+  conjecture: "semantic.declKind.conjecture",
+});
+
+export const BINDER_ROLE_LABELS: Record<string, string> = liveLabelMap({
+  universal: "semantic.binderRole.universal",
+  index: "semantic.binderRole.index",
+  parameter: "semantic.binderRole.parameter",
+});
 
 export function declarationKindLabel(kind: string | null | undefined): string {
-  return (kind && DECLARATION_KIND_LABELS[kind]) || kind || "陈述";
+  return (kind && DECLARATION_KIND_LABELS[kind]) || kind || t("semantic.declKind.fallback");
 }
 
 export interface UnwrappedField<T = unknown> {
@@ -109,161 +120,164 @@ export interface SemanticFieldDiff {
   plainSummary: string;
 }
 
-const FIELD_LABELS: Record<string, string> = {
-  semantic_kind: "对象种类",
-  home_theory: "所在理论",
-  preferred_labels: "首选名称",
-  aliases: "同义检索词",
-  plain_label: "白话名称",
-  conventions: "约定注记",
-  mathlib_baseline: "mathlib 参照",
-  declaration: "精确陈述",
-  problem_schema: "题型结构",
-  description: "说明",
-  source: "来源单元",
-  target: "共享对象",
-  relation: "对齐关系",
-  source_context: "来源约定语境",
-  target_context: "目标理论语境",
-  parameter_map: "参数对照",
-  term_index_map: "数列项对照",
-  required_assumptions: "所需前提",
-  lost_information: "对不上的部分",
-  evidence_spans: "原文证据",
-  status: "状态",
-  map_label: "地图标签",
-  plain_note: "白话注记",
-  debt_kind: "账目类型",
-  attached_to: "挂接对象",
-  obligation: "待补义务",
-  quantifier: "适用量词",
-  failure_mode: "不还清后果",
-  failure_note: "风险补充",
-  payoff_hint: "偿还思路",
-  paid_by: "偿还依据",
-  label: "约定卡名称",
-  anchor_unit: "适用章节单元",
-  applies_to: "作用范围",
-  display_title: "显示标题",
-  parent: "上级单元",
-  target_branches: t("semantic.s2.targetBranches"),
-  exclusions: t("semantic.s2.exclusionsHeading"),
-  local_symbols: t("semantic.s3.localSymbolsHeading"),
-  carrier: t("semantic.s3.carrier"),
-  represented_object: t("semantic.s3.representedObject"),
-  binders: t("review.amend.field.binders"),
-  operations: t("semantic.s3.operationsHeading"),
-  invariants_and_domain: t("semantic.s3.invariantsHeading"),
-  dialect_scope: t("semantic.s3.dialectScope"),
-  representation: t("semantic.s3.representationCore"),
-  symbol_map: t("semantic.s3.symbolMapHeading"),
-  index_and_domain_adaptations: t("semantic.s3.adaptationsHeading"),
-  uses_entities: t("review.amend.field.uses_entities"),
-  mathematical_object: t("semantic.kind.mathematical_object"),
-  proof: t("semantic.kind.proof"),
-  method_pattern: t("semantic.kind.method_pattern"),
-  outline_steps: t("semantic.e1.outlineSteps"),
-  method_patterns_used: t("semantic.e1.methodPatternsUsed"),
-  skeleton_steps: t("semantic.e1.skeletonSteps"),
-  instance_refs: t("semantic.e1.instanceRefs"),
-  trigger_cues: t("semantic.e1.triggerCues"),
-  uses_representations: t("semantic.e1.usesRepresentations"),
-  root_state: t("semantic.e2.rootState"),
-  transition_refs: t("semantic.e2.transitionRefs"),
-  terminal_state_refs: t("semantic.e2.terminalStateRefs"),
-  parent_context: t("semantic.e2.parentContext"),
-  branch_label: t("semantic.e2.branchLabel"),
-  introduced_locals: t("semantic.e2.introducedLocals"),
-  introduced_assumptions: t("semantic.e2.introducedAssumptions"),
-  discharged_assumptions: t("semantic.e2.dischargedAssumptions"),
-  effective_context_hash: t("semantic.e2.effectiveContextHash"),
-  context: t("semantic.e2.context"),
-  state_kind: t("semantic.e2.stateKind"),
-  goals: t("semantic.e2.goals"),
-  representation_binding: t("semantic.e2.representationBinding"),
-  source_unit: t("semantic.e2.sourceUnit"),
-  transition_kind: t("semantic.e2.transitionKind"),
-  input_states: t("semantic.e2.inputStates"),
-  output_states: t("semantic.e2.outputStates"),
-  operator_label: t("semantic.e2.operatorLabel"),
-  used_assumptions: t("semantic.e2.usedAssumptions"),
-  discharges_assumptions: t("semantic.e2.dischargesAssumptions"),
-  instantiations: t("semantic.e2.instantiations"),
-  evidence_refs: t("semantic.e2.evidenceRefs"),
-  surface_latex: t("semantic.e2.surfaceLatex"),
-  proof_context: t("semantic.e2.context"),
-  candidate_status: t("semantic.e2.candidateStatus"),
-  symbol_refs: t("semantic.e2.symbolRefs"),
-  parsed_ast_artifact: t("semantic.e2.parsedAstArtifact"),
-  source_spans: t("semantic.e2.sourceSpans"),
-  formal_evidence_refs: t("semantic.e3.formalEvidenceRefs"),
-  target_guards: t("semantic.e3.targetGuards"),
-  broken_guards: t("semantic.e3.brokenGuards"),
-  theory_adapter: t("semantic.e3.theoryAdapter"),
-  operational_profile: t("semantic.e3.operationalProfile"),
-  default_profile: t("semantic.e3.defaultProfile"),
-  evidence_kind: t("semantic.e3.evidenceKind"),
-  refutation_scope: t("semantic.e3.refutationScope"),
-  witness_summary: t("semantic.e3.witnessSummary"),
-  supports: t("semantic.e3.supports"),
-  receipt_refs: t("semantic.e3.receiptRefs"),
-  caveats: t("semantic.e3.caveats"),
-  representation_core: t("semantic.s3.representationCore"),
-  granularity: t("semantic.e3.granularity"),
-  audience_kind: t("semantic.e3.audienceKind"),
-  preferred_operators: t("semantic.e3.preferredOperators"),
-  cost_notes: t("semantic.e3.costNotes"),
-  task_context: t("semantic.e3.taskContext"),
-  target_theory: t("semantic.e3.targetTheory"),
-  directionality: t("semantic.e3.directionality"),
-  required_guards: t("semantic.e3.requiredGuards"),
-  inverse_guards: t("semantic.e3.inverseGuards"),
-  assumption_map: t("semantic.e3.assumptionMap"),
-  preserved_properties: t("semantic.e3.preservedProperties"),
-  exceptions: t("semantic.e3.exceptions"),
-  parent_scope: t("semantic.e3.parentScope"),
-  local_references: t("semantic.e3.localReferences"),
-  inference_refs: t("semantic.e4.inferenceRefs"),
-  macro_refs: t("semantic.e4.macroRefs"),
-  transport_ref: t("semantic.e4.transportRef"),
-  aggregation: t("semantic.e4.aggregation"),
-  level: t("semantic.e4.level"),
-  premises: t("semantic.e4.premises"),
-  conclusion: t("semantic.e4.conclusion"),
-  macro_ref: t("semantic.e4.macroRef"),
-  witness_transition: t("semantic.e4.witnessTransition"),
-  expands_to: t("semantic.e4.expandsTo"),
-  transport_tier: t("semantic.e4.transportTier"),
-  source_representation: t("semantic.e4.sourceRepresentation"),
-  target_representation: t("semantic.e4.targetRepresentation"),
-  forward_map: t("semantic.e4.forwardMap"),
-  reverse_map: t("semantic.e4.reverseMap"),
-  source_schema: t("semantic.e4.sourceSchema"),
-  target_schema: t("semantic.e4.targetSchema"),
-  preconditions: t("semantic.e4.preconditions"),
-  preserved_invariants: t("semantic.e4.preservedInvariants"),
-  rebuild_evidence_refs: t("semantic.e4.rebuildEvidenceRefs"),
-  reverse_evidence_refs: t("semantic.e4.reverseEvidenceRefs"),
-  witness_transitions: t("semantic.e4.witnessTransitions"),
-  extension_kind: t("semantic.e4.extensionKind"),
-  scope: t("semantic.e4.scope"),
-  contract: t("semantic.e4.contract"),
-  expansion_refs: t("semantic.e4.expansionRefs"),
-  trust_boundary_note: t("semantic.e4.trustBoundaryNote"),
-  value_notes: t("semantic.e4.valueNotes"),
+const FIELD_LABEL_KEYS: Record<string, MessageKey> = {
+  semantic_kind: "semantic.field.semantic_kind",
+  home_theory: "semantic.common.homeTheory",
+  preferred_labels: "semantic.field.preferred_labels",
+  aliases: "semantic.field.aliases",
+  plain_label: "semantic.field.plain_label",
+  conventions: "semantic.field.conventions",
+  mathlib_baseline: "semantic.field.mathlib_baseline",
+  declaration: "semantic.field.declaration",
+  problem_schema: "semantic.field.problem_schema",
+  description: "semantic.field.description",
+  source: "semantic.field.source",
+  target: "semantic.field.target",
+  relation: "semantic.field.relation",
+  source_context: "semantic.field.source_context",
+  target_context: "semantic.field.target_context",
+  parameter_map: "semantic.field.parameter_map",
+  term_index_map: "semantic.field.term_index_map",
+  required_assumptions: "semantic.field.required_assumptions",
+  lost_information: "semantic.field.lost_information",
+  evidence_spans: "semantic.field.evidence_spans",
+  status: "semantic.field.status",
+  map_label: "semantic.field.map_label",
+  plain_note: "semantic.field.plain_note",
+  debt_kind: "semantic.field.debt_kind",
+  attached_to: "semantic.field.attached_to",
+  obligation: "semantic.field.obligation",
+  quantifier: "semantic.field.quantifier",
+  failure_mode: "semantic.field.failure_mode",
+  failure_note: "semantic.field.failure_note",
+  payoff_hint: "semantic.field.payoff_hint",
+  paid_by: "semantic.field.paid_by",
+  label: "semantic.field.label",
+  anchor_unit: "semantic.field.anchor_unit",
+  applies_to: "semantic.field.applies_to",
+  display_title: "semantic.field.display_title",
+  parent: "semantic.field.parent",
+  target_branches: "semantic.s2.targetBranches",
+  exclusions: "semantic.s2.exclusionsHeading",
+  local_symbols: "semantic.s3.localSymbolsHeading",
+  carrier: "semantic.s3.carrier",
+  represented_object: "semantic.s3.representedObject",
+  binders: "review.amend.field.binders",
+  operations: "semantic.s3.operationsHeading",
+  invariants_and_domain: "semantic.s3.invariantsHeading",
+  dialect_scope: "semantic.s3.dialectScope",
+  representation: "semantic.s3.representationCore",
+  symbol_map: "semantic.s3.symbolMapHeading",
+  index_and_domain_adaptations: "semantic.s3.adaptationsHeading",
+  uses_entities: "review.amend.field.uses_entities",
+  mathematical_object: "semantic.kind.mathematical_object",
+  proof: "semantic.kind.proof",
+  method_pattern: "semantic.kind.method_pattern",
+  outline_steps: "semantic.e1.outlineSteps",
+  method_patterns_used: "semantic.e1.methodPatternsUsed",
+  skeleton_steps: "semantic.e1.skeletonSteps",
+  instance_refs: "semantic.e1.instanceRefs",
+  trigger_cues: "semantic.e1.triggerCues",
+  uses_representations: "semantic.e1.usesRepresentations",
+  root_state: "semantic.e2.rootState",
+  transition_refs: "semantic.e2.transitionRefs",
+  terminal_state_refs: "semantic.e2.terminalStateRefs",
+  parent_context: "semantic.e2.parentContext",
+  branch_label: "semantic.e2.branchLabel",
+  introduced_locals: "semantic.e2.introducedLocals",
+  introduced_assumptions: "semantic.e2.introducedAssumptions",
+  discharged_assumptions: "semantic.e2.dischargedAssumptions",
+  effective_context_hash: "semantic.e2.effectiveContextHash",
+  context: "semantic.e2.context",
+  state_kind: "semantic.e2.stateKind",
+  goals: "semantic.e2.goals",
+  representation_binding: "semantic.e2.representationBinding",
+  source_unit: "semantic.e2.sourceUnit",
+  transition_kind: "semantic.e2.transitionKind",
+  input_states: "semantic.e2.inputStates",
+  output_states: "semantic.e2.outputStates",
+  operator_label: "semantic.e2.operatorLabel",
+  used_assumptions: "semantic.e2.usedAssumptions",
+  discharges_assumptions: "semantic.e2.dischargesAssumptions",
+  instantiations: "semantic.e2.instantiations",
+  evidence_refs: "semantic.e2.evidenceRefs",
+  surface_latex: "semantic.e2.surfaceLatex",
+  proof_context: "semantic.e2.context",
+  candidate_status: "semantic.e2.candidateStatus",
+  symbol_refs: "semantic.e2.symbolRefs",
+  parsed_ast_artifact: "semantic.e2.parsedAstArtifact",
+  source_spans: "semantic.e2.sourceSpans",
+  formal_evidence_refs: "semantic.e3.formalEvidenceRefs",
+  target_guards: "semantic.e3.targetGuards",
+  broken_guards: "semantic.e3.brokenGuards",
+  theory_adapter: "semantic.e3.theoryAdapter",
+  operational_profile: "semantic.e3.operationalProfile",
+  default_profile: "semantic.e3.defaultProfile",
+  evidence_kind: "semantic.e3.evidenceKind",
+  refutation_scope: "semantic.e3.refutationScope",
+  witness_summary: "semantic.e3.witnessSummary",
+  supports: "semantic.e3.supports",
+  receipt_refs: "semantic.e3.receiptRefs",
+  caveats: "semantic.e3.caveats",
+  representation_core: "semantic.s3.representationCore",
+  granularity: "semantic.e3.granularity",
+  audience_kind: "semantic.e3.audienceKind",
+  preferred_operators: "semantic.e3.preferredOperators",
+  cost_notes: "semantic.e3.costNotes",
+  task_context: "semantic.e3.taskContext",
+  target_theory: "semantic.e3.targetTheory",
+  directionality: "semantic.e3.directionality",
+  required_guards: "semantic.e3.requiredGuards",
+  inverse_guards: "semantic.e3.inverseGuards",
+  assumption_map: "semantic.e3.assumptionMap",
+  preserved_properties: "semantic.e3.preservedProperties",
+  exceptions: "semantic.e3.exceptions",
+  parent_scope: "semantic.e3.parentScope",
+  local_references: "semantic.e3.localReferences",
+  inference_refs: "semantic.e4.inferenceRefs",
+  macro_refs: "semantic.e4.macroRefs",
+  transport_ref: "semantic.e4.transportRef",
+  aggregation: "semantic.e4.aggregation",
+  level: "semantic.e4.level",
+  premises: "semantic.e4.premises",
+  conclusion: "semantic.e4.conclusion",
+  macro_ref: "semantic.e4.macroRef",
+  witness_transition: "semantic.e4.witnessTransition",
+  expands_to: "semantic.e4.expandsTo",
+  transport_tier: "semantic.e4.transportTier",
+  source_representation: "semantic.e4.sourceRepresentation",
+  target_representation: "semantic.e4.targetRepresentation",
+  forward_map: "semantic.e4.forwardMap",
+  reverse_map: "semantic.e4.reverseMap",
+  source_schema: "semantic.e4.sourceSchema",
+  target_schema: "semantic.e4.targetSchema",
+  preconditions: "semantic.e4.preconditions",
+  preserved_invariants: "semantic.e4.preservedInvariants",
+  rebuild_evidence_refs: "semantic.e4.rebuildEvidenceRefs",
+  reverse_evidence_refs: "semantic.e4.reverseEvidenceRefs",
+  witness_transitions: "semantic.e4.witnessTransitions",
+  extension_kind: "semantic.e4.extensionKind",
+  scope: "semantic.e4.scope",
+  contract: "semantic.e4.contract",
+  expansion_refs: "semantic.e4.expansionRefs",
+  trust_boundary_note: "semantic.e4.trustBoundaryNote",
+  value_notes: "semantic.e4.valueNotes",
 };
+
+const knownFieldLabel = (key: string): string =>
+  key in FIELD_LABEL_KEYS ? t(FIELD_LABEL_KEYS[key]) : key;
 
 /** Returns a human-readable field label for a raw schema field or dotted path. */
 export function fieldLabel(field: string): string {
   const base = field.replace(/\.text$/, "");
   const i18nKey = `review.amend.field.${base}`;
   if (hasMessage(i18nKey)) return t(i18nKey);
-  if (field in FIELD_LABELS) return FIELD_LABELS[field];
-  if (base in FIELD_LABELS) return FIELD_LABELS[base];
+  if (field in FIELD_LABEL_KEYS) return t(FIELD_LABEL_KEYS[field]);
+  if (base in FIELD_LABEL_KEYS) return t(FIELD_LABEL_KEYS[base]);
   const leaf = base.split(".").pop() ?? base;
   const leafKey = `review.amend.field.${leaf}`;
   if (hasMessage(leafKey)) return t(leafKey);
-  if (leaf in FIELD_LABELS) return FIELD_LABELS[leaf];
+  if (leaf in FIELD_LABEL_KEYS) return t(FIELD_LABEL_KEYS[leaf]);
   return field;
 }
 
@@ -272,20 +286,20 @@ function formatBinders(binders: Json[]): string {
   return binders
     .map((b) => {
       const role = BINDER_ROLE_LABELS[str(b.role) ?? ""] ?? str(b.role) ?? "";
-      return `${str(b.name) ?? "?"} : ${str(b.type) ?? "?"}${role ? `（${role}）` : ""}`;
+      return `${str(b.name) ?? "?"} : ${str(b.type) ?? "?"}${role ? t("review.amend.reasonParen", { reason: role }) : ""}`;
     })
-    .join("；");
+    .join(t("review.sep.semi"));
 }
 
 function formatDeclarationSummary(decl: Json): string {
   const parts: string[] = [];
-  if (str(decl.declaration_kind)) parts.push(`类型：${declarationKindLabel(str(decl.declaration_kind))}`);
+  if (str(decl.declaration_kind)) parts.push(t("semantic.diff.declKind", { kind: declarationKindLabel(str(decl.declaration_kind)) }));
   const binders = arr(decl.binders);
-  if (binders.length) parts.push(`变量：${formatBinders(binders)}`);
+  if (binders.length) parts.push(t("semantic.diff.vars", { vars: formatBinders(binders) }));
   const assumptions = arr(decl.assumptions).map((a) => str(a.text)).filter(Boolean);
-  if (assumptions.length) parts.push(`前提：${assumptions.join("；")}`);
+  if (assumptions.length) parts.push(t("semantic.diff.assumptions", { items: assumptions.join(t("review.sep.semi")) }));
   const stmt = (decl.statement ?? decl.definiens) as Json | undefined;
-  if (stmt && str(stmt.text)) parts.push(`核心式：${str(stmt.text)}`);
+  if (stmt && str(stmt.text)) parts.push(t("semantic.diff.coreFormula", { text: str(stmt.text)! }));
   const branches = arr(decl.branches);
   if (branches.length) parts.push(t("semantic.s2.branchCount", { count: branches.length }));
   const exclusions = arr(decl.exclusions);
@@ -296,9 +310,9 @@ function formatDeclarationSummary(decl: Json): string {
 function formatProblemSchemaSummary(ps: Json): string {
   const parts: string[] = [];
   const params = arr(ps.parameters);
-  if (params.length) parts.push(`参数：${formatBinders(params)}`);
+  if (params.length) parts.push(t("semantic.diff.params", { params: formatBinders(params) }));
   const task = ps.task as Json | undefined;
-  if (task && str(task.text)) parts.push(`任务：${str(task.text)}`);
+  if (task && str(task.text)) parts.push(t("semantic.reviewCard.task", { text: str(task.text)! }));
   const branches = arr(ps.branches);
   if (branches.length) parts.push(t("semantic.s2.branchCount", { count: branches.length }));
   const exclusions = arr(ps.exclusions);
@@ -310,13 +324,13 @@ export function formatTermIndexEntry(entry: Json): string {
   const src = str(entry.source) ?? "?";
   const dst = str(entry.target) ?? "?";
   const shift = typeof entry.index_shift === "number" ? entry.index_shift : 0;
-  const valid = str(entry.valid_for) ? `（适用：${str(entry.valid_for)}）` : "";
+  const valid = str(entry.valid_for) ? t("semantic.diff.validFor", { range: str(entry.valid_for)! }) : "";
   const note = str(entry.note) ? ` · ${str(entry.note)}` : "";
   if (shift === 0) {
-    return `数列逐项对齐：${src} = ${dst}${valid}${note}`;
+    return t("semantic.diff.termAlignZero", { src, dst, valid, note });
   }
   const signed = shift > 0 ? `+${shift}` : String(shift);
-  return `${src} 对应 ${dst}（项号相差 ${signed}）${valid}${note}`;
+  return t("semantic.diff.termAlignShift", { src, dst, shift: signed, valid, note });
 }
 
 function formatFieldValue(
@@ -324,7 +338,7 @@ function formatFieldValue(
   value: unknown,
   resolveTitle: (ref: string | null) => string,
 ): string {
-  if (value === undefined || value === null) return "（空）";
+  if (value === undefined || value === null) return t("semantic.diff.empty");
   if (typeof value === "string") {
     if (key === "semantic_kind") return semanticKindLabel(value);
     if (key === "relation") return relationLabel(value);
@@ -332,34 +346,34 @@ function formatFieldValue(
     if (["home_theory", "source", "target", "target_context", "attached_to", "anchor_unit", "parent", "parent_scope", "represented_object", "dialect_scope", "representation", "representation_core", "default_profile", "theory_adapter", "operational_profile", "target_theory", "conclusion", "macro_ref", "witness_transition", "source_representation", "target_representation", "declaration", "method_pattern"].includes(key)) {
       return resolveTitle(value);
     }
-    return value.trim() || "（空）";
+    return value.trim() || t("semantic.diff.empty");
   }
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (Array.isArray(value)) {
-    if (value.length === 0) return "（无）";
+    if (value.length === 0) return t("semantic.diff.none");
     if (key === "preferred_labels") {
-      return arr(value).map((l) => `${str(l.label) ?? ""}（${str(l.lang) ?? "?"}）`).join(" / ");
+      return arr(value).map((l) => `${str(l.label) ?? ""}${t("review.amend.reasonParen", { reason: str(l.lang) ?? "?" })}`).join(" / ");
     }
     if (key === "aliases") {
-      return value.map(str).filter(Boolean).join("、");
+      return value.map(str).filter(Boolean).join(t("review.sep.list"));
     }
     if (key === "conventions") {
-      return arr(value).map((c) => str(c.text) ?? "").filter(Boolean).join("；") || `${value.length} 条约定`;
+      return arr(value).map((c) => str(c.text) ?? "").filter(Boolean).join(t("review.sep.semi")) || t("semantic.diff.conventionCount", { count: value.length });
     }
     if (key === "parameter_map") {
-      return arr(value).map((p) => str(p.map) ?? `${str(p.source) ?? "?"} ↔ ${str(p.target) ?? "?"}`).join("；");
+      return arr(value).map((p) => str(p.map) ?? `${str(p.source) ?? "?"} ↔ ${str(p.target) ?? "?"}`).join(t("review.sep.semi"));
     }
     if (key === "term_index_map") {
-      return arr(value).map(formatTermIndexEntry).join("；");
+      return arr(value).map(formatTermIndexEntry).join(t("review.sep.semi"));
     }
     if (key === "lost_information") {
-      return arr(value).map((l) => `${str(l.short) ?? ""}${l.direction ? `（${lostDirectionLabel(str(l.direction))}）` : ""}`).join("；");
+      return arr(value).map((l) => `${str(l.short) ?? ""}${l.direction ? t("review.amend.reasonParen", { reason: lostDirectionLabel(str(l.direction)) }) : ""}`).join(t("review.sep.semi"));
     }
     if (key === "required_assumptions") {
-      return arr(value).map((a) => str(a.text) ?? "").filter(Boolean).join("；");
+      return arr(value).map((a) => str(a.text) ?? "").filter(Boolean).join(t("review.sep.semi"));
     }
-    if (key === "evidence_spans") return `${value.length} 处原文范围`;
-    if (key === "paid_by") return arr(value).map((r) => resolveTitle(str(r.ref))).join("、");
+    if (key === "evidence_spans") return t("semantic.diff.spanCount", { count: value.length });
+    if (key === "paid_by") return arr(value).map((r) => resolveTitle(str(r.ref))).join(t("review.sep.list"));
     if (
       key === "uses_entities" ||
       key === "method_patterns_used" ||
@@ -398,7 +412,7 @@ function formatFieldValue(
     if (key === "target_branches" || key === "target_guards" || key === "broken_guards" || key === "preferred_operators" || key === "preserved_properties" || key === "preserved_invariants") {
       return value.map(str).filter(Boolean).join(", ");
     }
-    if (key === "caveats") return value.map(str).filter(Boolean).join("；");
+    if (key === "caveats") return value.map(str).filter(Boolean).join(t("review.sep.semi"));
     if (key === "local_symbols") {
       return arr(value).map((s) => `${str(s.symbol) ?? "?"}: ${str(s.meaning) ?? ""}`).join(" | ");
     }
@@ -423,7 +437,7 @@ function formatFieldValue(
         return `${str(entry.local_symbol) ?? str(entry.source_symbol) ?? "?"} -> ${str(dst?.text) ?? "?"}`;
       }).join(" | ");
     }
-    return value.map((v) => formatFieldValue("", v, resolveTitle)).join("、");
+    return value.map((v) => formatFieldValue("", v, resolveTitle)).join(t("review.sep.list"));
   }
   if (typeof value === "object") {
     const obj = value as Json;
@@ -432,8 +446,8 @@ function formatFieldValue(
     }
     if (key === "carrier") return str(obj.text) ?? "—";
     if (key === "mathlib_baseline") {
-      if (!str(obj.decl)) return str(obj.note) ?? "暂无对应名称";
-      return `${str(obj.decl)}（${baselineStatusLabel(str(obj.status))}）${str(obj.note) ? ` · ${str(obj.note)}` : ""}`;
+      if (!str(obj.decl)) return str(obj.note) ?? t("semantic.diff.noBaselineName");
+      return `${str(obj.decl)}${t("review.amend.reasonParen", { reason: baselineStatusLabel(str(obj.status)) })}${str(obj.note) ? ` · ${str(obj.note)}` : ""}`;
     }
     if (key === "declaration") return formatDeclarationSummary(obj);
     if (key === "problem_schema") return formatProblemSchemaSummary(obj);
@@ -450,8 +464,8 @@ function formatFieldValue(
       return [inp, count].filter(Boolean).join(" | ") || "-";
     }
     if (key === "source_context") {
-      if (str(obj.dialect_scope)) return `约定卡：${resolveTitle(str(obj.dialect_scope))}`;
-      return `未设约定卡（${str(obj.reason) ?? "未说明原因"}）`;
+      if (str(obj.dialect_scope)) return t("semantic.diff.scopeValue", { target: resolveTitle(str(obj.dialect_scope)) });
+      return t("semantic.diff.unscopedValue", { reason: str(obj.reason) ?? t("semantic.diff.noReason") });
     }
   }
   return texToPlain(String(value));
@@ -469,29 +483,31 @@ export function computeSemanticEditDiff(
   for (const [field, raw] of Object.entries(changes)) {
     const unwrapped = unwrapFieldChange(raw);
     if (unwrapped.action === "unchanged") continue;
-    const fieldLabel =
+    const label =
       field === "status"
         ? kind === "debt" || kind === "Debt"
-          ? "账目状态"
-          : "对齐状态"
-        : FIELD_LABELS[field] ?? field;
+          ? t("semantic.field.debt_status")
+          : t("semantic.field.align_status")
+        : knownFieldLabel(field);
     const formatStatus = (v: unknown): string => {
       if (field === "status" && typeof v === "string") {
         return kind === "debt" || kind === "Debt" ? debtStatusLabel(v) : alignmentStatusLabel(v);
       }
       return formatFieldValue(field, v, resolveTitle);
     };
-    const before = basePayload ? formatStatus(basePayload[field]) : "（原值）";
-    const after = unwrapped.action === "clear" ? "（清空）" : formatStatus(unwrapped.value);
+    const before = basePayload ? formatStatus(basePayload[field]) : t("semantic.diff.origValue");
+    const after = unwrapped.action === "clear" ? t("semantic.diff.clearedValue") : formatStatus(unwrapped.value);
     if (before === after) continue;
     const plainBefore = texToPlain(before).replace(/[{}]/g, "");
     const plainAfter = texToPlain(after).replace(/[{}]/g, "");
     diffs.push({
       field,
-      fieldLabel,
+      fieldLabel: label,
       before,
       after,
-      plainSummary: basePayload ? `${fieldLabel}：${plainBefore} → ${plainAfter}` : `将${fieldLabel}改为：${plainAfter}`,
+      plainSummary: basePayload
+        ? t("semantic.diff.changedLine", { label, before: plainBefore, after: plainAfter })
+        : t("semantic.diff.setLine", { label, after: plainAfter }),
     });
   }
   return diffs;
@@ -555,7 +571,10 @@ export function computeSupersedesDiff(
     if (obj.kind === "source_span") continue;
     const prev = oldObjs.get(ref);
     if (!prev) {
-      added.push(`${semanticObjectNoun(obj.kind)}「${texToPlain(objectDisplayName(obj, resolveTitle)).replace(/[{}]/g, "")}」`);
+      added.push(t("semantic.diff.quotedItem", {
+        noun: semanticObjectNoun(obj.kind),
+        name: texToPlain(objectDisplayName(obj, resolveTitle)).replace(/[{}]/g, ""),
+      }));
       continue;
     }
     const prevBody = effectiveProposalPayload(prev);
@@ -564,7 +583,7 @@ export function computeSupersedesDiff(
       modified.push({
         localRef: ref,
         title: texToPlain(objectDisplayName(obj, resolveTitle)).replace(/[{}]/g, ""),
-        summaries: [`操作从 ${prev.op} 改为 ${obj.op}`],
+        summaries: [t("semantic.diff.opChanged", { from: prev.op, to: obj.op })],
       });
       continue;
     }
@@ -579,7 +598,10 @@ export function computeSupersedesDiff(
   }
   for (const [ref, prev] of oldObjs) {
     if (prev.kind === "source_span" || curObjs.has(ref)) continue;
-    removed.push(`${semanticObjectNoun(prev.kind)}「${texToPlain(objectDisplayName(prev, resolveTitle)).replace(/[{}]/g, "")}」`);
+    removed.push(t("semantic.diff.quotedItem", {
+      noun: semanticObjectNoun(prev.kind),
+      name: texToPlain(objectDisplayName(prev, resolveTitle)).replace(/[{}]/g, ""),
+    }));
   }
   const rationaleChanged = (oldProposal.rationale ?? "").trim() !== (current.proposal.rationale ?? "").trim();
   return {
@@ -614,16 +636,16 @@ export function renderFieldDiffTable(diffs: SemanticFieldDiff[], md: MarkdownRen
   const section = textElement("section", "semantic-diff-section", "");
   section.append(textElement("h4", "semantic-diff-heading", caption));
   if (diffs.length === 0) {
-    section.append(textElement("p", "semantic-muted", "无实质字段变化。"));
+    section.append(textElement("p", "semantic-muted", t("semantic.diff.noChanges")));
     return section;
   }
   const table = textElement("table", "semantic-table semantic-diff-table", "");
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
   headRow.append(
-    textElement("th", "", "修改字段"),
-    textElement("th", "", "修改前（基准）"),
-    textElement("th", "", "修改后（本提案）"),
+    textElement("th", "", t("semantic.diff.colField")),
+    textElement("th", "", t("semantic.diff.colBefore")),
+    textElement("th", "", t("semantic.diff.colAfter")),
   );
   thead.append(headRow);
   const tbody = document.createElement("tbody");
@@ -839,7 +861,7 @@ export function renderProofLocalCardBody(
     const dis = arr(p.discharges_assumptions);
     if (dis.length) wrap.append(kvRow(t("semantic.e2.dischargesAssumptions"), dis.map((r) => `${resolveTitle(str(r.proof_context))}#asm/${str(r.assumption_id) ?? "?"}`).join(" / ")));
     const uses = Array.isArray(p.used_entities) ? p.used_entities.map(str).filter((v): v is string => !!v) : [];
-    if (uses.length) wrap.append(kvRow(FIELD_LABELS.uses_entities, uses.map((id) => resolveTitle(id)).join(" / ")));
+    if (uses.length) wrap.append(kvRow(knownFieldLabel("uses_entities"), uses.map((id) => resolveTitle(id)).join(" / ")));
     if (str(p.source_unit)) wrap.append(kvRow(t("semantic.e2.sourceUnit"), resolveTitle(str(p.source_unit))));
     const tref = p.transport_ref as Json | undefined;
     if (tref && str(tref.transport)) {
@@ -918,7 +940,7 @@ export function renderE3CardBody(
       );
     }
     const caveats = strList(p.caveats);
-    if (caveats.length) wrap.append(kvRow(t("semantic.e3.caveats"), caveats.join("；")));
+    if (caveats.length) wrap.append(kvRow(t("semantic.e3.caveats"), caveats.join(t("review.sep.semi"))));
     return wrap;
   }
 
@@ -927,7 +949,7 @@ export function renderE3CardBody(
     if (str(p.audience_kind)) badges.append(textElement("small", "semantic-tag", str(p.audience_kind)!));
     if (badges.childElementCount > 0) wrap.append(badges);
     if (str(p.representation_core)) wrap.append(kvRow(t("semantic.s3.representationCore"), resolveTitle(str(p.representation_core))));
-    if (str(p.description)) wrap.append(kvRow(FIELD_LABELS.description, renderMathNode(md, str(p.description)!, "semantic-value semantic-markdown")));
+    if (str(p.description)) wrap.append(kvRow(knownFieldLabel("description"), renderMathNode(md, str(p.description)!, "semantic-value semantic-markdown")));
     const ops = strList(p.preferred_operators);
     if (ops.length) wrap.append(kvRow(t("semantic.e3.preferredOperators"), ops.join(", ")));
     if (str(p.cost_notes)) wrap.append(kvRow(t("semantic.e3.costNotes"), renderMathNode(md, str(p.cost_notes)!, "semantic-value semantic-markdown")));
@@ -980,7 +1002,7 @@ export function renderE3CardBody(
         if (str(l.claim)) li.append(renderMathNode(md, str(l.claim)!, "semantic-markdown"));
         ul.append(li);
       }
-      wrap.append(kvRow(FIELD_LABELS.lost_information, ul));
+      wrap.append(kvRow(knownFieldLabel("lost_information"), ul));
     }
     const excs = arr(p.exceptions);
     if (excs.length) {
@@ -1073,7 +1095,7 @@ export function renderE4CardBody(
         if (str(l.claim)) li.append(renderMathNode(md, str(l.claim)!, "semantic-markdown"));
         ul.append(li);
       }
-      wrap.append(kvRow(FIELD_LABELS.lost_information, ul));
+      wrap.append(kvRow(knownFieldLabel("lost_information"), ul));
     }
     const excs = arr(p.exclusions);
     if (excs.length) {
@@ -1140,16 +1162,16 @@ export function renderRepresentationCoreCardBody(
   resolveTitle: (ref: string | null) => string,
 ): HTMLElement {
   const wrap = textElement("div", "semantic-entity-body", "");
-  wrap.append(kvRow(FIELD_LABELS.semantic_kind, t("semantic.kind.representation_core")));
+  wrap.append(kvRow(knownFieldLabel("semantic_kind"), t("semantic.kind.representation_core")));
   const labels = arr(p.preferred_labels).map((l) => `${str(l.label) ?? ""} (${str(l.lang) ?? "?"})`);
-  if (labels.length) wrap.append(kvRow(FIELD_LABELS.preferred_labels, labels.join(" / ")));
+  if (labels.length) wrap.append(kvRow(knownFieldLabel("preferred_labels"), labels.join(" / ")));
   const aliases = Array.isArray(p.aliases) ? p.aliases.map(str).filter((v): v is string => !!v) : [];
-  if (aliases.length) wrap.append(kvRow(FIELD_LABELS.aliases, aliases.join(", ")));
-  if (str(p.home_theory)) wrap.append(kvRow(FIELD_LABELS.home_theory, resolveTitle(str(p.home_theory))));
+  if (aliases.length) wrap.append(kvRow(knownFieldLabel("aliases"), aliases.join(", ")));
+  if (str(p.home_theory)) wrap.append(kvRow(knownFieldLabel("home_theory"), resolveTitle(str(p.home_theory))));
   if (str(p.represented_object)) wrap.append(kvRow(t("semantic.s3.representedObject"), resolveTitle(str(p.represented_object))));
   if (str(p.default_profile)) wrap.append(kvRow(t("semantic.e3.defaultProfile"), resolveTitle(str(p.default_profile))));
   if (str(p.description)) {
-    wrap.append(kvRow(FIELD_LABELS.description, renderMathNode(md, str(p.description)!, "semantic-value semantic-markdown")));
+    wrap.append(kvRow(knownFieldLabel("description"), renderMathNode(md, str(p.description)!, "semantic-value semantic-markdown")));
   }
   const carrier = p.carrier as Json | undefined;
   if (carrier && str(carrier.text)) {
@@ -1194,7 +1216,7 @@ export function renderRepresentationCoreCardBody(
   const baseline = p.mathlib_baseline as Json | null | undefined;
   if (baseline) {
     const bCard = textElement("section", "semantic-card semantic-baseline", "");
-    bCard.append(textElement("h4", "", FIELD_LABELS.mathlib_baseline));
+    bCard.append(textElement("h4", "", knownFieldLabel("mathlib_baseline")));
     if (!str(baseline.decl)) {
       bCard.append(textElement("p", "semantic-muted", str(baseline.note) ?? t("semantic.common.baselineNone")));
     } else {
@@ -1247,25 +1269,25 @@ export function renderSemanticEntityCardBody(
 ): HTMLElement {
   const wrap = textElement("div", "semantic-entity-body", "");
   const kind = str(p.semantic_kind);
-  wrap.append(kvRow("对象种类", semanticKindLabel(kind)));
-  const labels = arr(p.preferred_labels).map((l) => `${str(l.label) ?? ""}（${str(l.lang) ?? "?"}）`);
-  if (labels.length) wrap.append(kvRow("首选名称", labels.join(" / ")));
+  wrap.append(kvRow(knownFieldLabel("semantic_kind"), semanticKindLabel(kind)));
+  const labels = arr(p.preferred_labels).map((l) => `${str(l.label) ?? ""}${t("review.amend.reasonParen", { reason: str(l.lang) ?? "?" })}`);
+  if (labels.length) wrap.append(kvRow(knownFieldLabel("preferred_labels"), labels.join(" / ")));
   const aliases = Array.isArray(p.aliases) ? p.aliases.map(str).filter((v): v is string => !!v) : [];
-  if (aliases.length) wrap.append(kvRow("同义检索词", aliases.join("、")));
-  if (str(p.home_theory)) wrap.append(kvRow("所在理论", resolveTitle(str(p.home_theory))));
+  if (aliases.length) wrap.append(kvRow(knownFieldLabel("aliases"), aliases.join(t("review.sep.list"))));
+  if (str(p.home_theory)) wrap.append(kvRow(t("semantic.common.homeTheory"), resolveTitle(str(p.home_theory))));
   if (str(p.description)) {
-    wrap.append(kvRow("说明", renderMathNode(md, str(p.description)!, "semantic-value semantic-markdown")));
+    wrap.append(kvRow(knownFieldLabel("description"), renderMathNode(md, str(p.description)!, "semantic-value semantic-markdown")));
   }
 
   const decl = p.declaration as Json | null | undefined;
   if (decl) {
     const declBox = textElement("section", "semantic-card semantic-declaration-card", "");
     declBox.append(
-      textElement("h4", "", `精确陈述 · ${declarationKindLabel(str(decl.declaration_kind))}`),
+      textElement("h4", "", t("semantic.panel.declHeading", { kind: declarationKindLabel(str(decl.declaration_kind)) })),
     );
     const binders = arr(decl.binders);
     if (binders.length) {
-      declBox.append(kvRow("绑定变量", renderMathNode(md, formatBinders(binders), "semantic-value semantic-markdown")));
+      declBox.append(kvRow(t("semantic.common.binders"), renderMathNode(md, formatBinders(binders), "semantic-value semantic-markdown")));
     }
     const assumptions = arr(decl.assumptions);
     if (assumptions.length) {
@@ -1274,26 +1296,26 @@ export function renderSemanticEntityCardBody(
         if (!str(a.text)) continue;
         const li = document.createElement("li");
         li.append(renderMathNode(md, str(a.text)!, "semantic-markdown"));
-        if (str(a.note)) li.append(textElement("small", "semantic-muted", `注：${str(a.note)}`));
+        if (str(a.note)) li.append(textElement("small", "semantic-muted", t("semantic.panel.notePrefix", { note: str(a.note)! })));
         ul.append(li);
       }
-      declBox.append(kvRow("成立前提", ul));
+      declBox.append(kvRow(t("semantic.panel.assumptions"), ul));
     }
     const stmt = decl.statement as Json | undefined;
     if (stmt && str(stmt.text)) {
-      declBox.append(kvRow("命题陈述", renderMathNode(md, str(stmt.text)!, "semantic-statement-box semantic-markdown")));
+      declBox.append(kvRow(t("semantic.panel.statement"), renderMathNode(md, str(stmt.text)!, "semantic-statement-box semantic-markdown")));
     }
     const defn = decl.definiens as Json | undefined;
     if (defn && str(defn.text)) {
-      declBox.append(kvRow("定义式", renderMathNode(md, str(defn.text)!, "semantic-statement-box semantic-markdown")));
+      declBox.append(kvRow(t("semantic.panel.definiens"), renderMathNode(md, str(defn.text)!, "semantic-statement-box semantic-markdown")));
     }
     renderSegmentedBodySections(md, decl, "conclusion", declBox);
     if (str(decl.concept)) {
-      declBox.append(kvRow("定义概念", resolveTitle(str(decl.concept))));
+      declBox.append(kvRow(t("semantic.panel.definedConcept"), resolveTitle(str(decl.concept))));
     }
     const uses = Array.isArray(decl.uses_entities) ? decl.uses_entities.map(str).filter((v): v is string => !!v) : [];
     if (uses.length) {
-      declBox.append(kvRow("依赖对象", uses.map((id) => resolveTitle(id)).join("、")));
+      declBox.append(kvRow(t("semantic.panel.depEntities"), uses.map((id) => resolveTitle(id)).join(t("review.sep.list"))));
     }
     wrap.append(declBox);
   }
@@ -1301,10 +1323,10 @@ export function renderSemanticEntityCardBody(
   const schema = p.problem_schema as Json | null | undefined;
   if (schema) {
     const schemaBox = textElement("section", "semantic-card semantic-declaration-card", "");
-    schemaBox.append(textElement("h4", "", "题型结构（Problem Schema）"));
+    schemaBox.append(textElement("h4", "", t("semantic.panel.schemaHeading")));
     const params = arr(schema.parameters);
     if (params.length) {
-      schemaBox.append(kvRow("题型参数", renderMathNode(md, formatBinders(params), "semantic-value semantic-markdown")));
+      schemaBox.append(kvRow(t("semantic.panel.schemaParams"), renderMathNode(md, formatBinders(params), "semantic-value semantic-markdown")));
     }
     const assumptions = arr(schema.assumptions);
     if (assumptions.length) {
@@ -1316,16 +1338,16 @@ export function renderSemanticEntityCardBody(
           ul.append(li);
         }
       }
-      schemaBox.append(kvRow("题设条件", ul));
+      schemaBox.append(kvRow(t("semantic.panel.schemaAssumptions"), ul));
     }
     const task = schema.task as Json | undefined;
     if (task && str(task.text)) {
-      schemaBox.append(kvRow("求解/求证任务", renderMathNode(md, str(task.text)!, "semantic-statement-box semantic-markdown")));
+      schemaBox.append(kvRow(t("semantic.panel.schemaTask"), renderMathNode(md, str(task.text)!, "semantic-statement-box semantic-markdown")));
     }
     renderSegmentedBodySections(md, schema, "task", schemaBox);
     const uses = Array.isArray(schema.uses_entities) ? schema.uses_entities.map(str).filter((v): v is string => !!v) : [];
     if (uses.length) {
-      schemaBox.append(kvRow("涉及共享对象", uses.map((id) => resolveTitle(id)).join("、")));
+      schemaBox.append(kvRow(t("semantic.panel.schemaEntities"), uses.map((id) => resolveTitle(id)).join(t("review.sep.list"))));
     }
     wrap.append(schemaBox);
   }
@@ -1361,7 +1383,7 @@ export function renderSemanticEntityCardBody(
     }
     renderSegmentedBodySections(md, mathObj, "conclusion", objBox);
     const uses = Array.isArray(mathObj.uses_entities) ? mathObj.uses_entities.map(str).filter((v): v is string => !!v) : [];
-    if (uses.length) objBox.append(kvRow(FIELD_LABELS.uses_entities, uses.map((id) => resolveTitle(id)).join(" / ")));
+    if (uses.length) objBox.append(kvRow(knownFieldLabel("uses_entities"), uses.map((id) => resolveTitle(id)).join(" / ")));
     wrap.append(objBox);
   }
 
@@ -1390,7 +1412,7 @@ export function renderSemanticEntityCardBody(
         li.append(renderMathNode(md, str(req.text)!, "semantic-markdown"));
         ul.append(li);
       }
-      proofBox.append(kvRow(FIELD_LABELS.required_assumptions, ul));
+      proofBox.append(kvRow(knownFieldLabel("required_assumptions"), ul));
     }
     const steps = arr(proof.outline_steps);
     if (steps.length) {
@@ -1427,7 +1449,7 @@ export function renderSemanticEntityCardBody(
       proofBox.append(kvRow(t("semantic.e4.inferenceRefs"), proofInfs.map((id) => resolveTitle(id)).join(" / ")));
     }
     const uses = Array.isArray(proof.uses_entities) ? proof.uses_entities.map(str).filter((v): v is string => !!v) : [];
-    if (uses.length) proofBox.append(kvRow(FIELD_LABELS.uses_entities, uses.map((id) => resolveTitle(id)).join(" / ")));
+    if (uses.length) proofBox.append(kvRow(knownFieldLabel("uses_entities"), uses.map((id) => resolveTitle(id)).join(" / ")));
     wrap.append(proofBox);
   }
 
@@ -1483,23 +1505,23 @@ export function renderSemanticEntityCardBody(
     const macros = Array.isArray(method.macro_refs) ? method.macro_refs.map(str).filter((v): v is string => !!v) : [];
     if (macros.length) methodBox.append(kvRow(t("semantic.e4.macroRefs"), macros.map((id) => resolveTitle(id)).join(" / ")));
     const uses = Array.isArray(method.uses_entities) ? method.uses_entities.map(str).filter((v): v is string => !!v) : [];
-    if (uses.length) methodBox.append(kvRow(FIELD_LABELS.uses_entities, uses.map((id) => resolveTitle(id)).join(" / ")));
+    if (uses.length) methodBox.append(kvRow(knownFieldLabel("uses_entities"), uses.map((id) => resolveTitle(id)).join(" / ")));
     wrap.append(methodBox);
   }
 
   const conventions = arr(p.conventions);
   if (conventions.length) {
     const convBox = textElement("section", "semantic-card semantic-dialect-card", "");
-    convBox.append(textElement("h4", "", "共享基线约定"));
+    convBox.append(textElement("h4", "", t("semantic.panel.sharedConventions")));
     for (const conv of conventions) {
       const row = document.createElement("div");
       row.className = "semantic-convention";
       row.append(renderMathNode(md, str(conv.text) ?? "—", "semantic-markdown"));
       const tags: string[] = [];
-      if (conv.explicitness === "explicit") tags.push("明说");
-      else if (conv.explicitness === "inherited") tags.push("沿用上级");
-      else if (conv.explicitness) tags.push("推断");
-      if (conv.basis === "mathlib") tags.push("按 mathlib");
+      if (conv.explicitness === "explicit") tags.push(t("semantic.detail.explicitShort"));
+      else if (conv.explicitness === "inherited") tags.push(t("semantic.detail.inheritedShort"));
+      else if (conv.explicitness) tags.push(t("semantic.detail.inferred"));
+      if (conv.basis === "mathlib") tags.push(t("semantic.detail.byMathlib"));
       if (tags.length) row.append(textElement("small", "semantic-tag", tags.join(" · ")));
       convBox.append(row);
     }
@@ -1509,17 +1531,17 @@ export function renderSemanticEntityCardBody(
   const baseline = p.mathlib_baseline as Json | null | undefined;
   if (baseline) {
     const bCard = textElement("section", "semantic-card semantic-baseline", "");
-    bCard.append(textElement("h4", "", "mathlib 参照"));
+    bCard.append(textElement("h4", "", knownFieldLabel("mathlib_baseline")));
     if (!str(baseline.decl)) {
-      bCard.append(textElement("p", "semantic-muted", str(baseline.note) ?? "mathlib 中暂无对应名称。"));
+      bCard.append(textElement("p", "semantic-muted", str(baseline.note) ?? t("semantic.common.baselineNone")));
     } else {
       bCard.append(
-        kvRow("声明名称", str(baseline.decl)!),
-        kvRow("核对状态", baselineStatusLabel(str(baseline.status) ?? "unchecked")),
+        kvRow(t("semantic.common.baselineDecl"), str(baseline.decl)!),
+        kvRow(t("semantic.common.baselineStatus"), baselineStatusLabel(str(baseline.status) ?? "unchecked")),
       );
-      if (str(baseline.module)) bCard.append(kvRow("模块路径", str(baseline.module)!));
-      if (str(baseline.relation_hint)) bCard.append(kvRow("对应关系提示", relationLabel(str(baseline.relation_hint))));
-      if (str(baseline.note)) bCard.append(kvRow("对照注记", renderMathNode(md, str(baseline.note)!, "semantic-value semantic-markdown")));
+      if (str(baseline.module)) bCard.append(kvRow(t("semantic.common.baselineModule"), str(baseline.module)!));
+      if (str(baseline.relation_hint)) bCard.append(kvRow(t("semantic.panel.relationHint"), relationLabel(str(baseline.relation_hint))));
+      if (str(baseline.note)) bCard.append(kvRow(t("semantic.common.baselineNote"), renderMathNode(md, str(baseline.note)!, "semantic-value semantic-markdown")));
     }
     wrap.append(bCard);
   }
@@ -1617,12 +1639,15 @@ export function renderSemanticComparisonPanel(
   if (object.op === "retire") {
     const retireBox = textElement("section", "semantic-card semantic-retire-banner", "");
     retireBox.append(
-      textElement("h4", "", `提议退役${semanticObjectNoun(object.kind)}：${resolveTitle(object.target_id ?? null)}`),
-      textElement("p", "semantic-muted", "接受后该对象将转为退役状态（历史修订保留，不再参与活跃地图投影）。"),
+      textElement("h4", "", t("semantic.panel.retireHeading", {
+        noun: semanticObjectNoun(object.kind),
+        title: resolveTitle(object.target_id ?? null),
+      })),
+      textElement("p", "semantic-muted", t("semantic.panel.retireDesc")),
     );
     const cascades = (object.target_id && item.retireCascades?.[object.target_id]) ?? [];
     if (cascades.length > 0) {
-      retireBox.append(textElement("p", "semantic-warning-line", `以下 ${cascades.length} 笔未结清的账将随之自动标记为「已失效（obsolete）」：`));
+      retireBox.append(textElement("p", "semantic-warning-line", t("semantic.panel.retireCascades", { count: cascades.length })));
       const ul = textElement("ul", "semantic-list", "");
       for (const debtId of cascades) {
         ul.append(textElement("li", "", resolveTitle(debtId)));
@@ -1635,7 +1660,7 @@ export function renderSemanticComparisonPanel(
   // 2. 修改（edit）字段级前后对比表
   if (object.op === "edit") {
     const diffs = computeSemanticEditDiff(object.kind, basePayload, object.changes ?? null, resolveTitle);
-    panel.append(renderFieldDiffTable(diffs, md, `字段修改对比（${resolveTitle(object.target_id ?? null)}）`));
+    panel.append(renderFieldDiffTable(diffs, md, t("semantic.panel.editDiffCaption", { title: resolveTitle(object.target_id ?? null) })));
   }
 
   // 3. 按语义对象类型展示核心内容
@@ -1686,7 +1711,7 @@ export function renderSemanticComparisonPanel(
     const leftCol = textElement("section", "semantic-pane semantic-pane-source", "");
     const sourceRef = str(p.source);
     leftCol.append(
-      textElement("div", "semantic-pane-eyebrow", "来源表述（教材 / 手稿）"),
+      textElement("div", "semantic-pane-eyebrow", t("semantic.panel.sourceEyebrow")),
       textElement("h4", "semantic-pane-title", formatAlignmentSource(p.source, resolveTitle)),
     );
 
@@ -1697,7 +1722,7 @@ export function renderSemanticComparisonPanel(
         const scopeRef = str(srcCtx.dialect_scope)!;
         const scopeObj = lookupObjectInProposalOrBase(item, scopeRef);
         const scopeBox = textElement("div", "semantic-context-box", "");
-        scopeBox.append(textElement("strong", "", `本节约定卡：${resolveTitle(scopeRef)}`));
+        scopeBox.append(textElement("strong", "", t("semantic.panel.sectionScope", { title: resolveTitle(scopeRef) })));
         if (scopeObj) {
           for (const conv of arr(scopeObj.payload.conventions)) {
             if (str(conv.text)) {
@@ -1708,11 +1733,11 @@ export function renderSemanticComparisonPanel(
         leftCol.append(scopeBox);
       } else if (str(srcCtx.home_theory)) {
         leftCol.append(
-          textElement("p", "semantic-context-box", `${t("semantic.common.homeTheory")}：${resolveTitle(str(srcCtx.home_theory))}`),
+          textElement("p", "semantic-context-box", t("semantic.reviewCard.homeTheory", { target: resolveTitle(str(srcCtx.home_theory)) })),
         );
       } else {
         leftCol.append(
-          textElement("p", "semantic-context-unscoped", `未设约定卡（原因：${str(srcCtx.reason) ?? "未注明"}）`),
+          textElement("p", "semantic-context-unscoped", t("semantic.panel.unscopedReason", { reason: str(srcCtx.reason) ?? t("semantic.panel.unnoted") })),
         );
       }
     }
@@ -1737,8 +1762,8 @@ export function renderSemanticComparisonPanel(
       for (const anc of matchedAnchors) {
         const quoteCard = textElement("blockquote", "semantic-source-quote", "");
         const metaParts = [
-          anc.verified ? "已与快照字节核对" : "按提案引文显示",
-          anc.page ? `PDF 第 ${anc.page.page_number} 页` : null,
+          anc.verified ? t("semantic.panel.quoteVerified") : t("semantic.panel.quoteFromProposal"),
+          anc.page ? t("review.ws.pdfPageLabel", { page: anc.page.page_number }) : null,
         ].filter(Boolean);
         quoteCard.append(
           textElement("small", "semantic-quote-meta", metaParts.join(" · ")),
@@ -1749,21 +1774,21 @@ export function renderSemanticComparisonPanel(
     } else if (sourceObj && str(sourceObj.payload.summary)) {
       leftCol.append(renderMathNode(md, str(sourceObj.payload.summary)!, "semantic-source-quote semantic-markdown"));
     } else {
-      leftCol.append(textElement("p", "semantic-muted", "下方原文锚点区可查看完整上下文。"));
+      leftCol.append(textElement("p", "semantic-muted", t("semantic.panel.anchorBelowHint")));
     }
 
     // 右栏：共享数学对象完整卡片
     const rightCol = textElement("section", "semantic-pane semantic-pane-target", "");
     const targetRef = str(p.target);
     rightCol.append(
-      textElement("div", "semantic-pane-eyebrow", "共享数学对象（统一基线）"),
+      textElement("div", "semantic-pane-eyebrow", t("semantic.panel.targetEyebrow")),
       textElement("h4", "semantic-pane-title", resolveTitle(targetRef)),
     );
     const targetObj = lookupObjectInProposalOrBase(item, targetRef);
     if (targetObj && targetObj.kind === "semantic_entity") {
       rightCol.append(renderSemanticEntityCardBody(md, targetObj.payload, resolveTitle));
     } else {
-      rightCol.append(textElement("p", "semantic-muted", "共享对象详情将在接受或加载后显示。"));
+      rightCol.append(textElement("p", "semantic-muted", t("semantic.panel.targetDeferred")));
     }
 
     grid.append(leftCol, rightCol);
@@ -1775,21 +1800,21 @@ export function renderSemanticComparisonPanel(
     const params = arr(p.parameter_map);
     if (params.length > 0) {
       const table = textElement("table", "semantic-table", "");
-      table.append(Object.assign(document.createElement("caption"), { textContent: "参数对照（哪一条命题对应哪一条命题）" }));
+      table.append(Object.assign(document.createElement("caption"), { textContent: t("semantic.panel.paramTableCaption") }));
       const thead = document.createElement("thead");
       const hr = document.createElement("tr");
       hr.append(
-        textElement("th", "", "来源参数"),
+        textElement("th", "", t("semantic.panel.colSourceParam")),
         textElement("th", "", ""),
-        textElement("th", "", "共享参数"),
-        textElement("th", "", "对应关系"),
+        textElement("th", "", t("semantic.panel.colTargetParam")),
+        textElement("th", "", t("semantic.panel.colMapping")),
       );
       thead.append(hr);
       const tbody = document.createElement("tbody");
       for (const entry of params) {
         const tr = document.createElement("tr");
-        const srcText = `${str(entry.source) ?? ""}${str(entry.source_range) ? `（${str(entry.source_range)}）` : ""}`;
-        const dstText = `${str(entry.target) ?? ""}${str(entry.target_range) ? `（${str(entry.target_range)}）` : ""}`;
+        const srcText = `${str(entry.source) ?? ""}${str(entry.source_range) ? t("review.amend.reasonParen", { reason: str(entry.source_range)! }) : ""}`;
+        const dstText = `${str(entry.target) ?? ""}${str(entry.target_range) ? t("review.amend.reasonParen", { reason: str(entry.target_range)! }) : ""}`;
         const mapTd = document.createElement("td");
         mapTd.append(renderMathNode(md, str(entry.map) ?? "—", "semantic-markdown"));
         if (str(entry.note)) mapTd.append(textElement("small", "semantic-muted", str(entry.note)!));
@@ -1808,7 +1833,7 @@ export function renderSemanticComparisonPanel(
     const terms = arr(p.term_index_map);
     if (terms.length > 0) {
       const sec = textElement("section", "semantic-card", "");
-      sec.append(textElement("h4", "", "数列项对照（项与项之间的对应）"));
+      sec.append(textElement("h4", "", t("semantic.panel.termTableHeading")));
       const ul = textElement("ul", "semantic-list", "");
       for (const entry of terms) {
         const li = document.createElement("li");
@@ -1822,14 +1847,14 @@ export function renderSemanticComparisonPanel(
     const lost = arr(p.lost_information);
     if (lost.length > 0) {
       const sec = textElement("section", "semantic-card semantic-lost-card", "");
-      sec.append(textElement("h4", "", FIELD_LABELS.lost_information));
+      sec.append(textElement("h4", "", knownFieldLabel("lost_information")));
       const ul = textElement("ul", "semantic-list", "");
       for (const entry of lost) {
         const li = document.createElement("li");
         const head = `${str(entry.short) ?? ""}${entry.direction ? ` · ${lostDirectionLabel(str(entry.direction))}` : ""}`;
         li.append(textElement("strong", "", head));
         if (str(entry.claim)) li.append(renderMathNode(md, str(entry.claim)!, "semantic-markdown"));
-        if (str(entry.see_also)) li.append(textElement("small", "semantic-muted", `另见：${resolveTitle(str(entry.see_also))}`));
+        if (str(entry.see_also)) li.append(textElement("small", "semantic-muted", t("semantic.detail.seeAlso", { target: resolveTitle(str(entry.see_also)) })));
         ul.append(li);
       }
       sec.append(ul);
@@ -1839,15 +1864,15 @@ export function renderSemanticComparisonPanel(
     const reqs = arr(p.required_assumptions);
     if (reqs.length > 0) {
       const sec = textElement("section", "semantic-card", "");
-      sec.append(textElement("h4", "", "需要补充的前提与挂接账目"));
+      sec.append(textElement("h4", "", t("semantic.panel.reqAssumptionsDebts")));
       const ul = textElement("ul", "semantic-list", "");
       for (const entry of reqs) {
         const li = document.createElement("li");
         li.append(renderMathNode(md, str(entry.text) ?? "—", "semantic-markdown"));
         if (str(entry.debt)) {
           const debtObj = lookupObjectInProposalOrBase(item, str(entry.debt));
-          const status = debtObj ? debtStatusLabel(str(debtObj.payload.status)) : "关联账目";
-          li.append(textElement("small", "semantic-tag", `账目：${resolveTitle(str(entry.debt))}（${status}）`));
+          const status = debtObj ? debtStatusLabel(str(debtObj.payload.status)) : t("semantic.panel.linkedDebtTag");
+          li.append(textElement("small", "semantic-tag", t("semantic.panel.debtChip", { title: resolveTitle(str(entry.debt)), status })));
         }
         ul.append(li);
       }
@@ -1873,16 +1898,16 @@ export function renderSemanticComparisonPanel(
 
   if (object.kind === "debt") {
     const card = textElement("section", "semantic-card", "");
-    card.append(textElement("h4", "", `一笔账 · ${debtStatusLabel(str(p.status) ?? "open")}`));
-    if (str(p.obligation)) card.append(kvRow("待补义务", renderMathNode(md, str(p.obligation)!, "semantic-value semantic-markdown")));
-    if (str(p.quantifier)) card.append(kvRow("适用量词", renderMathNode(md, str(p.quantifier)!, "semantic-value semantic-markdown")));
-    if (str(p.failure_mode)) card.append(kvRow("不还清会怎样", failureModeLabel(str(p.failure_mode))));
-    if (str(p.failure_note)) card.append(kvRow("风险说明", renderMathNode(md, str(p.failure_note)!, "semantic-value semantic-markdown")));
-    if (str(p.payoff_hint)) card.append(kvRow("偿还思路", renderMathNode(md, str(p.payoff_hint)!, "semantic-value semantic-markdown")));
-    if (str(p.attached_to)) card.append(kvRow("挂在", resolveTitle(str(p.attached_to))));
+    card.append(textElement("h4", "", t("semantic.panel.debtCardHeading", { status: debtStatusLabel(str(p.status) ?? "open") })));
+    if (str(p.obligation)) card.append(kvRow(knownFieldLabel("obligation"), renderMathNode(md, str(p.obligation)!, "semantic-value semantic-markdown")));
+    if (str(p.quantifier)) card.append(kvRow(knownFieldLabel("quantifier"), renderMathNode(md, str(p.quantifier)!, "semantic-value semantic-markdown")));
+    if (str(p.failure_mode)) card.append(kvRow(t("semantic.panel.failureModeRow"), failureModeLabel(str(p.failure_mode))));
+    if (str(p.failure_note)) card.append(kvRow(t("semantic.detail.riskNote"), renderMathNode(md, str(p.failure_note)!, "semantic-value semantic-markdown")));
+    if (str(p.payoff_hint)) card.append(kvRow(knownFieldLabel("payoff_hint"), renderMathNode(md, str(p.payoff_hint)!, "semantic-value semantic-markdown")));
+    if (str(p.attached_to)) card.append(kvRow(t("semantic.detail.attachedTo"), resolveTitle(str(p.attached_to))));
     const paidBy = arr(p.paid_by);
     if (paidBy.length > 0) {
-      card.append(kvRow("偿还依据", paidBy.map((r) => `${resolveTitle(str(r.ref))}${str(r.note) ? `（${str(r.note)}）` : ""}`).join("；")));
+      card.append(kvRow(knownFieldLabel("paid_by"), paidBy.map((r) => `${resolveTitle(str(r.ref))}${str(r.note) ? t("review.amend.reasonParen", { reason: str(r.note)! }) : ""}`).join(t("review.sep.semi"))));
     }
     panel.append(card);
     const claims = object.op === "retire" ? null : renderClaimEvidence(md, item, object.kind, p);
@@ -1893,17 +1918,17 @@ export function renderSemanticComparisonPanel(
   if (object.kind === "dialect_scope") {
     const card = textElement("section", "semantic-card semantic-dialect-card", "");
     card.append(
-      textElement("h4", "", `约定卡 · ${str(p.label) ?? localRef}`),
-      kvRow("适用范围", `${resolveTitle(str(p.anchor_unit))} 及其下属单元`),
+      textElement("h4", "", t("semantic.panel.scopeCardHeading", { label: str(p.label) ?? localRef })),
+      kvRow(t("semantic.panel.scopeRange"), t("semantic.panel.scopeRangeValue", { target: resolveTitle(str(p.anchor_unit)) })),
     );
     for (const conv of arr(p.conventions)) {
       const row = document.createElement("div");
       row.className = "semantic-convention";
       row.append(renderMathNode(md, str(conv.text) ?? "—", "semantic-markdown"));
       const tags: string[] = [];
-      if (conv.explicitness === "explicit") tags.push("书里明说");
-      else if (conv.explicitness === "inherited") tags.push("沿用上一级");
-      else if (conv.explicitness) tags.push("推断");
+      if (conv.explicitness === "explicit") tags.push(t("semantic.detail.explicit"));
+      else if (conv.explicitness === "inherited") tags.push(t("semantic.detail.inherited"));
+      else if (conv.explicitness) tags.push(t("semantic.detail.inferred"));
       if (tags.length) row.append(textElement("small", "semantic-tag", tags.join(" · ")));
       card.append(row);
     }
@@ -2041,7 +2066,7 @@ export function renderSemanticComparisonPanel(
     const lost = arr(p.lost_information);
     if (lost.length > 0) {
       const sec = textElement("section", "semantic-card semantic-lost-card", "");
-      sec.append(textElement("h4", "", FIELD_LABELS.lost_information));
+      sec.append(textElement("h4", "", knownFieldLabel("lost_information")));
       const ul = textElement("ul", "semantic-list", "");
       for (const entry of lost) {
         const li = document.createElement("li");

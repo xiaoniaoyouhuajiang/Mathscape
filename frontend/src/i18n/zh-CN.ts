@@ -2,6 +2,11 @@
  * 界面文案的源语言字典。新增文案先加在这里，再在 en.ts 补对应译文；
  * 键名按模块分段（`theme.*`、`reader.*`、`scene.*`、`error.*`），`{name}` 是插值占位符。
  */
+import { shellMessagesZh } from "./shell-messages";
+import { graphWorkspaceMessagesZh } from "./graph-workspace-messages";
+import { reviewSemanticMessagesZh } from "./review-semantic-messages";
+import { readerTutorialMessagesZh } from "./reader-tutorial-messages";
+
 export const zhCN = {
   "theme.obsidian": "深空星图 · Obsidian",
   "theme.parchment": "暖宣手稿 · Parchment",
@@ -1712,6 +1717,10 @@ export const zhCN = {
   "sandbox.nav.untitledTurn": "（无标题轮次）",
   "sandbox.nav.formulaTag": "公式",
   "sandbox.nav.cardTag": "图解",
+  ...shellMessagesZh,
+  ...graphWorkspaceMessagesZh,
+  ...reviewSemanticMessagesZh,
+  ...readerTutorialMessagesZh,
 } satisfies Record<string, string>;
 
 export type MessageKey = keyof typeof zhCN;

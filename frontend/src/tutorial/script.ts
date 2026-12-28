@@ -9,12 +9,13 @@
  * 面向软件用户：只用地图上真实的节点类型和说法；两本书用书名，简称
  * 「星港」「灯塔」。卡片文字是 Markdown + TeX（`$…$`），由播放器渲染。
  */
+import { LOCALES, t, type MessageKey } from "../i18n";
 import { debtStatusLabel, relationLabel } from "../semantic/labels";
 import { formatMergedUnitDetail, materialSummary, mergeLearningUnits, stripEntityTypePrefix } from "../semantic/learning-view";
 import type { TutorialProjection } from "./projection";
 import { graphLabel, payloadOf } from "./projection";
 
-export type Provenance = "真实" | "派生" | "演示";
+export type Provenance = string;
 
 /** mathlib 的维基百科说明：维基百科没有单独的 mathlib 词条（Mathlib 重定向到这一节）。 */
 export const MATHLIB_WIKI_URL = "https://en.wikipedia.org/wiki/Lean_(proof_assistant)#Libraries";
@@ -191,47 +192,62 @@ const cassiniYi = (n: number) => fib(n) * fib(n + 2) - fib(n + 1) ** 2;
 /** 对齐关系的白话：地图上那三种用同一份模板（说的就是它 / 特例 / 部分重合），其余用对照表。 */
 export function relationPlain(relation: string): string {
   switch (relation) {
-    case "expresses": return "说的就是它";
-    case "specializes": return "特例";
-    case "generalizes": return "推广";
-    case "overlaps_with": return "部分重合";
+    case "expresses": return t("semantic.plainAlign.expresses");
+    case "specializes": return t("semantic.plainAlign.specializes");
+    case "generalizes": return t("semantic.plainAlign.generalizes");
+    case "overlaps_with": return t("semantic.plainAlign.overlaps_with");
     default: return relationLabel(relation);
   }
 }
 
-/** 地图上的节点类型名（说明页、地图标注、图例共用）。 */
-export const TYPE_NOTES = {
-  material: { name: "Markdown 材料", code: "SourceArtifact", plain: "导入地图的一份材料文件；这里是两本书各一节的 Markdown 正文。" },
-  span: { name: "原文片段", code: "SourceSpan", plain: "书上的某一段原文。地图按位置记下它，别的对象都靠它指回原文。" },
-  unit: { name: "内容单元", code: "SourceSemanticUnit", plain: "书里的一条定义、定理、习题或证明；永远连着它的原文。" },
-  derived: { name: "派生（虚线）", code: "derived_from", plain: "这条内容单元是从哪份材料里切出来的。" },
-  relation: { name: "书内关系", code: "SourceUnitRelation", plain: "同一本书里“这段证明那条”“这条提示那题”这类关系，箭头表示方向。" },
-  concept: { name: "概念", code: "concept", plain: "大家都在讲的那个数学东西本身，不绑定哪本书的写法。" },
-  alignment: { name: "对齐线", code: "Alignment", plain: "把书里的一条内容连到共享对象上，并写清是什么关系、哪里对不上。线上写关系类型和它的白话。" },
-  declaration: {
-    name: "精确说法", code: "declaration",
-    plain: "把概念写成一句带前提、带下标范围的话。它由四部分组成：约束变量（binders，例如 $n : \\mathbb N$）、定义体或陈述（definiens / statement）、原文证据（evidence spans，指回书上的原句）和约定（conventions，例如从第 0 项起编）。",
-  },
-  theory: { name: "理论", code: "theory", plain: "共享对象的专题书架（home theory），用来说明这几个概念和定理大概是哪一块儿的；这里的概念、精确说法和题型都放在「线性递推数列」下面，以后也可以迁移。" },
-  dialect: { name: "约定卡", code: "DialectScope", plain: "一本书在某一节里的写法约定，比如下标从几开始、把什么叫什么。地图读得懂它，并用它解释两本书的差别。" },
-  problem: { name: "题型", code: "problem_schema", plain: "一族带参数的题。剪拼题是参数 $k \\ge 4$ 的一族，动画里的 8×8 是 $k = 6$ 那一张。" },
-  debt: { name: "一笔账", code: "Debt", plain: "还欠的一个证明或检查，挂在具体的线或对象上；只有你能确认它还清了。" },
-  trust: { name: "可信度", code: "TrustRecord", plain: "分几项记录（对齐、证明、整理……），不是一个分数；接受不会改变它。" },
-} satisfies Record<string, TypeNote>;
+const TYPE_NOTE_SPECS = {
+  material: { nameKey: "tutorial.type.material.name", code: "SourceArtifact", plainKey: "tutorial.type.material.plain" },
+  span: { nameKey: "tutorial.type.span.name", code: "SourceSpan", plainKey: "tutorial.type.span.plain" },
+  unit: { nameKey: "tutorial.type.unit.name", code: "SourceSemanticUnit", plainKey: "tutorial.type.unit.plain" },
+  derived: { nameKey: "tutorial.type.derived.name", code: "derived_from", plainKey: "tutorial.type.derived.plain" },
+  relation: { nameKey: "tutorial.type.relation.name", code: "SourceUnitRelation", plainKey: "tutorial.type.relation.plain" },
+  concept: { nameKey: "tutorial.type.concept.name", code: "concept", plainKey: "tutorial.type.concept.plain" },
+  alignment: { nameKey: "tutorial.type.alignment.name", code: "Alignment", plainKey: "tutorial.type.alignment.plain" },
+  declaration: { nameKey: "tutorial.type.declaration.name", code: "declaration", plainKey: "tutorial.type.declaration.plain" },
+  theory: { nameKey: "tutorial.type.theory.name", code: "theory", plainKey: "tutorial.type.theory.plain" },
+  dialect: { nameKey: "tutorial.type.dialect.name", code: "DialectScope", plainKey: "tutorial.type.dialect.plain" },
+  problem: { nameKey: "tutorial.type.problem.name", code: "problem_schema", plainKey: "tutorial.type.problem.plain" },
+  debt: { nameKey: "tutorial.type.debt.name", code: "Debt", plainKey: "tutorial.type.debt.plain" },
+  trust: { nameKey: "tutorial.type.trust.name", code: "TrustRecord", plainKey: "tutorial.type.trust.plain" },
+} as const satisfies Record<string, { nameKey: MessageKey; code: string; plainKey: MessageKey }>;
 
-const RELATION_MEANING: Record<string, string> = {
-  expresses: "书里这段话讲的就是这个共享对象。",
-  overlaps_with: "两边只有一部分重合；线上写清哪里对不上。",
-  specializes: "书里这条是共享对象的一个特例；线上写清参数怎么对应、缺了哪部分。",
-  definitionally_equivalent: "两边的定义展开后一模一样。",
-  logically_equivalent: "两边可以互相推出。",
+type TypeNoteKey = keyof typeof TYPE_NOTE_SPECS;
+
+/** 地图上的节点类型名（说明页、地图标注、图例共用；随当前语言动态解析）。 */
+export const TYPE_NOTES: Record<TypeNoteKey, TypeNote> = (() => {
+  const out = {} as Record<TypeNoteKey, TypeNote>;
+  for (const key of Object.keys(TYPE_NOTE_SPECS) as TypeNoteKey[]) {
+    const spec = TYPE_NOTE_SPECS[key];
+    Object.defineProperty(out, key, {
+      enumerable: true,
+      get: (): TypeNote => ({ name: t(spec.nameKey), code: spec.code, plain: t(spec.plainKey) }),
+    });
+  }
+  return out;
+})();
+
+const RELATION_MEANING_KEYS: Record<string, MessageKey> = {
+  expresses: "tutorial.rel.expresses",
+  overlaps_with: "tutorial.rel.overlaps_with",
+  specializes: "tutorial.rel.specializes",
+  definitionally_equivalent: "tutorial.rel.definitionally_equivalent",
+  logically_equivalent: "tutorial.rel.logically_equivalent",
 };
 
 /** 说明页里的对齐关系类型：类型代码 + 地图上的白话 + 一句解释。 */
-export const relationNote = (relation: string): TypeNote => ({
-  name: `对齐关系「${relationPlain(relation)}」`, code: relation,
-  plain: RELATION_MEANING[relation] ?? relationPlain(relation),
-});
+export const relationNote = (relation: string): TypeNote => {
+  const meaningKey = RELATION_MEANING_KEYS[relation];
+  return {
+    name: t("tutorial.rel.noteName", { plain: relationPlain(relation) }),
+    code: relation,
+    plain: meaningKey ? t(meaningKey) : relationPlain(relation),
+  };
+};
 
 function convention(projection: TutorialProjection, scope: string, key: string): string {
   const found = list(payloadOf(projection, scope).conventions).find((c) => c.key === key);
@@ -246,7 +262,7 @@ function lost(projection: TutorialProjection, alignment: string): { short: strin
 function shiftOf(projection: TutorialProjection, alignment: string): number {
   // 灯塔的第 n 条 ＝ 共享的第 n+1 条：编号牌右移的格数。
   const map = list(payloadOf(projection, alignment).parameter_map)[0];
-  const match = /第\s*n\s*\+\s*(\d+)\s*条/.exec(str(map?.map));
+  const match = /n\s*\+\s*(\d+)/.exec(str(map?.map));
   return match ? Number(match[1]) : 0;
 }
 
@@ -265,7 +281,7 @@ export function debtsAttachedTo(
     const obligation = typeof object.payload.obligation === "string" ? object.payload.obligation : "";
     const status = typeof object.payload.status === "string" ? object.payload.status : "";
     if (status && status !== "open") return [];
-    const colon = obligation.indexOf("：");
+    const colon = obligation.search(/[:\uFF1A]/);
     const shortLabel = (colon >= 0 ? obligation.slice(0, colon) : obligation).trim();
     return [{ key, obligation, status, shortLabel }];
   });
@@ -273,9 +289,10 @@ export function debtsAttachedTo(
 
 /** 接受面板上“这条线上的账”这一行，由挂在该对齐线上的未还清账推导，不写死笔数。 */
 export function debtAxisLine(debts: Array<{ shortLabel: string }>): string {
-  if (!debts.length) return "这条线上的账：没有还欠着的";
-  const detail = debts.map((debt) => debt.shortLabel).filter(Boolean).join("、");
-  return `这条线上的账：${debts.length} 笔还欠着${detail ? `（${detail}）` : ""}`;
+  if (!debts.length) return t("tutorial.debtAxis.none");
+  const listText = debts.map((debt) => debt.shortLabel).filter(Boolean).join(t("review.sep.list"));
+  const detail = listText ? t("semantic.feedback.detailParen", { detail: listText }) : "";
+  return t("tutorial.debtAxis.open", { count: debts.length, detail });
 }
 
 function localOf(projection: TutorialProjection, id: string): string | undefined {
@@ -326,184 +343,228 @@ export function buildTutorialShots(projection: TutorialProjection): TutorialShot
     "jia.r.lem_proof", "jia.r.thm_proof", "jia.r.thm_cites_lem", "jia.r.rem_explains", "yi.r.hint", "yi.r.hint_cites_thm",
   ];
 
+  const provReal = t("tutorial.prov.real");
+  const provDerived = t("tutorial.prov.derived");
+  const provDemo = t("tutorial.prov.demo");
+
   return [
     {
-      id: "intro", title: "两本书", seconds: 8, provenance: ["真实"],
+      id: "intro", title: t("tutorial.ep1.s1.title"), seconds: 8, provenance: [provReal],
       reveal: ["artifact:jia", "artifact:yi", "e.fib"], focus: [],
-      caption: "两本书讲的是不是同一个东西？",
-      narration: "假设现在数学地图上有两本数学书：一本从 F₀ 等于 0 开始，一本从 F₁ 等于 1 开始。它们讲的是不是同一个东西？我们在地图上看一看。",
-      card: { title: "地图上的两本书", lines: [
-        `概念节点：${stripTypePrefix(label("e.fib"))}——两本书都在讲它，所以它是两本书共享的节点`,
-        `两本书：《星港数列讲义》（\`${jiaFile}\`）和《灯塔组合数学初步》（\`${yiFile}\`）`,
+      caption: t("tutorial.ep1.s1.caption"),
+      narration: t("tutorial.ep1.s1.narration"),
+      card: { title: t("tutorial.ep1.s1.cardTitle"), lines: [
+        t("tutorial.ep1.s1.line1", { name: stripTypePrefix(label("e.fib")) }),
+        t("tutorial.ep1.s1.line2", { jiaFile, yiFile }),
       ] },
       types: [TYPE_NOTES.material, TYPE_NOTES.concept],
     },
     {
-      id: "spans", title: "两段原文", seconds: 10, provenance: ["真实"],
+      id: "spans", title: t("tutorial.ep1.s2.title"), seconds: 10, provenance: [provReal],
       reveal: [], focus: ["artifact:jia", "artifact:yi"],
-      caption: "原文片段：书上这一段",
-      narration: "左边是《星港数列讲义》，右边是《灯塔组合数学初步》。地图记下的第一件事，永远是“书上这一段在哪儿”。",
-      card: { title: "两本书里的定义", lines: [] },
+      caption: t("tutorial.ep1.s2.caption"),
+      narration: t("tutorial.ep1.s2.narration"),
+      card: { title: t("tutorial.ep1.s2.cardTitle"), lines: [] },
       types: [TYPE_NOTES.span],
       extra: { kind: "materials", items: [
-        { file: jiaFile, book: "《星港数列讲义》", markdown: quote("jia.s.def") },
-        { file: yiFile, book: "《灯塔组合数学初步》", markdown: quote("yi.s.def") },
+        { file: jiaFile, book: t("tutorial.ep1.bookJia"), markdown: quote("jia.s.def") },
+        { file: yiFile, book: t("tutorial.ep1.bookYi"), markdown: quote("yi.s.def") },
       ] },
     },
     {
-      id: "units", title: "内容单元", seconds: 10, provenance: ["真实", "派生"],
+      id: "units", title: t("tutorial.ep1.s3.title"), seconds: 10, provenance: [provReal, provDerived],
       reveal: [...sources, "derived:jia", "derived:yi"], focus: ["jia.u.def", "yi.u.def", "artifact:jia", "artifact:yi"],
-      caption: "内容单元：书里的一条定义、定理或习题",
-      narration: "每段话变成一个内容单元：一条定义、一条定理、一道习题。两条虚线标出两条定义各自来自哪本书。",
-      card: { title: "内容单元", lines: [
+      caption: t("tutorial.ep1.s3.caption"),
+      narration: t("tutorial.ep1.s3.narration"),
+      card: { title: t("tutorial.ep1.s3.cardTitle"), lines: [
         `${jiaFile} ⇢ ${label("jia.u.def")}`,
         `${yiFile} ⇢ ${label("yi.u.def")}`,
-        `其他内容单元：${label("jia.u.thm")}、${label("yi.u.ex")}……`,
+        t("tutorial.ep1.s3.otherUnits", { thm: label("jia.u.thm"), ex: label("yi.u.ex") }),
       ] },
       types: [TYPE_NOTES.unit, TYPE_NOTES.derived, TYPE_NOTES.relation],
     },
     {
-      id: "same-concept", title: "指向同一个概念", seconds: 12, provenance: ["真实", "派生"],
+      id: "same-concept", title: t("tutorial.ep1.s4.title"), seconds: 12, provenance: [provReal, provDerived],
       reveal: ["a.jia.def.fib", "a.yi.def.fib"], focus: ["e.fib", "jia.u.def", "yi.u.def"],
-      caption: `对齐线：${relationOf("a.yi.def.fib")} · ${relationPlain(relationOf("a.yi.def.fib"))}`,
-      narration: "一本叫它 Fibonacci 数列，一本叫它兔子数列。名字不同，讲的是同一个概念。读灯塔时，地图会告诉你：这个概念在星港里已经见过。",
-      card: { title: "对齐线", lines: [
-        `星港的定义 → ${stripTypePrefix(label("e.fib"))}：\`${relationOf("a.jia.def.fib")}\`（${label("a.jia.def.fib")}）`,
-        `灯塔的定义 → ${stripTypePrefix(label("e.fib"))}：\`${relationOf("a.yi.def.fib")}\`（${label("a.yi.def.fib")}）`,
+      caption: t("tutorial.ep1.s4.caption", {
+        rel: relationOf("a.yi.def.fib"),
+        plain: relationPlain(relationOf("a.yi.def.fib")),
+      }),
+      narration: t("tutorial.ep1.s4.narration"),
+      card: { title: t("tutorial.ep1.s4.cardTitle"), lines: [
+        t("tutorial.ep1.s4.lineJia", {
+          name: stripTypePrefix(label("e.fib")),
+          rel: relationOf("a.jia.def.fib"),
+          label: label("a.jia.def.fib"),
+        }),
+        t("tutorial.ep1.s4.lineYi", {
+          name: stripTypePrefix(label("e.fib")),
+          rel: relationOf("a.yi.def.fib"),
+          label: label("a.yi.def.fib"),
+        }),
       ] },
       types: [TYPE_NOTES.alignment, relationNote(relationOf("a.yi.def.fib"))],
       tags: [{
-        tag: seenFib?.label ?? "别的材料里见过",
-        text: "根据对齐线自动算出：灯塔的定义 2.4.1 连到的概念，在《星港数列讲义》里也连着。不用你手动标。",
+        tag: seenFib?.label ?? t("semantic.study.cat.seen_elsewhere"),
+        text: t("tutorial.ep1.s4.tagText"),
       }],
     },
     {
-      id: "declaration", title: "精确说法与理论", seconds: 12, provenance: ["真实"],
+      id: "declaration", title: t("tutorial.ep1.s5.title"), seconds: 12, provenance: [provReal],
       reveal: ["e.theory", "e.fib_def", "a.jia.def"], focus: ["e.fib_def", "e.theory", "jia.u.def"],
-      caption: "精确说法：把概念写成一句带前提的话",
-      narration: "再往下一层，是精确说法：带约束变量、定义体和原文证据的那一句。它放在“线性递推数列”这个理论书架上。地图用 mathlib 的统一写法作参照基线。",
+      caption: t("tutorial.ep1.s5.caption"),
+      narration: t("tutorial.ep1.s5.narration"),
       card: { title: label("e.fib_def"), lines: [
-        `约束变量：$${str(binder.name)} : ${str(binder.type) === "ℕ" ? "\\mathbb N" : str(binder.type)}$`,
-        `定义体：${definiens}`,
-        `原文证据：星港的定义 3.2.1（\`${relationOf("a.jia.def")}\`：${label("a.jia.def")}）`,
-        `所在理论：${stripTypePrefix(label("e.theory"))}`,
-        `参照基线：[mathlib](${MATHLIB_WIKI_URL}) \`${str(baseline.decl)}\``,
-        `前提：「精确说法」采用的是从 [mathlib](${MATHLIB_WIKI_URL}) 提取的统一约定，作为参照基线；这不代表哪本书更正统。`,
+        t("tutorial.ep1.s5.lineBinders", {
+          name: str(binder.name),
+          type: str(binder.type) === "ℕ" ? "\\mathbb N" : str(binder.type),
+        }),
+        t("tutorial.ep1.s5.lineDefiniens", { text: definiens }),
+        t("tutorial.ep1.s5.lineEvidence", { rel: relationOf("a.jia.def"), label: label("a.jia.def") }),
+        t("tutorial.ep1.s5.lineTheory", { theory: stripTypePrefix(label("e.theory")) }),
+        t("tutorial.ep1.s5.lineBaseline", { url: MATHLIB_WIKI_URL, decl: str(baseline.decl) }),
+        t("tutorial.ep1.s5.linePremise", { url: MATHLIB_WIKI_URL }),
       ] },
       types: [TYPE_NOTES.declaration, TYPE_NOTES.theory],
     },
     {
-      id: "index-zero", title: "但不是同一句话：第 0 项", seconds: 12, provenance: ["真实", "派生"],
+      id: "index-zero", title: t("tutorial.ep1.s6.title"), seconds: 12, provenance: [provReal, provDerived],
       reveal: ["a.yi.def", "ds.jia", "ds.yi"], focus: ["e.fib_def", "yi.u.def", "ds.yi"],
-      caption: `部分重合：$f_k = F_k$，但灯塔没有第 0 项`,
-      narration: "从第 1 项起，两本书每一项都一样，列对列。差别只有一格：灯塔不用第 0 项。这条约定写在灯塔的约定卡上，地图读得懂它。",
-      card: { title: "灯塔的定义 → 精确说法", lines: [
-        `\`${relationOf("a.yi.def")}\`：${label("a.yi.def")}`,
-        `灯塔的约定卡：${convention(projection, "ds.yi", "sequence_index_origin")}；${convention(projection, "ds.yi", "terminology")}`,
+      caption: t("tutorial.ep1.s6.caption"),
+      narration: t("tutorial.ep1.s6.narration"),
+      card: { title: t("tutorial.ep1.s6.cardTitle"), lines: [
+        t("review.colonPair", { label: `\`${relationOf("a.yi.def")}\``, value: label("a.yi.def") }),
+        t("tutorial.ep1.s6.lineScope", {
+          origin: convention(projection, "ds.yi", "sequence_index_origin"),
+          term: convention(projection, "ds.yi", "terminology"),
+        }),
       ] },
       types: [TYPE_NOTES.dialect, relationNote(relationOf("a.yi.def"))],
-      tags: [{ tag: "新约定", text: "灯塔约定卡上的这两条写法约定，在别的材料里没有。读灯塔时，学习视图把它们标成「新约定」，提醒你换了写法。" }],
+      tags: [{ tag: t("semantic.study.newConv"), text: t("tutorial.ep1.s6.tagText") }],
       extra: {
         kind: "sequence", ks: [0, 1, 2, 3, 4, 5, 6],
         rows: [
-          { label: "星港 F_k", cells: [0, 1, 2, 3, 4, 5, 6].map(fib) },
-          { label: "灯塔 f_k", cells: [0, 1, 2, 3, 4, 5, 6].map((k) => (k === 0 ? null : fib(k))) },
+          { label: t("tutorial.ep1.s6.rowJia"), cells: [0, 1, 2, 3, 4, 5, 6].map(fib) },
+          { label: t("tutorial.ep1.s6.rowYi"), cells: [0, 1, 2, 3, 4, 5, 6].map((k) => (k === 0 ? null : fib(k))) },
         ],
-        note: `从 k = 1 起每一列都相同；灯塔的 k = 0 是空格（${yiDefLost.short}）`,
+        note: t("tutorial.ep1.s6.seqNote", { lost: yiDefLost.short }),
       },
     },
     {
-      id: "cassini", title: "Cassini：是第几条对第几条", seconds: 18, provenance: ["真实", "派生"],
+      id: "cassini", title: t("tutorial.ep1.s7.title"), seconds: 18, provenance: [provReal, provDerived],
       reveal: ["e.cassini", "a.jia.thm", "a.yi.thm"], focus: ["jia.u.thm", "yi.u.thm", "jia.u.rem", "e.cassini"],
       caption: `\`${relationOf("a.yi.thm")}\` · ${label("a.yi.thm")}`,
-      narration: "Cassini 恒等式在两本书里长得不一样。但数列一项都没动，动的是恒等式的编号 n：灯塔的第 1 条，就是共享的第 2 条；灯塔的第 2 条，就是共享的第 3 条。所以右边的符号也跟着变。灯塔只少了共享的第 1 条，而那一条恰好要用到第 0 项。所以灯塔写的是一个特例。",
+      narration: t("tutorial.ep1.s7.narration"),
       card: { title: label("e.cassini"), lines: [
-        `星港 → \`${relationOf("a.jia.thm")}\`（${label("a.jia.thm")}）`,
-        `灯塔 → \`${relationOf("a.yi.thm")}\`（${label("a.yi.thm")}）`,
-        `对不上的部分：${yiThmLost.short}`,
+        t("tutorial.ep1.s7.lineJia", { rel: relationOf("a.jia.thm"), label: label("a.jia.thm") }),
+        t("tutorial.ep1.s7.lineYi", { rel: relationOf("a.yi.thm"), label: label("a.yi.thm") }),
+        t("tutorial.ep1.s7.lineLost", { lost: yiThmLost.short }),
       ] },
       types: [relationNote(relationOf("a.yi.thm"))],
       extra: {
         kind: "numbering",
         formulas: [
-          { book: "星港", range: "从第 0 项起编，$n \\ge 1$", tex: "F_{n+1}F_{n-1} - F_n^2 = (-1)^n" },
-          { book: "灯塔", range: "从第 1 项起编，$n \\ge 1$", tex: "f_n f_{n+2} - f_{n+1}^2 = (-1)^{n+1}" },
+          { book: t("tutorial.ep1.bookJiaShort"), range: t("tutorial.ep1.s7.rangeJia"), tex: "F_{n+1}F_{n-1} - F_n^2 = (-1)^n" },
+          { book: t("tutorial.ep1.bookYiShort"), range: t("tutorial.ep1.s7.rangeYi"), tex: "f_n f_{n+2} - f_{n+1}^2 = (-1)^{n+1}" },
         ],
         explain: [
-          "两本书的数列逐项相同：$f_k = F_k$。",
-          "不同的只是恒等式里的编号 n：灯塔的第 n 条对应星港的第 n+1 条。把星港式子里的 n 换成 n+1，就得到 $F_{n+2}F_n - F_{n+1}^2 = (-1)^{n+1}$，正是灯塔的写法。",
-          "所以右边的符号从 $(-1)^n$ 变成了 $(-1)^{n+1}$。",
+          t("tutorial.ep1.s7.explain1"),
+          t("tutorial.ep1.s7.explain2"),
+          t("tutorial.ep1.s7.explain3"),
         ],
-        sequenceNote: "数列没有动：f_k = F_k", shift,
-        shared: [1, 2, 3, 4].map((n) => ({ n, text: `共享第 ${n} 条 = ${cassiniShared(n)}` })),
-        yi: [1, 2, 3].map((n) => ({ n, text: `灯塔第 ${n} 条 = ${cassiniYi(n)}`, matches: n + shift })),
-        missing: { n: 1, text: `共享第 1 条：$F_2F_0 - F_1^2 = ${cassiniShared(1)}$`, note: "灯塔写不出来：要用 F₀（就是星港的注 3.2.4）" },
+        sequenceNote: t("tutorial.ep1.s7.sequenceNote"), shift,
+        shared: [1, 2, 3, 4].map((n) => ({ n, text: t("tutorial.ep1.s7.sharedPlate", { n, value: cassiniShared(n) }) })),
+        yi: [1, 2, 3].map((n) => ({ n, text: t("tutorial.ep1.s7.yiPlate", { n, value: cassiniYi(n) }), matches: n + shift })),
+        missing: {
+          n: 1,
+          text: t("tutorial.ep1.s7.missingText", { value: cassiniShared(1) }),
+          note: t("tutorial.ep1.s7.missingNote"),
+        },
       },
     },
     {
-      id: "matrix", title: "矩阵也一样", seconds: 6, provenance: ["真实"],
+      id: "matrix", title: t("tutorial.ep1.s8.title"), seconds: 6, provenance: [provReal],
       reveal: ["e.qpow", "a.jia.lem", "a.yi.lem"], focus: ["e.qpow", "jia.u.lem", "yi.u.lem"],
-      caption: "矩阵公式：同样是第几条对第几条",
-      narration: "矩阵那条也一样：动的是第几条，不是数列。",
+      caption: t("tutorial.ep1.s8.caption"),
+      narration: t("tutorial.ep1.s8.narration"),
       card: { title: label("e.qpow"), lines: [
-        `星港 → \`${relationOf("a.jia.lem")}\`（${label("a.jia.lem")}）`,
-        `灯塔 → \`${relationOf("a.yi.lem")}\`（${label("a.yi.lem")}）`,
+        t("tutorial.ep1.s7.lineJia", { rel: relationOf("a.jia.lem"), label: label("a.jia.lem") }),
+        t("tutorial.ep1.s7.lineYi", { rel: relationOf("a.yi.lem"), label: label("a.yi.lem") }),
       ] },
       types: [],
     },
     {
-      id: "revision", title: "连错了怎么办：修订", seconds: 14, provenance: ["真实", "演示"],
+      id: "revision", title: t("tutorial.ep1.s9.title"), seconds: 14, provenance: [provReal, provDemo],
       reveal: [], focus: ["yi.u.def", "e.fib_def"],
-      caption: "对齐线可以修订：v1 → 反馈 → v2",
-      narration: "这条线一开始其实连错了。Agent 先把灯塔的定义写成“定义等价”。你点“反馈给 agent”，告诉它灯塔没有第 0 项；Agent 提交第二版，改成“部分重合”，并写清对不上的部分。两本书都保持原样，差别写在线上。",
-      card: { title: "灯塔的定义 → 精确说法", lines: [] },
+      caption: t("tutorial.ep1.s9.caption"),
+      narration: t("tutorial.ep1.s9.narration"),
+      card: { title: t("tutorial.ep1.s6.cardTitle"), lines: [] },
       types: [relationNote(v1Relation || "definitionally_equivalent")],
       extra: {
         kind: "revision",
-        v1: { relation: v1Relation, plain: relationPlain(v1Relation), note: "Agent 的第一版：说两边定义展开后一样" },
+        v1: { relation: v1Relation, plain: relationPlain(v1Relation), note: t("tutorial.ep1.s9.v1Note") },
         feedback: str(revision?.entry.user_feedback),
-        v2: { relation: str(v2.relation), plain: relationPlain(str(v2.relation)), lost: yiDefLost.claim, note: `替换第一版（${label("a.yi.def")}）` },
+        v2: {
+          relation: str(v2.relation),
+          plain: relationPlain(str(v2.relation)),
+          lost: yiDefLost.claim,
+          note: t("tutorial.ep1.s9.v2Note", { label: label("a.yi.def") }),
+        },
         why: str(revision?.diff.why),
       },
     },
     {
-      id: "plain-labels", title: "一眼看全：类型和白话", seconds: 12, provenance: ["真实"],
+      id: "plain-labels", title: t("tutorial.ep1.s10.title"), seconds: 12, provenance: [provReal],
       reveal: ["e.puzzle", "a.yi.ex"], focus: ["e.puzzle", "yi.u.ex"],
-      caption: "每条线都写着关系类型和一句白话",
-      narration: "每条线上都写着关系类型和一句白话：说的就是它，部分重合，或者特例。灯塔的那道剪拼题，也认出来了：它是一个题型，一族带参数的题。",
-      card: { title: "线上的关系类型", lines: [
+      caption: t("tutorial.ep1.s10.caption"),
+      narration: t("tutorial.ep1.s10.narration"),
+      card: { title: t("tutorial.ep1.s10.cardTitle"), lines: [
         ...["expresses", "overlaps_with", "specializes"].map((r) => `\`${r}\` · ${relationPlain(r)}`),
-        `灯塔的习题 2.4.7 → ${stripTypePrefix(label("e.puzzle"))}：\`${relationOf("a.yi.ex")}\`（${label("a.yi.ex")}）`,
-        `题型的参数：$k \\ge 4$；动画里的那一张：$k = ${String(instance.k ?? 6)}$（${str(instance.label)}）`,
+        t("tutorial.ep1.s10.lineEx", {
+          name: stripTypePrefix(label("e.puzzle")),
+          rel: relationOf("a.yi.ex"),
+          label: label("a.yi.ex"),
+        }),
+        t("tutorial.ep1.s10.lineParam", { k: String(instance.k ?? 6), label: str(instance.label) }),
       ] },
       types: [TYPE_NOTES.problem],
     },
     {
-      id: "debts", title: "一笔账，挂在地图上", seconds: 10, provenance: ["真实"],
+      id: "debts", title: t("tutorial.ep1.s11.title"), seconds: 10, provenance: [provReal],
       reveal: debts, focus: debts,
-      caption: "一笔账：还欠一个证明或检查",
-      narration: "还没核对完的地方，不会被藏起来。它们是地图上的一笔笔账，挂在具体的线和对象上，写清楚欠什么、对谁有影响。",
-      card: { title: "一笔账", lines: [
-        ...debts.map((local) => `${str(payloadOf(projection, local).obligation)}（${debtStatusLabel(str(payloadOf(projection, local).status))}）`),
-        `第一笔：${str(firstDebt.quantifier)} · ${str(firstDebt.failure_note)}`,
+      caption: t("tutorial.ep1.s11.caption"),
+      narration: t("tutorial.ep1.s11.narration"),
+      card: { title: TYPE_NOTES.debt.name, lines: [
+        ...debts.map((local) => `${str(payloadOf(projection, local).obligation)}${t("semantic.feedback.detailParen", { detail: debtStatusLabel(str(payloadOf(projection, local).status)) })}`),
+        t("tutorial.ep1.s11.firstDebt", { quantifier: str(firstDebt.quantifier), note: str(firstDebt.failure_note) }),
       ] },
       types: [TYPE_NOTES.debt],
     },
     {
-      id: "accept", title: "接受 ≠ 证明", seconds: 10, provenance: ["演示", "真实"],
+      id: "accept", title: t("tutorial.ep1.s12.title"), seconds: 10, provenance: [provDemo, provReal],
       reveal: [], focus: ["yi.u.thm", "e.cassini", ...lineDebts.map((debt) => debt.key)],
-      caption: "接受只是认可这条对应",
-      narration: `最后，你在审核页点接受。接受只是认可这条对应，把它写进地图；可信度不会因此变成“已证明”，这条线上的${lineDebts.length === 1 ? "那一笔账" : ` ${lineDebts.length} 笔账`}也还挂着。`,
-      card: { title: "点「接受」以后", lines: [] },
+      caption: t("tutorial.ep1.s12.caption"),
+      narration: lineDebts.length === 1
+        ? t("tutorial.ep1.s12.narrationOne")
+        : t("tutorial.ep1.s12.narrationMany", { count: lineDebts.length }),
+      card: { title: t("tutorial.ep1.s12.cardTitle"), lines: [] },
       types: [TYPE_NOTES.trust],
       extra: {
         kind: "accept",
-        banner: "接受只是认可这条对应，不会把可信度变成“已证明”",
-        badge: trust.alignment === "candidate" ? "可信度：候选" : `可信度：${str(trust.alignment)}`,
-        button: "接受这条对齐",
+        banner: t("tutorial.ep1.s12.banner"),
+        badge: trust.alignment === "candidate"
+          ? t("tutorial.ep1.s12.badgeCandidate")
+          : t("tutorial.ep1.s12.badgeOther", { status: str(trust.alignment) }),
+        button: t("tutorial.ep1.s12.button"),
         axes: [
-          `对齐：${trust.alignment === "candidate" ? "候选" : str(trust.alignment)}`,
-          `证明：${trust.proof === "none" ? "还没有" : str(trust.proof)}`,
+          t("tutorial.ep1.s12.axisAlign", {
+            value: trust.alignment === "candidate"
+              ? t("semantic.alignStatus.retrieved_candidate")
+              : str(trust.alignment),
+          }),
+          t("tutorial.ep1.s12.axisProof", {
+            value: trust.proof === "none" ? t("tutorial.ep1.s12.proofNone") : str(trust.proof),
+          }),
           debtAxisLine(lineDebts),
         ],
       },
@@ -522,26 +583,28 @@ export function buildTutorialShots(projection: TutorialProjection): TutorialShot
           title: unit.unit_title,
           label: unit.label,
           detail: formatMergedUnitDetail(unit, stripTypePrefix),
-          note: hint ? `含「${stripTypePrefix(label(hint))}」` : undefined,
+          note: hint ? t("tutorial.ep1.s13.unitHintNote", { hint: stripTypePrefix(label(hint)) }) : undefined,
           focus,
         };
       });
-      const seenUnits = recapUnits.filter((unit) => unit.label === "别的材料里见过").flatMap((unit) => unit.focus.filter((local) => local.startsWith("yi.u.")));
-      const freshUnits = recapUnits.filter((unit) => unit.label === "新的").flatMap((unit) => unit.focus.filter((local) => local.startsWith("yi.u.")));
+      const seenLabels = new Set([LOCALES["zh-CN"]["semantic.study.cat.seen_elsewhere"], LOCALES.en["semantic.study.cat.seen_elsewhere"]]);
+      const freshLabels = new Set([LOCALES["zh-CN"]["semantic.study.cat.fresh"], LOCALES.en["semantic.study.cat.fresh"]]);
+      const seenUnits = recapUnits.filter((unit) => seenLabels.has(unit.label)).flatMap((unit) => unit.focus.filter((local) => local.startsWith("yi.u.")));
+      const freshUnits = recapUnits.filter((unit) => freshLabels.has(unit.label)).flatMap((unit) => unit.focus.filter((local) => local.startsWith("yi.u.")));
       const sharedAndAlignments = recapUnits.flatMap((unit) => unit.focus.filter((local) => !local.startsWith("yi.u.")));
       const conventionLocals = [...new Set((yiMaterial?.new_conventions ?? []).map((c) => localOf(projection, c.scope_id)).filter((local): local is string => Boolean(local)))];
       const debtLocals = (yiMaterial?.open_debts ?? []).map((debt) => localOf(projection, debt.debt_id)).filter((local): local is string => Boolean(local));
       return {
-        id: "recap", title: "回顾：读灯塔时", seconds: 10, provenance: ["派生"] as const,
+        id: "recap", title: t("tutorial.ep1.s13.title"), seconds: 10, provenance: [provDerived],
         reveal: [] as string[],
         focus: ["yi.u.def", "yi.u.lem", "yi.u.thm", "yi.u.ex", "yi.u.hint"],
         seen: seenUnits,
         fresh: freshUnits,
         accent: [...new Set([...sharedAndAlignments, ...conventionLocals, ...debtLocals])],
-        legendNote: "绿框＝别的材料里见过　黄框＝新的",
-        caption: "回顾：地图告诉你哪些见过、哪些是新的",
-        narration: "回顾一下：以后读灯塔，地图告诉你哪些在别的材料里见过、只差在哪儿，哪些才是新的，有哪些新约定，以及还有哪几笔账没还。",
-        card: { title: "读《灯塔组合数学初步》时", lines: [] as string[] },
+        legendNote: t("tutorial.ep1.s13.legendNote"),
+        caption: t("tutorial.ep1.s13.caption"),
+        narration: t("tutorial.ep1.s13.narration"),
+        card: { title: t("tutorial.ep1.s13.cardTitle"), lines: [] as string[] },
         types: [],
         extra: {
           kind: "learning" as const,
