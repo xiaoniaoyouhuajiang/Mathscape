@@ -1,0 +1,222 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 920" width="1600" height="920" role="img" aria-label="Mathscape Architecture and Epistemic Loop: Immutable Sources, Agent Exploration, Human Review Gate, Traceable EMIR Landscape">
+  <title>Architecture &amp; Epistemic Boundary (en / parchment)</title>
+  <defs>
+    <radialGradient id="diag-bg" cx="50%" cy="22%" r="78%">
+      <stop offset="0%" stop-color="#efece3"/>
+      <stop offset="100%" stop-color="#f7f5ef"/>
+    </radialGradient>
+    <pattern id="diag-grid" width="36" height="36" patternUnits="userSpaceOnUse">
+      <circle cx="18" cy="18" r="1.05" fill="#26538d" opacity="0.13"/>
+    </pattern>
+    <marker id="arrow-fwd" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <path d="M1,1.5 L10.5,6 L1,10.5 L3.2,6 Z" fill="#26538d"/>
+    </marker>
+    <marker id="arrow-gold" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <path d="M1,1.5 L10.5,6 L1,10.5 L3.2,6 Z" fill="#b5791f"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto">
+      <path d="M1,1.5 L10.5,6 L1,10.5 L3.2,6 Z" fill="#266d53"/>
+    </marker>
+    <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="114%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#1a2433" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect width="1600" height="920" rx="20" fill="url(#diag-bg)"/>
+  <rect width="1600" height="920" rx="20" fill="url(#diag-grid)"/>
+  <rect x="1" y="1" width="1598" height="918" rx="19" fill="none" stroke="#d8d1c2" stroke-width="1.5"/>
+  <g id="header">
+  <g transform="translate(42 6) scale(0.19)">
+    <g fill="none" stroke="#26538d" stroke-width="8" stroke-linecap="round" opacity="0.88">
+      <path d="M103.61 270.72 L178.88 207.08"/>
+      <path d="M178.88 207.08 L220.58 322.8"/>
+      <path d="M220.58 322.8 L287.92 309.54"/>
+      <path d="M287.92 309.54 L330.64 209.07"/>
+      <path d="M330.64 209.07 L378.06 261.59"/>
+      <path d="M378.06 261.59 L419.28 296.97"/>
+    </g>
+      <circle cx="103.61" cy="270.72" r="10" fill="#26538d"/>
+      <circle cx="178.88" cy="207.08" r="16" fill="#b5791f"/>
+      <circle cx="220.58" cy="322.8" r="10" fill="#26538d"/>
+      <circle cx="287.92" cy="309.54" r="10" fill="#26538d"/>
+      <circle cx="330.64" cy="209.07" r="10" fill="#26538d"/>
+      <circle cx="378.06" cy="261.59" r="10" fill="#26538d"/>
+      <circle cx="419.28" cy="296.97" r="10" fill="#26538d"/>
+  </g>
+    <g transform="translate(132, 41) scale(0.20)">
+      <g id="wordmark" fill="#1a2433" fill-rule="evenodd">
+    <path id="M" d="M0 4 H29 L60 80 L90 4 H114 V8 C104 9 103 10 103 18 V89 C103 98 104 99 114 100 V104 H77 V100 C88 99 89 98 89 89 V21 L56 105 H53 L18 21 V84 C18 97 20 99 31 100 V104 H0 V100 C10 99 12 97 12 84 V20 C12 11 10 9 0 8 Z" />
+    <path id="a1" transform="translate(123)" d="M42 95 C34 103 27 106 18 106 C7 106 0 99 0 89 C0 73 16 68 41 61 V55 C41 43 37 37 27 37 C20 37 15 40 15 45 C15 47 16 49 16 51 A7 7 0 0 1 2 51 C2 41 14 32 29 32 C47 32 54 40 54 56 V89 C54 98 58 99 64 94 L66 97 C62 103 57 106 52 106 C46 106 43 102 42 95 Z M41 66 C21 72 14 77 14 87 C14 95 18 99 25 99 C30 99 36 95 41 90 Z" />
+    <path id="t" transform="translate(193)" d="M0 37 C10 34 17 23 19 13 H23 V34 H43 V40 H23 V83 C23 94 26 98 32 98 C36 98 40 95 43 92 L46 95 C41 102 35 106 27 106 C15 106 10 99 10 85 V40 H0 Z" />
+    <path id="h" transform="translate(246)" d="M0 5 L21 0 H23 V45 C30 37 38 32 48 32 C62 32 68 41 68 56 V90 C68 98 69 99 77 100 V104 H46 V100 C54 99 55 98 55 90 V58 C55 46 51 40 42 40 C35 40 29 44 23 51 V90 C23 98 24 99 32 100 V104 H0 V100 C9 99 10 98 10 90 V19 C10 10 9 9 0 9 Z" />
+    <path id="s" transform="translate(331)" d="M46 33 L48 54 H44 C41 43 35 37 25 37 C17 37 12 41 12 48 C12 55 17 58 30 63 C45 69 52 74 52 85 C52 98 41 106 27 106 C16 106 11 102 7 102 Q5 102 4 105 H1 L0 82 H4 C7 95 15 101 27 101 C35 101 41 97 41 89 C41 82 36 79 22 73 C8 67 2 62 2 52 C2 40 12 32 25 32 C33 32 38 35 40 35 Q42 35 43 33 Z" />
+    <path id="c" transform="translate(393)" d="M60 86 C54 99 44 106 30 106 C12 106 0 91 0 71 C0 49 14 32 35 32 C48 32 58 40 58 49 A7 7 0 0 1 44 49 C43 41 40 37 32 37 C20 37 13 49 13 65 C13 85 22 97 36 97 C45 97 51 92 57 84 Z" />
+    <path id="a2" transform="translate(462)" d="M42 95 C34 103 27 106 18 106 C7 106 0 99 0 89 C0 73 16 68 41 61 V55 C41 43 37 37 27 37 C20 37 15 40 15 45 C15 47 16 49 16 51 A7 7 0 0 1 2 51 C2 41 14 32 29 32 C47 32 54 40 54 56 V89 C54 98 58 99 64 94 L66 97 C62 103 57 106 52 106 C46 106 43 102 42 95 Z M41 66 C21 72 14 77 14 87 C14 95 18 99 25 99 C30 99 36 95 41 90 Z" />
+    <path id="p" transform="translate(534)" d="M0 38 L20 32 H22 V44 C30 36 37 32 46 32 C62 32 74 46 74 66 C74 90 59 106 39 106 Q29 106 23 102 V119 C23 128 25 129 36 130 V134 H0 V130 C9 129 10 128 10 119 V52 C10 43 9 42 0 42 Z M23 50 V88 C23 96 30 101 39 101 C52 101 60 90 60 70 C60 50 52 40 40 40 C34 40 28 44 23 50 Z" />
+    <path id="e" transform="translate(617)" d="M13 63 V65 C13 85 22 97 36 97 C46 97 53 91 59 83 L62 85 C56 99 45 106 31 106 C12 106 0 91 0 70 C0 48 14 32 33 32 C51 32 61 44 61 63 Z M13 58 H47 C47 45 42 37 32 37 C22 37 15 45 13 58 Z" />
+  </g>
+
+    </g>
+    <line x1="286" y1="42" x2="286" y2="68" stroke="#b5791f" stroke-width="2"/>
+    <text x="306" y="61" font-family="'Songti SC', 'Georgia', serif" font-size="25" font-weight="700" fill="#1a2433">Architecture &amp; Epistemic Boundary</text>
+    <text x="1536" y="59" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="13" letter-spacing="1.2" fill="#b5791f">ARCHITECTURE · EPISTEMIC LOOP</text>
+    <text x="64" y="106" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="17" fill="#4b5a6e">Sources stay immutable · AI explores &amp; proposes · Humans review before commit · Acceptance ≠ formal proof</text>
+    <line x1="64" y1="126" x2="1536" y2="126" stroke="#d8d1c2" stroke-width="1.2"/>
+  </g>
+  <g id="column-0" filter="url(#card-shadow)">
+    <rect x="64" y="156" width="326" height="594" rx="16" fill="#fffdf8" stroke="#d8d1c2" stroke-width="1.3"/>
+    <path d="M80 157 H374" stroke="#26538d" stroke-width="4" stroke-linecap="round"/>
+    <text x="86" y="194" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="12" font-weight="600" letter-spacing="0.8" fill="#26538d">01 · SOURCE LAYER</text>
+    <text x="86" y="230" font-family="'Songti SC', 'Georgia', serif" font-size="18.8" font-weight="700" fill="#1a2433">Immutable Multi-Source Base</text>
+    <line x1="82" y1="250" x2="372" y2="250" stroke="#e4decb" stroke-width="1"/>
+      <g id="col-0-item-0">
+        <rect x="82" y="270" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="82" y="286" width="3.5" height="56" rx="1.75" fill="#26538d" opacity="0.85"/>
+        <text x="96" y="306" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">PDFs &amp; Page Navigation</text>
+        <text x="96" y="334" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Outline browse · Marker + errata overlay</text>
+      </g>
+      <g id="col-0-item-1">
+        <rect x="82" y="374" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="82" y="390" width="3.5" height="56" rx="1.75" fill="#26538d" opacity="0.85"/>
+        <text x="96" y="410" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Markdown &amp; Web Snapshots</text>
+        <text x="96" y="438" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Exact UTF-8 spans · preserves math source</text>
+      </g>
+      <g id="col-0-item-2">
+        <rect x="82" y="478" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="82" y="494" width="3.5" height="56" rx="1.75" fill="#26538d" opacity="0.85"/>
+        <text x="96" y="514" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Cross-Device Ink Canvas</text>
+        <text x="96" y="542" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Tablet HTTPS sync · dark &amp; infinite paper</text>
+      </g>
+      <g id="col-0-item-3">
+        <rect x="82" y="582" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="82" y="598" width="3.5" height="56" rx="1.75" fill="#26538d" opacity="0.85"/>
+        <text x="96" y="618" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Curated Material Shelf</text>
+        <text x="96" y="646" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Read-only mounts · approved ingest only</text>
+      </g>
+    <rect x="82" y="694" width="290" height="38" rx="9" fill="#e8eff8" stroke="#26538d" stroke-opacity="0.4" stroke-width="1"/>
+    <text x="227.0" y="718" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.2" font-weight="600" fill="#26538d">SHA-256 addressed · immutable originals</text>
+  </g>
+  <g id="column-1" filter="url(#card-shadow)">
+    <rect x="446" y="156" width="326" height="594" rx="16" fill="#fffdf8" stroke="#d8d1c2" stroke-width="1.3"/>
+    <path d="M462 157 H756" stroke="#26538d" stroke-width="4" stroke-linecap="round"/>
+    <text x="468" y="194" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="12" font-weight="600" letter-spacing="0.8" fill="#26538d">02 · AGENT EXPLORATION</text>
+    <text x="468" y="230" font-family="'Songti SC', 'Georgia', serif" font-size="18.8" font-weight="700" fill="#1a2433">Xiao-Pi &amp; Math Verification</text>
+    <line x1="464" y1="250" x2="754" y2="250" stroke="#e4decb" stroke-width="1"/>
+      <g id="col-1-item-0">
+        <rect x="464" y="270" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="464" y="286" width="3.5" height="56" rx="1.75" fill="#26538d" opacity="0.85"/>
+        <text x="478" y="306" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Multi-Harness + 27 Tools</text>
+        <text x="478" y="334" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Codex / OpenCode · sandboxed MCP tools</text>
+      </g>
+      <g id="col-1-item-1">
+        <rect x="464" y="374" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="464" y="390" width="3.5" height="56" rx="1.75" fill="#26538d" opacity="0.85"/>
+        <text x="478" y="410" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Active-Learning Dialogue</text>
+        <text x="478" y="438" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Streaming KaTeX · slash cmds · annotations</text>
+      </g>
+      <g id="col-1-item-2">
+        <rect x="464" y="478" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="464" y="494" width="3.5" height="56" rx="1.75" fill="#26538d" opacity="0.85"/>
+        <text x="478" y="514" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Interactive Math Tools</text>
+        <text x="478" y="542" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Sage probe · 3D Scene · Math Sketch</text>
+      </g>
+      <g id="col-1-item-3">
+        <rect x="464" y="582" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="464" y="598" width="3.5" height="56" rx="1.75" fill="#26538d" opacity="0.85"/>
+        <text x="478" y="618" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Lean / Loogle Integration</text>
+        <text x="478" y="646" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Isolated scratch check · formal receipts</text>
+      </g>
+    <rect x="464" y="694" width="290" height="38" rx="9" fill="#e8eff8" stroke="#26538d" stroke-opacity="0.4" stroke-width="1"/>
+    <text x="609.0" y="718" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.2" font-weight="600" fill="#26538d">Read-only workspace · staged writes only</text>
+  </g>
+  <g id="column-2" filter="url(#card-shadow)">
+    <rect x="828" y="156" width="326" height="594" rx="16" fill="#fcf8ed" stroke="#b5791f" stroke-width="2.2"/>
+    <path d="M844 157 H1138" stroke="#b5791f" stroke-width="4" stroke-linecap="round"/>
+    <text x="850" y="194" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="12" font-weight="600" letter-spacing="0.8" fill="#b5791f">03 · HUMAN EPISTEMIC GATE</text>
+    <text x="850" y="230" font-family="'Songti SC', 'Georgia', serif" font-size="18.8" font-weight="700" fill="#1a2433">Consensus &amp; Review Gate</text>
+    <line x1="846" y1="250" x2="1136" y2="250" stroke="#e4decb" stroke-width="1"/>
+      <g id="col-2-item-0">
+        <rect x="846" y="270" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="846" y="286" width="3.5" height="56" rx="1.75" fill="#b5791f" opacity="0.85"/>
+        <text x="860" y="306" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Working Claims Drafts</text>
+        <text x="860" y="334" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Learner states ideas; Pi critiques drafts</text>
+      </g>
+      <g id="col-2-item-1">
+        <rect x="846" y="374" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="846" y="390" width="3.5" height="56" rx="1.75" fill="#b5791f" opacity="0.85"/>
+        <text x="860" y="410" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Staged Change Sets</text>
+        <text x="860" y="438" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Map-linked split review · diffs &amp; debts</text>
+      </g>
+      <g id="col-2-item-2">
+        <rect x="846" y="478" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="846" y="494" width="3.5" height="56" rx="1.75" fill="#b5791f" opacity="0.85"/>
+        <text x="860" y="514" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Per-Item Source Review</text>
+        <text x="860" y="542" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Accept, amend (delta check), or reject</text>
+      </g>
+      <g id="col-2-item-3">
+        <rect x="846" y="582" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="846" y="598" width="3.5" height="56" rx="1.75" fill="#b5791f" opacity="0.85"/>
+        <text x="860" y="618" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Strict Epistemic Discipline</text>
+        <text x="860" y="646" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Logs study state · never raises Trust</text>
+      </g>
+    <rect x="846" y="694" width="290" height="38" rx="9" fill="#f7ebd4" stroke="#b5791f" stroke-opacity="0.4" stroke-width="1"/>
+    <text x="991.0" y="718" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.2" font-weight="600" fill="#b5791f">Human gate · Accepted ≠ Formally Proved</text>
+  </g>
+  <g id="column-3" filter="url(#card-shadow)">
+    <rect x="1210" y="156" width="326" height="594" rx="16" fill="#fffdf8" stroke="#d8d1c2" stroke-width="1.3"/>
+    <path d="M1226 157 H1520" stroke="#266d53" stroke-width="4" stroke-linecap="round"/>
+    <text x="1232" y="194" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="12" font-weight="600" letter-spacing="0.8" fill="#266d53">04 · EMIR LANDSCAPE</text>
+    <text x="1232" y="230" font-family="'Songti SC', 'Georgia', serif" font-size="18.8" font-weight="700" fill="#1a2433">Traceable EMIR Landscape</text>
+    <line x1="1228" y1="250" x2="1518" y2="250" stroke="#e4decb" stroke-width="1"/>
+      <g id="col-3-item-0">
+        <rect x="1228" y="270" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="1228" y="286" width="3.5" height="56" rx="1.75" fill="#266d53" opacity="0.85"/>
+        <text x="1242" y="306" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Source Graph &amp; Hyperedges</text>
+        <text x="1242" y="334" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">SourceSpan · Units · explicit evidence</text>
+      </g>
+      <g id="col-3-item-1">
+        <rect x="1228" y="374" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="1228" y="390" width="3.5" height="56" rx="1.75" fill="#266d53" opacity="0.85"/>
+        <text x="1242" y="410" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Cross-Book Semantics</text>
+        <text x="1242" y="438" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Shared concepts · alignments · debts</text>
+      </g>
+      <g id="col-3-item-2">
+        <rect x="1228" y="478" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="1228" y="494" width="3.5" height="56" rx="1.75" fill="#266d53" opacity="0.85"/>
+        <text x="1242" y="514" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Worknet (R / D / T / X)</text>
+        <text x="1242" y="542" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Representations · proofs · transports · X</text>
+      </g>
+      <g id="col-3-item-3">
+        <rect x="1228" y="582" width="290" height="88" rx="10" fill="#f7f4ec" stroke="#e4decb" stroke-width="1"/>
+        <rect x="1228" y="598" width="3.5" height="56" rx="1.75" fill="#266d53" opacity="0.85"/>
+        <text x="1242" y="618" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="14.5" font-weight="600" fill="#1a2433">Learner Study Assets</text>
+        <text x="1242" y="646" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.8" fill="#4b5a6e">Inquiries · routes · receipts · excerpts</text>
+      </g>
+    <rect x="1228" y="694" width="290" height="38" rx="9" fill="#e4f2ec" stroke="#266d53" stroke-opacity="0.4" stroke-width="1"/>
+    <text x="1373.0" y="718" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="11.2" font-weight="600" fill="#266d53">Lazy incremental graph · reversible history</text>
+  </g>
+  <g id="flow-arrow-0">
+    <line x1="396" y1="452" x2="438" y2="452" stroke="#26538d" stroke-width="2.6" marker-end="url(#arrow-fwd)"/>
+    <text x="417.0" y="424" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="10.6" font-weight="600" fill="#26538d">Read &amp;</text>
+    <text x="417.0" y="440" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="10.6" font-weight="600" fill="#26538d">Anchor</text>
+  </g>
+  <g id="flow-arrow-1">
+    <line x1="778" y1="452" x2="820" y2="452" stroke="#b5791f" stroke-width="2.6" marker-end="url(#arrow-gold)"/>
+    <text x="799.0" y="424" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="10.6" font-weight="600" fill="#b5791f">Stage</text>
+    <text x="799.0" y="440" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="10.6" font-weight="600" fill="#b5791f">Proposal</text>
+  </g>
+  <g id="flow-arrow-2">
+    <line x1="1160" y1="452" x2="1202" y2="452" stroke="#266d53" stroke-width="2.6" marker-end="url(#arrow-green)"/>
+    <text x="1181.0" y="424" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="10.6" font-weight="600" fill="#266d53">Human</text>
+    <text x="1181.0" y="440" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="10.6" font-weight="600" fill="#266d53">Accept</text>
+  </g>
+  <g id="provenance-return">
+    <path d="M 1373.0 756 L 1373.0 798 Q 1373.0 816 1355.0 816 L 245.0 816 Q 227.0 816 227.0 798 L 227.0 760" fill="none" stroke="#b5791f" stroke-width="2.4" stroke-dasharray="8 6" marker-end="url(#arrow-gold)"/>
+    <rect x="330" y="795" width="940" height="42" rx="21" fill="#f0ebe0" stroke="#b5791f" stroke-width="1.5"/>
+    <text x="800" y="821" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="13.8" font-weight="600" fill="#1a2433">End-to-End Provenance: Jump from any map node back to exact source bytes / PDF page, working claim, inquiry, or ink strokes</text>
+  </g>
+  <g id="footer">
+    <line x1="64" y1="868" x2="1536" y2="868" stroke="#d8d1c2" stroke-width="1"/>
+    <text x="64" y="896" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="12.5" fill="#4b5a6e">Local-first SQLite + SHA-256 Artifact Pool · Independent Trust Axes (provenance / parse / proof / alignment)</text>
+    <text x="1536" y="896" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="12.5" fill="#4b5a6e">Mathscape Architecture · Visual Spec v0.1</text>
+  </g>
+</svg>

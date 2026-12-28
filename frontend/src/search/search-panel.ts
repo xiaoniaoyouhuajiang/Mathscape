@@ -1,6 +1,7 @@
 import { eventBus } from "../core/events";
 import { errorMessage } from "../core/ipc";
-import { t } from "../i18n";
+import { LOCALE_CHANGED, t } from "../i18n";
+import { applyDomI18n } from "../i18n/dom";
 import { isMapTarget, type SearchHit, type SearchQuery, type SearchResponse } from "./api";
 import "./search.css";
 
@@ -40,13 +41,13 @@ export class WorkspaceSearchPanel {
     this.root.className = "workspace-search";
     this.root.hidden = true;
     this.root.innerHTML =
-      '<div class="workspace-search-box" role="dialog" aria-modal="true" aria-label="搜索工作区">' +
-      '<div class="workspace-search-head"><input id="workspace-search-input" class="workspace-search-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="workspace-search-results" autocomplete="off" spellcheck="false" placeholder="搜索手稿、材料、来源单元、理论、共享对象、命名快照…">' +
-      `<label class="workspace-search-trash workspace-search-shelf"><input id="workspace-search-shelf" type="checkbox" checked> ${t("search.includeShelf")}</label>` +
-      '<label class="workspace-search-trash"><input id="workspace-search-trash" type="checkbox"> 包含回收站</label></div>' +
+      `<div class="workspace-search-box" role="dialog" aria-modal="true" data-i18n-aria="search.dialogAria" aria-label="${t("search.dialogAria")}">` +
+      `<div class="workspace-search-head"><input id="workspace-search-input" class="workspace-search-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="workspace-search-results" autocomplete="off" spellcheck="false" data-i18n-placeholder="search.placeholder" placeholder="${t("search.placeholder")}">` +
+      `<label class="workspace-search-trash workspace-search-shelf"><input id="workspace-search-shelf" type="checkbox" checked> <span data-i18n="search.includeShelf">${t("search.includeShelf")}</span></label>` +
+      `<label class="workspace-search-trash"><input id="workspace-search-trash" type="checkbox"> <span data-i18n="search.includeTrash">${t("search.includeTrash")}</span></label></div>` +
       '<p id="workspace-search-status" class="workspace-search-status" role="status" aria-live="polite"></p>' +
-      '<div id="workspace-search-results" class="workspace-search-results" role="listbox" aria-label="搜索结果"></div>' +
-      '<p class="workspace-search-hint">↑↓ 选择 · Enter 打开 · Alt+Enter 在地图定位 · Esc 关闭</p></div>';
+      `<div id="workspace-search-results" class="workspace-search-results" role="listbox" data-i18n-aria="search.resultsAria" aria-label="${t("search.resultsAria")}"></div>` +
+      `<p class="workspace-search-hint" data-i18n="search.hint">${t("search.hint")}</p></div>`;
     this.input = this.root.querySelector<HTMLInputElement>("#workspace-search-input")!;
     this.shelf = this.root.querySelector<HTMLInputElement>("#workspace-search-shelf")!;
     this.trash = this.root.querySelector<HTMLInputElement>("#workspace-search-trash")!;
@@ -59,6 +60,7 @@ export class WorkspaceSearchPanel {
     // Clicking the backdrop (not the box) closes.
     this.root.addEventListener("pointerdown", event => { if (event.target === this.root) this.close(); });
     document.body.append(this.root);
+    window.addEventListener(LOCALE_CHANGED, () => this.refresh());
   }
 
   isOpen(): boolean { return !this.root.hidden; }
@@ -86,7 +88,11 @@ export class WorkspaceSearchPanel {
 
   /** Re-runs the open query, e.g. after the display language changed. */
   refresh(): void {
-    if (this.isOpen() && this.input.value.trim()) this.schedule(0);
+    applyDomI18n(this.root);
+    if (this.isOpen()) {
+      if (this.input.value.trim()) this.schedule(0);
+      else this.render(undefined);
+    }
   }
 
   toggle(): void { if (this.isOpen()) this.close(); else this.open(); }
@@ -103,7 +109,7 @@ export class WorkspaceSearchPanel {
 
   private async run(request: number, text: string): Promise<void> {
     // Only show "searching" when the answer is slow; keep old results meanwhile.
-    const slow = setTimeout(() => { if (request === this.request) this.status("正在搜索…"); }, 150);
+    const slow = setTimeout(() => { if (request === this.request) this.status(t("search.searching")); }, 150);
     try {
       const response = await this.options.search({
         text,
@@ -122,7 +128,7 @@ export class WorkspaceSearchPanel {
       this.pendingAction = undefined;
       this.hits = []; this.active = -1;
       this.results.replaceChildren();
-      this.status("搜索失败：" + errorMessage(error), true);
+      this.status(t("search.failed", { reason: errorMessage(error) }), true);
     } finally {
       clearTimeout(slow);
     }
@@ -138,18 +144,18 @@ export class WorkspaceSearchPanel {
     this.hits = [];
     this.active = -1;
     if (!response) {
-      this.status("输入名称查找：手稿标题、材料文件名、来源单元、理论与共享对象、命名快照。");
+      this.status(t("search.emptyPrompt"));
       this.input.setAttribute("aria-expanded", "false");
       this.input.removeAttribute("aria-activedescendant");
       return;
     }
     if (!response.total) {
-      this.status(`没有找到“${response.query.trim()}”。` + (this.trash.checked ? "" : "可勾选“包含回收站”。"));
+      this.status(t("search.noResults", { query: response.query.trim() }) + (this.trash.checked ? "" : t("search.noResultsTrashHint")));
       this.input.setAttribute("aria-expanded", "false");
       this.input.removeAttribute("aria-activedescendant");
       return;
     }
-    this.status(`共 ${response.total} 个结果`);
+    this.status(t("search.totalResults", { count: response.total }));
     for (const group of response.groups) {
       const section = document.createElement("div");
       section.className = "workspace-search-group";
@@ -158,7 +164,9 @@ export class WorkspaceSearchPanel {
       const heading = document.createElement("div");
       heading.className = "workspace-search-group-title";
       heading.id = `workspace-search-group-${group.kind}`;
-      heading.textContent = group.total > group.hits.length ? `${group.label} · 前 ${group.hits.length} / ${group.total}` : `${group.label} · ${group.total}`;
+      heading.textContent = group.total > group.hits.length
+        ? t("search.groupTop", { label: group.label, shown: group.hits.length, total: group.total })
+        : t("search.groupAll", { label: group.label, total: group.total });
       section.setAttribute("aria-labelledby", heading.id);
       section.append(heading);
       for (const hit of group.hits) section.append(this.option(hit, this.hits.push(hit) - 1));
@@ -193,7 +201,7 @@ export class WorkspaceSearchPanel {
     title.append(hit.title.slice(cursor));
     const subtitle = document.createElement("span");
     subtitle.className = "workspace-search-subtitle";
-    subtitle.textContent = [hit.subtitle, hit.matched_alias ? `匹配：${hit.matched_alias}` : null].filter(Boolean).join(" · ");
+    subtitle.textContent = [hit.subtitle, hit.matched_alias ? t("search.matchedAlias", { alias: hit.matched_alias }) : null].filter(Boolean).join(" · ");
     text.append(title, subtitle);
     row.append(text);
     if (isMapTarget(hit.target)) {
@@ -201,8 +209,8 @@ export class WorkspaceSearchPanel {
       locate.type = "button";
       locate.tabIndex = -1;
       locate.className = "workspace-search-locate";
-      locate.textContent = "定位";
-      locate.title = "在地图中定位（Alt+Enter）";
+      locate.textContent = t("search.locateBtn");
+      locate.title = t("search.locateTitle");
       locate.addEventListener("click", event => { event.stopPropagation(); this.activate(index, "locate"); });
       row.append(locate);
     }

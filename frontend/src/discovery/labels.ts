@@ -1,38 +1,42 @@
 import { shortStableId } from "../core/stable-id";
+import { t, type MessageKey } from "../i18n";
 import type { ReviewStatus, WorkflowStatus } from "./types";
 
-const lookup = (table: Record<string, string>) => (value: string): string => table[value] ?? value;
+const lookup = (table: Record<string, MessageKey>) => (value: string): string => {
+  const key = table[value];
+  return key ? t(key) : value;
+};
 
 export const discoveryRunStatusLabel: (status: ReviewStatus | string) => string = lookup({
-  processing: "处理中",
-  reviewable: "待审核",
-  accepted: "已接受，尚未登记",
-  withdrawn: "登记已撤回",
-  registered: "已登记",
-  discarded: "已放弃",
-  diagnostic: "需查看诊断",
-  terminal: "已结束",
+  processing: "discovery.status.processing",
+  reviewable: "discovery.status.reviewable",
+  accepted: "discovery.status.accepted",
+  withdrawn: "discovery.status.withdrawn",
+  registered: "discovery.status.registered",
+  discarded: "discovery.status.discarded",
+  diagnostic: "discovery.status.diagnostic",
+  terminal: "discovery.status.terminal",
 });
 
 export const discoveryWorkflowStatusLabel: (status: WorkflowStatus | string) => string = lookup({
-  running: "运行中",
-  awaiting_patch_review: "等待 Markdown 修订审核",
-  completed: "完成",
-  partial: "部分完成",
-  needs_attention: "需要处理",
-  failed: "失败",
-  cancelled: "已取消",
+  running: "discovery.workflow.running",
+  awaiting_patch_review: "discovery.workflow.awaiting_patch_review",
+  completed: "discovery.workflow.completed",
+  partial: "discovery.workflow.partial",
+  needs_attention: "discovery.workflow.needs_attention",
+  failed: "discovery.workflow.failed",
+  cancelled: "discovery.workflow.cancelled",
 });
 
 export const discoveryStageLabel: (stage: string) => string = lookup({
-  "unit-discovery": "单元识别",
-  "source-facts": "来源事实发现",
-  "discovery-repair": "有界修订",
-  "markdown-patch": "Markdown 修订建议",
-  unit_discovery: "单元识别",
-  source_facts: "来源事实发现",
-  discovery_repair: "有界修订",
-  markdown_patch: "Markdown 修订建议",
+  "unit-discovery": "discovery.stage.unitDiscovery",
+  "source-facts": "discovery.stage.sourceFacts",
+  "discovery-repair": "discovery.stage.repair",
+  "markdown-patch": "discovery.stage.markdownPatch",
+  unit_discovery: "discovery.stage.unitDiscovery",
+  source_facts: "discovery.stage.sourceFacts",
+  discovery_repair: "discovery.stage.repair",
+  markdown_patch: "discovery.stage.markdownPatch",
 });
 
 export function shortRunId(runId: string): string {

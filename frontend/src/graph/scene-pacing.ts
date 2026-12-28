@@ -10,6 +10,7 @@
  * - when the head has waited too long the queue skips to the latest.
  * A `propose_changes` segment is never coalesced or dropped.
  */
+import { t } from "../i18n";
 import type { SceneAct, ToolScene } from "../sandbox/scene/types";
 
 export type ScenePart = "call" | "result" | "full";
@@ -103,16 +104,21 @@ export function elapsedLabel(ms: number): string {
 export function runningLabel(scene: { tool: string; title: string; act?: SceneAct }): string {
   if (scene.act?.kind === "parsing") {
     const pages = scene.act.pages;
-    return `Marker 解析中${pages ? (pages.from === pages.to ? ` 第${pages.from}页` : ` 第${pages.from}–${pages.to}页`) : ""}`;
+    const pagePart = pages
+      ? (pages.from === pages.to
+        ? t("graph.scene.pageSingle", { page: pages.from })
+        : t("graph.scene.pageRange", { from: pages.from, to: pages.to }))
+      : "";
+    return t("graph.scene.markerParsing", { pages: pagePart });
   }
   switch (scene.tool) {
     case "mathlib.search":
-      return "Loogle 启动中…";
+      return t("graph.scene.loogleStarting");
     case "lean.check":
-      return "Lean 编译中…";
+      return t("graph.scene.leanCompiling");
     case "propose_changes":
-      return "提案校验中…";
+      return t("graph.scene.proposalChecking");
     default:
-      return `${scene.title.split(" · ")[0] || scene.tool} 运行中…`;
+      return t("graph.scene.toolRunning", { name: scene.title.split(" · ")[0] || scene.tool });
   }
 }

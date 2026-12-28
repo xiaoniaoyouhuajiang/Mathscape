@@ -3,6 +3,7 @@
  * （docs/semantic-write-contract.md S9.2）。
  */
 import { eventBus } from "../core/events";
+import { LOCALES, t } from "../i18n";
 
 export interface FeedbackTarget {
   /** 审核项 / 对齐线 / 一笔账 / 约定卡 / 共享对象 */
@@ -21,12 +22,20 @@ export interface FeedbackTarget {
 const shortId = (id: string): string => id.length > 40 ? `${id.slice(0, 32)}…` : id;
 
 export function feedbackQuote(target: FeedbackTarget): string {
+  const isReviewItemNoun =
+    target.noun === LOCALES["zh-CN"]["review.ws.reviewItemTag"] ||
+    target.noun === LOCALES.en["review.ws.reviewItemTag"];
   const head = [
-    target.proposal ? `提案「${target.proposal.title}」v${target.proposal.version}` : null,
-    `${target.noun === "审核项" ? "" : target.noun + " "}${target.name}${target.detail ? `（${target.detail}）` : ""}`.trim(),
+    target.proposal
+      ? t("semantic.feedback.proposalPrefix", { title: target.proposal.title, version: target.proposal.version })
+      : null,
+    `${isReviewItemNoun ? "" : `${target.noun} `}${target.name}${target.detail ? t("semantic.feedback.detailParen", { detail: target.detail }) : ""}`.trim(),
   ].filter(Boolean).join(" · ");
-  const lines = [`> [${target.code ? "审核项" : target.noun}] ${head}`];
-  const meta = [target.id ? `id: ${shortId(target.id)}` : null, target.code ? `码: ${target.code}` : null].filter(Boolean);
+  const lines = [`> [${target.code ? t("review.ws.reviewItemTag") : target.noun}] ${head}`];
+  const meta = [
+    target.id ? `id: ${shortId(target.id)}` : null,
+    target.code ? t("semantic.feedback.codePrefix", { code: target.code }) : null,
+  ].filter(Boolean);
   if (meta.length) lines.push(`> ${meta.join("  · ")}`);
   return `${lines.join("\n")}\n`;
 }
@@ -43,8 +52,8 @@ export function feedbackButton(target: FeedbackTarget, onResult: (inserted: bool
   const button = document.createElement("button");
   button.type = "button";
   button.className = "semantic-feedback-button";
-  button.textContent = "反馈给 agent";
-  button.title = "把这一项的引用插入对话输入框（不会自动发送）";
+  button.textContent = t("semantic.feedback.button");
+  button.title = t("semantic.feedback.buttonTitle");
   button.onclick = (event) => {
     event.stopPropagation();
     onResult(sendFeedbackToComposer(target));

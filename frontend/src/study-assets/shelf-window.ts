@@ -10,7 +10,8 @@
  */
 import { eventBus } from "../core/events";
 import { errorMessage } from "../core/ipc";
-import { t } from "../i18n/core";
+import { LOCALE_CHANGED, t, type MessageKey } from "../i18n/core";
+import { applyDomI18n } from "../i18n/dom";
 import { readMathScene, readMathSketch } from "../inquiry/api";
 import { markdownRenderer } from "../reader/markdown";
 import { copyTextToClipboard } from "../reader/markdown-copy";
@@ -109,19 +110,21 @@ export class StudyShelfWindow {
     // Draggable header
     this.header = el("header", "study-shelf-header");
     const titleGroup = el("div", "study-shelf-title-group");
-    titleGroup.append(
-      createPiIcon("bookmark", "study-shelf-title-icon"),
-      el("strong", "study-shelf-title", t("studyAssets.shelf.title")),
-    );
+    const titleEl = el("strong", "study-shelf-title", t("studyAssets.shelf.title"));
+    titleEl.dataset.i18n = "studyAssets.shelf.title";
+    titleGroup.append(createPiIcon("bookmark", "study-shelf-title-icon"), titleEl);
     this.countBadge = el("span", "study-asset-pill-subtle study-shelf-count", t("studyAssets.shelf.count", { count: 0 }));
     titleGroup.append(this.countBadge);
 
     const headerActions = el("div", "study-shelf-header-actions");
     const refreshBtn = el("button", "secondary-button study-shelf-icon-btn", t("studyAssets.shelf.refresh"));
     refreshBtn.type = "button";
+    refreshBtn.dataset.i18n = "studyAssets.shelf.refresh";
     refreshBtn.onclick = () => void this.refresh();
     const closeBtn = el("button", "secondary-button study-shelf-icon-btn study-shelf-close-btn", "×");
     closeBtn.type = "button";
+    closeBtn.dataset.i18nAria = "studyAssets.action.close";
+    closeBtn.dataset.i18nTitle = "studyAssets.action.close";
     closeBtn.setAttribute("aria-label", t("studyAssets.action.close"));
     closeBtn.title = t("studyAssets.action.close");
     closeBtn.onclick = () => this.close();
@@ -130,25 +133,30 @@ export class StudyShelfWindow {
 
     // Epistemic guard + search + filters + live context strip
     const controls = el("div", "study-shelf-controls");
-    controls.append(el("p", "study-shelf-guard", t("studyAssets.shelf.guard")));
+    const guardEl = el("p", "study-shelf-guard", t("studyAssets.shelf.guard"));
+    guardEl.dataset.i18n = "studyAssets.shelf.guard";
+    controls.append(guardEl);
 
     this.searchInput = el("input", "study-asset-input study-asset-input-sm study-shelf-search");
     this.searchInput.type = "search";
+    this.searchInput.dataset.i18nPlaceholder = "studyAssets.shelf.searchPlaceholder";
+    this.searchInput.dataset.i18nAria = "studyAssets.shelf.searchPlaceholder";
     this.searchInput.placeholder = t("studyAssets.shelf.searchPlaceholder");
     this.searchInput.setAttribute("aria-label", t("studyAssets.shelf.searchPlaceholder"));
     this.searchInput.oninput = () => void this.refresh();
     controls.append(this.searchInput);
 
     const filterRow = el("div", "study-asset-filter-row study-shelf-filters");
-    const filters: Array<[StudyAssetKind | null, string]> = [
-      [null, t("studyAssets.dialog.filterAll")],
-      ["dialogue_excerpt", t("studyAssets.badge.excerpt")],
-      ["sketch", t("studyAssets.badge.sketch")],
-      ["math_scene", t("studyAssets.badge.scene")],
+    const filters: Array<[StudyAssetKind | null, MessageKey]> = [
+      [null, "studyAssets.dialog.filterAll"],
+      ["dialogue_excerpt", "studyAssets.badge.excerpt"],
+      ["sketch", "studyAssets.badge.sketch"],
+      ["math_scene", "studyAssets.badge.scene"],
     ];
-    for (const [kind, label] of filters) {
-      const btn = el("button", `study-asset-filter-btn${kind === null ? " is-active" : ""}`, label);
+    for (const [kind, key] of filters) {
+      const btn = el("button", `study-asset-filter-btn${kind === null ? " is-active" : ""}`, t(key));
       btn.type = "button";
+      btn.dataset.i18n = key;
       btn.onclick = () => {
         this.activeKind = kind;
         for (const entry of this.filterButtons) {
@@ -296,6 +304,13 @@ export class StudyShelfWindow {
     });
     window.addEventListener("resize", () => {
       if (this.isOpen()) this.applyPosition();
+    });
+    window.addEventListener(LOCALE_CHANGED, () => {
+      this.root.setAttribute("aria-label", t("studyAssets.shelf.aria"));
+      applyDomI18n(this.root);
+      this.countBadge.textContent = t("studyAssets.shelf.count", { count: this.items.length });
+      this.updateContextStrip();
+      if (this.isOpen()) this.renderList();
     });
     this.root.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {

@@ -235,6 +235,7 @@ function buildMapStyleSceneSvg(style: MapStyle): string {
 export function createThemePickerCards(onSelect: (theme: Theme) => void): {
   element: HTMLElement;
   sync: (active: Theme) => void;
+  refreshLocale: () => void;
 } {
   const group = document.createElement("div");
   group.className = "display-card-grid display-card-grid--themes";
@@ -302,12 +303,24 @@ export function createThemePickerCards(onSelect: (theme: Theme) => void): {
         cards.get(key)?.classList.toggle("is-selected", selected);
       }
     },
+    refreshLocale: () => {
+      for (const spec of THEME_PREVIEWS) {
+        const labelText = themeLabel(spec.theme);
+        inputs.get(spec.theme)?.setAttribute("aria-label", labelText);
+        const card = cards.get(spec.theme);
+        const titleEl = card?.querySelector<HTMLElement>(".display-card-title");
+        const descEl = card?.querySelector<HTMLElement>(".display-card-desc");
+        if (titleEl) titleEl.textContent = labelText;
+        if (descEl) descEl.textContent = t(spec.descKey);
+      }
+    },
   };
 }
 
 export function createMapStylePickerCards(onSelect: (style: MapStyle) => void): {
   element: HTMLElement;
   sync: (active: MapStyle) => void;
+  refreshLocale: () => void;
 } {
   const group = document.createElement("div");
   group.className = "display-card-grid display-card-grid--map-styles";
@@ -370,6 +383,17 @@ export function createMapStylePickerCards(onSelect: (style: MapStyle) => void): 
         const selected = key === active;
         input.checked = selected;
         cards.get(key)?.classList.toggle("is-selected", selected);
+      }
+    },
+    refreshLocale: () => {
+      for (const spec of styles) {
+        const titleText = t(spec.titleKey);
+        inputs.get(spec.style)?.setAttribute("aria-label", titleText);
+        const card = cards.get(spec.style);
+        const titleEl = card?.querySelector<HTMLElement>(".display-card-title");
+        const descEl = card?.querySelector<HTMLElement>(".display-card-desc");
+        if (titleEl) titleEl.textContent = titleText;
+        if (descEl) descEl.textContent = t(spec.descKey);
       }
     },
   };

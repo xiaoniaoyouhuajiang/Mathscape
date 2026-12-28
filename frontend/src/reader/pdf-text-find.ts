@@ -7,6 +7,7 @@ import {
   type PDFDocumentProxy,
   type PDFPageProxy,
 } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { LOCALE_CHANGED, t } from "../i18n";
 
 export type PageViewport = ReturnType<PDFPageProxy["getViewport"]>;
 
@@ -222,6 +223,7 @@ export class PdfFindController {
   private query = "";
   private searchVersion = 0;
   private disposed = false;
+  private readonly onLocaleChanged = () => this.applyLocaleCopy();
 
   constructor(
     private readonly pdf: PDFDocumentProxy,
@@ -229,8 +231,6 @@ export class PdfFindController {
     private readonly onRefreshVisibleHighlights: () => void,
   ) {
     this.toggleButton.type = "button";
-    this.toggleButton.textContent = "查找";
-    this.toggleButton.title = "在 PDF 中查找文字（Ctrl/⌘ + F）";
     this.toggleButton.setAttribute("aria-pressed", "false");
     this.toggleButton.onclick = () => {
       if (this.bar.hidden) this.open();
@@ -240,32 +240,28 @@ export class PdfFindController {
     this.bar.className = "pdf-find-bar";
     this.bar.hidden = true;
     this.bar.setAttribute("role", "search");
-    this.bar.setAttribute("aria-label", "PDF 页内查找");
 
     this.input.type = "search";
     this.input.className = "pdf-find-input";
-    this.input.placeholder = "查找原书文字…";
-    this.input.setAttribute("aria-label", "查找 PDF 文字");
 
     this.countLabel.className = "pdf-find-count";
     this.countLabel.setAttribute("role", "status");
     this.countLabel.textContent = "";
 
     this.prevBtn.type = "button";
-    this.prevBtn.textContent = "上一个";
     this.prevBtn.disabled = true;
     this.prevBtn.onclick = () => this.step(-1);
 
     this.nextBtn.type = "button";
-    this.nextBtn.textContent = "下一个";
     this.nextBtn.disabled = true;
     this.nextBtn.onclick = () => this.step(1);
 
     this.closeBtn.type = "button";
     this.closeBtn.textContent = "✕";
-    this.closeBtn.title = "关闭查找栏（Esc）";
-    this.closeBtn.setAttribute("aria-label", "关闭查找栏");
     this.closeBtn.onclick = () => this.close();
+
+    this.applyLocaleCopy();
+    window.addEventListener(LOCALE_CHANGED, this.onLocaleChanged);
 
     this.input.addEventListener("input", () => void this.runSearch(this.input.value));
     this.input.addEventListener("keydown", (event) => {
@@ -280,6 +276,19 @@ export class PdfFindController {
     });
 
     this.bar.append(this.input, this.countLabel, this.prevBtn, this.nextBtn, this.closeBtn);
+  }
+
+  private applyLocaleCopy(): void {
+    this.toggleButton.textContent = t("reader.pdf.findToggle");
+    this.toggleButton.title = t("reader.pdf.findToggleTitle");
+    this.bar.setAttribute("aria-label", t("reader.pdf.findBarAria"));
+    this.input.placeholder = t("reader.pdf.findPlaceholder");
+    this.input.setAttribute("aria-label", t("reader.pdf.findInputAria"));
+    this.prevBtn.textContent = t("reader.pdf.findPrev");
+    this.nextBtn.textContent = t("reader.pdf.findNext");
+    this.closeBtn.title = t("reader.pdf.findCloseTitle");
+    this.closeBtn.setAttribute("aria-label", t("reader.pdf.findCloseAria"));
+    if (normalizeSearchText(this.query)) this.updateCountLabel();
   }
 
   isOpen(): boolean {
@@ -321,6 +330,7 @@ export class PdfFindController {
   dispose(): void {
     this.disposed = true;
     this.searchVersion++;
+    window.removeEventListener(LOCALE_CHANGED, this.onLocaleChanged);
     this.bar.remove();
     this.toggleButton.remove();
   }
@@ -358,7 +368,7 @@ export class PdfFindController {
       return;
     }
 
-    this.countLabel.textContent = "正在检索…";
+    this.countLabel.textContent = t("reader.pdf.findSearching");
     await this.ensureIndexed();
     if (this.disposed || version !== this.searchVersion) return;
 
@@ -373,7 +383,7 @@ export class PdfFindController {
     this.matches = found;
     if (found.length === 0) {
       this.activeIdx = -1;
-      this.countLabel.textContent = "无匹配";
+      this.countLabel.textContent = t("reader.pdf.findNoMatch");
       this.prevBtn.disabled = this.nextBtn.disabled = true;
       this.onRefreshVisibleHighlights();
       return;
@@ -393,7 +403,7 @@ export class PdfFindController {
 
   private updateCountLabel(): void {
     if (!this.matches.length || this.activeIdx < 0) {
-      this.countLabel.textContent = "无匹配";
+      this.countLabel.textContent = t("reader.pdf.findNoMatch");
       return;
     }
     this.countLabel.textContent = `${this.activeIdx + 1} / ${this.matches.length}`;

@@ -11,6 +11,7 @@
 import type { Core, EventObject, NodeSingular } from "cytoscape";
 import { textElement } from "../core/dom";
 import { errorMessage } from "../core/ipc";
+import { LOCALE_CHANGED, LOCALES, t, type MessageKey } from "../i18n";
 import { OUT_OF_FOCUS_CLASS } from "../graph/cytoscape";
 import type { IncidenceGraph } from "../graph/projection";
 import {
@@ -39,10 +40,10 @@ function renderInlineMath(text: string, className = "study-inline-math"): HTMLEl
   return span;
 }
 
-const STUDY_STATUS_ITEMS: ReadonlyArray<[StudyStatus, string]> = [
-  ["unread", "未读"],
-  ["studying", "在读"],
-  ["mastered", "已掌握"],
+const STUDY_STATUS_KEYS: ReadonlyArray<[StudyStatus, MessageKey]> = [
+  ["unread", "semantic.study.status.unread"],
+  ["studying", "semantic.study.status.studying"],
+  ["mastered", "semantic.study.status.mastered"],
 ];
 
 export interface StudyHudDelegate {
@@ -88,14 +89,14 @@ export class StudyHudController {
     this.hudBar = textElement("div", "study-hud", "");
     this.hudBar.id = "study-hud";
     this.hudBar.setAttribute("role", "region");
-    this.hudBar.setAttribute("aria-label", "材料研读控制栏");
+    this.hudBar.setAttribute("aria-label", t("semantic.study.hudAria"));
     this.hudBar.hidden = true;
 
     this.drawer = textElement("div", "study-hud-drawer", "");
     this.drawer.hidden = true;
 
     this.briefingCard = textElement("aside", "study-briefing-popover", "");
-    this.briefingCard.setAttribute("aria-label", "节点研读简报");
+    this.briefingCard.setAttribute("aria-label", t("semantic.study.briefingAria"));
     this.briefingCard.hidden = true;
     this.briefingCard.addEventListener("mouseenter", () => {
       this.pointerInsideCard = true;
@@ -110,6 +111,14 @@ export class StudyHudController {
     });
 
     this.canvasPanel.append(this.hudBar, this.drawer, this.briefingCard);
+    window.addEventListener(LOCALE_CHANGED, () => {
+      this.hudBar.setAttribute("aria-label", t("semantic.study.hudAria"));
+      this.briefingCard.setAttribute("aria-label", t("semantic.study.briefingAria"));
+      if (this.active) {
+        this.renderHud();
+        this.refreshBriefingIfOpen();
+      }
+    });
   }
 
   isActive(): boolean {
@@ -151,7 +160,7 @@ export class StudyHudController {
       await setStudyMarks([{ object_id: unitDomainId, status }]);
       await this.reloadData(true);
     } catch (error) {
-      this.delegate.showToast(`无法更新学习状态：${errorMessage(error)}`, "error");
+      this.delegate.showToast(t("semantic.study.updateFailed", { reason: errorMessage(error) }), "error");
     }
   }
 
@@ -226,7 +235,11 @@ export class StudyHudController {
       (n) => n.element_kind === "entity" && n.domain_kind === "SourceSemanticUnit" && n.domain_id,
     );
     if (artifacts.length === 0 || units.length === 0) return { materials: [] };
-    const primary = artifacts.find((a) => a.label.endsWith(".md") || a.label.includes("规范解析正文")) ?? artifacts[0];
+    const canonicalZh = LOCALES["zh-CN"]["semantic.study.canonicalLabel"];
+    const canonicalEn = LOCALES.en["semantic.study.canonicalLabel"];
+    const primary = artifacts.find(
+      (a) => a.label.endsWith(".md") || a.label.includes(canonicalZh) || a.label.includes(canonicalEn),
+    ) ?? artifacts[0];
     return {
       materials: [
         {
@@ -252,17 +265,17 @@ export class StudyHudController {
     this.hudBar.replaceChildren();
     const row = textElement("div", "study-hud-main", "");
 
-    const badge = textElement("span", "study-hud-badge", "研读透镜");
+    const badge = textElement("span", "study-hud-badge", t("semantic.study.lensBadge"));
     row.append(badge);
 
     // 1. Scrollable Material Selector
     const select = document.createElement("select");
     select.className = "study-material-select";
-    select.setAttribute("aria-label", "选择研读材料");
+    select.setAttribute("aria-label", t("semantic.study.selectStudyMaterialAria"));
 
     const allOpt = document.createElement("option");
     allOpt.value = "";
-    allOpt.textContent = `全部材料 · 语义总览（${this.view.materials.length} 份）`;
+    allOpt.textContent = t("semantic.study.allMaterialsOption", { count: this.view.materials.length });
     select.append(allOpt);
 
     for (const mat of this.view.materials) {
@@ -270,12 +283,17 @@ export class StudyHudController {
       opt.value = mat.artifact_id;
       const outline = mat.outline_units ?? [];
       if (outline.length === 0) {
-        opt.textContent = `${this.delegate.materialName(mat.artifact_id)}（尚无单元）`;
+        opt.textContent = t("semantic.study.materialNoUnits", { name: this.delegate.materialName(mat.artifact_id) });
       } else {
         const mastered = outline.filter((u) => u.study_status === "mastered").length;
         const aligned = outline.filter((u) => u.category !== "unaligned").length;
-        const masteredSuffix = mastered > 0 ? ` · 掌握 ${mastered}` : "";
-        opt.textContent = `${this.delegate.materialName(mat.artifact_id)}（${outline.length} 单元 · 对齐 ${aligned}${masteredSuffix}）`;
+        const masteredSuffix = mastered > 0 ? t("semantic.study.materialMasteredSuffix", { count: mastered }) : "";
+        opt.textContent = t("semantic.study.materialStats", {
+          name: this.delegate.materialName(mat.artifact_id),
+          units: outline.length,
+          aligned,
+          mastered: masteredSuffix,
+        });
       }
       select.append(opt);
     }
@@ -296,14 +314,14 @@ export class StudyHudController {
       const outline = selectedMat.outline_units ?? [];
       if (outline.length === 0) {
         const emptyBar = textElement("div", "study-empty-actions", "");
-        emptyBar.append(textElement("span", "study-hud-hint", "尚无章节单元"));
+        emptyBar.append(textElement("span", "study-hud-hint", t("semantic.study.noUnitsHint")));
         if (this.delegate.canScaffoldOutline?.(selectedMat.artifact_id) && this.delegate.onScaffoldOutline) {
-          const scaffoldBtn = textElement("button", "study-scaffold-btn", "按标题生成章节骨架");
+          const scaffoldBtn = textElement("button", "study-scaffold-btn", t("semantic.study.scaffoldBtn"));
           scaffoldBtn.type = "button";
           scaffoldBtn.dataset.action = "scaffold-outline";
           scaffoldBtn.onclick = async () => {
             scaffoldBtn.disabled = true;
-            scaffoldBtn.textContent = "正在生成骨架…";
+            scaffoldBtn.textContent = t("semantic.study.scaffolding");
             try {
               await this.delegate.onScaffoldOutline!(selectedMat.artifact_id);
               await this.reloadData(true);
@@ -315,7 +333,7 @@ export class StudyHudController {
           emptyBar.append(scaffoldBtn);
         }
         if (this.delegate.onOpenMaterialReader) {
-          const readBtn = textElement("button", "study-mini-btn", "打开正文阅读");
+          const readBtn = textElement("button", "study-mini-btn", t("semantic.study.openReader"));
           readBtn.type = "button";
           readBtn.dataset.action = "open-study-reader";
           readBtn.onclick = () => this.delegate.onOpenMaterialReader!(selectedMat.artifact_id);
@@ -334,14 +352,14 @@ export class StudyHudController {
 
         const pillsWrap = textElement("div", "study-signal-pills", "");
         pillsWrap.setAttribute("role", "group");
-        pillsWrap.setAttribute("aria-label", "书脊高亮信号");
+        pillsWrap.setAttribute("aria-label", t("semantic.study.signalsAria"));
 
         const signalSpecs: Array<{ mode: StudySignalMode; label: string; show: boolean }> = [
-          { mode: "all", label: `全部 (${outline.length})`, show: true },
-          { mode: "novel_and_diff", label: `已对齐/局部差异 (${novelDiffCount})`, show: novelDiffCount > 0 },
-          { mode: "cross_book", label: `跨书见过 (${crossCount})`, show: crossCount > 0 },
-          { mode: "unaligned", label: `尚未对齐 (${unalignedCount})`, show: unalignedCount > 0 },
-          { mode: "debts", label: `挂账 (${debtCount})`, show: debtCount > 0 },
+          { mode: "all", label: t("semantic.study.signalAll", { count: outline.length }), show: true },
+          { mode: "novel_and_diff", label: t("semantic.study.signalNovelDiff", { count: novelDiffCount }), show: novelDiffCount > 0 },
+          { mode: "cross_book", label: t("semantic.study.signalCrossBook", { count: crossCount }), show: crossCount > 0 },
+          { mode: "unaligned", label: t("semantic.study.signalUnaligned", { count: unalignedCount }), show: unalignedCount > 0 },
+          { mode: "debts", label: t("semantic.study.signalDebts", { count: debtCount }), show: debtCount > 0 },
         ];
 
         for (const spec of signalSpecs) {
@@ -370,7 +388,7 @@ export class StudyHudController {
         const drawerBtn = textElement(
           "button",
           `study-drawer-toggle${this.drawerOpen ? " is-active" : ""}`,
-          `约定 ${convCount} · 账单 ${debtCount} ${this.drawerOpen ? "▴" : "▾"}`,
+          t("semantic.study.drawerToggle", { convs: convCount, debts: debtCount, arrow: this.drawerOpen ? "▴" : "▾" }),
         );
         drawerBtn.type = "button";
         drawerBtn.setAttribute("aria-expanded", String(this.drawerOpen));
@@ -381,11 +399,7 @@ export class StudyHudController {
         row.append(drawerBtn);
       }
     } else {
-      const hint = textElement(
-        "span",
-        "study-hud-hint",
-        "从下拉框选择一份材料，可将散落单元动态排成「左轨章节书脊 + 右轨共享语义伴星」",
-      );
+      const hint = textElement("span", "study-hud-hint", t("semantic.study.pickMaterialHint"));
       row.append(hint);
     }
 
@@ -400,12 +414,12 @@ export class StudyHudController {
       this.includeStaged = stagedInput.checked;
       void this.reloadData();
     };
-    stagedLbl.append(stagedInput, document.createTextNode(" 含暂存提案"));
+    stagedLbl.append(stagedInput, document.createTextNode(t("semantic.study.stagedCheck")));
     rightControls.append(stagedLbl);
 
-    const recheckBtn = textElement("button", "study-mini-btn", "核对 mathlib");
+    const recheckBtn = textElement("button", "study-mini-btn", t("semantic.study.recheckShort"));
     recheckBtn.type = "button";
-    recheckBtn.title = "用本地 Lean profile 核对共享对象声明的 mathlib 名称";
+    recheckBtn.title = t("semantic.study.recheckTitle");
     recheckBtn.onclick = async () => {
       recheckBtn.disabled = true;
       try {
@@ -419,7 +433,7 @@ export class StudyHudController {
     };
     rightControls.append(recheckBtn);
 
-    const exitBtn = textElement("button", "study-exit-btn", "退出研读");
+    const exitBtn = textElement("button", "study-exit-btn", t("semantic.study.exitBtn"));
     exitBtn.type = "button";
     exitBtn.onclick = () => this.delegate.onExitStudy();
     rightControls.append(exitBtn);
@@ -442,7 +456,7 @@ export class StudyHudController {
     const detailConvs = material.conventions_detail ?? [];
     if (detailConvs.length > 0 || material.new_conventions.length > 0) {
       const sec = textElement("section", "study-drawer-section", "");
-      sec.append(textElement("h4", "", "这份材料的记号与编号约定"));
+      sec.append(textElement("h4", "", t("semantic.study.conventionsHeading")));
       const ul = textElement("ul", "study-drawer-list", "");
       if (detailConvs.length > 0) {
         for (const c of detailConvs) {
@@ -451,12 +465,12 @@ export class StudyHudController {
             textElement(
               "span",
               c.is_baseline_match ? "study-tag study-tag-ok" : "study-tag study-tag-warn",
-              c.is_baseline_match ? "同共享基线" : "特有约定",
+              c.is_baseline_match ? t("semantic.study.baselineMatch") : t("semantic.study.uniqueConv"),
             ),
             renderInlineMath(c.text),
           );
           if (c.diff_note) {
-            li.append(textElement("span", "study-drawer-muted", `（${c.diff_note}）`));
+            li.append(textElement("span", "study-drawer-muted", t("review.amend.reasonParen", { reason: c.diff_note })));
           }
           li.onclick = () => this.delegate.onFocusDomainObject(c.scope_id);
           ul.append(li);
@@ -475,7 +489,7 @@ export class StudyHudController {
 
     if (material.open_debts.length > 0) {
       const sec = textElement("section", "study-drawer-section", "");
-      sec.append(textElement("h4", "", `未还清的数学账（${material.open_debts.length}）`));
+      sec.append(textElement("h4", "", t("semantic.study.drawerDebtsHeading", { count: material.open_debts.length })));
       const ul = textElement("ul", "study-drawer-list", "");
       for (const d of material.open_debts) {
         const li = textElement("li", "study-drawer-item is-clickable", "");
@@ -483,7 +497,7 @@ export class StudyHudController {
           textElement("span", "study-tag study-tag-debt", debtStatusLabel(d.status)),
           renderInlineMath(d.obligation),
         );
-        li.title = "点击在右侧轨道居中定位这笔账";
+        li.title = t("semantic.study.drawerDebtTitle");
         li.onclick = () => this.delegate.onFocusDomainObject(d.debt_id);
         ul.append(li);
       }
@@ -607,13 +621,13 @@ export class StudyHudController {
     // Quick StudyStatus toggle bar for SourceSemanticUnit
     if (b.studyStatus !== null && b.domainId) {
       const statusRow = textElement("div", "study-briefing-status-row", "");
-      statusRow.append(textElement("span", "study-briefing-label", "个人掌握度："));
+      statusRow.append(textElement("span", "study-briefing-label", t("semantic.study.masteryLabel")));
       const seg = textElement("div", "study-status-segmented", "");
-      for (const [st, lbl] of STUDY_STATUS_ITEMS) {
+      for (const [st, lblKey] of STUDY_STATUS_KEYS) {
         const btn = textElement(
           "button",
           `study-status-chip${b.studyStatus === st ? ` is-active is-${st}` : ""}`,
-          lbl,
+          t(lblKey),
         );
         btn.type = "button";
         btn.setAttribute("aria-pressed", String(b.studyStatus === st));
@@ -630,30 +644,34 @@ export class StudyHudController {
     // Semantic Alignments & `only_differs_by`
     if (b.targets.length > 0) {
       const sec = textElement("div", "study-briefing-section", "");
-      sec.append(textElement("div", "study-briefing-section-title", "关联共享语义对象"));
-      for (const t of b.targets) {
+      sec.append(textElement("div", "study-briefing-section-title", t("semantic.study.relatedEntitiesHeading")));
+      const listSep = t("review.sep.list");
+      const semiSep = t("review.sep.semi");
+      for (const target of b.targets) {
         const item = textElement("div", "study-briefing-target", "");
         const top = textElement("div", "study-briefing-target-line", "");
         top.append(
-          textElement("span", "study-rel-pill", t.relationText),
-          renderInlineMath(t.entityLabel, "study-target-name"),
+          textElement("span", "study-rel-pill", target.relationText),
+          renderInlineMath(target.entityLabel, "study-target-name"),
         );
-        if (t.staged) {
-          top.append(textElement("span", "study-staged-pill", "未审批"));
+        if (target.staged) {
+          top.append(textElement("span", "study-staged-pill", t("semantic.study.stagedBadge")));
         }
-        top.onclick = () => this.delegate.onFocusDomainObject(t.entityId);
+        top.onclick = () => this.delegate.onFocusDomainObject(target.entityId);
         item.append(top);
-        if (t.diffs.length > 0) {
-          const diffLine = textElement("div", "study-briefing-diff", "只差：");
-          diffLine.append(renderInlineMath(t.diffs.join("；")));
+        if (target.diffs.length > 0) {
+          const diffLine = textElement("div", "study-briefing-diff", t("semantic.study.diffLabel"));
+          diffLine.append(renderInlineMath(target.diffs.join(semiSep)));
           item.append(diffLine);
         }
-        if (t.seenInNames.length > 0) {
+        if (target.seenInNames.length > 0) {
           item.append(
             textElement(
               "div",
               "study-briefing-cross",
-              `${t.masteredElsewhere ? "已在其他材料掌握" : "其他材料见过"}：${t.seenInNames.join("、")}`,
+              t(target.masteredElsewhere ? "semantic.study.masteredElsewhere" : "semantic.study.seenElsewhere", {
+                names: target.seenInNames.join(listSep),
+              }),
             ),
           );
         }
@@ -665,14 +683,15 @@ export class StudyHudController {
     // 1-Hop Intra-Book / Semantic Neighbors Summary
     if (b.intraBookNeighbors.length > 0) {
       const sec = textElement("div", "study-briefing-section", "");
-      sec.append(textElement("div", "study-briefing-section-title", "周边 1 跳关联节点"));
+      sec.append(textElement("div", "study-briefing-section-title", t("semantic.study.neighborsHeading")));
       const chips = textElement("div", "study-briefing-neighbors", "");
       for (const nb of b.intraBookNeighbors) {
         const chip = textElement("button", "study-neighbor-chip", "");
         chip.type = "button";
+        const shortLabel = nb.label.length > 20 ? `${nb.label.slice(0, 20)}…` : nb.label;
         chip.append(
-          textElement("span", "study-neighbor-rel", `${nb.relationLabel}：`),
-          document.createTextNode(nb.label.length > 20 ? `${nb.label.slice(0, 20)}…` : nb.label),
+          textElement("span", "study-neighbor-rel", t("review.colonPair", { label: nb.relationLabel, value: "" })),
+          document.createTextNode(shortLabel),
         );
         chip.onclick = (ev) => {
           ev.stopPropagation();
@@ -688,7 +707,7 @@ export class StudyHudController {
     // Attached Open Debts
     if (b.openDebts.length > 0) {
       const sec = textElement("div", "study-briefing-section", "");
-      sec.append(textElement("div", "study-briefing-section-title", "关联未还清的账"));
+      sec.append(textElement("div", "study-briefing-section-title", t("semantic.study.relatedDebtsHeading")));
       for (const d of b.openDebts) {
         const line = textElement("div", "study-briefing-debt", "⚠ ");
         line.append(renderInlineMath(d.obligation));

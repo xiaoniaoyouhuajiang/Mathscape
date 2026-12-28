@@ -10,7 +10,7 @@ import {
 import { ReviewGraph, type ReviewGraphExternal } from "./review-graph";
 import type { DiscoveryAcceptanceOutcome, DiscoveryOutcome, DiscoveryRun, ReviewRunMeta, SourceReviewProjection } from "./types";
 import { eventBus } from "../core/events";
-import { t } from "../i18n";
+import { LOCALE_CHANGED, t } from "../i18n";
 import { shortStableId } from "../core/stable-id";
 import "./review.css";
 import { openSourceRegistrationReview } from "../discovery/registration-workspace";
@@ -107,8 +107,8 @@ function buildModel(outcome: DiscoveryOutcome): Model {
       parent: unit.parent, completeness: unit.completeness, factStatus: unit.fact_status, acceptance: unit.acceptance,
       anchors: unit.anchors.map(anchor => reviewAnchor(anchor)), excerpt: unit.source_excerpt,
       facts: [
-        ...(unit.source_title ? [{ kind: "原文标题", text: unit.source_title.text, anchor: reviewAnchor(unit.source_title.anchor) }] : []),
-        ...unit.source_labels.map(label => ({ kind: "标签", text: label.text, anchor: reviewAnchor(label.anchor) })),
+        ...(unit.source_title ? [{ kind: t("review.ws.factTitle"), text: unit.source_title.text, anchor: reviewAnchor(unit.source_title.anchor) }] : []),
+        ...unit.source_labels.map(label => ({ kind: t("review.ws.factLabel"), text: label.text, anchor: reviewAnchor(label.anchor) })),
       ],
     }));
     references = review.references.map(reference => ({
@@ -131,8 +131,8 @@ function buildModel(outcome: DiscoveryOutcome): Model {
       factStatus: unit.fact_status, acceptance: null, anchors: unit.anchors.map(anchor => reviewAnchor(anchor, "unit")),
       excerpt: unit.source_excerpt,
       facts: [
-        ...(unit.source_title ? [{ kind: "原文标题", text: unit.source_title.text, anchor: reviewAnchor(unit.source_title.anchor, "source_title") }] : []),
-        ...unit.source_labels.map(label => ({ kind: "标签", text: label.text, anchor: reviewAnchor(label.anchor, "source_label") })),
+        ...(unit.source_title ? [{ kind: t("review.ws.factTitle"), text: unit.source_title.text, anchor: reviewAnchor(unit.source_title.anchor, "source_title") }] : []),
+        ...unit.source_labels.map(label => ({ kind: t("review.ws.factLabel"), text: label.text, anchor: reviewAnchor(label.anchor, "source_label") })),
       ],
     }));
     references = view.references.map((reference, index) => ({
@@ -153,7 +153,7 @@ function buildModel(outcome: DiscoveryOutcome): Model {
   }
   const issues = view.issues.map(issue => ({
     id: issue.issue_ref, owner: issue.owner, kind: issue.kind,
-    stages: (issue.stages ?? [issue.stage]).map(stage => stage === "unit_discovery" ? "单元识别" : "来源事实").join("、"),
+    stages: (issue.stages ?? [issue.stage]).map(stage => stage === "unit_discovery" ? t("review.ws.stageUnit") : t("review.ws.stageFacts")).join(t("review.sep.list")),
     observation: issue.observation, occurrences: issue.occurrences ?? 1,
     evidence: issue.evidence.map(anchor => reviewAnchor(anchor, "diagnostic_evidence")),
   }));
@@ -199,6 +199,7 @@ export class DiscoveryReviewWorkspace {
   private mapLinked = false;
   private mapScopeIncludeChain = true;
   private mapScopeApplied = false;
+  private emptyInvestigationId: string | null = null;
 
   private header = el("header", "review-header");
   private tabs = el("nav", "review-tabs");
@@ -212,11 +213,11 @@ export class DiscoveryReviewWorkspace {
     private readonly deps?: { getGraph?: () => IncidenceGraph | undefined },
   ) {
     host.classList.add("review-workspace");
-    host.setAttribute("aria-label", "内容发现审核工作区");
+    host.setAttribute("aria-label", t("review.ws.aria"));
     host.hidden = true;
     const left = el("section", "review-results");
     left.append(this.tabs, this.list, this.footer);
-    this.preview.setAttribute("aria-label", "来源预览");
+    this.preview.setAttribute("aria-label", t("review.ws.previewAria"));
     const body = el("div", "review-body");
     body.append(left, this.preview);
     host.append(this.header, body);
@@ -227,10 +228,10 @@ export class DiscoveryReviewWorkspace {
     }, { passive: true });
     this.returnChip.hidden = true;
     this.returnChip.append(
-      button("返回审核工作区", () => this.resume(), "review-return-open"),
+      button(t("review.ws.returnBtn"), () => this.resume(), "review-return-open"),
       button("×", () => this.close(), "review-return-close"),
     );
-    this.returnChip.querySelector(".review-return-close")!.setAttribute("aria-label", "关闭审核工作区");
+    this.returnChip.querySelector(".review-return-close")!.setAttribute("aria-label", t("review.ws.closeAria"));
     (host.parentElement ?? document.body).append(this.returnChip);
     eventBus.on("reader-opened", () => {
       if (!this.isOpen()) return;
@@ -238,6 +239,31 @@ export class DiscoveryReviewWorkspace {
       if (this.outcome === null) this.close(); else this.suspend();
     });
     eventBus.on("discovery-runs-changed",()=>void this.refreshRegistrationState());
+    window.addEventListener(LOCALE_CHANGED, () => this.refreshLocaleCopy());
+  }
+
+  private refreshLocaleCopy(): void {
+    this.host.setAttribute("aria-label", t("review.ws.aria"));
+    this.preview.setAttribute("aria-label", t("review.ws.previewAria"));
+    this.returnChip.querySelector(".review-return-close")?.setAttribute("aria-label", t("review.ws.closeAria"));
+    const returnLabel = this.returnChip.querySelector<HTMLElement>(".review-return-open");
+    if (returnLabel) {
+      returnLabel.textContent = this.returnChip.hidden
+        ? t("review.ws.returnBtn")
+        : t("review.ws.returnBtnWithTitle", { title: this.meta.title ?? t("review.ws.returnDefaultTitle") });
+    }
+    if (!this.isOpen()) return;
+    if (this.outcome && this.model) {
+      this.model = buildModel(this.outcome);
+      this.renderHeader();
+      this.renderTabs();
+      this.renderList();
+      this.renderFooter();
+      this.renderPreview(this.locked, this.lockedAnchor);
+      this.syncMapScope();
+    } else if (this.emptyInvestigationId) {
+      this.renderEmptyProposals(this.emptyInvestigationId);
+    }
   }
   private async refreshRegistrationState():Promise<void> {
     const runId=this.outcome?.run.run_id;
@@ -381,13 +407,14 @@ export class DiscoveryReviewWorkspace {
       this.proposalAtoms = [];
       this.proposalSelected = new Set();
     }
+    this.emptyInvestigationId = null;
     this.host.hidden = false;
     this.returnChip.hidden = true;
     this.renderHeader();
     this.renderTabs();
     this.renderList();
     this.renderFooter();
-    this.preview.replaceChildren(el("p", "review-preview-empty", "正在读取来源 Markdown…"));
+    this.preview.replaceChildren(el("p", "review-preview-empty", t("review.ws.loadingMarkdown")));
     const source = outcome.view.source;
     const proposal = meta.proposal;
     if (proposal) {
@@ -397,24 +424,27 @@ export class DiscoveryReviewWorkspace {
         this.doc = proposal.document;
         this.bytes = new TextEncoder().encode(proposal.document.source);
       } else {
-        this.stale = proposal.documentError ?? "无法读取提案引用的 Markdown 快照。";
+        this.stale = proposal.documentError ?? t("review.ws.snapshotUnreadable");
       }
       void this.loadProposalPreview(proposal, generation);
     } else if (source === null) {
-      this.stale = "发现结果没有记录来源快照。";
+      this.stale = t("review.ws.noSourceSnapshot");
     } else {
       try {
         const doc = await markdownDocument(source.artifact_id, source.conversion_id);
         if (generation !== this.generation) return;
         if (doc.snapshot.content_hash !== source.content_hash) {
-          this.stale = `当前 Markdown 内容哈希 ${shortId(doc.snapshot.content_hash)} 与运行时 ${shortId(source.content_hash)} 不一致；锚点已失效，不做近似定位。`;
+          this.stale = t("review.ws.hashMismatch", {
+            current: shortId(doc.snapshot.content_hash),
+            recorded: shortId(source.content_hash),
+          });
         } else {
           this.doc = doc;
           this.bytes = new TextEncoder().encode(doc.source);
         }
       } catch (error) {
         if (generation !== this.generation) return;
-        this.stale = `无法读取运行时的 Markdown 快照：${String(error)}`;
+        this.stale = t("review.ws.runtimeSnapshotFailed", { reason: String(error) });
       }
     }
     this.renderHeader();
@@ -445,17 +475,21 @@ export class DiscoveryReviewWorkspace {
    */
   openEmptyProposals(investigationId: string): void {
     this.close();
+    this.emptyInvestigationId = investigationId;
     this.host.hidden = false;
+    this.renderEmptyProposals(investigationId);
+  }
+
+  private renderEmptyProposals(investigationId: string): void {
     const title = el("div", "review-title");
-    title.append(el("span", "eyebrow", "REVIEW"), el("h2", "", "提案审核"));
+    title.append(el("span", "eyebrow", "REVIEW"), el("h2", "", t("review.ws.proposalHeading")));
     const actions = el("div", "review-header-actions");
-    actions.append(button("关闭", () => this.close()));
-    this.header.replaceChildren(title, actions, el("p", "review-meta", `调查 ${shortId(investigationId)}`));
+    actions.append(button(t("review.ws.close"), () => this.close()));
+    this.header.replaceChildren(title, actions, el("p", "review-meta", t("review.ws.investigationMeta", { id: shortId(investigationId) })));
     this.tabs.replaceChildren();
-    this.list.replaceChildren(el("p", "review-empty", "当前没有待审核的提案。"));
-    this.preview.replaceChildren(el("p", "review-preview-empty",
-      "已接受或已丢弃的提案不再列在这里；agent 提交新的提案（或修订旧提案）后，再点「审核变更」。"));
-    this.footer.replaceChildren(el("p", "review-action-feedback", "没有待审核提案。"), button("关闭", () => this.close()));
+    this.list.replaceChildren(el("p", "review-empty", t("review.ws.emptyPending")));
+    this.preview.replaceChildren(el("p", "review-preview-empty", t("review.ws.emptyPreview")));
+    this.footer.replaceChildren(el("p", "review-action-feedback", t("review.ws.emptyFooter")), button(t("review.ws.close"), () => this.close()));
   }
 
   suspend(): void {
@@ -463,7 +497,7 @@ export class DiscoveryReviewWorkspace {
     this.host.hidden = true;
     this.returnChip.hidden = false;
     const label = this.returnChip.querySelector<HTMLElement>(".review-return-open");
-    if (label) label.textContent = `返回审核工作区 · ${this.meta.title ?? "内容发现"}`;
+    if (label) label.textContent = t("review.ws.returnBtnWithTitle", { title: this.meta.title ?? t("review.ws.returnDefaultTitle") });
     if (this.mapScopeApplied) {
       this.mapScopeApplied = false;
       eventBus.emit("review-map-scope", { active: false, nodeIds: [], relationIds: [] });
@@ -482,6 +516,7 @@ export class DiscoveryReviewWorkspace {
     this.generation++;
     this.graph?.destroy(); this.graph = null;
     this.outcome = null; this.model = null; this.doc = null;
+    this.emptyInvestigationId = null;
     this.mapLinked = false;
     this.host.classList.remove("is-map-linked");
     this.host.hidden = true;
@@ -528,11 +563,13 @@ export class DiscoveryReviewWorkspace {
   }
 
   /** Proposal view: where a relation end lives relative to the shown snapshot. */
-  private relationEndTag(ref: string): string | null {
+  private relationEndTag(ref: string): { text: string; cross: boolean } | null {
     const proposal = this.meta.proposal;
     if (!proposal || this.model?.unitByRef.has(ref)) return null;
     const group = proposal.overview.groupOf(ref);
-    return group === null ? "已有对象" : `跨快照 · 快照 ${group + 1}/${proposal.groupCount}`;
+    return group === null
+      ? { text: t("review.ws.existingObject"), cross: false }
+      : { text: t("review.ws.crossSnapshotTag", { index: group + 1, total: proposal.groupCount }), cross: true };
   }
 
   /** Relation ends not among the shown units, drawn as dashed external nodes. */
@@ -546,8 +583,8 @@ export class DiscoveryReviewWorkspace {
         if (!ref || model.unitByRef.has(ref) || ends.has(ref)) continue;
         const group = proposal.overview.groupOf(ref);
         ends.set(ref, group === null
-          ? { ref, label: `${this.title(ref)}（已有）`, kind: "existing" }
-          : { ref, label: `${this.title(ref)}（快照 ${group + 1}）`, kind: "cross" });
+          ? { ref, label: t("review.ws.existingSuffix", { title: this.title(ref) }), kind: "existing" }
+          : { ref, label: t("review.ws.snapshotSuffix", { title: this.title(ref), index: group + 1 }), kind: "cross" });
       }
     }
     return [...ends.values()];
@@ -559,7 +596,7 @@ export class DiscoveryReviewWorkspace {
 
   private referenceTarget(reference: WReference): Target {
     return {
-      kind: "reference", id: reference.id, label: `引用「${reference.text}」`, anchors: [reference.anchor],
+      kind: "reference", id: reference.id, label: t("review.ws.refTarget", { text: reference.text }), anchors: [reference.anchor],
       units: [reference.owner, ...reference.candidates], relation: null,
     };
   }
@@ -569,7 +606,7 @@ export class DiscoveryReviewWorkspace {
       kind: "relation", id: relation.id,
       label: `${this.title(relation.source)} —${relationLabel(relation.relation)}→ ${this.title(relation.target)}`,
       anchors: relation.evidence, units: [relation.source, relation.target], relation: relation.id,
-      note: relation.evidence.length === 0 ? "该关系没有原文证据范围。" : undefined,
+      note: relation.evidence.length === 0 ? t("review.ws.relNoEvidence") : undefined,
     };
   }
 
@@ -577,26 +614,26 @@ export class DiscoveryReviewWorkspace {
     const owner = issue.owner ? this.model!.unitByRef.get(issue.owner) : undefined;
     if (issue.evidence.length > 0 || !owner?.anchors[0]) {
       return {
-        kind: "issue", id: issue.id, label: `${issueKindLabel(issue.kind)}：${issue.observation}`,
+        kind: "issue", id: issue.id, label: t("review.colonPair", { label: issueKindLabel(issue.kind), value: issue.observation }),
         anchors: issue.evidence, units: issue.owner ? [issue.owner] : [], relation: null,
-        note: issue.evidence.length === 0 ? "该问题没有原文范围，也没有可回退的单元。" : undefined,
+        note: issue.evidence.length === 0 ? t("review.ws.issueNoFallback") : undefined,
       };
     }
     return {
-      kind: "issue", id: issue.id, label: `${issueKindLabel(issue.kind)}：${issue.observation}`,
+      kind: "issue", id: issue.id, label: t("review.colonPair", { label: issueKindLabel(issue.kind), value: issue.observation }),
       anchors: [owner.anchors[0]], units: [owner.ref], relation: null,
-      note: `问题未提供独立原文范围；显示所属单元「${owner.title}」的第一个锚点。`,
+      note: t("review.ws.issueFallback", { title: owner.title }),
     };
   }
 
   private diagnosticTarget(diagnostic: WDiagnostic): Target {
     const unit = diagnostic.related.map(ref => this.model!.unitByRef.get(ref)).find(candidate => candidate?.anchors[0]);
     return {
-      kind: "diagnostic", id: diagnostic.id, label: `${diagnostic.code}：${diagnostic.message}`,
+      kind: "diagnostic", id: diagnostic.id, label: t("review.colonPair", { label: diagnostic.code, value: diagnostic.message }),
       anchors: unit ? [unit.anchors[0]] : [], units: diagnostic.related, relation: null,
       note: unit
-        ? `诊断未提供独立原文范围；显示相关单元「${unit.title}」的第一个锚点。`
-        : "诊断未提供独立原文范围，也没有相关单元可回退。",
+        ? t("review.ws.diagFallback", { title: unit.title })
+        : t("review.ws.diagNoFallback"),
     };
   }
 
@@ -620,9 +657,9 @@ export class DiscoveryReviewWorkspace {
       excerpt: anchor.excerpt,
     }));
     const note = card.evidenceRefs.length === 0
-      ? "该语义对象没有直接引用原文片段（如理论或概念节点）；请点击连向它的对齐线或精确说法查看原文。"
+      ? t("review.ws.semNoDirectSpan")
       : jumpGroup !== null
-        ? `该对象的原文证据位于快照 ${jumpGroup + 1}/${proposal.groupCount}；点击此卡片可自动切过去查看原文。`
+        ? t("review.ws.semCrossSnapshot", { index: jumpGroup + 1, total: proposal.groupCount })
         : undefined;
     return {
       target: {
@@ -712,39 +749,42 @@ export class DiscoveryReviewWorkspace {
     const source = outcome.view.source;
     const title = el("div", "review-title");
     const proposal = this.meta.proposal;
-    title.append(el("span", "eyebrow", "REVIEW"), el("h2", "", `${proposal ? "提案审核" : "内容发现审核"} · ${this.meta.title ?? source?.artifact_id ?? "未知材料"}`));
+    title.append(
+      el("span", "eyebrow", "REVIEW"),
+      el("h2", "", `${proposal ? t("review.ws.proposalHeading") : t("review.ws.discoveryHeading")} · ${this.meta.title ?? source?.artifact_id ?? t("review.ws.unknownMaterial")}`),
+    );
     const facts = proposal ? [
-      `提案 ${shortId(proposal.changeSetId)} v${proposal.version}`,
-      proposal.state === "staged" ? "未审批" : "阻塞",
-      `提出者 ${formatProposedBy(proposal.proposedBy)}`,
-      ...(proposal.snapshot ? [`快照 ${shortId(proposal.snapshot)}`] : []),
+      t("review.ws.metaProposal", { id: shortId(proposal.changeSetId), version: proposal.version }),
+      stateLabel(proposal.state),
+      t("review.ws.metaAuthor", { author: formatProposedBy(proposal.proposedBy) }),
+      ...(proposal.snapshot ? [t("review.ws.metaSnapshot", { id: shortId(proposal.snapshot) })] : []),
     ] : [
-      `流水线：${workflowStatusLabel(outcome.outcome)}`,
-      ...(this.meta.review_status ? [`审核：${acceptanceLabel(this.meta.review_status)}`] : []),
-      `运行 ${shortId(outcome.run.run_id)}`,
-      ...(outcome.review ? [`结果指纹 ${shortId(outcome.review.result_fingerprint)}`] : []),
-      ...(this.meta.updated_at ? [`更新于 ${this.meta.updated_at}`] : []),
+      t("review.ws.metaPipeline", { status: workflowStatusLabel(outcome.outcome) }),
+      ...(this.meta.review_status ? [t("review.ws.metaReview", { status: acceptanceLabel(this.meta.review_status) })] : []),
+      t("review.ws.metaRun", { id: shortId(outcome.run.run_id) }),
+      ...(outcome.review ? [t("review.ws.metaFingerprint", { id: shortId(outcome.review.result_fingerprint) })] : []),
+      ...(this.meta.updated_at ? [t("review.ws.metaUpdated", { at: this.meta.updated_at })] : []),
     ];
     const meta = el("p", "review-meta", facts.join(" · "));
-    const state = el("span", `review-state ${this.stale ? "is-stale" : "is-live"}`, this.stale ? "锚点失效" : "锚点有效");
+    const state = el("span", `review-state ${this.stale ? "is-stale" : "is-live"}`, this.stale ? t("review.ws.anchorStale") : t("review.ws.anchorLive"));
     if (this.stale) state.title = this.stale;
     const actions = el("div", "review-header-actions");
     if (proposal) {
       const mapBtn = button(
-        this.mapLinked ? "全屏精读模式" : "地图联动分屏",
+        this.mapLinked ? t("review.ws.fullscreenMode") : t("review.ws.mapLinkedMode"),
         () => this.toggleMapLinked(),
         `review-map-link-toggle${this.mapLinked ? " is-active" : ""}`,
       );
       mapBtn.title = this.mapLinked
-        ? "切换回全屏双栏精读审核"
-        : "缩小为右侧抽屉，在左侧主地图上同步高亮提案涉及的节点、连线与 1 跳上下文";
+        ? t("review.ws.fullscreenTitle")
+        : t("review.ws.mapLinkedTitle");
       actions.append(mapBtn);
       if (this.mapLinked) {
         const group = dependencyGroups(proposal.items).find((g) => g.some((c) => keyOf(c) === keyOf(proposal.item)));
         if (group && group.length > 1) {
           actions.append(
             button(
-              this.mapScopeIncludeChain ? `高亮：依赖组 (${group.length})` : "高亮：仅本提案",
+              this.mapScopeIncludeChain ? t("review.ws.scopeChain", { count: group.length }) : t("review.ws.scopeSingle"),
               () => {
                 this.mapScopeIncludeChain = !this.mapScopeIncludeChain;
                 this.syncMapScope();
@@ -755,11 +795,11 @@ export class DiscoveryReviewWorkspace {
         }
       }
     }
-    const back = button("返回选区", () => this.openSelection());
+    const back = button(t("review.ws.backToSelection"), () => this.openSelection());
     back.disabled = this.stale !== null || !source?.requested_range || this.doc === null;
-    const open = button("打开原文", () => this.openSource(this.currentAnchor()));
+    const open = button(t("review.ws.openSource"), () => this.openSource(this.currentAnchor()));
     open.disabled = source === null;
-    actions.append(back, open, button("返回地图", () => this.suspend()), button("关闭", () => this.close()));
+    actions.append(back, open, button(t("review.ws.backToMap"), () => this.suspend()), button(t("review.ws.close"), () => this.close()));
     this.header.replaceChildren(title, state, actions, meta);
   }
 
@@ -774,7 +814,7 @@ export class DiscoveryReviewWorkspace {
     eventBus.emit("open-source", {
       artifactId: source.artifact_id,
       conversionId: source.conversion_id,
-      title: this.meta.title ?? "来源 Markdown",
+      title: this.meta.title ?? t("review.ws.sourceMarkdownTitle"),
       focus: anchor && this.stale === null ? { start: anchor.start, end: anchor.end, blockIds: anchor.block_ids } : undefined,
     });
   }
@@ -793,12 +833,12 @@ export class DiscoveryReviewWorkspace {
   private renderTabs(): void {
     const model = this.model!;
     const tabs: [Tab, string][] = [
-      ["overview", "总览"],
-      ["units", `${this.snapshotScope()}单元 ${model.units.length}`],
-      ...(this.meta.proposal ? [] as [Tab, string][] : [["references", `引用 ${model.references.length}`] as [Tab, string]]),
-      ["relations", `${this.snapshotScope()}关系 ${model.relations.length}`],
-      ["diagnostics", `诊断 ${model.issues.length + model.diagnostics.length}`],
-      ["graph", "局部结构图"],
+      ["overview", t("review.ws.tabOverview")],
+      ["units", t("review.ws.tabUnits", { scope: this.snapshotScope(), count: model.units.length })],
+      ...(this.meta.proposal ? [] as [Tab, string][] : [["references", t("review.ws.tabReferences", { count: model.references.length })] as [Tab, string]]),
+      ["relations", t("review.ws.tabRelations", { scope: this.snapshotScope(), count: model.relations.length })],
+      ["diagnostics", t("review.ws.tabDiagnostics", { count: model.issues.length + model.diagnostics.length })],
+      ["graph", t("review.ws.tabGraph")],
     ];
     this.tabs.setAttribute("role", "tablist");
     this.tabs.replaceChildren(...tabs.map(([tab, label]) => {
@@ -811,7 +851,7 @@ export class DiscoveryReviewWorkspace {
 
   /** Tab prefix when a proposal spans several snapshots: the tabs count only the shown one. */
   private snapshotScope(): string {
-    return (this.meta.proposal?.groupCount ?? 1) > 1 ? "本快照" : "";
+    return (this.meta.proposal?.groupCount ?? 1) > 1 ? t("review.ws.snapshotScopePrefix") : "";
   }
 
   private currentListScrollKey(): string {
@@ -860,20 +900,35 @@ export class DiscoveryReviewWorkspace {
       return box;
     };
     summary.append(
-      stat(model.units.length, "单元"), stat(model.references.length, "引用"), stat(unresolved, "未解析引用"),
-      stat(model.relations.length, "关系"), stat(model.issues.length + model.diagnostics.length, "问题与诊断"),
-      stat(model.pending.length, "待完成任务"),
+      stat(model.units.length, t("review.ws.statUnits")),
+      stat(model.references.length, t("review.ws.statReferences")),
+      stat(unresolved, t("review.ws.statUnresolved")),
+      stat(model.relations.length, t("review.ws.statRelations")),
+      stat(model.issues.length + model.diagnostics.length, t("review.ws.statIssuesDiags")),
+      stat(model.pending.length, t("review.ws.statPending")),
     );
+    const stateNote = this.meta.review_status === "discarded"
+      ? t("review.ws.stateDiscarded")
+      : this.meta.review_status === "withdrawn"
+        ? t("review.ws.stateWithdrawn")
+        : this.accepted
+          ? t("review.ws.stateAccepted")
+          : t("review.ws.stateUnregistered");
     this.list.append(
       summary,
-      el("p", "review-note", `两阶段内容发现${workflowStatusLabel(outcome.outcome)}。${this.meta.review_status==="discarded"?"结果已放弃，仅供查看；可从发现记录点击恢复审核。":this.meta.review_status==="withdrawn"?"该登记已撤回；这是原始发现结果，不代表活动地图。":this.accepted?"已保存登记；部分对象可能已撤回或后续修改，请以登记回执为准。":"结果尚未登记。"}审核图中的对象都是候选，不是当前正式地图对象。`),
+      el("p", "review-note", t("review.ws.discoverySummaryNote", { status: workflowStatusLabel(outcome.outcome), stateNote })),
     );
     if (model.pending.length > 0) {
-      this.list.append(el("p", "review-warning review-pending", `尚有 ${model.pending.length} 个事实任务未完成：${model.pending.map(task => task.owner ? this.title(task.owner) : task.task_ref).join("、")}`));
+      this.list.append(el("p", "review-warning review-pending", t("review.ws.pendingTasksWarn", {
+        count: model.pending.length,
+        tasks: model.pending.map(task => task.owner ? this.title(task.owner) : task.task_ref).join(t("review.sep.list")),
+      })));
     }
     const blockers = outcome.review?.acceptance.blockers ?? [];
     if (blockers.length > 0) {
-      this.list.append(el("p", "review-warning", `以下单元需修订，未被默认选中：${blockers.map(ref => this.title(ref)).join("、")}`));
+      this.list.append(el("p", "review-warning", t("review.ws.blockersWarn", {
+        units: blockers.map(ref => this.title(ref)).join(t("review.sep.list")),
+      })));
     }
     if (this.stale) this.list.append(el("p", "review-warning", this.stale));
     if (model.issues.some(issue => issue.kind === "suspected_conversion_error") && outcome.outcome !== "awaiting_patch_review") {
@@ -881,17 +936,17 @@ export class DiscoveryReviewWorkspace {
     }
     this.list.append(this.runSummary(outcome.run));
     const details = el("details", "review-json");
-    details.append(el("summary", "", "查看完整展示数据"), el("pre", "", JSON.stringify(outcome.view, null, 2)));
+    details.append(el("summary", "", t("review.ws.viewRawJson")), el("pre", "", JSON.stringify(outcome.view, null, 2)));
     this.list.append(details);
   }
 
   private patchSidecar(): HTMLElement {
     const outcome = this.outcome!;
     const box = el("div", "review-patch-sidecar");
-    const status = el("span", "review-note", "仅处理转换异常，不会自动改写原文。");
-    const run = button("生成 Markdown 修订建议", async () => {
+    const status = el("span", "review-note", t("review.ws.patchHint"));
+    const run = button(t("review.ws.patchRunBtn"), async () => {
       run.disabled = true;
-      status.textContent = "正在生成修订建议…";
+      status.textContent = t("review.ws.patchRunning");
       try {
         const review = await invoke<{ status: string; message: string | null; patch_set: unknown; patch_set_id: string | null }>(
           "run_markdown_patch", { request: { run_id: outcome.run.run_id, profile_id: null } },
@@ -903,26 +958,38 @@ export class DiscoveryReviewWorkspace {
           eventBus.emit("open-source", {
             artifactId: source.artifact_id,
             conversionId: source.conversion_id,
-            title: this.meta.title ?? "Markdown 修订审核",
+            title: this.meta.title ?? t("review.ws.patchTitle"),
             patchRunId: outcome.run.run_id,
             patchMode: "manual",
           });
         }
       } catch (error) {
-        status.textContent = `修订建议失败：${String(error)}`;
+        status.textContent = t("review.ws.patchFailed", { reason: String(error) });
       } finally {
         run.disabled = false;
       }
     });
-    box.append(el("h4", "", "Markdown 转换校准"), run, status);
+    box.append(el("h4", "", t("review.ws.patchHeading")), run, status);
     return box;
   }
 
   private runSummary(run: DiscoveryRun): HTMLElement {
-    const usage = run.total_tokens === null || run.total_tokens === undefined ? "token 数未知" : `${run.total_tokens} tokens`;
-    const admission = run.admission === "automatic_candidate" ? "自动候选策略（尚未登记）" : "等待人工审核";
-    const timeout = run.request_timeout_seconds === null ? "原运行期限未记录" : `总期限 ${run.request_timeout_seconds} 秒`;
-    return el("p", "review-run", `${run.profile_id} · ${run.requested_model} · ${run.attempts} 次调用 · ${usage} · ${run.elapsed_ms} ms · ${timeout} · ${admission}`);
+    const usage = run.total_tokens === null || run.total_tokens === undefined
+      ? t("review.ws.tokensUnknown")
+      : t("review.ws.tokensCount", { count: run.total_tokens });
+    const admission = run.admission === "automatic_candidate" ? t("review.ws.admissionAuto") : t("review.ws.admissionManual");
+    const timeout = run.request_timeout_seconds === null
+      ? t("review.ws.timeoutUnrecorded")
+      : t("review.ws.timeoutSeconds", { seconds: run.request_timeout_seconds });
+    return el("p", "review-run", t("review.ws.runSummary", {
+      profile: run.profile_id,
+      model: run.requested_model,
+      attempts: run.attempts,
+      usage,
+      elapsed: run.elapsed_ms,
+      timeout,
+      admission,
+    }));
   }
 
   private renderMath(text: string, className: string): HTMLElement {
@@ -955,7 +1022,7 @@ export class DiscoveryReviewWorkspace {
         checkbox.type = "checkbox";
         checkbox.className = "review-unit-checkbox";
         checkbox.dataset.unit = unit.ref;
-        checkbox.setAttribute("aria-label", `选择来源单元 ${unit.title}`);
+        checkbox.setAttribute("aria-label", t("review.ws.selectUnitAria", { title: unit.title }));
         checkbox.onchange = () => this.toggleUnit(unit.ref, checkbox.checked);
         heading.append(checkbox);
       } else if (proposalSelectable) {
@@ -975,14 +1042,14 @@ export class DiscoveryReviewWorkspace {
       const meta = [
         unitKindLabel(unit.kind), completenessLabel(unit.completeness), factStatusLabel(unit.factStatus),
         ...(unit.acceptance ? [acceptanceLabel(unit.acceptance)] : []),
-        ...(unit.parent ? [`隶属 ${this.title(unit.parent)}`] : []),
+        ...(unit.parent ? [t("review.ws.parentPrefix", { parent: this.title(unit.parent) })] : []),
       ].join(" · ");
       item.append(heading, el("span", "review-item-meta", meta), this.renderMath(unit.excerpt, "review-excerpt"));
       if (unit.facts.length > 0) {
         const facts = el("div", "review-facts");
         unit.facts.forEach((fact, index) => {
-          const chip = button(`${fact.kind}：${fact.text}`, () => this.lock({
-            kind: "fact", id: `${unit.ref}#${index}`, label: `${fact.kind}「${fact.text}」`, anchors: [fact.anchor], units: [unit.ref], relation: null,
+          const chip = button(t("review.ws.factChip", { kind: fact.kind, text: fact.text }), () => this.lock({
+            kind: "fact", id: `${unit.ref}#${index}`, label: t("review.ws.factTarget", { kind: fact.kind, text: fact.text }), anchors: [fact.anchor], units: [unit.ref], relation: null,
           }), "review-fact");
           facts.append(chip);
         });
@@ -995,10 +1062,12 @@ export class DiscoveryReviewWorkspace {
   }
 
   private renderReferences(): void {
-    if (this.model!.references.length === 0) { this.list.append(el("p", "review-empty", "本次运行没有来源引用。")); return; }
+    if (this.model!.references.length === 0) { this.list.append(el("p", "review-empty", t("review.ws.noReferences"))); return; }
     for (const reference of this.model!.references) {
       const item = el("article", `review-item review-reference reference-${reference.status}`);
-      const candidates = reference.candidates.length > 0 ? ` · 候选 ${reference.candidates.map(ref => this.title(ref)).join("、")}` : "";
+      const candidates = reference.candidates.length > 0
+        ? t("review.ws.candidatesSuffix", { names: reference.candidates.map(ref => this.title(ref)).join(t("review.sep.list")) })
+        : "";
       item.append(
         el("strong", "", `${reference.text} · ${referenceStatusLabel(reference.status)}`),
         el("span", "review-item-meta", `${this.title(reference.owner)}${candidates} · ${reference.reason}`),
@@ -1010,15 +1079,22 @@ export class DiscoveryReviewWorkspace {
 
   private renderRelations(): void {
     if (this.model!.relations.length === 0 && this.model!.structure.length === 0) {
-      this.list.append(el("p", "review-empty", "本次运行没有来源关系。"));
+      this.list.append(el("p", "review-empty", t("review.ws.noRelations")));
       return;
     }
     const proposalSelectable = Boolean(this.meta.proposal && this.meta.proposal.item.state === "staged");
     const atomByRef = new Map(this.proposalAtoms.map(atom => [atom.localRef, atom]));
     for (const relation of this.model!.relations) {
       const item = el("article", `review-item review-relation${relation.change === "retire" ? " is-retired" : ""}`);
-      const tags = [...new Set([this.relationEndTag(relation.source), this.relationEndTag(relation.target)].filter((tag): tag is string => tag !== null))];
-      item.classList.toggle("is-cross", tags.some(tag => tag.startsWith("跨快照")));
+      const rawTags = [this.relationEndTag(relation.source), this.relationEndTag(relation.target)]
+        .filter((tag): tag is { text: string; cross: boolean } => tag !== null);
+      const seenTags = new Set<string>();
+      const tags = rawTags.filter(tag => {
+        if (seenTags.has(tag.text)) return false;
+        seenTags.add(tag.text);
+        return true;
+      });
+      item.classList.toggle("is-cross", tags.some(tag => tag.cross));
       const label = `${this.title(relation.source)} —${relationLabel(relation.relation)}→ ${this.title(relation.target)}`;
       const atom = proposalSelectable ? atomByRef.get(relation.id) : undefined;
       const anyAtom = this.meta.proposal ? atomByRef.get(relation.id) : undefined;
@@ -1037,14 +1113,17 @@ export class DiscoveryReviewWorkspace {
         item.append(el("strong", "", label));
       }
       item.append(
-        el("span", "review-item-meta", `${relation.evidence.length} 处证据${relation.bases.length > 0 ? ` · ${relation.bases.join("；")}` : ""}`),
-        ...tags.map(tag => el("span", `review-relation-tag${tag.startsWith("跨快照") ? " is-cross-tag" : ""}`, tag)),
+        el("span", "review-item-meta", t("review.ws.evidenceCount", {
+          count: relation.evidence.length,
+          bases: relation.bases.length > 0 ? ` · ${relation.bases.join(t("review.sep.semi"))}` : "",
+        })),
+        ...tags.map(tag => el("span", `review-relation-tag${tag.cross ? " is-cross-tag" : ""}`, tag.text)),
       );
       this.bindTarget(item, () => this.relationTarget(relation));
       this.list.append(item);
     }
     if (this.model!.structure.length > 0) {
-      this.list.append(el("h4", "review-subheading", "结构关系"));
+      this.list.append(el("h4", "review-subheading", t("review.ws.structureHeading")));
       const list = el("ul", "review-structure");
       this.model!.structure.forEach(edge => list.append(el("li", "", `${this.title(edge.parent)} ⊃ ${this.title(edge.child)}`)));
       this.list.append(list);
@@ -1054,31 +1133,36 @@ export class DiscoveryReviewWorkspace {
   private renderDiagnostics(): void {
     const model = this.model!;
     if (model.issues.length === 0 && model.diagnostics.length === 0) {
-      this.list.append(el("p", "review-empty", "没有来源问题或确定性诊断。"));
+      this.list.append(el("p", "review-empty", t("review.ws.noDiagnostics")));
       return;
     }
     if (model.issues.length > 0) {
-      this.list.append(el("h4", "review-subheading", "来源问题"));
+      this.list.append(el("h4", "review-subheading", t("review.ws.issuesHeading")));
       for (const issue of model.issues) {
         const item = el("article", "review-item review-issue");
-        const repeated = issue.occurrences > 1 ? `（聚合 ${issue.occurrences} 条）` : "";
+        const repeated = issue.occurrences > 1 ? t("review.ws.issueRepeated", { count: issue.occurrences }) : "";
         item.append(
           el("strong", "", `${issue.stages} · ${issueKindLabel(issue.kind)}${repeated}`),
           el("span", "review-item-meta", `${issue.owner ? `${this.title(issue.owner)} · ` : ""}${issue.observation}`),
         );
-        if (issue.evidence.length === 0) item.append(el("span", "review-fallback", "无独立原文范围"));
+        if (issue.evidence.length === 0) item.append(el("span", "review-fallback", t("review.ws.noOwnRange")));
         this.bindTarget(item, () => this.issueTarget(issue));
         this.list.append(item);
       }
     }
     if (model.diagnostics.length > 0) {
-      this.list.append(el("h4", "review-subheading", "确定性诊断"));
+      this.list.append(el("h4", "review-subheading", t("review.ws.deterministicHeading")));
       for (const diagnostic of model.diagnostics) {
         const item = el("article", `review-item review-diagnostic severity-${diagnostic.severity}`);
+        const sevLabel = diagnostic.severity === "error"
+          ? t("review.ws.sevError")
+          : diagnostic.severity === "warning"
+            ? t("review.ws.sevWarning")
+            : t("review.ws.sevInfo");
         item.append(
-          el("strong", "", `${diagnostic.severity === "error" ? "验证错误" : diagnostic.severity === "warning" ? "非阻塞警告" : "提示"} · ${diagnostic.code}`),
+          el("strong", "", `${sevLabel} · ${diagnostic.code}`),
           el("span", "review-item-meta", `${diagnostic.path} · ${diagnostic.message}`),
-          el("span", "review-fallback", "诊断未提供独立原文范围"),
+          el("span", "review-fallback", t("review.ws.diagNoRange")),
         );
         this.bindTarget(item, () => this.diagnosticTarget(diagnostic));
         this.list.append(item);
@@ -1089,12 +1173,12 @@ export class DiscoveryReviewWorkspace {
   private renderGraph(): void {
     const model = this.model!;
     const controls = el("div", "review-graph-controls");
-    const toggle = button(this.graphMode ? "切换为分层列表" : "切换为图模式", () => { this.graphMode = !this.graphMode; this.renderList(); });
+    const toggle = button(this.graphMode ? t("review.ws.switchToLayered") : t("review.ws.switchToGraph"), () => { this.graphMode = !this.graphMode; this.renderList(); });
     controls.append(toggle);
     this.list.append(controls);
     if (!this.graphMode) {
       if (model.units.length >= GRAPH_UNIT_LIMIT) {
-        this.list.append(el("p", "review-note", `本次结果有 ${model.units.length} 个单元，默认以分层列表显示。`));
+        this.list.append(el("p", "review-note", t("review.ws.layeredLimitNote", { count: model.units.length })));
       }
       const tree = el("div", "review-layered");
       for (const unit of model.units) {
@@ -1110,16 +1194,23 @@ export class DiscoveryReviewWorkspace {
     const evidence = document.createElement("input");
     evidence.type = "checkbox";
     evidence.checked = this.evidenceMode;
-    evidenceLabel.append(evidence, document.createTextNode(" 证据模式（显示原文范围标记）"));
+    evidenceLabel.append(evidence, document.createTextNode(t("review.ws.evidenceModeLabel")));
     controls.append(evidenceLabel);
     const legend = el("div", "review-graph-legend");
-    [["selectable", "可接受"], ["blocked", "阻塞"], ["pending", "待完成事实"], ["registered", "已登记"]]
-      .forEach(([state, label]) => legend.append(el("span", `review-legend-item state-${state}`, label)));
-    legend.append(el("span", "review-legend-item is-selected", "已选中入图"), el("span", "review-legend-item is-current", "当前回链"));
+    [
+      ["selectable", t("review.ws.legendSelectable")],
+      ["blocked", t("review.ws.legendBlocked")],
+      ["pending", t("review.ws.legendPending")],
+      ["registered", t("review.ws.legendRegistered")],
+    ].forEach(([state, label]) => legend.append(el("span", `review-legend-item state-${state}`, label)));
+    legend.append(
+      el("span", "review-legend-item is-selected", t("review.ws.legendSelected")),
+      el("span", "review-legend-item is-current", t("review.ws.legendCurrent")),
+    );
     const container = el("div", "review-graph");
     this.list.append(legend, container);
     const evidenceItems = () => model.units.flatMap(unit => unit.anchors.map((_, index) => ({
-      id: `${unit.ref}#${index}`, unit: unit.ref, label: `${unit.title} · 原文 ${index + 1}`,
+      id: `${unit.ref}#${index}`, unit: unit.ref, label: t("review.ws.evidenceNodeLabel", { title: unit.title, index: index + 1 }),
     })));
     this.graph = new ReviewGraph(
       container,
@@ -1172,29 +1263,29 @@ export class DiscoveryReviewWorkspace {
   private renderPreview(target: Target | null, index: number, transient = false): void {
     this.preview.classList.toggle("is-transient", transient);
     if (target === null) {
-      this.preview.replaceChildren(el("p", "review-preview-empty", "点击左侧的单元、引用、关系或诊断以查看原文。"));
+      this.preview.replaceChildren(el("p", "review-preview-empty", t("review.ws.previewEmptyClick")));
       return;
     }
     const anchor = target.anchors[index];
     const heading = el("div", "review-preview-heading");
     heading.append(
-      el("span", "review-preview-purpose", anchor ? anchorPurposeLabel(anchor.purpose) : "无原文范围"),
+      el("span", "review-preview-purpose", anchor ? anchorPurposeLabel(anchor.purpose) : t("review.ws.noSourceRange")),
       el("strong", "review-preview-label", target.label),
     );
     const controls = el("div", "review-preview-controls");
     if (target.anchors.length > 1 && !transient) {
       target.anchors.forEach((_, i) => {
-        const item = button(`证据 ${i + 1}`, () => this.showAnchor(i), "review-anchor-tab");
+        const item = button(t("review.ws.evidenceTab", { index: i + 1 }), () => this.showAnchor(i), "review-anchor-tab");
         item.setAttribute("aria-pressed", String(i === index));
         controls.append(item);
       });
     }
-    const mode = button(this.rawMode ? "查看渲染" : "查看原文", () => { this.rawMode = !this.rawMode; this.renderPreview(this.locked, this.lockedAnchor); });
+    const mode = button(this.rawMode ? t("review.ws.viewRendered") : t("review.ws.viewRaw"), () => { this.rawMode = !this.rawMode; this.renderPreview(this.locked, this.lockedAnchor); });
     mode.disabled = anchor === undefined || this.doc === null;
-    const open = button("在阅读器中打开", () => this.openSource(anchor));
+    const open = button(t("review.ws.openInReader"), () => this.openSource(anchor));
     open.disabled = anchor === undefined || this.doc === null;
     controls.append(mode, open);
-    const pdf = button("PDF 原页", () => void this.openPdfBacklink(anchor), "review-pdf-backlink");
+    const pdf = button(t("review.ws.pdfOriginalPage"), () => void this.openPdfBacklink(anchor), "review-pdf-backlink");
     pdf.disabled = anchor === undefined || this.doc === null || this.stale !== null;
     controls.append(pdf);
     const children: HTMLElement[] = [heading, controls];
@@ -1205,9 +1296,13 @@ export class DiscoveryReviewWorkspace {
     if (target.note && !semanticPanel) children.push(el("p", "review-fallback-note", target.note));
     const server = anchor && this.meta.proposal?.anchors.find(entry => entry.range.start === anchor.start && entry.range.end === anchor.end);
     if (server) {
-      const origin = server.origin === "head" ? "已有证据" : server.origin === "staged" ? "其他提案中的证据" : "本提案新建证据";
-      const page = server.page ? `PDF 第 ${server.page.page_number} 页` : "无唯一 PDF 页映射";
-      const blocks = server.compiled ? `${server.block_ids.length} 个原文块` : "未编译（阻塞提案），块与页未确定";
+      const origin = server.origin === "head"
+        ? t("review.ws.originHead")
+        : server.origin === "staged"
+          ? t("review.ws.originStaged")
+          : t("review.ws.originNew");
+      const page = server.page ? t("review.ws.pdfPageLabel", { page: server.page.page_number }) : t("review.ws.noUniquePdfPage");
+      const blocks = server.compiled ? t("review.ws.blockCount", { count: server.block_ids.length }) : t("review.ws.uncompiledBlocked");
       children.push(el("p", "review-item-meta", `${origin} · ${page} · ${blocks}${server.granularity ? ` · ${server.granularity}` : ""}`));
     }
     if (this.stale) {
@@ -1218,18 +1313,18 @@ export class DiscoveryReviewWorkspace {
       // KaTeX, clearly marked as not checked against the snapshot.
       if (this.meta.proposal && anchor?.excerpt) children.push(this.unverifiedQuote(anchor.excerpt));
     } else if (anchor === undefined) {
-      if (!semanticPanel) children.push(el("p", "review-preview-empty", "该条目没有可定位的原文范围。"));
+      if (!semanticPanel) children.push(el("p", "review-preview-empty", t("review.ws.noLocatableRange")));
     } else if (this.doc === null) {
-      children.push(el("p", "review-preview-empty", "正在读取来源 Markdown…"));
+      children.push(el("p", "review-preview-empty", t("review.ws.loadingMarkdown")));
     } else {
       const check = checkAnchor(this.doc, this.bytes, anchor);
       if (!check.ok) {
-        children.push(el("p", "review-stale", `锚点失效：${check.reason}不做近似定位。`));
+        children.push(el("p", "review-stale", t("review.ws.anchorFailed", { reason: check.reason })));
       } else if (this.rawMode) {
         children.push(rawAnchorPreview(anchor, check));
       } else {
         const raw = el("details", "review-raw-details");
-        raw.append(el("summary", "", `查看原文 · UTF-8 [${anchor.start}, ${anchor.end})`), rawAnchorPreview(anchor, check));
+        raw.append(el("summary", "", t("review.ws.rawDetailsSummary", { start: anchor.start, end: anchor.end })), rawAnchorPreview(anchor, check));
         children.push(renderAnchorFragment(this.doc, this.bytes, anchor, check.blocks), raw);
       }
     }
@@ -1248,25 +1343,25 @@ export class DiscoveryReviewWorkspace {
         block_ids: anchor.block_ids,
       });
       if (backlink.kind === "markdown_only" || !backlink.pdf_artifact_id || !backlink.pdf_page_indices?.length) {
-        this.preview.append(el("p", "review-fallback-note", backlink.reason ?? "当前锚点没有 PDF 页映射。"));
+        this.preview.append(el("p", "review-fallback-note", backlink.reason ?? t("review.ws.noPdfMapping")));
         return;
       }
       const pages = backlink.pdf_page_indices;
       if (backlink.kind === "candidate_pdf_pages" && pages.length > 1) {
-        const note = el("p", "review-fallback-note", backlink.reason ?? "该锚点对应多个候选 PDF 页面，请选择。");
+        const note = el("p", "review-fallback-note", backlink.reason ?? t("review.ws.candidatePdfPages"));
         const choices = el("div", "review-preview-controls");
         pages.forEach((page) => {
-          choices.append(button("打开 PDF 第 " + (page + 1) + " 页", () => this.openPdfPage(backlink.pdf_artifact_id!, page)));
+          choices.append(button(t("review.ws.openPdfPageBtn", { page: page + 1 }), () => this.openPdfPage(backlink.pdf_artifact_id!, page)));
         });
         this.preview.append(note, choices);
         return;
       }
       if (backlink.kind === "candidate_pdf_pages") {
-        this.preview.append(el("p", "review-fallback-note", backlink.reason ?? "当前页码是候选定位。"));
+        this.preview.append(el("p", "review-fallback-note", backlink.reason ?? t("review.ws.candidatePdfPageSingle")));
       }
       this.openPdfPage(backlink.pdf_artifact_id, pages[0]);
     } catch (error) {
-      this.preview.append(el("p", "review-stale", "PDF 回链失败：" + String(error)));
+      this.preview.append(el("p", "review-stale", t("review.ws.pdfBacklinkFailed", { reason: String(error) })));
     }
   }
 
@@ -1274,7 +1369,7 @@ export class DiscoveryReviewWorkspace {
     this.suspend();
     eventBus.emit("open-source", {
       artifactId,
-      title: this.meta.title ?? "来源 PDF",
+      title: this.meta.title ?? t("review.ws.sourcePdfTitle"),
       pdfPageIndex: pageIndex,
     });
   }
@@ -1324,25 +1419,29 @@ export class DiscoveryReviewWorkspace {
       return;
     }
     if (!review) {
-      this.footer.replaceChildren(el("p", "review-note", "该运行没有可接受的来源审核投影。"));
+      this.footer.replaceChildren(el("p", "review-note", t("review.ws.noProjection")));
       return;
     }
     const missing = this.missingDependencies(review);
     const blocked = this.accepting || this.accepted || this.meta.review_status==="discarded" || this.stale !== null;
-    const state = el("p", "review-selection-state", this.meta.review_status==="discarded"?"结果已放弃，不能接受。请先从发现记录恢复审核。":this.accepted
-      ? this.meta.review_status==="withdrawn"?"登记已撤回；当前查看的是原始发现结果。重新采纳请启动新的发现。":"已保存登记；活动状态与历史请从登记回执查看。"
-      : missing.length > 0
-        ? `已选择 ${this.selected.size} 个单元；仍缺少依赖：${missing.map(ref => this.title(ref)).join("、")}`
-        : `已选择 ${this.selected.size} 个单元；父级与来源关系端点闭合。`);
-    const selectAll = button("选择全部可接受单元", () => {
+    const state = el("p", "review-selection-state", this.meta.review_status==="discarded"
+      ? t("review.ws.footerDiscarded")
+      : this.accepted
+        ? this.meta.review_status==="withdrawn"
+          ? t("review.ws.footerWithdrawn")
+          : t("review.ws.footerAccepted")
+        : missing.length > 0
+          ? t("review.ws.footerMissingDeps", { count: this.selected.size, deps: missing.map(ref => this.title(ref)).join(t("review.sep.list")) })
+          : t("review.ws.footerSelectionClosed", { count: this.selected.size }));
+    const selectAll = button(t("review.ws.selectAllEligible"), () => {
       this.selected = new Set(this.eligible);
       closeSelection(this.selected, review, this.eligible);
       this.syncCheckboxes(); this.renderFooter(); this.saveDraft();
     });
     selectAll.disabled = blocked || this.eligible.size === 0;
-    const clear = button("清空选择", () => { this.selected.clear(); this.syncCheckboxes(); this.renderFooter(); this.saveDraft(); });
+    const clear = button(t("review.ws.clearSelection"), () => { this.selected.clear(); this.syncCheckboxes(); this.renderFooter(); this.saveDraft(); });
     clear.disabled = blocked || this.selected.size === 0;
-    const accept = button("接受选中内容", () => void this.accept(review), "review-accept");
+    const accept = button(t("review.ws.acceptSelectedUnits"), () => void this.accept(review), "review-accept");
     accept.disabled = blocked || this.selected.size === 0 || missing.length > 0;
     const actions = el("div", "review-footer-actions");
     actions.append(selectAll, clear, accept);
@@ -1356,7 +1455,7 @@ export class DiscoveryReviewWorkspace {
     const generation = this.generation;
     this.accepting = true;
     this.renderFooter();
-    this.footer.querySelector(".review-action-feedback")!.textContent = "后端正在重新绑定原文并验证接受范围…";
+    this.footer.querySelector(".review-action-feedback")!.textContent = t("review.ws.acceptValidating");
     this.syncCheckboxes();
     let message: string;
     try {
@@ -1375,12 +1474,12 @@ export class DiscoveryReviewWorkspace {
           review.acceptance.state="registered";this.renderHeader();this.renderFooter();this.syncCheckboxes();
         });
         this.accepting=false;this.renderFooter();this.syncCheckboxes();
-        this.footer.querySelector(".review-action-feedback")!.textContent="已接受发现结果；需要审查重新激活或内容替换，尚未登记。关闭后可从发现记录继续。";
+        this.footer.querySelector(".review-action-feedback")!.textContent = t("review.ws.acceptNeedsRegReview");
         eventBus.emit("discovery-runs-changed");return;
       }
       if(outcome.state==="withdrawn") {
         this.accepted=true;this.meta.review_status="withdrawn";this.accepting=false;this.renderHeader();this.renderFooter();this.syncCheckboxes();
-        this.footer.querySelector(".review-action-feedback")!.textContent="这是已撤回登记的历史回执；如需重新采纳，请启动新的发现。";return;
+        this.footer.querySelector(".review-action-feedback")!.textContent = t("review.ws.acceptAlreadyWithdrawn");return;
       }
       this.accepted = true;
       review.acceptance.state = "registered";
@@ -1390,12 +1489,20 @@ export class DiscoveryReviewWorkspace {
       this.model!.units.forEach(unit => { if (registered.has(unit.ref)) unit.acceptance = "registered"; });
       this.meta.review_status = "registered";
       try { localStorage.removeItem(this.draftKey()!); } catch { /* Storage may be unavailable. */ }
-      message = `${outcome.already_registered ? "已存在相同来源提交" : "审核并注册完成"}：${outcome.unit_count} 个单元、${outcome.span_count} 个来源范围、${outcome.relation_count} 条关系已原子写入来源图；新建 ${outcome.created_object_count}、复用 ${outcome.reused_object_count}${outcome.partial ? "；这是部分发现结果" : ""}。`;
+      message = t("review.ws.acceptDoneSummary", {
+        prefix: outcome.already_registered ? t("review.ws.acceptAlreadyPrefix") : t("review.ws.acceptDonePrefix"),
+        units: outcome.unit_count,
+        spans: outcome.span_count,
+        relations: outcome.relation_count,
+        created: outcome.created_object_count,
+        reused: outcome.reused_object_count,
+        partial: outcome.partial ? t("review.ws.acceptPartialSuffix") : "",
+      });
       eventBus.emit("source-map-changed");
       eventBus.emit("discovery-runs-changed");
     } catch (error) {
       if (generation !== this.generation) return;
-      message = "接受失败：" + String(error);
+      message = t("review.batch.acceptFailed", { reason: String(error) });
     }
     this.accepting = false;
     this.renderHeader();
@@ -1408,7 +1515,7 @@ export class DiscoveryReviewWorkspace {
 
   private unverifiedQuote(text: string): HTMLElement {
     const box = el("div", "review-unverified");
-    box.append(el("span", "review-fallback", "未与快照核对"), this.renderMath(text, "review-excerpt review-unverified-text"));
+    box.append(el("span", "review-fallback", t("review.ws.unverifiedBadge")), this.renderMath(text, "review-excerpt review-unverified-text"));
     return box;
   }
 
@@ -1533,7 +1640,7 @@ export class DiscoveryReviewWorkspace {
 
   private async loadProposalPreview(proposal: ProposalWorkspaceMeta, generation: number): Promise<void> {
     if (proposal.item.state !== "staged") {
-      this.proposalPreview = "阻塞，不能接受";
+      this.proposalPreview = t("review.batch.blockedCannotAccept");
       this.proposalItemPlan = null;
       this.renderFooter();
       return;
@@ -1645,12 +1752,12 @@ export class DiscoveryReviewWorkspace {
       const card = el("div", "review-origin-draft-card");
       card.dataset.claimId = draft.claimId;
       card.append(el("div", "review-origin-draft-heading", t("review.originDraft.heading")));
-      card.append(el("p", "review-origin-draft-line", `${t("review.originDraft.userClaim")}：${draft.userClaim}`));
+      card.append(el("p", "review-origin-draft-line", t("review.colonPair", { label: t("review.originDraft.userClaim"), value: draft.userClaim })));
       if (draft.agentMirror) {
-        card.append(el("p", "review-origin-draft-line", `${t("review.originDraft.agentMirror")}：${draft.agentMirror}`));
+        card.append(el("p", "review-origin-draft-line", t("review.colonPair", { label: t("review.originDraft.agentMirror"), value: draft.agentMirror })));
       }
       if (draft.gapNote) {
-        card.append(el("p", "review-origin-draft-line", `${t("review.originDraft.gapNote")}：${draft.gapNote}`));
+        card.append(el("p", "review-origin-draft-line", t("review.colonPair", { label: t("review.originDraft.gapNote"), value: draft.gapNote })));
       }
       if (draft.inkSnapshotId) {
         card.append(
@@ -1675,7 +1782,7 @@ export class DiscoveryReviewWorkspace {
       this.list.append(el("p", "review-override-banner", t("review.amend.overrideBanner", { count: overrideCount })));
     }
     const unverified = proposal.anchors.filter(anchor => !anchor.verified).length;
-    if (unverified) this.list.append(el("p", "review-warning", `${unverified} 处锚点的引文未能在后端与快照核对，按 Agent 引文显示。`));
+    if (unverified) this.list.append(el("p", "review-warning", t("review.ws.unverifiedAnchorsWarn", { count: unverified })));
 
     if (item.state === "staged" && this.proposalAtoms.length > 0) {
       const toolbar = el("div", "review-atom-toolbar");
@@ -1700,23 +1807,35 @@ export class DiscoveryReviewWorkspace {
       const shown = overview.groups[proposal.groupIndex];
       if (shown) {
         const pageHint = shown.pages
-          ? `（PDF 第 ${shown.pages.from === shown.pages.to ? shown.pages.from : `${shown.pages.from}–${shown.pages.to}`} 页）`
+          ? t("review.ws.snapshotPdfPageHint", { pages: shown.pages.from === shown.pages.to ? shown.pages.from : `${shown.pages.from}–${shown.pages.to}` })
           : "";
-        this.list.append(el("p", "review-snapshot-scope",
-          `快照 ${proposal.groupIndex + 1}/${proposal.groupCount}${pageHint} · 本快照 ${shown.units} 单元 / ${shown.relations} 关系${shown.crossRelations ? `（其中 ${shown.crossRelations} 条跨快照）` : ""}`));
+        this.list.append(el("p", "review-snapshot-scope", t("review.ws.snapshotScopeLine", {
+          index: proposal.groupIndex + 1,
+          total: proposal.groupCount,
+          pageHint,
+          units: shown.units,
+          relations: shown.relations,
+          cross: shown.crossRelations ? t("review.ws.snapshotCrossSuffix", { count: shown.crossRelations }) : "",
+        })));
       }
       const switcher = el("div", "review-graph-controls review-snapshot-switcher");
       for (const group of overview.groups) {
         const pageTag = group.pages
-          ? `（第 ${group.pages.from === group.pages.to ? group.pages.from : `${group.pages.from}–${group.pages.to}`} 页）`
+          ? t("review.ws.snapshotShortPageHint", { pages: group.pages.from === group.pages.to ? group.pages.from : `${group.pages.from}–${group.pages.to}` })
           : "";
-        const choice = button(`快照 ${group.index + 1}/${proposal.groupCount}${pageTag}`, () => void proposal.controller.open(keyOf(item), group.index));
-        choice.append(el("small", "review-snapshot-counts", ` · ${group.units} 单元 / ${group.relations} 关系`));
-        choice.title = `本快照 ${group.units} 单元 / ${group.relations} 关系 · ${group.anchors} 处证据${group.crossRelations ? `，${group.crossRelations} 条跨快照` : ""}${group.artifact ? ` · ${group.artifact}` : ""}`;
+        const choice = button(t("review.ws.snapshotBtnLabel", { index: group.index + 1, total: proposal.groupCount, pageTag }), () => void proposal.controller.open(keyOf(item), group.index));
+        choice.append(el("small", "review-snapshot-counts", t("review.ws.snapshotBtnCounts", { units: group.units, relations: group.relations })));
+        choice.title = t("review.ws.snapshotBtnTitle", {
+          units: group.units,
+          relations: group.relations,
+          anchors: group.anchors,
+          cross: group.crossRelations ? t("review.ws.snapshotBtnCross", { count: group.crossRelations }) : "",
+          artifact: group.artifact ? ` · ${group.artifact}` : "",
+        });
         choice.setAttribute("aria-pressed", String(group.index === proposal.groupIndex));
         switcher.append(choice);
       }
-      this.list.append(el("h4", "review-subheading", `本提案涉及 ${proposal.groupCount} 个快照`), switcher);
+      this.list.append(el("h4", "review-subheading", t("review.ws.multiSnapshotHeading", { count: proposal.groupCount })), switcher);
     }
 
     this.renderProposalSourceUnits(proposal);
@@ -1748,22 +1867,28 @@ export class DiscoveryReviewWorkspace {
     };
     summary.classList.add("review-proposal-totals");
     summary.append(
-      stat(overview.units, "单元"),
-      ...(overview.semanticNodes > 0 ? [stat(overview.semanticNodes, "语义对象")] : []),
-      stat(overview.relations, "关系"),
+      stat(overview.units, t("review.ws.statUnits")),
+      ...(overview.semanticNodes > 0 ? [stat(overview.semanticNodes, t("review.ws.statSemantic"))] : []),
+      stat(overview.relations, t("review.ws.statRelations")),
       (() => {
         const box = stat(debts.length, t("review.plain.debtLabel"));
         box.title = t("review.plain.debtHint");
         return box;
       })(),
     );
-    contextBody.append(summary, el("p", "review-note review-proposal-scope",
-      `以上为整份提案（v${item.version}）的总数${overview.spans ? `，另含 ${overview.spans} 处原文证据` : ""}${proposal.groupCount > 1 ? `，分布在 ${proposal.groupCount} 个快照` : ""}。`));
+    contextBody.append(summary, el("p", "review-note review-proposal-scope", t("review.ws.proposalTotalsNote", {
+      version: item.version,
+      spans: overview.spans ? t("review.ws.proposalSpansSuffix", { count: overview.spans }) : "",
+      snapshots: proposal.groupCount > 1 ? t("review.ws.proposalSnapshotsSuffix", { count: proposal.groupCount }) : "",
+    })));
     if (proposal.groupCount <= 1) {
       const shown = overview.groups[proposal.groupIndex];
       if (shown) {
-        contextBody.append(el("p", "review-snapshot-scope",
-          `本快照 ${shown.units} 单元 / ${shown.relations} 关系${shown.crossRelations ? `（其中 ${shown.crossRelations} 条跨快照）` : ""}`));
+        contextBody.append(el("p", "review-snapshot-scope", t("review.ws.snapshotScopeSingle", {
+          units: shown.units,
+          relations: shown.relations,
+          cross: shown.crossRelations ? t("review.ws.snapshotCrossSuffix", { count: shown.crossRelations }) : "",
+        })));
       }
     }
     contextBody.append(el("p", "review-note",
@@ -1772,7 +1897,7 @@ export class DiscoveryReviewWorkspace {
         : t("review.plain.disclaimer")));
 
     // Queue: every pending version; the current one is marked.
-    contextBody.append(el("h4", "review-subheading", `待审核提案 ${items.length}`));
+    contextBody.append(el("h4", "review-subheading", t("review.ws.pendingQueueHeading", { count: items.length })));
     for (const candidate of items) {
       const key = keyOf(candidate);
       const row = el("article", `review-item review-proposal state-${candidate.state}`);
@@ -1791,7 +1916,7 @@ export class DiscoveryReviewWorkspace {
       // Older versions of the same change set stay folded.
       if (candidate.history?.length) {
         const history = el("details", "review-proposal-history");
-        history.append(el("summary", "", `历史版本 ${candidate.history.length} 个（已折叠）`));
+        history.append(el("summary", "", t("review.ws.historyFolded", { count: candidate.history.length })));
         const list = el("ul", "review-structure");
         for (const old of candidate.history) {
           const codes = old.diagnostics.map(diagnostic => diagnosticLabel(diagnostic.code)).filter(Boolean);
@@ -1804,14 +1929,14 @@ export class DiscoveryReviewWorkspace {
           const authorTag = old.proposedBy === "user:amend" || old.proposedBy === "system:split"
             ? ` · ${formatProposedBy(old.proposedBy)}`
             : "";
-          const li = el("li", "", `v${old.version} · ${stateLabel(old.state)}${authorTag}${splitTag} · ${old.createdAt}${codes.length ? ` · ${[...new Set(codes)].join("、")}` : ""}`);
+          const li = el("li", "", `v${old.version} · ${stateLabel(old.state)}${authorTag}${splitTag} · ${old.createdAt}${codes.length ? ` · ${[...new Set(codes)].join(t("review.sep.list"))}` : ""}`);
           const revDiff = computeSupersedesDiff(old.version, old.proposal, candidate, (r) => refTitle(candidate, r));
           if (revDiff && (revDiff.added.length || revDiff.removed.length || revDiff.modified.length)) {
             const sub = el("ul", "review-history-diff");
-            if (revDiff.added.length) sub.append(el("li", "", `相对 v${old.version} 新增：${revDiff.added.join("、")}`));
-            if (revDiff.removed.length) sub.append(el("li", "", `相对 v${old.version} 移除：${revDiff.removed.join("、")}`));
+            if (revDiff.added.length) sub.append(el("li", "", t("review.ws.historyAdded", { version: old.version, items: revDiff.added.join(t("review.sep.list")) })));
+            if (revDiff.removed.length) sub.append(el("li", "", t("review.ws.historyRemoved", { version: old.version, items: revDiff.removed.join(t("review.sep.list")) })));
             for (const mod of revDiff.modified) {
-              sub.append(el("li", "", `修订「${mod.title}」：${mod.summaries.join("；")}`));
+              sub.append(el("li", "", t("review.ws.historyModified", { title: mod.title, summaries: mod.summaries.join(t("review.sep.semi")) })));
             }
             li.append(sub);
           }
@@ -1824,13 +1949,17 @@ export class DiscoveryReviewWorkspace {
 
     // Dependencies both ways.
     if (hasDeps) {
-      contextBody.append(el("h4", "review-subheading", "依赖"));
+      contextBody.append(el("h4", "review-subheading", t("review.ws.depsHeading")));
       const list = el("ul", "review-structure");
       for (const dependency of item.dependencies) {
         const pending = items.some(candidate => keyOf(candidate) === keyOf(dependency));
-        list.append(el("li", "", `依赖 ${this.proposalTitle(items, keyOf(dependency))}${pending ? "" : "（已处理）"}${dependency.referencedIds?.length ? ` · 引用 ${dependency.referencedIds.length} 个对象` : ""}`));
+        list.append(el("li", "", t("review.ws.depLine", {
+          title: this.proposalTitle(items, keyOf(dependency)),
+          handled: pending ? "" : t("review.batch.handledSuffix"),
+          refs: dependency.referencedIds?.length ? t("review.ws.depRefsSuffix", { count: dependency.referencedIds.length }) : "",
+        })));
       }
-      for (const dependent of dependents) list.append(el("li", "", `被 ${this.proposalTitle(items, dependent)} 依赖`));
+      for (const dependent of dependents) list.append(el("li", "", t("review.ws.depByLine", { title: this.proposalTitle(items, dependent) })));
       contextBody.append(list);
     }
 
@@ -1867,16 +1996,18 @@ export class DiscoveryReviewWorkspace {
       diagLayer.append(el("summary", "", t("review.p1.layerDiagnostics", { count: diagCount })));
       const diagBody = el("div", "review-layer-body");
       if (objectGroups.length) {
-        diagBody.append(el("h4", "review-subheading", "工作区已有对象的问题"));
+        diagBody.append(el("h4", "review-subheading", t("review.ws.existingObjectIssuesHeading")));
         for (const group of objectGroups) {
           const card = el("article", "review-item review-diagnostic severity-warning");
           card.append(el("strong", "", group.title ?? shortId(group.targetId!)), el("small", "review-debt-id", group.targetId!));
-          for (const diagnostic of group.diagnostics) card.append(el("span", "review-item-meta", `${diagnosticLabel(diagnostic.code)}：${diagnostic.message}`));
+          for (const diagnostic of group.diagnostics) {
+            card.append(el("span", "review-item-meta", t("review.colonPair", { label: diagnosticLabel(diagnostic.code), value: diagnostic.message })));
+          }
           diagBody.append(card);
         }
       }
       if (general) {
-        diagBody.append(el("h4", "review-subheading", "提案级诊断"));
+        diagBody.append(el("h4", "review-subheading", t("review.ws.proposalDiagHeading")));
         for (const diagnostic of general.diagnostics) {
           const card = el("article", `review-item review-diagnostic severity-${diagnostic.level === "warn" ? "warning" : diagnostic.level ?? "error"}`);
           card.append(el("strong", "", diagnosticLabel(diagnostic.code)), el("span", "review-item-meta", diagnostic.message));
@@ -1888,10 +2019,6 @@ export class DiscoveryReviewWorkspace {
     }
   }
 
-  /**
-   * 语义层：共享对象、对齐线、一笔账、约定卡的白话卡片和审核项。每项都有
-   * 「反馈给 agent」：只把引用插入对话输入框，不发送、不改提案状态。
-   */
   private renderProposalSemantic(proposal: ProposalWorkspaceMeta): void {
     const { item } = proposal;
     const cards = semanticReviewCards(item);
@@ -1901,11 +2028,11 @@ export class DiscoveryReviewWorkspace {
     const feedback = (target: Omit<FeedbackTarget, "proposal">) => feedbackButton({ ...target, proposal: proposalRef }, (inserted) => {
       this.list.querySelector(".semantic-feedback-result")?.remove();
       this.list.prepend(el("p", "review-note semantic-feedback-result", inserted
-        ? "已把引用插入对话输入框（未发送）。补一句你的意见后再发送。"
-        : "没有打开可输入的沙箱对话；请先打开沙箱对话再反馈。"));
+        ? t("review.ws.feedbackInserted")
+        : t("review.ws.feedbackNoChat")));
     });
-    this.list.append(el("h4", "review-subheading", `语义层 ${cards.length}（共享对象 / 对齐线 / 账 / 约定卡）`));
-    this.list.append(el("p", "review-note", "点击任意带证据的卡片可在右侧查看原文（跨快照时自动跳转）。状态只写到候选为止；审阅对齐线、确认还清是接受之后在地图上的对象级操作，和“接受本提案”分开。"));
+    this.list.append(el("h4", "review-subheading", t("review.ws.semanticHeading", { count: cards.length })));
+    this.list.append(el("p", "review-note", t("review.ws.semanticIntro")));
     const atomByRef = new Map(this.proposalAtoms.map(atom => [atom.localRef, atom]));
     const proposalSelectable = item.state === "staged";
     for (const card of cards) {
@@ -1929,21 +2056,28 @@ export class DiscoveryReviewWorkspace {
       if (atom && !atom.lowRisk) tagRow.append(el("span", "review-atom-risk-tag is-manual", t("review.items.manualReviewBadge")));
       if (atom && atom.dependsOn.length > 0) {
         tagRow.append(el("span", "review-relation-tag", t("review.items.dependsBadge", {
-          deps: atom.dependsOn.map(dep => this.atomTitle(proposal, dep)).join("、"),
+          deps: atom.dependsOn.map(dep => this.atomTitle(proposal, dep)).join(t("review.sep.list")),
         })));
       }
-      if (card.op !== "create") tagRow.append(el("span", "review-relation-tag", card.op === "edit" ? "修改" : card.op === "retire" ? "退役" : card.op));
+      if (card.op !== "create") {
+        tagRow.append(el("span", "review-relation-tag", card.op === "edit" ? t("review.ws.opEdit") : card.op === "retire" ? t("review.ws.opRetire") : card.op));
+      }
       if (card.evidenceRefs.length > 0) {
         tagRow.append(el("span", `review-relation-tag${jumpGroup !== null ? " is-cross-tag" : ""}`,
-          jumpGroup !== null ? `${card.evidenceRefs.length} 处证据 · 到快照 ${jumpGroup + 1}` : `${target.anchors.length} 处证据`));
+          jumpGroup !== null
+            ? t("review.ws.evidenceCross", { count: card.evidenceRefs.length, index: jumpGroup + 1 })
+            : t("review.ws.evidenceLocal", { count: target.anchors.length })));
       }
       if (tagRow.children.length > 0) article.append(tagRow);
       for (const line of card.lines) article.append(el("span", "review-item-meta", texToPlain(line).replace(/[{}]/g, "")));
       for (const diagnostic of card.diagnostics) {
         const review = SEMANTIC_REVIEW_CODES.has(diagnostic.code);
         const row = el("div", `semantic-review-item severity-${diagnostic.level === "warn" ? "warning" : diagnostic.level ?? "error"}`);
-        row.append(el("span", "", `${review ? "审核项" : "问题"}：${review ? reviewItemText(diagnostic) : `${diagnosticLabel(diagnostic.code)}：${diagnostic.message}`}`));
-        row.append(feedback({ noun: "审核项", name: `${card.noun} ${card.localRef}`, detail: card.title, id: card.stagedId, code: reviewItemCode(diagnostic) }));
+        const diagBody = review
+          ? reviewItemText(diagnostic)
+          : t("review.colonPair", { label: diagnosticLabel(diagnostic.code), value: diagnostic.message });
+        row.append(el("span", "", t("review.colonPair", { label: review ? t("review.ws.reviewItemTag") : t("review.ws.problemTag"), value: diagBody })));
+        row.append(feedback({ noun: t("review.ws.reviewItemTag"), name: `${card.noun} ${card.localRef}`, detail: card.title, id: card.stagedId, code: reviewItemCode(diagnostic) }));
         article.append(row);
       }
       article.append(feedback({ noun: card.noun, name: card.localRef, detail: card.title, id: card.stagedId }));
@@ -1969,8 +2103,10 @@ export class DiscoveryReviewWorkspace {
     }
     for (const diagnostic of general) {
       const row = el("article", "review-item semantic-review-item severity-info");
-      row.append(el("strong", "", `审核项：${reviewItemText(diagnostic)}`),
-        feedback({ noun: "审核项", name: "整份提案", detail: null, id: null, code: reviewItemCode(diagnostic) }));
+      row.append(
+        el("strong", "", t("review.colonPair", { label: t("review.ws.reviewItemTag"), value: reviewItemText(diagnostic) })),
+        feedback({ noun: t("review.ws.reviewItemTag"), name: t("review.ws.wholeProposalName"), detail: null, id: null, code: reviewItemCode(diagnostic) }),
+      );
       this.list.append(row);
     }
   }
@@ -1999,17 +2135,17 @@ export class DiscoveryReviewWorkspace {
       if (amendedTag) tagRow.append(amendedTag);
       const kind = typeof fields.kind === "string" ? unitKindLabel(fields.kind) : null;
       if (kind) tagRow.append(el("span", "review-relation-tag", kind));
-      if (atom.op !== "create") tagRow.append(el("span", "review-relation-tag", atom.op === "edit" ? "修改" : atom.op));
+      if (atom.op !== "create") tagRow.append(el("span", "review-relation-tag", atom.op === "edit" ? t("review.ws.opEdit") : atom.op));
       tagRow.append(el("span", `review-atom-risk-tag ${atom.lowRisk ? "is-low" : "is-manual"}`,
         atom.lowRisk ? t("review.items.lowRiskBadge") : t("review.items.manualReviewBadge")));
       const group = overview.groupOf(atom.localRef);
       if (group !== null && proposal.groupCount > 1 && group !== proposal.groupIndex) {
-        tagRow.append(button(`到快照 ${group + 1}`, () => void proposal.controller.open(keyOf(item), group, `unit:${atom.localRef}`), "review-relation-jump"));
+        tagRow.append(button(t("review.ws.jumpToSnapshot", { index: group + 1 }), () => void proposal.controller.open(keyOf(item), group, `unit:${atom.localRef}`), "review-relation-jump"));
       }
       card.append(tagRow);
       if (atom.dependsOn.length > 0) {
         card.append(el("span", "review-item-meta", t("review.items.dependsBadge", {
-          deps: atom.dependsOn.map(dep => this.atomTitle(proposal, dep)).join("、"),
+          deps: atom.dependsOn.map(dep => this.atomTitle(proposal, dep)).join(t("review.sep.list")),
         })));
       }
       const localUnit = this.model?.unitByRef.get(atom.localRef);
@@ -2031,23 +2167,30 @@ export class DiscoveryReviewWorkspace {
     const { item, overview } = proposal;
     const atomByRef = new Map(this.proposalAtoms.map(atom => [atom.localRef, atom]));
     const selectable = item.state === "staged";
-    this.list.append(el("h4", "review-subheading", `节点关系 ${overview.relations}（整份提案）`));
+    this.list.append(el("h4", "review-subheading", t("review.ws.relationsHeading", { count: overview.relations })));
     if (overview.relationList.length === 0) {
-      this.list.append(el("p", "review-empty", "本提案没有来源关系。"));
+      this.list.append(el("p", "review-empty", t("review.ws.noProposalRelations")));
       return;
     }
     const list = el("ul", "review-proposal-relations");
-    const where = (relation: OverviewRelation) => {
-      const tags: string[] = [];
-      if (relation.crossSnapshot) tags.push(`跨快照 · 快照 ${relation.source.group! + 1} → ${relation.target.group! + 1}`);
-      else if (relation.source.group !== null && proposal.groupCount > 1) tags.push(`快照 ${relation.source.group + 1}`);
-      if (relation.source.origin === "existing" || relation.target.origin === "existing") tags.push("连接已有对象");
-      if (relation.op !== "create") tags.push(relation.op === "edit" ? "修改" : relation.op === "retire" ? "退役" : relation.op);
+    const where = (relation: OverviewRelation): Array<{ text: string; cross?: boolean }> => {
+      const tags: Array<{ text: string; cross?: boolean }> = [];
+      if (relation.crossSnapshot) {
+        tags.push({ text: t("review.ws.crossRelTag", { from: relation.source.group! + 1, to: relation.target.group! + 1 }), cross: true });
+      } else if (relation.source.group !== null && proposal.groupCount > 1) {
+        tags.push({ text: t("review.ws.snapshotNumTag", { index: relation.source.group + 1 }) });
+      }
+      if (relation.source.origin === "existing" || relation.target.origin === "existing") {
+        tags.push({ text: t("review.ws.connectsExistingTag") });
+      }
+      if (relation.op !== "create") {
+        tags.push({ text: relation.op === "edit" ? t("review.ws.opEdit") : relation.op === "retire" ? t("review.ws.opRetire") : relation.op });
+      }
       return tags;
     };
     for (const relation of overview.relationList) {
       const row = el("li", `review-proposal-relation${relation.crossSnapshot ? " is-cross" : ""}${relation.op === "retire" ? " is-retired" : ""}`);
-      const end = (endpoint: OverviewRelation["source"]) => el("span", `review-relation-end origin-${endpoint.origin}`, endpoint.title || "（未命名）");
+      const end = (endpoint: OverviewRelation["source"]) => el("span", `review-relation-end origin-${endpoint.origin}`, endpoint.title || t("review.ws.unnamed"));
       const line = el("span", "review-relation-line");
       const relLabel = relation.label ?? relationLabel(relation.relation);
       const relTitle = `${relation.source.title} —${relLabel}→ ${relation.target.title}`;
@@ -2057,7 +2200,7 @@ export class DiscoveryReviewWorkspace {
         row.append(this.makeProposalAtomCheckbox(atom, relTitle));
       }
       line.append(end(relation.source), el("span", "review-relation-kind", ` —${relLabel}→ `), end(relation.target));
-      row.append(line, ...where(relation).map(tag => el("span", `review-relation-tag${tag.startsWith("跨快照") ? " is-cross-tag" : ""}`, tag)));
+      row.append(line, ...where(relation).map(tag => el("span", `review-relation-tag${tag.cross ? " is-cross-tag" : ""}`, tag.text)));
       if (anyAtom && anyAtom.slot === "relation") {
         const amendedTag = this.makeProposalUserAmendedTag(item, anyAtom);
         if (amendedTag) row.append(amendedTag);
@@ -2073,18 +2216,21 @@ export class DiscoveryReviewWorkspace {
       }
       const group = relation.source.group ?? relation.target.group;
       if (group !== null && group !== proposal.groupIndex) {
-        row.append(button(`到快照 ${group + 1}`, () => void proposal.controller.open(keyOf(item), group), "review-relation-jump"));
+        row.append(button(t("review.ws.jumpToSnapshot", { index: group + 1 }), () => void proposal.controller.open(keyOf(item), group), "review-relation-jump"));
       }
       list.append(row);
     }
     this.list.append(list);
     if (overview.unitList.length >= GRAPH_UNIT_LIMIT) {
-      this.list.append(el("p", "review-note", `本提案有 ${overview.unitList.length} 个单元，关系图从略；切到各快照的「局部结构图」查看。`));
+      this.list.append(el("p", "review-note", t("review.ws.proposalGraphLimit", { count: overview.unitList.length })));
       return;
     }
     const legend = el("div", "review-graph-legend");
-    legend.append(el("span", "review-legend-item", "本提案单元"), el("span", "review-legend-item is-external", "已有对象"),
-      el("span", "review-legend-item is-cross", "跨快照关系（虚线）"));
+    legend.append(
+      el("span", "review-legend-item", t("review.ws.legendProposalUnit")),
+      el("span", "review-legend-item is-external", t("review.ws.existingObject")),
+      el("span", "review-legend-item is-cross", t("review.ws.legendCrossRel")),
+    );
     const container = el("div", "review-graph review-proposal-graph");
     this.list.append(legend, container);
     const state = item.state === "staged" ? "selectable" as const : "blocked" as const;
@@ -2092,13 +2238,17 @@ export class DiscoveryReviewWorkspace {
     for (const relation of overview.relationList) {
       for (const endpoint of [relation.source, relation.target]) {
         if (endpoint.origin === "existing" && endpoint.ref && !existing.has(endpoint.ref)) {
-          existing.set(endpoint.ref, { ref: endpoint.ref, label: `${endpoint.title}（已有）`, kind: "existing" });
+          existing.set(endpoint.ref, { ref: endpoint.ref, label: t("review.ws.existingSuffix", { title: endpoint.title }), kind: "existing" });
         }
       }
     }
     this.graph = new ReviewGraph(
       container,
-      overview.unitList.map(unit => ({ ref: unit.ref, label: proposal.groupCount > 1 ? `${unit.title}（快照 ${unit.group + 1}）` : unit.title, state })),
+      overview.unitList.map(unit => ({
+        ref: unit.ref,
+        label: proposal.groupCount > 1 ? t("review.ws.snapshotSuffix", { title: unit.title, index: unit.group + 1 }) : unit.title,
+        state,
+      })),
       [],
       overview.relationList.map(relation => ({ id: relation.ref, source: relation.source.ref, target: relation.target.ref, label: changedRelationLabel(relation.op, relation.label ?? relationLabel(relation.relation)), cross: relation.crossSnapshot })),
       {
@@ -2127,7 +2277,7 @@ export class DiscoveryReviewWorkspace {
 
     if (item.state !== "staged") {
       const preview = this.proposalPreview;
-      statusText = `${stateLabel(item.state)} · ${typeof preview === "string" ? preview : "阻塞，不能接受"}`;
+      statusText = `${stateLabel(item.state)} · ${typeof preview === "string" ? preview : t("review.batch.blockedCannotAccept")}`;
       acceptReady = false;
     } else if (total > 0 && selectedCount === 0) {
       statusText = t("review.items.selectNonePrompt");
@@ -2135,14 +2285,14 @@ export class DiscoveryReviewWorkspace {
     } else if (isPartial) {
       const plan = this.proposalItemPlan;
       if (plan === null) {
-        statusText = `${stateLabel(item.state)} · ${t("review.items.splitPreviewHint", { remaining: total - selectedCount, nextVersion: item.version + 1 })} · 影响预览计算中…`;
+        statusText = `${stateLabel(item.state)} · ${t("review.items.splitPreviewHint", { remaining: total - selectedCount, nextVersion: item.version + 1 })} · ${t("review.ws.impactComputing")}`;
       } else if (typeof plan === "string") {
         statusText = `${stateLabel(item.state)} · ${plan}`;
         acceptReady = false;
       } else if (plan.missingUpstream.length > 0) {
         const deps = plan.missingUpstream
           .map(dep => this.proposalTitle(proposal.items, keyOf(dep)))
-          .join("、");
+          .join(t("review.sep.list"));
         statusText = t("review.items.missingUpstream", { deps });
         acceptReady = false;
       } else {
@@ -2150,15 +2300,19 @@ export class DiscoveryReviewWorkspace {
           remaining: total - selectedCount,
           nextVersion: item.version + 1,
         });
-        statusText = `${stateLabel(item.state)} · 影响：${impactSummary(plan.impact)} · ${splitHint}`;
+        statusText = `${stateLabel(item.state)} · ${t("review.ws.impactPrefix", { summary: impactSummary(plan.impact) })} · ${splitHint}`;
         acceptReady = plan.impact.status === "ready";
       }
     } else {
       const preview = this.proposalPreview;
-      const impact = preview === null ? "影响预览计算中…" : typeof preview === "string" ? preview : `影响：${impactSummary(preview.impact)}`;
+      const impact = preview === null
+        ? t("review.ws.impactComputing")
+        : typeof preview === "string"
+          ? preview
+          : t("review.ws.impactPrefix", { summary: impactSummary(preview.impact) });
       statusText = `${stateLabel(item.state)} · ${impact}`;
       if (preview && typeof preview !== "string" && preview.plannedWith.length) {
-        statusTitle = `与 ${preview.plannedWith.length} 个上游提案一起规划`;
+        statusTitle = t("review.batch.plannedWith", { count: preview.plannedWith.length });
       }
       if (typeof preview !== "string" && preview !== null && preview.impact.status !== "ready") acceptReady = false;
     }
@@ -2311,9 +2465,9 @@ export class DiscoveryReviewWorkspace {
       this.proposalBusy = false;
       if (outcome.remaining === 0) {
         this.graph?.destroy(); this.graph = null;
-        this.list.replaceChildren(el("p", "review-empty", `${outcome.message}。当前调查没有待审核提案了。`));
-        this.preview.replaceChildren(el("p", "review-preview-empty", "没有待审核提案。"));
-        this.footer.replaceChildren(el("p", "review-action-feedback", outcome.message), button("关闭", () => this.close()));
+        this.list.replaceChildren(el("p", "review-empty", t("review.ws.allDone", { message: outcome.message })));
+        this.preview.replaceChildren(el("p", "review-preview-empty", t("review.ws.emptyFooter")));
+        this.footer.replaceChildren(el("p", "review-action-feedback", outcome.message), button(t("review.ws.close"), () => this.close()));
         return;
       }
       await proposal.controller.open(outcome.nextKey ?? keyOf(proposal.item));
@@ -2325,7 +2479,7 @@ export class DiscoveryReviewWorkspace {
       this.syncProposalAtomCheckboxes();
       this.renderFooter();
       feedback()!.textContent = decision === "accept"
-        ? `接受失败：${String(error)}`
+        ? t("review.batch.acceptFailed", { reason: String(error) })
         : t("review.items.rejectFailed", { reason: String(error) });
     }
   }
@@ -2337,7 +2491,7 @@ export class DiscoveryReviewWorkspace {
     this.syncProposalAtomCheckboxes();
     this.renderFooter();
     const feedback = () => this.footer.querySelector(".review-action-feedback");
-    feedback()!.textContent = decision === "accept" ? "正在按当前地图重新规划并提交…" : "正在丢弃…";
+    feedback()!.textContent = decision === "accept" ? t("review.ws.acceptingProposal") : t("review.ws.discardingProposal");
     try {
       const outcome = decision === "accept"
         ? await proposal.controller.accept(proposal.item)
@@ -2347,9 +2501,9 @@ export class DiscoveryReviewWorkspace {
       if (outcome.remaining === 0) {
         // Nothing left to review: keep the workspace open on the outcome.
         this.graph?.destroy(); this.graph = null;
-        this.list.replaceChildren(el("p", "review-empty", `${outcome.message}。当前调查没有待审核提案了。`));
-        this.preview.replaceChildren(el("p", "review-preview-empty", "没有待审核提案。"));
-        this.footer.replaceChildren(el("p", "review-action-feedback", outcome.message), button("关闭", () => this.close()));
+        this.list.replaceChildren(el("p", "review-empty", t("review.ws.allDone", { message: outcome.message })));
+        this.preview.replaceChildren(el("p", "review-preview-empty", t("review.ws.emptyFooter")));
+        this.footer.replaceChildren(el("p", "review-action-feedback", outcome.message), button(t("review.ws.close"), () => this.close()));
         return;
       }
       await proposal.controller.open(outcome.nextKey ?? keyOf(proposal.item));
@@ -2360,7 +2514,9 @@ export class DiscoveryReviewWorkspace {
       this.proposalBusy = false;
       this.syncProposalAtomCheckboxes();
       this.renderFooter();
-      feedback()!.textContent = `${decision === "accept" ? "接受" : "丢弃"}失败：${String(error)}`;
+      feedback()!.textContent = decision === "accept"
+        ? t("review.batch.acceptFailed", { reason: String(error) })
+        : t("review.batch.discardFailed", { reason: String(error) });
     }
   }
 

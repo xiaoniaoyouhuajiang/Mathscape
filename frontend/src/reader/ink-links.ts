@@ -148,7 +148,7 @@ export class ReaderInkLinks {
     this.article.querySelectorAll<HTMLElement>("[data-source-block].has-ink-marker").forEach(el => el.classList.remove("has-ink-marker"));
     const original = this.links?.original_note_count ?? 0;
     this.hint.hidden = original === 0;
-    this.hint.textContent = original ? `原版本有 ${original} 份相关手稿` : "";
+    this.hint.textContent = original ? t("reader.ink.originalVersionHint", { count: original }) : "";
     if (!this.links || this.isRaw()) {
       this.syncActionPill();
       return;
@@ -170,8 +170,8 @@ export class ReaderInkLinks {
       marker.type = "button";
       marker.className = "ink-block-marker";
       marker.textContent = `✎ ${related.length}`;
-      marker.setAttribute("aria-label", `${related.length} 份相关手稿`);
-      marker.title = "查看相关手稿";
+      marker.setAttribute("aria-label", t("reader.ink.relatedCountAria", { count: related.length }));
+      marker.title = t("reader.ink.viewRelatedTitle");
       marker.addEventListener("click", event => {
         event.stopPropagation();
         const bounds = marker.getBoundingClientRect();
@@ -182,7 +182,7 @@ export class ReaderInkLinks {
           this.unitIdsByBlock(),
           this.data.snapshot.content_hash,
         );
-        openRelatedNotesPopover({ x: bounds.left, y: bounds.bottom + 4, title: "相关手稿", notes: latestNotes });
+        openRelatedNotesPopover({ x: bounds.left, y: bounds.bottom + 4, title: t("reader.ink.relatedTitle"), notes: latestNotes });
       });
       marker.addEventListener("keydown", event => event.stopPropagation());
       wrapper.classList.add("has-ink-marker");
@@ -221,7 +221,7 @@ export class ReaderInkLinks {
     const pill = document.createElement("div");
     pill.className = placement.pinBottom ? "block-action-pill is-pill-bottom" : "block-action-pill";
     pill.setAttribute("role", "toolbar");
-    pill.setAttribute("aria-label", "所选段落快捷操作");
+    pill.setAttribute("aria-label", t("reader.ink.pillAria"));
     const stop = (event: Event) => event.stopPropagation();
     pill.addEventListener("click", stop);
     pill.addEventListener("pointerdown", stop);
@@ -243,8 +243,8 @@ export class ReaderInkLinks {
     const writeBtn = document.createElement("button");
     writeBtn.type = "button";
     writeBtn.className = "block-pill-btn block-pill-primary";
-    writeBtn.textContent = count === 1 ? "✎ 手写此块" : `✎ 手写这 ${count} 块`;
-    writeBtn.title = "新建关联手稿并打开左右并排书写视图";
+    writeBtn.textContent = count === 1 ? t("reader.ink.writeSingle") : t("reader.ink.writeMulti", { count });
+    writeBtn.title = t("reader.ink.writeTitle");
     writeBtn.onclick = (event) => {
       event.stopPropagation();
       const bounds = writeBtn.getBoundingClientRect();
@@ -255,8 +255,8 @@ export class ReaderInkLinks {
     const linkBtn = document.createElement("button");
     linkBtn.type = "button";
     linkBtn.className = "block-pill-btn";
-    linkBtn.textContent = "＋ 关联已有";
-    linkBtn.title = "将所选段落关联到一份已有手稿";
+    linkBtn.textContent = t("reader.ink.linkExisting");
+    linkBtn.title = t("reader.ink.linkExistingTitle");
     linkBtn.onclick = (event) => {
       event.stopPropagation();
       const bounds = linkBtn.getBoundingClientRect();
@@ -299,11 +299,11 @@ export class ReaderInkLinks {
       const editBtn = document.createElement("button");
       editBtn.type = "button";
       editBtn.className = "block-pill-btn block-pill-errata";
-      editBtn.textContent = count === 1 ? "✎ 校对" : `✎ 合并校对 ${count} 块`;
+      editBtn.textContent = count === 1 ? t("reader.ink.errataSingle") : t("reader.ink.errataMulti", { count });
       editBtn.disabled = crossesMarker;
       editBtn.title = crossesMarker
-        ? "所选区间跨越了 PDF 分页标记，请分段校对"
-        : "就地修正 OCR 错字或公式（快捷键 E），保留全部手稿与地图锚点";
+        ? t("reader.ink.errataCrossPageTitle")
+        : t("reader.ink.errataTitle");
       editBtn.onclick = (event) => {
         event.stopPropagation();
         this.onEditErrata!(range);
@@ -315,8 +315,8 @@ export class ReaderInkLinks {
       const pdfBtn = document.createElement("button");
       pdfBtn.type = "button";
       pdfBtn.className = "block-pill-btn";
-      pdfBtn.textContent = "↗ PDF 原页";
-      pdfBtn.title = "跳转查看所选段落对应的原始 PDF 页";
+      pdfBtn.textContent = t("reader.ink.pdfPageBtn");
+      pdfBtn.title = t("reader.ink.pdfPageTitle");
       pdfBtn.onclick = (event) => {
         event.stopPropagation();
         this.onOpenPdf!(range);
@@ -477,20 +477,20 @@ export class ReaderInkLinks {
       },
       ...(this.onEditErrata
         ? [{
-            label: range.first === range.last ? "校对此块 OCR 正文…" : "合并校对所选正文块…",
+            label: range.first === range.last ? t("reader.ink.menuErrataSingle") : t("reader.ink.menuErrataMulti"),
             disabled: rangeCrossesMarker,
             onSelect: () => { this.highlight(null); this.onEditErrata!(range); },
           }]
         : []),
       ...(this.onOpenPdf
-        ? [{ label: "定位对应 PDF 原页", onSelect: () => { this.highlight(null); this.onOpenPdf!(range); } }]
+        ? [{ label: t("reader.ink.menuLocatePdf"), onSelect: () => { this.highlight(null); this.onOpenPdf!(range); } }]
         : []),
       ...(this.onContinueInCanonical
         ? [{ label: t("reader.canonical.continueFromHere"), onSelect: () => { this.highlight(null); this.onContinueInCanonical!(range); } }]
         : []),
-      { label: "新建关联手稿…", onSelect: () => this.create(range, x, y) },
+      { label: t("reader.ink.menuNewInk"), onSelect: () => this.create(range, x, y) },
       {
-        label: "关联到已有手稿…",
+        label: t("reader.ink.menuLinkExisting"),
         onSelect: () => {
           this.highlight(range);
           openLinkExistingPopover({ x, y, target: this.target(range), targetLabel: label, onClose: () => this.highlight(null) });
@@ -506,11 +506,11 @@ export class ReaderInkLinks {
           }]
         : []),
       {
-        label: `查看相关手稿（${related.length}）`,
+        label: t("reader.ink.menuViewRelated", { count: related.length }),
         disabled: related.length === 0,
         onSelect: () => {
           this.highlight(range);
-          openRelatedNotesPopover({ x, y, title: "相关手稿", notes: related, onClose: () => this.highlight(null) });
+          openRelatedNotesPopover({ x, y, title: t("reader.ink.relatedTitle"), notes: related, onClose: () => this.highlight(null) });
         },
       },
     ], () => this.highlight(null));

@@ -1,4 +1,8 @@
 import type { Messages } from "./zh-CN";
+import { shellMessagesEn } from "./shell-messages";
+import { graphWorkspaceMessagesEn } from "./graph-workspace-messages";
+import { reviewSemanticMessagesEn } from "./review-semantic-messages";
+import { readerTutorialMessagesEn } from "./reader-tutorial-messages";
 
 export const en: Messages = {
   "theme.obsidian": "Obsidian",
@@ -1837,4 +1841,8 @@ export const en: Messages = {
   "studyAssets.toast.selectionErased": "Anchored strokes were erased; switched to that page.",
   "studyAssets.toast.pageMissing": "Original Ink page is no longer available.",
   "studyAssets.toast.visualLoadFailed": "Unable to load interactive visual: {error}",
+  ...shellMessagesEn,
+  ...graphWorkspaceMessagesEn,
+  ...reviewSemanticMessagesEn,
+  ...readerTutorialMessagesEn,
 };

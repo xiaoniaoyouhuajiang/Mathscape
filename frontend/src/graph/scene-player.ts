@@ -88,7 +88,7 @@ import type {
 } from "../sandbox/scene/types";
 import { PROPOSE_STEP_CAP } from "../sandbox/scene/types";
 import { renderBubbleHtml } from "../sandbox/bubble";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 
 export { SCENE_PACING, type ScenePart } from "./scene-pacing";
 
@@ -287,12 +287,12 @@ export class ScenePlayer {
     const stop = document.createElement("button");
     stop.type = "button";
     stop.className = "scene-hud-stop";
-    stop.textContent = "停止";
-    stop.title = "停止回放并恢复视角";
+    stop.textContent = t("graph.scene.stop");
+    stop.title = t("graph.scene.stopTitle");
     stop.onclick = () => this.cancel();
     this.hudParsing = document.createElement("span");
     this.hudParsing.className = "scene-hud-parsing";
-    this.hudParsing.textContent = "解析中";
+    this.hudParsing.textContent = t("graph.scene.parsing");
     this.hudParsing.hidden = true;
     this.hudElapsed = document.createElement("span");
     this.hudElapsed.className = "scene-hud-elapsed";
@@ -382,7 +382,7 @@ export class ScenePlayer {
       const [callId, entry] = oldest;
       this.runningPill.dataset.tool = entry.tool;
       this.runningPill.dataset.call = callId;
-      this.runningPill.textContent = `${entry.label} · ${elapsedLabel(now - entry.since)}${shown.length > 1 ? ` · 另有 ${shown.length - 1} 个` : ""}`;
+      this.runningPill.textContent = `${entry.label} · ${elapsedLabel(now - entry.since)}${shown.length > 1 ? t("graph.scene.moreRunning", { count: shown.length - 1 }) : ""}`;
     } else {
       delete this.runningPill.dataset.tool;
       delete this.runningPill.dataset.call;
@@ -777,7 +777,7 @@ export class ScenePlayer {
     win.dataset.act = act.kind;
     if (scene) win.dataset.call = scene.callId;
     win.setAttribute("role", "dialog");
-    win.setAttribute("aria-label", ACT_LABEL[act.kind]);
+    win.setAttribute("aria-label", t(ACT_LABEL_KEY[act.kind]));
     const elapsed = scene && scene.status !== "running" ? scene.durationMs : undefined;
     if (act.kind === "outline") fillOutline(win, act);
     else if (act.kind === "page_image") fillPageImage(win, act);
@@ -852,9 +852,16 @@ export class ScenePlayer {
     this.hud.classList.toggle("is-error", scene.status === "error");
     this.hudTitle.textContent = scene.title;
     this.hudSummary.textContent = scene.summary;
+    // Refresh static HUD chrome in case the UI locale changed since mount.
+    const stopBtn = this.hud.querySelector<HTMLButtonElement>(".scene-hud-stop");
+    if (stopBtn) {
+      stopBtn.textContent = t("graph.scene.stop");
+      stopBtn.title = t("graph.scene.stopTitle");
+    }
+    this.hudParsing.textContent = t("graph.scene.parsing");
     // Replay: `i/N`. Live pacing: merged / skipped segments say so.
-    const merged = scene.coalesced ? `合并 ${scene.coalesced + 1} 次` : "";
-    const skipped = segment.skipped ? `跳过 ${segment.skipped} 步` : "";
+    const merged = scene.coalesced ? t("graph.scene.merged", { count: scene.coalesced + 1 }) : "";
+    const skipped = segment.skipped ? t("graph.scene.skipped", { count: segment.skipped }) : "";
     this.hudStep.textContent = segment.total ? `${segment.step}/${segment.total}` : [merged, skipped].filter(Boolean).join(" · ");
     this.hudStep.hidden = !this.hudStep.textContent;
     if (merged || skipped) this.hudStep.dataset.pacing = skipped ? "skip" : "merge";
@@ -1127,16 +1134,19 @@ function actHead(win: HTMLElement, title: string, meta?: string): void {
 
 /** 目录 window: indented rows, 1-based pages, empty / truncated notes. */
 function fillOutline(win: HTMLElement, act: OutlineAct): void {
-  const meta = [act.rows.length > 0 ? `${act.total} 条` : "", act.totalPages !== undefined ? `${act.totalPages} 页` : ""]
+  const meta = [
+    act.rows.length > 0 ? t("graph.scene.outlineCount", { count: act.total }) : "",
+    act.totalPages !== undefined ? t("graph.scene.pageCount", { count: act.totalPages }) : "",
+  ]
     .filter(Boolean)
     .join(" · ");
-  actHead(win, "PDF 目录", meta || undefined);
+  actHead(win, t("graph.scene.pdfOutline"), meta || undefined);
   if (act.rows.length === 0) {
     win.append(
       element(
         "p",
         "scene-act-empty",
-        act.empty === "unreadable" ? "目录无法读取（书签树损坏或过大）" : "这份 PDF 没有书签目录",
+        act.empty === "unreadable" ? t("graph.scene.outlineUnreadable") : t("graph.scene.outlineEmpty"),
       ),
     );
     return;
@@ -1147,25 +1157,25 @@ function fillOutline(win: HTMLElement, act: OutlineAct): void {
     item.dataset.level = String(row.level);
     item.style.paddingLeft = `${(row.level - 1) * 12 + 4}px`;
     item.append(element("span", "scene-act-row-title", row.title));
-    if (row.page !== undefined) item.append(element("span", "scene-act-row-page", `第 ${row.page} 页`));
+    if (row.page !== undefined) item.append(element("span", "scene-act-row-page", t("graph.scene.pageNumber", { page: row.page })));
     list.append(item);
   }
   win.append(list);
   if (act.truncated || act.total > act.rows.length) {
-    win.append(element("p", "scene-act-foot", `仅显示前 ${act.rows.length} 条，共 ${act.total} 条`));
+    win.append(element("p", "scene-act-foot", t("graph.scene.outlineTruncated", { shown: act.rows.length, total: act.total })));
   }
 }
 
-/** 页图 window: the PNG when returned, else text meta only. */
+/** Page-image window: the PNG when returned, else text meta only. */
 function fillPageImage(win: HTMLElement, act: PageImageAct): void {
-  actHead(win, act.noteTitle ?? "页图", act.pageLabel);
-  const empty = () => element("p", "scene-act-empty", "未取得页图（仅元数据）");
+  actHead(win, act.noteTitle ?? t("graph.scene.pageImage"), act.pageLabel);
+  const empty = () => element("p", "scene-act-empty", t("graph.scene.pageImageEmpty"));
   if (!act.src) {
     win.append(empty());
     return;
   }
   const img = element("img", "scene-act-image");
-  img.alt = [act.noteTitle ?? "页图", act.pageLabel].filter(Boolean).join(" · ");
+  img.alt = [act.noteTitle ?? t("graph.scene.pageImage"), act.pageLabel].filter(Boolean).join(" · ");
   if (act.width && act.height) {
     img.width = act.width;
     img.height = act.height;
@@ -1175,13 +1185,13 @@ function fillPageImage(win: HTMLElement, act: PageImageAct): void {
   win.append(img);
 }
 
-const ACT_LABEL: Record<WindowAct["kind"] | "propose", string> = {
-  outline: "PDF 目录",
-  page_image: "手稿页图",
-  mathlib: "Mathlib 检索",
-  lean: "Lean 检查",
-  locate: "原文定位",
-  propose: "提案诊断",
+const ACT_LABEL_KEY: Record<WindowAct["kind"] | "propose", MessageKey> = {
+  outline: "graph.scene.act.outline",
+  page_image: "graph.scene.act.page_image",
+  mathlib: "graph.scene.act.mathlib",
+  lean: "graph.scene.act.lean",
+  locate: "graph.scene.act.locate",
+  propose: "graph.scene.act.propose",
 };
 
 const isWindowAct = (act: SceneAct): act is WindowAct =>
@@ -1204,29 +1214,29 @@ function runningRow(label: string): HTMLElement {
 }
 
 function elapsedRow(ms: number | undefined): HTMLElement | null {
-  return ms === undefined ? null : element("p", "scene-act-foot scene-act-took", `用时 ${elapsedLabel(ms)}`);
+  return ms === undefined ? null : element("p", "scene-act-foot scene-act-took", t("graph.scene.elapsed", { duration: elapsedLabel(ms) }));
 }
 
 /** Loogle window: query, backend badge, candidates (revealed one by one). */
 function fillMathlib(win: HTMLElement, act: MathlibAct, elapsed?: number): void {
-  actHead(win, "Mathlib · Loogle", act.total !== undefined ? `${act.total} 个候选` : undefined);
+  actHead(win, "Mathlib · Loogle", act.total !== undefined ? t("graph.scene.mathlibCandidates", { count: act.total }) : undefined);
   const meta = element("div", "scene-act-badges");
-  if (act.mode) meta.append(badge("scene-act-mode", act.mode === "resident" ? "常驻" : "一次性", { mode: act.mode }));
+  if (act.mode) meta.append(badge("scene-act-mode", act.mode === "resident" ? t("graph.scene.modeResident") : t("graph.scene.modeOneShot"), { mode: act.mode }));
   if (act.fallback) {
-    const flag = badge("scene-act-fallback", "已回退", { fallback: act.fallback });
+    const flag = badge("scene-act-fallback", t("graph.scene.fallbackBadge"), { fallback: act.fallback });
     flag.title = act.fallback;
     meta.append(flag);
   }
   if (meta.childElementCount > 0) win.append(meta);
-  win.append(element("p", "scene-act-query", act.query || "（空查询）"));
+  win.append(element("p", "scene-act-query", act.query || t("graph.scene.emptyQuery")));
   if (act.phase === "running") {
-    win.append(runningRow("Loogle 启动中…"));
+    win.append(runningRow(t("graph.scene.loogleStarting")));
     return;
   }
   if (act.error) {
     win.append(element("p", "scene-act-error", act.error));
   } else if (act.noMatches) {
-    win.append(element("p", "scene-act-empty", "没有匹配的声明"));
+    win.append(element("p", "scene-act-empty", t("graph.scene.mathlibNoMatches")));
   } else {
     const list = element("ol", "scene-act-candidates");
     for (const candidate of act.candidates) {
@@ -1236,38 +1246,38 @@ function fillMathlib(win: HTMLElement, act: MathlibAct, elapsed?: number): void 
       list.append(row);
     }
     win.append(list);
-    if (act.truncated) win.append(element("p", "scene-act-foot", `仅显示前 ${act.candidates.length} 个`));
+    if (act.truncated) win.append(element("p", "scene-act-foot", t("graph.scene.showingFirst", { count: act.candidates.length })));
   }
   if (act.suggestions.length > 0) {
-    const tips = element("p", "scene-act-suggestions", "你可能想找：");
+    const tips = element("p", "scene-act-suggestions", t("graph.scene.suggestionsPrefix"));
     for (const tip of act.suggestions) tips.append(element("code", "scene-act-suggestion", tip));
     win.append(tips);
   }
-  if (act.fallback) win.append(element("p", "scene-act-foot scene-act-fallback-note", `常驻 Loogle 未使用：${act.fallback}`));
+  if (act.fallback) win.append(element("p", "scene-act-foot scene-act-fallback-note", t("graph.scene.loogleFallbackNote", { reason: act.fallback })));
   const took = elapsedRow(elapsed);
   if (took) win.append(took);
 }
 
 /** Lean window: the snippet, running clock, then ✓ or the diagnostics. */
 function fillLean(win: HTMLElement, act: LeanAct, elapsed?: number): void {
-  actHead(win, "Lean 检查", act.codeLines ? `${act.codeLines} 行` : undefined);
+  actHead(win, t("graph.scene.act.lean"), act.codeLines ? t("graph.scene.leanLines", { count: act.codeLines }) : undefined);
   if (act.code) {
     const pre = element("pre", "scene-act-code");
     pre.textContent = act.code + (act.codeLines > act.code.split("\n").length ? "\n…" : "");
     win.append(pre);
   }
   if (act.phase === "running") {
-    win.append(runningRow("Lean 编译中…"));
+    win.append(runningRow(t("graph.scene.leanCompiling")));
     return;
   }
   if (act.phase === "error") {
-    win.append(element("p", "scene-act-error", act.error ?? "调用失败"));
+    win.append(element("p", "scene-act-error", act.error ?? t("graph.scene.callFailed")));
   } else if (act.phase === "checked") {
-    const verdict = element("p", "scene-act-verdict", "✓ 编译通过");
+    const verdict = element("p", "scene-act-verdict", t("graph.scene.leanPassed"));
     verdict.dataset.verdict = "checked";
-    win.append(verdict, element("p", "scene-act-note", "编译通过 ≠ 证明忠实：还需核对陈述与原文一致"));
+    win.append(verdict, element("p", "scene-act-note", t("graph.scene.leanFaithfulnessNote")));
   } else {
-    const verdict = element("p", "scene-act-verdict", act.diagnostics.length ? `✗ ${act.diagnostics.length} 条诊断` : "✗ 未通过");
+    const verdict = element("p", "scene-act-verdict", act.diagnostics.length ? t("graph.scene.leanDiagCount", { count: act.diagnostics.length }) : t("graph.scene.leanFailed"));
     verdict.dataset.verdict = "failed";
     win.append(verdict);
     const list = element("ul", "scene-act-diagnostics");
@@ -1280,7 +1290,7 @@ function fillLean(win: HTMLElement, act: LeanAct, elapsed?: number): void {
       list.append(row);
     }
     win.append(list);
-    if (act.diagnosticsTruncated) win.append(element("p", "scene-act-foot", "诊断已截断"));
+    if (act.diagnosticsTruncated) win.append(element("p", "scene-act-foot", t("graph.scene.diagTruncated")));
   }
   const took = elapsedRow(act.elapsedMs ?? elapsed);
   if (took) win.append(took);
@@ -1288,7 +1298,7 @@ function fillLean(win: HTMLElement, act: LeanAct, elapsed?: number): void {
 
 /** Locate window: the quote (highlighted when it matched), page, or why not. */
 function fillLocate(win: HTMLElement, act: LocateAct): void {
-  actHead(win, "原文定位", act.page !== undefined ? `第 ${act.page} 页` : undefined);
+  actHead(win, t("graph.scene.act.locate"), act.page !== undefined ? t("graph.scene.pageNumber", { page: act.page }) : undefined);
   const quote = element("blockquote", "scene-act-quote scene-locate-quote");
   // Keep complete Markdown/math blocks: clipping source can cut a TeX delimiter.
   // The bounded preview scrolls instead; raw HTML and external links stay inert.
@@ -1303,7 +1313,7 @@ function fillLocate(win: HTMLElement, act: LocateAct): void {
     verdict.dataset.verdict = "ok";
     win.append(verdict);
   } else if (act.phase !== "running") {
-    const verdict = element("p", "scene-act-reason", act.reason ?? "未定位");
+    const verdict = element("p", "scene-act-reason", act.reason ?? t("graph.scene.locateMissed"));
     verdict.dataset.verdict = act.phase;
     win.append(verdict);
   }
@@ -1336,7 +1346,7 @@ function fillLocate(win: HTMLElement, act: LocateAct): void {
 
 /** Blocked proposal: its diagnostics (code + message). */
 function fillBlocked(win: HTMLElement, act: ProposeAct): void {
-  actHead(win, "提案被阻塞", `${act.blocks.length} 个问题`);
+  actHead(win, t("graph.scene.proposalBlocked"), t("graph.scene.problemCount", { count: act.blocks.length }));
   const list = element("ul", "scene-act-diagnostics");
   for (const block of act.blocks.slice(0, 8)) {
     const row = element("li", "scene-act-diagnostic");
@@ -1347,7 +1357,7 @@ function fillBlocked(win: HTMLElement, act: ProposeAct): void {
     list.append(row);
   }
   win.append(list);
-  if (act.blocks.length > 8) win.append(element("p", "scene-act-foot", `另有 ${act.blocks.length - 8} 个问题`));
+  if (act.blocks.length > 8) win.append(element("p", "scene-act-foot", t("graph.scene.moreProblems", { count: act.blocks.length - 8 })));
 }
 
 const ghostId = (localRef: string): string => `scene-ghost:${localRef}`;

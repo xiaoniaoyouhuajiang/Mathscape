@@ -11,6 +11,7 @@ import {
   type WorkspaceSettings,
 } from "../workspace-settings";
 import { eventBus } from "../core/events";
+import { LOCALE_CHANGED, t, type MessageKey } from "../i18n";
 
 export interface TextRange { start: number; end: number }
 export interface MarkdownSnapshot {
@@ -124,18 +125,38 @@ function textElement<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+const PATCH_STATUS_KEYS: Record<string, MessageKey> = {
+  awaiting_patch_review: "reader.sel.patchStatus.awaiting_patch_review",
+  no_patchable_issue: "reader.sel.patchStatus.no_patchable_issue",
+  no_patch_proposed: "reader.sel.patchStatus.no_patch_proposed",
+  proposed: "reader.sel.patchStatus.proposed",
+  accepted: "reader.sel.patchStatus.accepted",
+  applied: "reader.sel.patchStatus.applied",
+  rejected: "reader.sel.patchStatus.rejected",
+  stale: "reader.sel.patchStatus.stale",
+  failed: "reader.sel.patchStatus.failed",
+};
+
+const DISCOVERY_PHASE_KEYS: Record<string, MessageKey> = {
+  starting: "reader.sel.phase.starting",
+  discovering_units: "reader.sel.phase.discovering_units",
+  validating_units: "reader.sel.phase.validating_units",
+  reviewing_patches: "reader.sel.phase.reviewing_patches",
+  awaiting_patch_review: "reader.sel.phase.awaiting_patch_review",
+  applying_patches: "reader.sel.phase.applying_patches",
+  rebuilding_units: "reader.sel.phase.rebuilding_units",
+  planning_facts: "reader.sel.phase.planning_facts",
+  discovering_facts: "reader.sel.phase.discovering_facts",
+  validating_facts: "reader.sel.phase.validating_facts",
+  repairing: "reader.sel.phase.repairing",
+  assembling: "reader.sel.phase.assembling",
+  cancelling: "reader.sel.phase.cancelling",
+  finishing: "reader.sel.phase.finishing",
+};
+
 function markdownPatchStatusLabel(status: string): string {
-  return ({
-    awaiting_patch_review: "等待审核修订建议",
-    no_patchable_issue: "没有可修订的转换异常",
-    no_patch_proposed: "模型没有提出可验证修订",
-    proposed: "等待审核修订建议",
-    accepted: "修订已接受",
-    applied: "修订已应用",
-    rejected: "修订已拒绝",
-    stale: "修订建议已过期",
-    failed: "修订应用失败",
-  } as Record<string, string>)[status] ?? status;
+  const key = PATCH_STATUS_KEYS[status];
+  return key ? t(key) : status;
 }
 
 export type PatchReviewMode = "manual" | "workflow";
@@ -192,12 +213,17 @@ export class MarkdownSelection {
   private policy = document.createElement("select");
   private policyTouched = false;
   private askEachRun = false;
+  private lastAdmissionPreference: DiscoveryAdmissionPreference = "review_before_publish";
   private policyLabel = document.createElement("span");
   private discoveryTimeoutSeconds = 600;
   private validate = document.createElement("button");
   private discover: HTMLButtonElement;
   private startButton: HTMLButtonElement;
   private endButton: HTMLButtonElement;
+  private wholeButton: HTMLButtonElement;
+  private clearButton: HTMLButtonElement;
+  private settingsButton: HTMLButtonElement;
+  private helpBadge: HTMLSpanElement;
   private indexes: Map<string, number>;
   private unsubscribeSettings?: () => void;
   private handwriteButton?: HTMLButtonElement;
@@ -216,7 +242,7 @@ export class MarkdownSelection {
   ) {
     this.indexes = new Map(data.blocks.map((b, i) => [b.id, i]));
     this.panel.className = "selection-panel";
-    this.panel.setAttribute("aria-label", "来源发现选区");
+    this.panel.setAttribute("aria-label", t("reader.sel.panelAria"));
 
     const primaryBar = document.createElement("div");
     primaryBar.className = "selection-primary-bar";
@@ -234,65 +260,65 @@ export class MarkdownSelection {
       return b;
     };
 
-    this.startButton = addButton(this.discoveryDrawer, "设置起点", () => {
+    this.startButton = addButton(this.discoveryDrawer, t("reader.sel.setStart"), () => {
       this.first = this.current;
       this.shiftAnchor = this.current;
       this.selectedViaShift = false;
       this.whole = false;
       this.changed();
     });
-    this.endButton = addButton(this.discoveryDrawer, "设置终点", () => {
+    this.endButton = addButton(this.discoveryDrawer, t("reader.sel.setEnd"), () => {
       this.last = this.current;
       this.selectedViaShift = false;
       this.whole = false;
       this.changed();
     });
-    addButton(this.discoveryDrawer, "选择全文", () => {
+    this.wholeButton = addButton(this.discoveryDrawer, t("reader.sel.selectWhole"), () => {
       this.whole = true;
       this.selectedViaShift = false;
       this.first = 0;
       this.last = data.blocks.length - 1;
       this.changed();
     });
-    addButton(this.discoveryDrawer, "清除选择", () => this.clearSelection());
-    this.policy.setAttribute("aria-label", "后续入图方式");
-    this.policy.add(new Option("本次运行：请选择审核方式", ""));
-    this.policy.add(new Option("后续：审核后入图", "review_before_publish"));
-    this.policy.add(new Option("后续：自动加入候选图（未人工审核）", "automatic_candidate"));
+    this.clearButton = addButton(this.discoveryDrawer, t("reader.sel.clear"), () => this.clearSelection());
+    this.policy.setAttribute("aria-label", t("reader.sel.policyAria"));
+    this.policy.add(new Option(t("reader.sel.policyAskOption"), ""));
+    this.policy.add(new Option(t("reader.sel.policyManualOption"), "review_before_publish"));
+    this.policy.add(new Option(t("reader.sel.policyAutoOption"), "automatic_candidate"));
     this.policy.value = "review_before_publish";
     this.policy.onchange = () => { this.policyTouched = true; this.changed(); };
     this.policyLabel.className = "selection-policy-label";
     this.discoveryDrawer.append(this.policyLabel);
-    addButton(this.discoveryDrawer, "修改设置", () => eventBus.emit("open-settings"));
-    this.validate = addButton(this.discoveryDrawer, "构建发现输入", () => void this.resolve());
-    this.discover = addButton(this.discoveryDrawer, "使用 LLM 发现内容", () => void this.runDiscovery());
+    this.settingsButton = addButton(this.discoveryDrawer, t("reader.sel.openSettings"), () => eventBus.emit("open-settings"));
+    this.validate = addButton(this.discoveryDrawer, t("reader.sel.buildInput"), () => void this.resolve());
+    this.discover = addButton(this.discoveryDrawer, t("reader.sel.runDiscovery"), () => void this.runDiscovery());
 
     if (handwrite) {
-      this.handwriteButton = addButton(primaryActions, "手写这段", () => {
+      this.handwriteButton = addButton(primaryActions, t("reader.sel.handwrite"), () => {
         const range = this.targetRange();
         if (range) handwrite(range, this.handwriteButton!);
       }, "selection-handwrite-btn");
-      this.handwriteButton.title = "为所选段落新建关联手稿；没有完整选区时使用当前块";
+      this.handwriteButton.title = t("reader.sel.handwriteTitle");
     }
     if (openPdf) {
-      this.openPdfButton = addButton(primaryActions, "定位 PDF 原页", () => {
+      this.openPdfButton = addButton(primaryActions, t("reader.sel.locatePdf"), () => {
         const range = this.targetRange() ?? this.fallbackPdfRange ?? null;
         if (range) openPdf(range);
       });
-      this.openPdfButton.title = "打开所选段落（没有选区时使用当前点击块或定位块）对应的原始 PDF 页";
+      this.openPdfButton.title = t("reader.sel.locatePdfTitle");
     }
-    this.drawerToggle = addButton(primaryActions, "收起工具 ▴", () => {
+    this.drawerToggle = addButton(primaryActions, t("reader.sel.collapseTools"), () => {
       this.userToggledDrawer = true;
       this.drawerOpen = !this.drawerOpen;
       this.applyDrawerState();
     }, "selection-drawer-toggle");
-    this.drawerToggle.title = "展开或收起选区端点与 LLM 内容发现工具";
+    this.drawerToggle.title = t("reader.sel.drawerToggleTitle");
 
-    const helpBadge = textElement("span", "selection-help-badge", "?");
-    helpBadge.tabIndex = 0;
-    helpBadge.setAttribute("aria-label", "选块与发现操作说明");
-    helpBadge.title = "单击正文块选中单块，按住 Shift 单击另一块可快速连选区间；列表、表格和公式按整块选择。也可展开工具栏手动设置起点/终点或调用 LLM 发现内容（提案经审核后才会入图）。";
-    primaryActions.append(helpBadge);
+    this.helpBadge = textElement("span", "selection-help-badge", "?");
+    this.helpBadge.tabIndex = 0;
+    this.helpBadge.setAttribute("aria-label", t("reader.sel.helpAria"));
+    this.helpBadge.title = t("reader.sel.helpTitle");
+    primaryActions.append(this.helpBadge);
 
     this.status.className = "selection-status-text";
     this.status.setAttribute("role", "status");
@@ -317,6 +343,7 @@ export class MarkdownSelection {
     article.addEventListener("click", this.onClick);
     article.addEventListener("keydown", this.onKey);
     window.addEventListener("resize", this.onWindowResize);
+    window.addEventListener(LOCALE_CHANGED, this.onLocaleChange);
     this.unsubscribeSettings = eventBus.on("workspace-settings-changed", (settings) => {
       this.onWorkspaceSettings(new CustomEvent(WORKSPACE_SETTINGS_CHANGED, { detail: settings }));
     });
@@ -335,13 +362,13 @@ export class MarkdownSelection {
       const review = await invoke<MarkdownPatchReviewView>("get_markdown_patch_review", { runId });
       if (this.disposed) return;
       this.patchReviewHost.hidden = false;
-      this.patchReviewHost.replaceChildren(textElement("h3", "", "Markdown 转换校准"));
+      this.patchReviewHost.replaceChildren(textElement("h3", "", t("reader.sel.patchCalibrationHeading")));
       if (review.patch_set && review.patch_set_id && review.status === "proposed") this.renderMarkdownPatchReview(review, "manual");
       else this.patchReviewHost.append(textElement("p", "markdown-patch-review-status", review.message ?? markdownPatchStatusLabel(review.status)));
     } catch (error) {
       if (!this.disposed) {
         this.patchReviewHost.hidden = false;
-        this.patchReviewHost.replaceChildren(textElement("p", "markdown-patch-review-status", `无法读取修订建议：${String(error)}`));
+        this.patchReviewHost.replaceChildren(textElement("p", "markdown-patch-review-status", t("reader.sel.patchReadFailed", { reason: String(error) })));
       }
     }
   }
@@ -352,7 +379,7 @@ export class MarkdownSelection {
         artifactId: this.data.snapshot.artifact_id,
       });
       if (this.disposed || review === null || !this.patchReviewHost.hidden) return;
-      this.showWorkflowPatchReview(review, "有一次内容发现已固定单元，正在等待审核 Markdown 修订。");
+      this.showWorkflowPatchReview(review, t("reader.sel.pendingPatchIntro"));
     } catch {
       // Recovery is best effort; the run stays paused in SQLite.
     }
@@ -361,11 +388,11 @@ export class MarkdownSelection {
   private async openWorkflowPatchReview(runId: string): Promise<void> {
     try {
       const review = await invoke<MarkdownPatchReviewView>("get_markdown_patch_review", { runId });
-      if (!this.disposed) this.showWorkflowPatchReview(review, "单元识别完成；在进入来源事实发现之前，请审核 Markdown 修订。");
+      if (!this.disposed) this.showWorkflowPatchReview(review, t("reader.sel.workflowPatchIntro"));
     } catch (error) {
       if (!this.disposed) {
         this.patchReviewHost.hidden = false;
-        this.patchReviewHost.replaceChildren(textElement("p", "markdown-patch-review-status", `无法读取待审核修订：${String(error)}`));
+        this.patchReviewHost.replaceChildren(textElement("p", "markdown-patch-review-status", t("reader.sel.pendingPatchReadFailed", { reason: String(error) })));
       }
     }
   }
@@ -373,7 +400,7 @@ export class MarkdownSelection {
   private showWorkflowPatchReview(review: MarkdownPatchReviewView, intro: string): void {
     this.patchReviewHost.hidden = false;
     this.patchReviewHost.replaceChildren(
-      textElement("h3", "", "内容发现已暂停 · 等待审核 Markdown 修订"),
+      textElement("h3", "", t("reader.sel.pausedPatchHeading")),
       textElement("p", "discovery-summary", intro),
     );
     if (review.patch_set && review.patch_set_id && review.status === "proposed") {
@@ -384,7 +411,7 @@ export class MarkdownSelection {
     this.patchReviewHost.append(status);
     if (DECIDED_PATCH_STATUSES.has(review.status)) {
       const actions = textElement("div", "markdown-patch-actions", "");
-      const resume = textElement("button", "", "按已记录的决定继续内容发现");
+      const resume = textElement("button", "", t("reader.sel.resumeRecorded"));
       resume.type = "button";
       resume.onclick = () => { resume.disabled = true; void this.resumeAfterPatch(review.run_id, status); };
       actions.append(resume);
@@ -394,12 +421,12 @@ export class MarkdownSelection {
 
   private async resumeAfterPatch(runId: string, status: HTMLElement): Promise<void> {
     if (this.pending || this.activeDiscovery !== null) {
-      status.textContent = "已有内容发现任务正在运行，请稍后继续。";
+      status.textContent = t("reader.sel.discoveryAlreadyRunning");
       return;
     }
     this.pending = true;
-    this.discoveryFeedback = "正在按审核决定继续内容发现；等待审核的时间不计入总期限。";
-    status.textContent = "正在继续内容发现…";
+    this.discoveryFeedback = t("reader.sel.resumingFeedback");
+    status.textContent = t("reader.sel.resumingShort");
     this.refresh();
     try {
       const outcome = await resumeDiscoveryTask<DiscoveryOutcome>(runId);
@@ -416,9 +443,10 @@ export class MarkdownSelection {
       this.renderDiscovery(outcome);
     } catch (error) {
       if (!this.disposed) {
-        status.textContent = `继续内容发现失败：${String(error)}`;
-        this.discoveryFeedback = "继续内容发现失败：" + String(error);
-        const retry = textElement("button", "discovery-anchor-button", "重试继续发现");
+        const msg = t("reader.sel.resumeFailed", { reason: String(error) });
+        status.textContent = msg;
+        this.discoveryFeedback = msg;
+        const retry = textElement("button", "discovery-anchor-button", t("reader.sel.retryResume"));
         retry.type = "button";
         retry.onclick = () => { retry.remove(); void this.resumeAfterPatch(runId, status); };
         status.after(retry);
@@ -468,11 +496,41 @@ export class MarkdownSelection {
   private applyDrawerState(): void {
     this.discoveryDrawer.hidden = !this.drawerOpen;
     this.drawerToggle.setAttribute("aria-expanded", String(this.drawerOpen));
-    this.drawerToggle.textContent = this.drawerOpen ? "收起工具 ▴" : "选区与发现 ▾";
+    this.drawerToggle.textContent = this.drawerOpen ? t("reader.sel.collapseTools") : t("reader.sel.expandTools");
   }
 
   private onWindowResize = (): void => {
     if (!this.disposed) this.syncDrawerForEnvironment();
+  };
+
+  private onLocaleChange = (): void => {
+    if (this.disposed) return;
+    this.panel.setAttribute("aria-label", t("reader.sel.panelAria"));
+    this.startButton.textContent = t("reader.sel.setStart");
+    this.endButton.textContent = t("reader.sel.setEnd");
+    this.wholeButton.textContent = t("reader.sel.selectWhole");
+    this.clearButton.textContent = t("reader.sel.clear");
+    this.policy.setAttribute("aria-label", t("reader.sel.policyAria"));
+    if (this.policy.options[0]) this.policy.options[0].text = t("reader.sel.policyAskOption");
+    if (this.policy.options[1]) this.policy.options[1].text = t("reader.sel.policyManualOption");
+    if (this.policy.options[2]) this.policy.options[2].text = t("reader.sel.policyAutoOption");
+    this.settingsButton.textContent = t("reader.sel.openSettings");
+    this.validate.textContent = t("reader.sel.buildInput");
+    this.discover.textContent = t("reader.sel.runDiscovery");
+    if (this.handwriteButton) {
+      this.handwriteButton.textContent = t("reader.sel.handwrite");
+      this.handwriteButton.title = t("reader.sel.handwriteTitle");
+    }
+    if (this.openPdfButton) {
+      this.openPdfButton.textContent = t("reader.sel.locatePdf");
+      this.openPdfButton.title = t("reader.sel.locatePdfTitle");
+    }
+    this.drawerToggle.title = t("reader.sel.drawerToggleTitle");
+    this.helpBadge.setAttribute("aria-label", t("reader.sel.helpAria"));
+    this.helpBadge.title = t("reader.sel.helpTitle");
+    this.updatePolicyLabelText();
+    this.applyDrawerState();
+    this.refresh();
   };
 
   dispose(): void {
@@ -480,6 +538,7 @@ export class MarkdownSelection {
     this.article.removeEventListener("click", this.onClick);
     this.article.removeEventListener("keydown", this.onKey);
     window.removeEventListener("resize", this.onWindowResize);
+    window.removeEventListener(LOCALE_CHANGED, this.onLocaleChange);
     this.unsubscribeSettings?.();
     window.clearInterval(this.discoveryTimer);
     this.panel.remove();
@@ -581,10 +640,19 @@ export class MarkdownSelection {
     this.applyAdmissionPreference(settings.discovery_admission);
   }
 
+  private updatePolicyLabelText(): void {
+    this.policyLabel.textContent = this.askEachRun
+      ? t("reader.sel.policyLabelAsk")
+      : this.lastAdmissionPreference === "automatic_candidate"
+        ? t("reader.sel.policyLabelAuto")
+        : t("reader.sel.policyLabelManual");
+  }
+
   private applyAdmissionPreference(preference: DiscoveryAdmissionPreference): void {
+    this.lastAdmissionPreference = preference;
     this.askEachRun = preference === "ask_each_run";
     this.policy.value = this.askEachRun ? "review_before_publish" : preference;
-    this.policyLabel.textContent = this.askEachRun ? "审核方式：运行时询问" : preference === "automatic_candidate" ? "审核方式：自动候选" : "审核方式：人工审核";
+    this.updatePolicyLabelText();
     this.policyTouched = false;
     this.refresh();
   }
@@ -630,13 +698,17 @@ export class MarkdownSelection {
     });
     this.status.textContent = this.feedback ?? (valid
       ? admissionSelected
-        ? `已选择${this.whole ? "全文" : `第 ${this.first + 1}～${this.last + 1} 块`}，尚未构建发现输入。`
-        : "已选择原文范围；请为本次运行选择审核方式。"
+        ? t("reader.sel.statusSelected", {
+            range: this.whole
+              ? t("reader.sel.wholeLabel")
+              : t("reader.sel.blockRangeLabel", { first: this.first + 1, last: this.last + 1 }),
+          })
+        : t("reader.sel.statusChoosePolicy")
       : this.first >= 0 && this.last >= 0
-        ? "终点必须位于起点之后，请重新设置。"
+        ? t("reader.sel.statusEndBeforeStart")
         : this.current >= 0
-          ? `当前定位第 ${this.current + 1} 块（按住 Shift 点击另一块可连选区间，尚未选择完整发现范围）。`
-          : "尚未选择完整范围（单击选块，Shift+单击可快速连选多块）。");
+          ? t("reader.sel.statusCurrentBlock", { index: this.current + 1 })
+          : t("reader.sel.statusEmpty"));
     this.discoveryStatus.textContent = this.activeDiscovery !== null
       ? this.activeDiscoveryText(this.activeDiscovery)
       : this.discoveryFeedback ?? "";
@@ -645,25 +717,21 @@ export class MarkdownSelection {
   }
 
   private activeDiscoveryText(task: ActiveDiscoveryTask): string {
-    const phases: Record<string, string> = {
-      starting: "正在启动",
-      discovering_units: "正在识别数学单元",
-      validating_units: "正在验证单元",
-      reviewing_patches: "正在生成 Markdown 修订建议",
-      awaiting_patch_review: "等待审核 Markdown 修订",
-      applying_patches: "正在应用 Markdown 修订",
-      rebuilding_units: "正在按修订后原文重新识别单元",
-      planning_facts: "正在规划来源事实任务",
-      discovering_facts: "正在发现标签、引用与关系",
-      validating_facts: "正在验证来源事实",
-      repairing: "正在进行一次有界修订",
-      assembling: "正在组装结果",
-      cancelling: "正在取消",
-      finishing: "正在结束任务",
-    };
-    const batch = task.batch_index && task.batch_total ? ` · 批次 ${task.batch_index}/${task.batch_total}` : "";
-    const facts = task.total_tasks > 0 ? ` · 事实任务 ${task.completed_tasks}/${task.total_tasks}` : "";
-    return `${phases[task.phase] ?? task.phase}${batch}${facts} · ${task.profile_id} · 总期限 ${task.request_timeout_seconds} 秒`;
+    const phaseKey = DISCOVERY_PHASE_KEYS[task.phase];
+    const phase = phaseKey ? t(phaseKey) : task.phase;
+    const batch = task.batch_index && task.batch_total
+      ? t("reader.sel.activeBatch", { index: task.batch_index, total: task.batch_total })
+      : "";
+    const facts = task.total_tasks > 0
+      ? t("reader.sel.activeFacts", { done: task.completed_tasks, total: task.total_tasks })
+      : "";
+    return t("reader.sel.activeSummary", {
+      phase,
+      batch,
+      facts,
+      profile: task.profile_id,
+      seconds: task.request_timeout_seconds,
+    });
   }
 
   private async resolve(): Promise<void> {
@@ -671,17 +739,22 @@ export class MarkdownSelection {
     const version = ++this.version;
     const request = this.selectionRequest();
     if (request === null) return;
-    this.pending = true; this.feedback = "后端正在核对原文锚点…"; this.refresh();
+    this.pending = true; this.feedback = t("reader.sel.verifyingAnchors"); this.refresh();
     try {
       const result = await invoke<DiscoveryInput>("prepare_discovery_input", { request });
       if (this.disposed || version !== this.version) return;
       const range = result.requested.source_range;
       const blockCount = result.requested.segments.filter(segment => segment.segment_kind === "block").length;
-      this.feedback = `发现输入已构建：${blockCount} 块、${range.end - range.start} 字节，原文区间 [${range.start}, ${range.end})。尚未启动 LLM 或入图。`;
+      this.feedback = t("reader.sel.inputBuilt", {
+        blocks: blockCount,
+        bytes: range.end - range.start,
+        start: range.start,
+        end: range.end,
+      });
       this.result.textContent = result.requested.segments.map(segment => segment.text).join("");
       this.result.hidden = false;
     } catch (error) {
-      if (!this.disposed && version === this.version) this.feedback = "发现输入构建失败：" + String(error);
+      if (!this.disposed && version === this.version) this.feedback = t("reader.sel.inputBuildFailed", { reason: String(error) });
     } finally {
       if (!this.disposed && version === this.version) { this.pending = false; this.refresh(); }
     }
@@ -690,7 +763,7 @@ export class MarkdownSelection {
   private selectionRequest(): SelectionRequest | null {
     if (this.first < 0 || this.last < this.first || this.data.blocks.length === 0) return null;
     if (this.policy.value !== "review_before_publish" && this.policy.value !== "automatic_candidate") {
-      this.feedback = "请先为本次运行选择审核方式。";
+      this.feedback = t("reader.sel.needPolicy");
       this.refresh();
       return null;
     }
@@ -730,7 +803,7 @@ export class MarkdownSelection {
     this.launching = true; this.refresh();
     // Read the latest policy even if a settings event was missed.
     try { this.applyWorkspaceSettings(await getWorkspaceSettings()); }
-    catch { this.launching = false; this.discoveryFeedback = "无法读取运行设置，请稍后重试。"; this.refresh(); return; }
+    catch { this.launching = false; this.discoveryFeedback = t("reader.sel.settingsReadFailed"); this.refresh(); return; }
     if (this.disposed) return;
     if (this.askEachRun) {
       const admission = await askAdmission();
@@ -742,7 +815,7 @@ export class MarkdownSelection {
     if (selection === null) return;
     const version = ++this.version;
     this.pending = true;
-    this.discoveryFeedback = `LLM 正在分析所选原文并流式返回结果；最长等待 ${this.discoveryTimeoutSeconds} 秒，完整 JSON 验证通过后才会形成待查看提案。`;
+    this.discoveryFeedback = t("reader.sel.runningFeedback", { seconds: this.discoveryTimeoutSeconds });
     this.discoveryResult.hidden = true;
     this.discoveryResult.replaceChildren();
     this.refresh();
@@ -753,7 +826,7 @@ export class MarkdownSelection {
       this.renderDiscovery(outcome);
     } catch (error) {
       if (!this.disposed && version === this.version) {
-        this.discoveryFeedback = "内容发现无法启动：" + String(error);
+        this.discoveryFeedback = t("reader.sel.startFailed", { reason: String(error) });
       }
     } finally {
       if (!this.disposed && version === this.version) {
@@ -768,16 +841,25 @@ export class MarkdownSelection {
   private renderDiscovery(outcome: DiscoveryOutcome): void {
     const view = outcome.view;
     if (outcome.outcome === "awaiting_patch_review") {
-      this.discoveryFeedback = `单元识别完成：${view.units.length} 个单元已固定；内容发现已暂停，审核 Markdown 修订后继续来源事实发现。`;
+      this.discoveryFeedback = t("reader.sel.awaitingPatchFeedback", { units: view.units.length });
       if (outcome.run.run_id) void this.openWorkflowPatchReview(outcome.run.run_id);
       return;
     }
-    this.discoveryFeedback = `两阶段内容发现${workflowStatusLabel(outcome.outcome)}：${view.units.length} 个单元、${view.relations.length} 条关系、${view.references.length} 个引用。结果尚未接受或入图，已在审核工作区打开。`;
-    const open = textElement("button", "discovery-anchor-button", "打开审核工作区");
+    this.discoveryFeedback = t("reader.sel.doneFeedback", {
+      status: workflowStatusLabel(outcome.outcome),
+      units: view.units.length,
+      relations: view.relations.length,
+      references: view.references.length,
+    });
+    const open = textElement("button", "discovery-anchor-button", t("reader.sel.openReviewBtn"));
     open.type = "button";
     open.onclick = () => openReviewWorkspace(outcome);
     this.discoveryResult.replaceChildren(
-      textElement("p", "discovery-summary", `分阶段发现 · ${workflowStatusLabel(outcome.outcome)} · ${view.units.length} 个单元 · ${view.pending_tasks.length} 个待完成任务`),
+      textElement("p", "discovery-summary", t("reader.sel.doneSummary", {
+        status: workflowStatusLabel(outcome.outcome),
+        units: view.units.length,
+        pending: view.pending_tasks.length,
+      })),
       open,
     );
     this.discoveryResult.hidden = false;
@@ -818,8 +900,8 @@ export class MarkdownSelection {
       compare.append(column);
       return body;
     };
-    const original = pane("原文渲染");
-    const revised = pane("修订后渲染");
+    const original = pane(t("reader.sel.paneOriginal"));
+    const revised = pane(t("reader.sel.paneRevised"));
     const inline = textElement("pre", "markdown-patch-inline", "");
     const render = (): void => {
       // Keep the complete enclosing block so Markdown and KaTeX retain their
@@ -848,12 +930,12 @@ export class MarkdownSelection {
     const section = textElement("section", "markdown-patch-review", "");
     const heading = textElement("div", "markdown-patch-heading", "");
     heading.append(
-      textElement("h4", "", "Markdown 修订审核"),
-      textElement("span", "markdown-patch-meta", `${patchSet.patches.length} 条建议 · 指纹 ${patchSet.fingerprint}`),
+      textElement("h4", "", t("reader.sel.patchReviewHeading")),
+      textElement("span", "markdown-patch-meta", t("reader.sel.patchMeta", { count: patchSet.patches.length, fingerprint: patchSet.fingerprint })),
     );
     section.append(
       heading,
-      textElement("p", "markdown-patch-help", "逐项确认模型建议。这里不会证明数学正确性；只校验原文定位、字节范围和 Markdown 结构是否保持。"),
+      textElement("p", "markdown-patch-help", t("reader.sel.patchHelp")),
     );
     const rows = textElement("div", "markdown-patch-list", "");
     const replacements = new Map<string, HTMLTextAreaElement>();
@@ -864,7 +946,7 @@ export class MarkdownSelection {
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.checked = true;
-      checkbox.setAttribute("aria-label", `接受 ${patch.patch_ref}`);
+      checkbox.setAttribute("aria-label", t("reader.sel.acceptPatchAria", { ref: patch.patch_ref }));
       selected.set(patch.patch_ref, checkbox);
       top.append(
         checkbox,
@@ -888,12 +970,12 @@ export class MarkdownSelection {
       rows.append(row);
     }
     const actions = textElement("div", "markdown-patch-actions", "");
-    const previewButton = textElement("button", "", "预览校验");
-    const acceptButton = textElement("button", "", workflow ? "应用选中修订并继续发现" : "应用选中修订");
-    const rejectButton = textElement("button", "", workflow ? "全部拒绝并继续发现" : "全部拒绝");
+    const previewButton = textElement("button", "", t("reader.sel.previewCheckBtn"));
+    const acceptButton = textElement("button", "", workflow ? t("reader.sel.applyAndContinueBtn") : t("reader.sel.applyBtn"));
+    const rejectButton = textElement("button", "", workflow ? t("reader.sel.rejectAndContinueBtn") : t("reader.sel.rejectAllBtn"));
     const status = textElement("p", "markdown-patch-review-status", "");
     const diff = textElement("details", "markdown-patch-diff", "");
-    const diffSummary = document.createElement("summary"); diffSummary.textContent = "查看原文/修订文本";
+    const diffSummary = document.createElement("summary"); diffSummary.textContent = t("reader.sel.viewRawDiff");
     const original = textElement("pre", "markdown-patch-original", "");
     const revised = textElement("pre", "markdown-patch-revised", "");
     diff.append(diffSummary, original, revised);
@@ -904,33 +986,34 @@ export class MarkdownSelection {
       .filter(([, checkbox]) => checkbox.checked)
       .map(([ref]) => ref);
     const showSafety = (safety: MarkdownPatchSafetyView): void => {
+      const sep = t("review.sep.semi");
       const diagnostics = safety.diagnostics.length > 0
-        ? `；${safety.diagnostics.map(item => `${item.code}: ${item.message}`).join("；")}`
+        ? `${sep}${safety.diagnostics.map(item => `${item.code}: ${item.message}`).join(sep)}`
         : "";
-      status.textContent = `${safety.status === "safe_for_b" ? "可直接衔接 Stage B" : "需要重新识别单元"}${diagnostics}`;
+      status.textContent = `${safety.status === "safe_for_b" ? t("reader.sel.safeForB") : t("reader.sel.needRebuildUnits")}${diagnostics}`;
     };
     previewButton.onclick = async () => {
       previewButton.disabled = acceptButton.disabled = rejectButton.disabled = true;
-      status.textContent = "正在进行确定性校验…";
+      status.textContent = t("reader.sel.checkingPreview");
       try {
         const preview = await invoke<MarkdownPatchPreviewView>("preview_markdown_patch", {
           request: { run_id: review.run_id, patch_set_id: review.patch_set_id, replacements: values() },
         });
         patchSet.fingerprint = preview.patch_set_fingerprint;
         const meta = heading.querySelector<HTMLElement>(".markdown-patch-meta");
-        if (meta) meta.textContent = `${patchSet.patches.length} 条建议 · 指纹 ${patchSet.fingerprint}`;
+        if (meta) meta.textContent = t("reader.sel.patchMeta", { count: patchSet.patches.length, fingerprint: patchSet.fingerprint });
         original.textContent = preview.original;
         revised.textContent = preview.revised;
         showSafety(preview.safety);
       } catch (error) {
-        status.textContent = `预览失败：${String(error)}`;
+        status.textContent = t("reader.sel.previewFailed", { reason: String(error) });
       } finally {
         previewButton.disabled = acceptButton.disabled = rejectButton.disabled = false;
       }
     };
     const submit = async (acceptedPatchRefs: string[]): Promise<void> => {
       previewButton.disabled = acceptButton.disabled = rejectButton.disabled = true;
-      status.textContent = acceptedPatchRefs.length > 0 ? "正在应用修订…" : "正在记录拒绝决定…";
+      status.textContent = acceptedPatchRefs.length > 0 ? t("reader.sel.applyingPatches") : t("reader.sel.recordingReject");
       try {
         const receipt = await invoke<MarkdownPatchReceiptView>("submit_markdown_patch_decision", {
           request: {
@@ -959,20 +1042,22 @@ export class MarkdownSelection {
         // Legacy promotion only: a map refresh closes this reader.
         if (receipt.status === "applied" && !asErrata && !workflow) eventBus.emit("source-map-changed");
         const appliedText = asErrata
-          ? `修订已作为 ${errataIds.length} 条勘误写入规范解析正文（原文快照不变）`
-          : `修订已写入新 Markdown：${receipt.patched_artifact_id ?? ""}`;
+          ? t("reader.sel.appliedAsErrata", { count: errataIds.length })
+          : t("reader.sel.appliedNewMarkdown", { id: receipt.patched_artifact_id ?? "" });
         if (workflow) {
           status.textContent = receipt.status === "applied"
-            ? `${appliedText}；正在继续内容发现…`
-            : "修订已拒绝，原 Markdown 保持不变；正在继续内容发现…";
+            ? t("reader.sel.workflowApplied", { applied: appliedText })
+            : t("reader.sel.workflowRejected");
           void this.resumeAfterPatch(review.run_id, status);
           return;
         }
         status.textContent = receipt.status === "applied"
-          ? (asErrata ? `${appliedText}。` : `修订已应用：${receipt.patched_artifact_id ?? "新 Markdown"}；请基于新材料重新运行来源发现。`)
-          : "修订已拒绝，原 Markdown 保持不变。";
+          ? (asErrata
+              ? t("reader.sel.manualAppliedErrata", { applied: appliedText })
+              : t("reader.sel.manualAppliedNew", { id: receipt.patched_artifact_id ?? t("reader.sel.newMarkdownFallback") }))
+          : t("reader.sel.manualRejected");
       } catch (error) {
-        status.textContent = `提交失败：${String(error)}`;
+        status.textContent = t("reader.sel.submitFailed", { reason: String(error) });
         previewButton.disabled = acceptButton.disabled = rejectButton.disabled = false;
       }
     };

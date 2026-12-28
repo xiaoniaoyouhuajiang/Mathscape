@@ -7,6 +7,7 @@
  */
 import { textElement } from "../core/dom";
 import { errorMessage } from "../core/ipc";
+import { LOCALE_CHANGED, LOCALES, t, type MessageKey } from "../i18n";
 import { markdownRenderer } from "../reader/markdown";
 import {
   getLearningView,
@@ -36,16 +37,43 @@ export interface MergedLearningTarget {
 export interface MergedLearningUnit {
   unit_id: string;
   unit_title: string;
-  label: "新的" | "别的材料里见过" | string;
+  label: string;
   seen_in: string[];
   targets: MergedLearningTarget[];
 }
 
 export type OutlineFilterMode = "all" | "novel_and_diff" | "unaligned";
 
+const ENTITY_PREFIX_KEYS: readonly MessageKey[] = [
+  "semantic.kind.concept",
+  "semantic.kind.declaration",
+  "semantic.kind.theory",
+  "semantic.kind.problem_schema",
+];
+
+function isFreshLabel(label: string): boolean {
+  return (
+    label === LOCALES["zh-CN"]["semantic.study.cat.fresh"] ||
+    label === LOCALES.en["semantic.study.cat.fresh"]
+  );
+}
+
+function isSeenElsewhereLabel(label: string): boolean {
+  return (
+    label === LOCALES["zh-CN"]["semantic.study.cat.seen_elsewhere"] ||
+    label === LOCALES.en["semantic.study.cat.seen_elsewhere"]
+  );
+}
+
 /** 去掉共享对象标签前的类型前缀，便于在一行里列出多个对象。 */
 export function stripEntityTypePrefix(label: string): string {
-  return label.replace(/^(概念|精确说法|理论|题型)：/, "");
+  for (const key of ENTITY_PREFIX_KEYS) {
+    const zhPrefix = `${LOCALES["zh-CN"][key]}：`;
+    if (label.startsWith(zhPrefix)) return label.slice(zhPrefix.length);
+    const enPrefix = `${LOCALES.en[key]}: `;
+    if (label.startsWith(enPrefix)) return label.slice(enPrefix.length);
+  }
+  return label;
 }
 
 /** 同一内容单元的多条对齐合并成一行；出现顺序与首次出现的 unit_id 一致。 */
@@ -61,12 +89,12 @@ export function mergeLearningUnits(units: LearningUnit[]): MergedLearningUnit[] 
   }
   return order.map((unit_id) => {
     const group = groups.get(unit_id)!;
-    const seen = group.some((unit) => unit.label === "别的材料里见过");
-    const allNew = group.every((unit) => unit.label === "新的");
+    const seen = group.some((unit) => isSeenElsewhereLabel(unit.label));
+    const allNew = group.every((unit) => isFreshLabel(unit.label));
     return {
       unit_id,
       unit_title: group[0].unit_title,
-      label: allNew ? "新的" : seen ? "别的材料里见过" : group[0].label,
+      label: allNew ? t("semantic.study.cat.fresh") : seen ? t("semantic.study.cat.seen_elsewhere") : group[0].label,
       seen_in: [...new Set(group.flatMap((unit) => unit.seen_in))],
       targets: group.map((unit) => ({
         alignment_id: unit.alignment_id,
@@ -84,23 +112,33 @@ export function formatMergedUnitDetail(
   unit: MergedLearningUnit,
   entityName: (label: string) => string = stripEntityTypePrefix,
 ): string {
+  const semi = t("review.sep.semi");
   const parts = unit.targets
     .map((target) => {
       const name = entityName(target.entity_label);
-      const diff = target.only_differs_by.length ? `（只差：${target.only_differs_by.join("；")}）` : "";
+      const diff = target.only_differs_by.length
+        ? t("semantic.study.onlyDiffers", { diffs: target.only_differs_by.join(semi) })
+        : "";
       return `${name}${diff}`;
     })
     .filter(Boolean);
   if (!parts.length) return "";
-  return unit.label === "别的材料里见过" ? `见过：${parts.join("；")}` : parts.join("；");
+  return isSeenElsewhereLabel(unit.label)
+    ? t("semantic.study.seenPrefix", { items: parts.join(semi) })
+    : parts.join(semi);
 }
 
 /** 纯函数：一份材料的汇总行，按合并后的已对齐单元计数（与教程第 13 镜保持一致）。 */
 export function materialSummary(material: LearningMaterial): string {
   const units = mergeLearningUnits(material.units);
-  const seen = units.filter((unit) => unit.label === "别的材料里见过").length;
-  const fresh = units.filter((unit) => unit.label === "新的").length;
-  return `新的 ${fresh} · 别的材料里见过 ${seen} · 新约定 ${material.new_conventions.length} · 未还清的账 ${material.open_debts.length}`;
+  const seen = units.filter((unit) => isSeenElsewhereLabel(unit.label)).length;
+  const fresh = units.filter((unit) => isFreshLabel(unit.label)).length;
+  return t("semantic.study.materialSummary", {
+    fresh,
+    seen,
+    convs: material.new_conventions.length,
+    debts: material.open_debts.length,
+  });
 }
 
 /** 纯函数：基于完整提纲 `outline_units` 的研读进度汇总。 */
@@ -117,13 +155,17 @@ export function studyProgressSummary(material: LearningMaterial): string {
     ? material.conventions_detail.filter((c) => !c.is_baseline_match).length
     : material.new_conventions.length;
   const parts = [
-    `研读进度：已掌握 ${mastered}/${outline.length}${studying ? `（在读 ${studying}）` : ""}`,
-    `新内容 ${fresh}`,
-    masteredElsewhere ? `他处已掌握 ${masteredElsewhere}` : null,
-    seenElsewhere ? `别的材料里见过 ${seenElsewhere}` : null,
-    unaligned ? `待对齐 ${unaligned}` : null,
-    `特有约定 ${diffConvs}`,
-    `未还清的账 ${material.open_debts.length}`,
+    t("semantic.study.progressMastered", {
+      mastered,
+      total: outline.length,
+      studying: studying ? t("semantic.study.progressStudying", { count: studying }) : "",
+    }),
+    t("semantic.study.progressFresh", { count: fresh }),
+    masteredElsewhere ? t("semantic.study.progressMasteredElsewhere", { count: masteredElsewhere }) : null,
+    seenElsewhere ? t("semantic.study.progressSeenElsewhere", { count: seenElsewhere }) : null,
+    unaligned ? t("semantic.study.progressUnaligned", { count: unaligned }) : null,
+    t("semantic.study.progressUniqueConvs", { count: diffConvs }),
+    t("semantic.study.progressOpenDebts", { count: material.open_debts.length }),
   ].filter(Boolean);
   return parts.join(" · ");
 }
@@ -151,17 +193,17 @@ export interface LearningViewDeps {
   load?: (includeStaged?: boolean) => Promise<LearningView>;
 }
 
-const CATEGORY_LABELS: Record<string, string> = {
-  fresh: "新的",
-  mastered_elsewhere: "他处已掌握",
-  seen_elsewhere: "别的材料里见过",
-  unaligned: "尚未对齐",
+const CATEGORY_LABEL_KEYS: Record<string, MessageKey> = {
+  fresh: "semantic.study.cat.fresh",
+  mastered_elsewhere: "semantic.study.cat.mastered_elsewhere",
+  seen_elsewhere: "semantic.study.cat.seen_elsewhere",
+  unaligned: "semantic.study.cat.unaligned",
 };
 
-const STUDY_STATUS_LABELS: Array<[StudyStatus, string]> = [
-  ["unread", "未读"],
-  ["studying", "在读"],
-  ["mastered", "已掌握"],
+const STUDY_STATUS_KEYS: ReadonlyArray<[StudyStatus, MessageKey]> = [
+  ["unread", "semantic.study.status.unread"],
+  ["studying", "semantic.study.status.studying"],
+  ["mastered", "semantic.study.status.mastered"],
 ];
 
 function renderInlineMath(text: string, className = "learning-math"): HTMLElement {
@@ -176,6 +218,11 @@ export class LearningViewPanel {
   private readonly body: HTMLElement;
   private readonly picker: HTMLSelectElement;
   private readonly stagedToggle: HTMLInputElement;
+  private readonly titleHeading: HTMLElement;
+  private readonly subtitleEl: HTMLElement;
+  private readonly stagedLabelText: Text;
+  private readonly recheckBtn: HTMLButtonElement;
+  private readonly closeBtn: HTMLButtonElement;
   private view: LearningView = { materials: [] };
   private filterMode: OutlineFilterMode = "all";
   private includeStaged = false;
@@ -184,22 +231,17 @@ export class LearningViewPanel {
     this.root = textElement("section", "learning-view", "");
     this.root.hidden = true;
     this.root.setAttribute("role", "dialog");
-    this.root.setAttribute("aria-label", "学习视图");
+    this.root.setAttribute("aria-label", t("semantic.study.dialogAria"));
 
     const header = textElement("header", "learning-view-header", "");
     const titleWrap = textElement("div", "learning-view-title-wrap", "");
-    titleWrap.append(
-      textElement("h2", "", "学习视图 · 材料研读概览"),
-      textElement(
-        "p",
-        "semantic-muted learning-view-subtitle",
-        "按章节顺序梳理解析单元，对比其他材料标出新内容与局部条件差异，并记录你的个人掌握进度（不改动正式地图）。",
-      ),
-    );
+    this.titleHeading = textElement("h2", "", t("semantic.study.dialogTitle"));
+    this.subtitleEl = textElement("p", "semantic-muted learning-view-subtitle", t("semantic.study.dialogSubtitle"));
+    titleWrap.append(this.titleHeading, this.subtitleEl);
 
     this.picker = document.createElement("select");
     this.picker.className = "learning-view-picker";
-    this.picker.setAttribute("aria-label", "选择材料");
+    this.picker.setAttribute("aria-label", t("semantic.study.selectMaterialAria"));
     this.picker.onchange = () => this.renderMaterial();
 
     const stagedLabel = textElement("label", "learning-staged-toggle", "");
@@ -209,28 +251,29 @@ export class LearningViewPanel {
       this.includeStaged = this.stagedToggle.checked;
       void this.reload();
     };
-    stagedLabel.append(this.stagedToggle, document.createTextNode(" 含未审批提案预览"));
+    this.stagedLabelText = document.createTextNode(t("semantic.study.includeStagedLabel"));
+    stagedLabel.append(this.stagedToggle, this.stagedLabelText);
 
-    const recheck = textElement("button", "secondary-button", "重新核对 mathlib 名称");
-    recheck.type = "button";
-    recheck.onclick = async () => {
-      recheck.disabled = true;
+    this.recheckBtn = textElement("button", "secondary-button", t("semantic.common.recheckBtn"));
+    this.recheckBtn.type = "button";
+    this.recheckBtn.onclick = async () => {
+      this.recheckBtn.disabled = true;
       try {
         const report = await recheckMathlibBaselines();
         this.deps.showToast(recheckSummary(report), report.status === "unavailable" ? "error" : "success");
       } catch (error) {
         this.deps.showToast(errorMessage(error), "error");
       } finally {
-        recheck.disabled = false;
+        this.recheckBtn.disabled = false;
       }
     };
 
-    const close = textElement("button", "secondary-button", "关闭");
-    close.type = "button";
-    close.onclick = () => this.close();
+    this.closeBtn = textElement("button", "secondary-button", t("review.ws.close"));
+    this.closeBtn.type = "button";
+    this.closeBtn.onclick = () => this.close();
 
     const controls = textElement("div", "learning-view-header-controls", "");
-    controls.append(this.picker, stagedLabel, recheck, close);
+    controls.append(this.picker, stagedLabel, this.recheckBtn, this.closeBtn);
     header.append(titleWrap, controls);
 
     this.body = textElement("div", "learning-view-body", "");
@@ -238,7 +281,37 @@ export class LearningViewPanel {
     this.root.addEventListener("keydown", (event) => {
       if (event.key === "Escape") this.close();
     });
+    window.addEventListener(LOCALE_CHANGED, () => this.refreshLocaleCopy());
     host.append(this.root);
+  }
+
+  private refreshLocaleCopy(): void {
+    this.root.setAttribute("aria-label", t("semantic.study.dialogAria"));
+    this.titleHeading.textContent = t("semantic.study.dialogTitle");
+    this.subtitleEl.textContent = t("semantic.study.dialogSubtitle");
+    this.picker.setAttribute("aria-label", t("semantic.study.selectMaterialAria"));
+    this.stagedLabelText.textContent = t("semantic.study.includeStagedLabel");
+    this.recheckBtn.textContent = t("semantic.common.recheckBtn");
+    this.closeBtn.textContent = t("review.ws.close");
+    this.renderPickerOptions();
+    if (this.isOpen) this.renderMaterial();
+  }
+
+  private renderPickerOptions(): void {
+    const previous = this.picker.value;
+    this.picker.replaceChildren(
+      ...this.view.materials.map((material) => {
+        const option = document.createElement("option");
+        option.value = material.artifact_id;
+        const foldedCount = material.aliased_artifact_ids?.length ?? 0;
+        const suffix = foldedCount > 1 ? t("semantic.study.foldedSnapshots", { count: foldedCount }) : "";
+        option.textContent = `${this.deps.materialName(material.artifact_id)}${suffix}`;
+        return option;
+      }),
+    );
+    if (this.view.materials.some((material) => material.artifact_id === previous)) {
+      this.picker.value = previous;
+    }
   }
 
   get isOpen(): boolean {
@@ -252,27 +325,14 @@ export class LearningViewPanel {
   }
 
   private async reload(): Promise<void> {
-    this.body.replaceChildren(textElement("p", "semantic-muted", "正在计算材料研读概览…"));
+    this.body.replaceChildren(textElement("p", "semantic-muted", t("semantic.study.loading")));
     try {
       this.view = await (this.deps.load ?? getLearningView)(this.includeStaged);
     } catch (error) {
       this.body.replaceChildren(textElement("p", "runtime-problem", errorMessage(error)));
       return;
     }
-    const previous = this.picker.value;
-    this.picker.replaceChildren(
-      ...this.view.materials.map((material) => {
-        const option = document.createElement("option");
-        option.value = material.artifact_id;
-        const foldedCount = material.aliased_artifact_ids?.length ?? 0;
-        const suffix = foldedCount > 1 ? `（已合并 ${foldedCount} 份章节快照）` : "";
-        option.textContent = `${this.deps.materialName(material.artifact_id)}${suffix}`;
-        return option;
-      }),
-    );
-    if (this.view.materials.some((material) => material.artifact_id === previous)) {
-      this.picker.value = previous;
-    }
+    this.renderPickerOptions();
     this.renderMaterial();
   }
 
@@ -286,7 +346,7 @@ export class LearningViewPanel {
       await setStudyMarks(unitIds.map((object_id) => ({ object_id, status })));
       await this.reload();
     } catch (error) {
-      this.deps.showToast(`无法更新学习状态：${errorMessage(error)}`, "error");
+      this.deps.showToast(t("semantic.study.updateFailed", { reason: errorMessage(error) }), "error");
     }
   }
 
@@ -311,9 +371,9 @@ export class LearningViewPanel {
   private renderFilterPills(outline: StudyOutlineUnit[]): HTMLElement {
     const bar = textElement("div", "learning-filter-bar", "");
     const modes: Array<[OutlineFilterMode, string]> = [
-      ["all", `全部章节单元（${outline.length}）`],
-      ["novel_and_diff", `新内容与局部差异（${filterOutlineUnits(outline, "novel_and_diff").length}）`],
-      ["unaligned", `尚未对齐（${filterOutlineUnits(outline, "unaligned").length}）`],
+      ["all", t("semantic.study.filterAll", { count: outline.length })],
+      ["novel_and_diff", t("semantic.study.filterNovelDiff", { count: filterOutlineUnits(outline, "novel_and_diff").length })],
+      ["unaligned", t("semantic.study.filterUnaligned", { count: filterOutlineUnits(outline, "unaligned").length })],
     ];
     for (const [mode, label] of modes) {
       const btn = textElement("button", `learning-filter-pill${this.filterMode === mode ? " is-active" : ""}`, label);
@@ -332,25 +392,19 @@ export class LearningViewPanel {
       this.view.materials.find((item) => item.artifact_id === this.picker.value) ?? this.view.materials[0];
     if (!material) {
       this.body.replaceChildren(
-        textElement(
-          "p",
-          "semantic-muted",
-          "工作区还没有已登记的来源单元或语义对齐线。先从 PDF 解析件登记章节单元，或让 Agent 提议语义对齐后再打开此处。",
-        ),
+        textElement("p", "semantic-muted", t("semantic.study.emptyWorkspace")),
       );
       return;
     }
 
+    const listSep = t("review.sep.list");
+    const semiSep = t("review.sep.semi");
     const children: HTMLElement[] = [
       textElement("p", "learning-view-summary", studyProgressSummary(material)),
     ];
     if (this.view.includes_staged) {
       children.push(
-        textElement(
-          "p",
-          "learning-staged-note",
-          "当前正在预览沙箱中的未审批提案（标有〔未审批〕的单元尚未正式写入地图）。",
-        ),
+        textElement("p", "learning-staged-note", t("semantic.study.stagedNote")),
       );
     }
 
@@ -362,7 +416,7 @@ export class LearningViewPanel {
       const listEl = textElement("ul", "learning-view-units", "");
 
       if (shown.length === 0) {
-        listEl.append(textElement("li", "semantic-muted", "当前筛选条件下没有匹配的章节单元。"));
+        listEl.append(textElement("li", "semantic-muted", t("semantic.study.filterEmpty")));
       }
 
       for (const unit of shown) {
@@ -374,20 +428,21 @@ export class LearningViewPanel {
         item.style.setProperty("--outline-depth", String(depths.get(unit.unit_id) ?? 0));
 
         const topRow = textElement("div", "learning-unit-top", "");
+        const catKey = CATEGORY_LABEL_KEYS[unit.category];
         const catBadge = textElement(
           "span",
           `learning-label is-${unit.category}`,
-          CATEGORY_LABELS[unit.category] ?? unit.category,
+          catKey ? t(catKey) : unit.category,
         );
         topRow.append(catBadge);
         if (unit.staged) {
-          topRow.append(textElement("span", "learning-label is-staged", "未审批"));
+          topRow.append(textElement("span", "learning-label is-staged", t("semantic.study.stagedBadge")));
         }
         const titleBtn = textElement("button", "learning-unit-title", "");
         titleBtn.type = "button";
         titleBtn.append(renderInlineMath(unit.unit_title));
         if (this.deps.focusObject) {
-          titleBtn.title = "在数学地图上定位此单元";
+          titleBtn.title = t("semantic.study.locateOnMapTitle");
           titleBtn.onclick = () => this.deps.focusObject?.(unit.unit_id);
         }
         topRow.append(titleBtn);
@@ -396,7 +451,7 @@ export class LearningViewPanel {
         const markGroup = textElement("div", "learning-mark-group", "");
         const childIds = outline.filter((c) => c.parent_unit === unit.unit_id).map((c) => c.unit_id);
         if (childIds.length > 0) {
-          const batchBtn = textElement("button", "learning-mark-chip is-batch", "本节全标已掌握");
+          const batchBtn = textElement("button", "learning-mark-chip is-batch", t("semantic.study.markSectionMastered"));
           batchBtn.type = "button";
           batchBtn.onclick = (e) => {
             e.stopPropagation();
@@ -404,11 +459,11 @@ export class LearningViewPanel {
           };
           markGroup.append(batchBtn);
         }
-        for (const [st, label] of STUDY_STATUS_LABELS) {
+        for (const [st, labelKey] of STUDY_STATUS_KEYS) {
           const chip = textElement(
             "button",
             `learning-mark-chip${unit.study_status === st ? " is-active" : ""}`,
-            label,
+            t(labelKey),
           );
           chip.type = "button";
           chip.onclick = (e) => {
@@ -428,7 +483,7 @@ export class LearningViewPanel {
           );
           if (target.only_differs_by.length) {
             line.append(
-              renderInlineMath(` · 只差：${target.only_differs_by.join("；")}`, "learning-diff"),
+              renderInlineMath(t("semantic.study.diffInline", { diffs: target.only_differs_by.join(semiSep) }), "learning-diff"),
             );
           }
           if (target.mastered_in?.length) {
@@ -436,7 +491,7 @@ export class LearningViewPanel {
               textElement(
                 "small",
                 "learning-seen-in is-mastered",
-                ` · 已掌握于 ${target.mastered_in.map((id) => this.deps.materialName(id)).join("、")}`,
+                t("semantic.study.masteredIn", { names: target.mastered_in.map((id) => this.deps.materialName(id)).join(listSep) }),
               ),
             );
           } else if (target.seen_in.length) {
@@ -444,7 +499,7 @@ export class LearningViewPanel {
               textElement(
                 "small",
                 "learning-seen-in",
-                ` · 见于 ${target.seen_in.map((id) => this.deps.materialName(id)).join("、")}`,
+                t("semantic.study.seenIn", { names: target.seen_in.map((id) => this.deps.materialName(id)).join(listSep) }),
               ),
             );
           }
@@ -457,7 +512,7 @@ export class LearningViewPanel {
       // 兼容旧投影结构（无 outline_units 时按已对齐 units 展示）
       const units = textElement("ul", "learning-view-units", "");
       for (const unit of mergeLearningUnits(material.units)) {
-        const item = textElement("li", `learning-unit is-${unit.label === "新的" ? "new" : "seen"}`, "");
+        const item = textElement("li", `learning-unit is-${isFreshLabel(unit.label) ? "new" : "seen"}`, "");
         item.append(
           textElement("span", "learning-label", unit.label),
           textElement("strong", "", unit.unit_title),
@@ -469,13 +524,13 @@ export class LearningViewPanel {
             renderInlineMath(target.entity_label, "learning-entity"),
           );
           if (target.only_differs_by.length) {
-            line.append(textElement("small", "learning-diff", ` · 只差：${target.only_differs_by.join("；")}`));
+            line.append(textElement("small", "learning-diff", t("semantic.study.diffInline", { diffs: target.only_differs_by.join(semiSep) })));
           }
           item.append(line);
         }
         if (unit.seen_in.length) {
           item.append(
-            textElement("small", "learning-seen-in", ` · 见于 ${unit.seen_in.map((id) => this.deps.materialName(id)).join("、")}`),
+            textElement("small", "learning-seen-in", t("semantic.study.seenIn", { names: unit.seen_in.map((id) => this.deps.materialName(id)).join(listSep) })),
           );
         }
         if (this.deps.focusObject) {
@@ -493,37 +548,37 @@ export class LearningViewPanel {
       const conventions = textElement("ul", "learning-view-conventions", "");
       for (const conv of convDetails) {
         const item = textElement("li", "learning-convention", "");
-        const badgeText = conv.is_baseline_match ? "同共享基线" : "特有约定";
+        const badgeText = conv.is_baseline_match ? t("semantic.study.baselineMatch") : t("semantic.study.uniqueConv");
         const badgeClass = conv.is_baseline_match
           ? "learning-label is-baseline-convention"
           : "learning-label is-convention";
         item.append(textElement("span", badgeClass, badgeText), renderInlineMath(conv.text));
         if (conv.diff_note) {
-          item.append(textElement("small", "learning-diff", `（${conv.diff_note}）`));
+          item.append(textElement("small", "learning-diff", t("review.amend.reasonParen", { reason: conv.diff_note })));
         }
         conventions.append(item);
       }
-      children.push(textElement("h3", "learning-section-heading", "这份材料的记号与编号约定"), conventions);
+      children.push(textElement("h3", "learning-section-heading", t("semantic.study.conventionsHeading")), conventions);
     } else if (material.new_conventions.length) {
       const conventions = textElement("ul", "learning-view-conventions", "");
       for (const convention of material.new_conventions) {
         const item = textElement("li", "learning-convention", "");
         item.append(
-          textElement("span", "learning-label is-convention", "新约定"),
+          textElement("span", "learning-label is-convention", t("semantic.study.newConv")),
           renderInlineMath(convention.text),
         );
         conventions.append(item);
       }
-      children.push(textElement("h3", "learning-section-heading", "这份材料的约定"), conventions);
+      children.push(textElement("h3", "learning-section-heading", t("semantic.study.conventionsHeadingShort")), conventions);
     }
 
     const debts = textElement("footer", "learning-view-debts", "");
-    debts.append(textElement("strong", "", `未还清的账 ${material.open_debts.length}`));
+    debts.append(textElement("strong", "", t("semantic.study.progressOpenDebts", { count: material.open_debts.length })));
     if (material.open_debts.length) {
       const list = textElement("ul", "learning-debt-list", "");
       for (const debt of material.open_debts) {
         const li = document.createElement("li");
-        li.append(renderInlineMath(debt.obligation), textElement("small", "semantic-muted", `（${debtStatusLabel(debt.status)}）`));
+        li.append(renderInlineMath(debt.obligation), textElement("small", "semantic-muted", t("review.amend.reasonParen", { reason: debtStatusLabel(debt.status) })));
         if (this.deps.focusObject) {
           li.className = "is-clickable";
           li.onclick = () => this.deps.focusObject?.(debt.debt_id);
@@ -534,11 +589,7 @@ export class LearningViewPanel {
     }
     children.push(
       debts,
-      textElement(
-        "p",
-        "semantic-muted",
-        "「未读 / 在读 / 已掌握」保存在本地学习进度侧车表，不产生地图提交，也不改变任何对象的可信度轴。",
-      ),
+      textElement("p", "semantic-muted", t("semantic.study.sidecarNote")),
     );
     this.body.replaceChildren(...children);
   }

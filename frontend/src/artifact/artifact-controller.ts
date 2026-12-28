@@ -122,7 +122,7 @@ export class ArtifactController {
   }
 
   async importPdf(): Promise<void> {
-    this.delegate.setBusy(true, "正在检查并导入 PDF");
+    this.delegate.setBusy(true, t("artifact.pdf.importing"));
     try {
       const result = await invoke<PdfImportResult | null>("choose_and_import_pdf");
       if (result === null) {
@@ -132,8 +132,8 @@ export class ArtifactController {
       this.renderImportResult(result);
       this.delegate.showToast(
         result.outcome === "inserted"
-          ? `已导入 ${result.filename}`
-          : `${result.filename} 已存在，复用了原 Artifact`,
+          ? t("artifact.pdf.imported", { filename: result.filename })
+          : t("artifact.pdf.deduplicated", { filename: result.filename }),
         "success",
       );
     } catch (error: unknown) {
@@ -268,25 +268,29 @@ export class ArtifactController {
 
   renderMarkerStatus(marker: MarkerRuntimeStatus): void {
     const { markerState, markerVersion, markerProblem } = this.elements;
-    markerState.textContent = marker.ready ? "可用" : marker.configured ? "异常" : "未配置";
+    markerState.textContent = marker.ready
+      ? t("artifact.marker.ready")
+      : marker.configured
+        ? t("artifact.marker.error")
+        : t("artifact.marker.unconfigured");
     markerState.classList.toggle("is-ready", marker.ready);
     markerVersion.textContent = marker.version === null ? "—" : `marker-pdf ${marker.version}`;
     markerProblem.textContent = marker.ready
-      ? marker.executable ?? "Marker 已通过版本探测"
-      : marker.problem ?? "Marker 不可用";
+      ? marker.executable ?? t("artifact.marker.probed")
+      : marker.problem ?? t("artifact.marker.unavailable");
   }
 
   renderImportResult(result: PdfImportResult): void {
     const { lastImport } = this.elements;
     lastImport.classList.remove("is-empty");
     lastImport.replaceChildren(
-      textElement("span", "field-label", "最近一次导入"),
+      textElement("span", "field-label", t("artifact.import.heading")),
       textElement("strong", "import-name", result.filename),
       definitionList([
-        ["结果", result.outcome === "inserted" ? "已写入" : "已去重"],
-        ["页数", `${result.page_count}`],
-        ["类型", this.contentKindLabel(result.content_kind)],
-        ["抽样 OCR 页", `${result.sampled_ocr_page_count}`],
+        [t("artifact.import.result"), t(result.outcome === "inserted" ? "artifact.import.inserted" : "artifact.import.deduplicated")],
+        [t("artifact.import.pages"), `${result.page_count}`],
+        [t("artifact.import.kind"), this.contentKindLabel(result.content_kind)],
+        [t("artifact.import.ocrPages"), `${result.sampled_ocr_page_count}`],
       ]),
     );
   }
@@ -303,8 +307,8 @@ export class ArtifactController {
         this.refreshParseState();
         if (finished) {
           this.elements.lastParse.replaceChildren(
-            textElement("span", "field-label", "后台任务已结束"),
-            textElement("p", "", "正在重新读取来源图；转换结果以目录记录为准。"),
+            textElement("span", "field-label", t("artifact.parse.finishedHeading")),
+            textElement("p", "", t("artifact.parse.finishedNote")),
           );
           const currentSnapshot = this.delegate.getSnapshot();
           if (currentSnapshot) {
@@ -325,16 +329,16 @@ export class ArtifactController {
     if (this.activeParse !== null) {
       const task = this.activeParse;
       lastParse.replaceChildren(
-        textElement("span", "field-label", "正在解析"),
+        textElement("span", "field-label", t("artifact.parse.runningHeading")),
         textElement(
           "strong",
           "import-name",
           currentSnapshot?.pdf_artifacts.find((pdf) => pdf.artifact_id === task.artifact_id)
             ?.filename ?? "PDF",
         ),
-        textElement("p", "", `PDF 第 ${task.first_page}–${task.last_page} 页 · ${task.profile}`),
+        textElement("p", "", t("artifact.parse.runningRange", { first: task.first_page, last: task.last_page, profile: task.profile })),
       );
-      this.delegate.setBusy(true, `Marker 正在解析第 ${task.first_page}–${task.last_page} 页`);
+      this.delegate.setBusy(true, t("artifact.parse.busy", { first: task.first_page, last: task.last_page }));
     } else {
       this.delegate.setBusy(false);
     }
@@ -344,11 +348,11 @@ export class ArtifactController {
   createParseForm(pdf: PdfArtifactSummary, marker: MarkerRuntimeStatus): HTMLFormElement {
     const form = document.createElement("form");
     form.className = "parse-form";
-    const heading = textElement("span", "field-label", "Marker 解析范围");
+    const heading = textElement("span", "field-label", t("artifact.parse.formHeading"));
     const range = document.createElement("div");
     range.className = "range-fields";
-    const firstPage = this.pageInput("起始页", 1, pdf.page_count);
-    const lastPage = this.pageInput("结束页", pdf.page_count ?? 1, pdf.page_count);
+    const firstPage = this.pageInput(t("artifact.parse.firstPage"), 1, pdf.page_count);
+    const lastPage = this.pageInput(t("artifact.parse.lastPage"), pdf.page_count ?? 1, pdf.page_count);
     const running = this.activeParse?.artifact_id === pdf.artifact_id ? this.activeParse : null;
     if (running !== null) {
       firstPage.input.value = String(running.first_page);
@@ -360,7 +364,7 @@ export class ArtifactController {
 
     const profileLabel = document.createElement("label");
     profileLabel.className = "form-field profile-field";
-    profileLabel.append(textElement("span", "", "识别策略"));
+    profileLabel.append(textElement("span", "", t("artifact.parse.strategy")));
     const profile = document.createElement("select");
     profile.append(
       new Option("Math OCR · balanced", "math_ocr_v1"),
@@ -373,18 +377,18 @@ export class ArtifactController {
     const submit = document.createElement("button");
     submit.type = "submit";
     submit.className = "parse-button";
-    submit.textContent = marker.ready ? "解析选定页面" : "Marker 尚未就绪";
+    submit.textContent = marker.ready ? t("artifact.parse.submit") : t("artifact.parse.markerNotReady");
     submit.disabled = !marker.ready || pdf.page_count === null;
     if (this.activeParse !== null) {
       submit.disabled = true;
-      submit.textContent = running !== null ? "正在解析…" : "请等待当前解析完成";
+      submit.textContent = running !== null ? t("artifact.parse.submitting") : t("artifact.parse.waitOther");
     }
     const note = textElement(
       "p",
       "form-note",
       pdf.page_count === null
-        ? "该 Artifact 缺少页数，暂不能构造安全页码范围。"
-        : `页码按 PDF 页面计算，共 ${pdf.page_count} 页；一次请求必须连续。`,
+        ? t("artifact.parse.noPageCount")
+        : t("artifact.parse.pageRangeNote", { count: pdf.page_count }),
     );
     form.append(heading, range, profileLabel, submit, note);
     form.addEventListener("submit", (event) => {
@@ -399,7 +403,7 @@ export class ArtifactController {
         pdf.page_count === null ||
         last > pdf.page_count
       ) {
-        this.delegate.showToast("请输入 PDF 页数范围内的连续页码。", "error");
+        this.delegate.showToast(t("artifact.parse.invalidRange"), "error");
         return;
       }
       void this.parsePdf(pdf, first, last, profile.value as MarkerProfileChoice, submit);
@@ -423,9 +427,9 @@ export class ArtifactController {
       profile,
     };
     this.refreshParseState();
-    this.delegate.setBusy(true, `Marker 正在解析第 ${firstPage}–${lastPage} 页`);
+    this.delegate.setBusy(true, t("artifact.parse.busy", { first: firstPage, last: lastPage }));
     submit.disabled = true;
-    submit.textContent = "正在解析…";
+    submit.textContent = t("artifact.parse.submitting");
     try {
       const result = await invoke<PdfParseResult>("parse_pdf", {
         request: {
@@ -438,15 +442,15 @@ export class ArtifactController {
       await this.delegate.onSnapshotChanged(result.snapshot);
       this.renderParseResult(result, pdf.filename);
       this.delegate.showToast(
-        `已解析 ${pdf.filename} 第 ${firstPage}–${lastPage} 页，生成 ${result.outputs.length} 个产物`,
+        t("artifact.parse.doneToast", { filename: pdf.filename, first: firstPage, last: lastPage, count: result.outputs.length }),
         "success",
       );
     } catch (error: unknown) {
       submit.disabled = false;
-      submit.textContent = "解析选定页面";
+      submit.textContent = t("artifact.parse.submit");
       this.delegate.showToast(errorMessage(error), "error");
       this.elements.lastParse.replaceChildren(
-        textElement("span", "field-label", "解析失败"),
+        textElement("span", "field-label", t("artifact.parse.failedHeading")),
         textElement("p", "", errorMessage(error)),
       );
     } finally {
@@ -462,13 +466,13 @@ export class ArtifactController {
     const { lastParse } = this.elements;
     lastParse.classList.remove("is-empty");
     lastParse.replaceChildren(
-      textElement("span", "field-label", "最近一次解析"),
+      textElement("span", "field-label", t("artifact.parse.lastHeading")),
       textElement("strong", "import-name", filename),
       definitionList([
-        ["页面", `${result.first_page}–${result.last_page}`],
+        [t("artifact.parse.pagesField"), `${result.first_page}–${result.last_page}`],
         ["Profile", result.profile],
-        ["产物", `${result.outputs.length}`],
-        ["耗时", formatDuration(result.elapsed_ms)],
+        [t("artifact.parse.outputsField"), `${result.outputs.length}`],
+        [t("artifact.parse.elapsedField"), formatDuration(result.elapsed_ms)],
       ]),
     );
     if (result.cleanup_warning !== null) {
@@ -497,11 +501,6 @@ export class ArtifactController {
   }
 
   private contentKindLabel(kind: PdfImportResult["content_kind"]): string {
-    return {
-      text_based: "文本型",
-      scanned: "扫描型",
-      image_based: "图像型",
-      mixed: "混合型",
-    }[kind];
+    return t(`artifact.import.kind.${kind}`);
   }
 }

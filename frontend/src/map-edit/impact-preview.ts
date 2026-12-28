@@ -3,30 +3,36 @@
  * confirm a map change.
  */
 import type { ImpactPlan, ImpactItem, ImpactDiagnostic } from "./types";
+import { t, type MessageKey } from "../i18n";
 
-const ACTION_LABELS: Record<string, string> = {
-  create: "创建",
-  revise: "修订",
-  retire: "退役",
-  preserve: "保留",
-  detach: "分离",
-  orphan: "孤立",
-  recheck_evidence: "重检证据",
-  block: "阻断",
+const ACTION_LABEL_KEYS: Record<string, MessageKey> = {
+  create: "mapEdit.action.create",
+  revise: "mapEdit.action.revise",
+  retire: "mapEdit.action.retire",
+  preserve: "mapEdit.action.preserve",
+  detach: "mapEdit.action.detach",
+  orphan: "mapEdit.action.orphan",
+  recheck_evidence: "mapEdit.action.recheck_evidence",
+  block: "mapEdit.action.block",
 };
 
-const KIND_LABELS: Record<string, string> = {
-  SourceSemanticUnit: "内容单元",
-  SourceUnitRelation: "来源关系",
-  SourceSpan: "原文证据",
-  SourceArtifact: "材料文件",
+const KIND_LABEL_KEYS: Record<string, MessageKey> = {
+  SourceSemanticUnit: "graph.node.semanticUnit",
+  SourceUnitRelation: "graph.node.sourceRelation",
+  SourceSpan: "graph.node.sourceSpan",
+  SourceArtifact: "graph.node.artifact",
 };
 
-const STATUS_LABELS: Record<string, string> = {
-  ready: "可提交",
-  blocked: "存在阻断项",
-  conflicted: "地图已更新",
+const STATUS_LABEL_KEYS: Record<string, MessageKey> = {
+  ready: "mapEdit.status.ready",
+  blocked: "mapEdit.status.blocked",
+  conflicted: "mapEdit.status.conflicted",
 };
+
+function labelFrom(map: Record<string, MessageKey>, key: string): string {
+  const messageKey = map[key];
+  return messageKey ? t(messageKey) : key;
+}
 
 /**
  * Render the ImpactPlan preview into the given host element.
@@ -42,23 +48,23 @@ export function renderImpactPreview(
 
   const heading = document.createElement("span");
   heading.className = "eyebrow";
-  heading.textContent = "变更预览";
+  heading.textContent = t("mapEdit.preview.heading");
   host.append(heading);
 
   // Status badge
   const statusBadge = document.createElement("div");
   statusBadge.className = `impact-status impact-status--${plan.status}`;
-  statusBadge.textContent = STATUS_LABELS[plan.status] ?? plan.status;
+  statusBadge.textContent = labelFrom(STATUS_LABEL_KEYS, plan.status);
   host.append(statusBadge);
 
   // Direct changes
   if (plan.direct_changes.length > 0) {
-    host.append(renderItemSection("直接变更", plan.direct_changes));
+    host.append(renderItemSection(t("mapEdit.preview.direct"), plan.direct_changes));
   }
 
   // Affected objects
   if (plan.affected_objects.length > 0) {
-    host.append(renderItemSection("级联影响", plan.affected_objects));
+    host.append(renderItemSection(t("mapEdit.preview.affected"), plan.affected_objects));
   }
 
   // Diagnostics
@@ -67,7 +73,7 @@ export function renderImpactPreview(
     section.className = "impact-diagnostics";
     const title = document.createElement("span");
     title.className = "field-label";
-    title.textContent = "诊断信息";
+    title.textContent = t("mapEdit.preview.diagnostics");
     section.append(title);
     for (const diag of plan.diagnostics) {
       section.append(renderDiagnostic(diag));
@@ -82,8 +88,10 @@ export function renderImpactPreview(
   ).length;
   const summary = document.createElement("p");
   summary.className = "form-note impact-summary";
-  summary.textContent = `共 ${total} 个对象受影响` +
-    (retireCount > 0 ? `，其中 ${retireCount} 个将退役` : "");
+  summary.textContent = t("mapEdit.preview.summary", {
+    total,
+    retired: retireCount > 0 ? t("mapEdit.preview.summaryRetired", { count: retireCount }) : "",
+  });
   host.append(summary);
 
   // Action buttons
@@ -93,14 +101,14 @@ export function renderImpactPreview(
   const confirmButton = document.createElement("button");
   confirmButton.type = "button";
   confirmButton.className = "parse-button";
-  confirmButton.textContent = "确认提交";
+  confirmButton.textContent = t("mapEdit.preview.confirm");
   confirmButton.disabled = plan.status !== "ready";
   confirmButton.onclick = onConfirm;
 
   const cancelButton = document.createElement("button");
   cancelButton.type = "button";
   cancelButton.className = "retire-button cancel-button";
-  cancelButton.textContent = "返回编辑";
+  cancelButton.textContent = t("mapEdit.preview.back");
   cancelButton.onclick = onCancel;
 
   actions.append(confirmButton, cancelButton);
@@ -116,7 +124,7 @@ function renderItemSection(title: string, items: ImpactItem[]): HTMLElement {
   section.className = "impact-section";
   const heading = document.createElement("span");
   heading.className = "field-label";
-  heading.textContent = `${title}（${items.length}）`;
+  heading.textContent = t("mapEdit.preview.sectionCount", { title, count: items.length });
   section.append(heading);
 
   const list = document.createElement("ul");
@@ -134,11 +142,11 @@ function renderItem(item: ImpactItem): HTMLElement {
 
   const actionBadge = document.createElement("span");
   actionBadge.className = `impact-action impact-action--${item.action}`;
-  actionBadge.textContent = ACTION_LABELS[item.action] ?? item.action;
+  actionBadge.textContent = labelFrom(ACTION_LABEL_KEYS, item.action);
 
   const kindLabel = document.createElement("span");
   kindLabel.className = "impact-kind";
-  kindLabel.textContent = KIND_LABELS[item.kind] ?? item.kind;
+  kindLabel.textContent = labelFrom(KIND_LABEL_KEYS, item.kind);
 
   const idLabel = document.createElement("code");
   idLabel.className = "impact-id";
@@ -153,13 +161,13 @@ function renderItem(item: ImpactItem): HTMLElement {
   li.append(reason);
   if (item.related_objects?.length || item.protected_by_decisions?.length) {
     const details = document.createElement("details");
-    const summary = document.createElement("summary"); summary.textContent = "关联依赖与登记";
+    const summary = document.createElement("summary"); summary.textContent = t("mapEdit.preview.depsSummary");
     details.append(summary);
     for (const ref of item.related_objects ?? []) {
       const line = document.createElement("p"); line.textContent = `${ref.display_title ?? ref.object_id} · ${ref.reference_kind}`; details.append(line);
     }
     for (const id of item.protected_by_decisions ?? []) {
-      const line = document.createElement("p"); line.textContent = `有效登记：${id}`; details.append(line);
+      const line = document.createElement("p"); line.textContent = t("mapEdit.preview.activeReg", { id }); details.append(line);
     }
     li.append(details);
   }

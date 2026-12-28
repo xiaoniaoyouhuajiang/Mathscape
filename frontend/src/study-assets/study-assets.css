@@ -573,6 +573,19 @@
   gap: 5px;
 }
 
+@media (max-width: 1120px) {
+  .topbar .study-shelf-trigger {
+    width: 34px;
+    min-width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .topbar .study-shelf-trigger > span {
+    display: none;
+  }
+}
+
 .study-shelf-trigger.is-active {
   border-color: var(--ms-accent);
   color: var(--ms-accent);

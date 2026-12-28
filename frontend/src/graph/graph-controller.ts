@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { LOCALE_CHANGED, t } from "../i18n";
 import { THEME_CHANGED } from "../shell/theme-manager";
 import type { Core, EdgeSingular, NodeSingular } from "cytoscape";
 import type { DesktopSnapshot } from "../artifact/types";
@@ -186,7 +186,11 @@ export class GraphController {
   private errataReviewOverlay: Record<string, number> = {};
   /** Objects covered by the user's receipts while the inquiry lens is on. */
   private inquiryReceiptMarks: ReadonlySet<string> = new Set();
+  private retiredToggleInput: HTMLInputElement | undefined;
+  private retiredToggleText: HTMLElement | undefined;
+  private inkToggleInput: HTMLInputElement | undefined;
   private inkToggleLabel: HTMLElement | undefined;
+  private relayoutButton: HTMLButtonElement | undefined;
   private viewportToolbar: HTMLElement | null = null;
   private focusStagedButton: HTMLButtonElement | null = null;
   /** Order-invariant base positions computed by deterministic `cose` on the full active landscape. */
@@ -209,8 +213,28 @@ export class GraphController {
     window.addEventListener(THEME_CHANGED, () => {
       if (this.graphCore) this.renderLegend(this.graphCore);
     });
+    window.addEventListener(LOCALE_CHANGED, () => this.refreshLocaleCopy());
     this.initFilterSettings();
     this.bindDOMControls();
+  }
+
+  private refreshLocaleCopy(): void {
+    if (this.retiredToggleInput) {
+      this.retiredToggleInput.setAttribute("aria-label", t("graph.ctrl.showRetiredAria"));
+    }
+    if (this.retiredToggleText) {
+      this.retiredToggleText.textContent = t("graph.ctrl.showRetiredLabel");
+    }
+    if (this.inkToggleInput) {
+      this.inkToggleInput.setAttribute("aria-label", t("graph.ctrl.inkNotesAria"));
+    }
+    if (this.relayoutButton) {
+      this.relayoutButton.textContent = t("graph.ctrl.relayout");
+      this.relayoutButton.title = t("graph.ctrl.relayoutTitle");
+    }
+    this.renderInkToggle();
+    if (this.graphCore) this.renderLegend(this.graphCore);
+    this.updateViewportToolbar();
   }
 
   getGraphCore(): Core | null {
@@ -611,15 +635,22 @@ export class GraphController {
   }
 
   private bindDOMControls(): void {
-    const retiredLabel=document.createElement("label");retiredLabel.className="graph-evidence-toggle";
-    const retired=document.createElement("input");retired.type="checkbox";retired.setAttribute("aria-label","显示退役对象");
-    retired.onchange=()=>{this.showRetired=retired.checked;this.renderCurrentGraph();};
-    retiredLabel.append(retired,document.createTextNode(" 显示退役对象（当前状态）"));
+    const retiredLabel = document.createElement("label");
+    retiredLabel.className = "graph-evidence-toggle";
+    const retired = document.createElement("input");
+    retired.type = "checkbox";
+    retired.setAttribute("aria-label", t("graph.ctrl.showRetiredAria"));
+    retired.onchange = () => { this.showRetired = retired.checked; this.renderCurrentGraph(); };
+    const retiredText = document.createElement("span");
+    retiredText.textContent = t("graph.ctrl.showRetiredLabel");
+    retiredLabel.append(retired, retiredText);
+    this.retiredToggleInput = retired;
+    this.retiredToggleText = retiredText;
     this.elements.renderModeToggle.parentElement?.after(retiredLabel);
     try { this.showInkNotes = localStorage.getItem("mathscape:show-ink-notes") === "1"; } catch { /* Optional preference. */ }
     const inkLabel = document.createElement("label"); inkLabel.className = "graph-evidence-toggle";
     const ink = document.createElement("input"); ink.type = "checkbox"; ink.checked = this.showInkNotes;
-    ink.setAttribute("aria-label", "我的手稿");
+    ink.setAttribute("aria-label", t("graph.ctrl.inkNotesAria"));
     ink.onchange = () => {
       this.showInkNotes = ink.checked;
       try { localStorage.setItem("mathscape:show-ink-notes", ink.checked ? "1" : "0"); } catch { /* Optional preference. */ }
@@ -627,6 +658,7 @@ export class GraphController {
     };
     const inkText = document.createElement("span");
     inkLabel.append(ink, inkText);
+    this.inkToggleInput = ink;
     this.inkToggleLabel = inkText;
     this.renderInkToggle();
     retiredLabel.after(inkLabel);
@@ -634,9 +666,10 @@ export class GraphController {
     const relayoutBtn = document.createElement("button");
     relayoutBtn.type = "button";
     relayoutBtn.className = "graph-relayout-button";
-    relayoutBtn.textContent = "整理布局";
-    relayoutBtn.title = "重新计算有机星团布局并适配视野";
+    relayoutBtn.textContent = t("graph.ctrl.relayout");
+    relayoutBtn.title = t("graph.ctrl.relayoutTitle");
     relayoutBtn.onclick = () => this.relayout();
+    this.relayoutButton = relayoutBtn;
     inkLabel.after(relayoutBtn);
     this.mountViewportToolbar();
     document.querySelectorAll<HTMLButtonElement>(".preset-button[data-preset]").forEach((button) => {
@@ -810,8 +843,10 @@ export class GraphController {
 
   private renderInkToggle(): void {
     if (!this.inkToggleLabel) return;
-    const hidden = this.showInkNotes && this.inkOverlayResult.hidden ? `（另有 ${this.inkOverlayResult.hidden} 份未显示）` : "";
-    this.inkToggleLabel.textContent = ` 我的手稿${hidden}`;
+    const hidden = this.showInkNotes && this.inkOverlayResult.hidden
+      ? t("graph.ctrl.inkNotesHidden", { count: this.inkOverlayResult.hidden })
+      : "";
+    this.inkToggleLabel.textContent = t("graph.ctrl.inkNotesLabel", { hidden });
   }
 
   /** Recompute a clean organic `cose` layout on the full map, clearing manual drag offsets. */
@@ -912,16 +947,15 @@ export class GraphController {
     const hasAnyData = snapshot.landscape_graph.nodes.some((n) => n.element_kind !== "group");
 
     if (focus !== null) {
-      this.elements.emptyStateTitle.textContent = "聚焦范围内没有可显示的关联节点";
-      this.elements.emptyStateMessage.textContent =
-        "可尝试切换聚焦视角（启发关联 / 来源结构 / 纯语义网）、增大深度或开启更多节点类型。";
+      this.elements.emptyStateTitle.textContent = t("graph.empty.focusTitle");
+      this.elements.emptyStateMessage.textContent = t("graph.empty.focusMsg");
     } else {
       this.elements.emptyStateTitle.textContent = hasAnyData
-        ? "当前过滤条件下无可见节点"
-        : "尚未导入材料";
+        ? t("graph.empty.filteredTitle")
+        : t("shell.empty.title");
       this.elements.emptyStateMessage.textContent = hasAnyData
-        ? "尝试切换显示预设或勾选更多节点类型。"
-        : "导入第一份 PDF 或 Markdown 后，节点会出现在这里。";
+        ? t("graph.empty.filteredMsg")
+        : t("shell.empty.message");
     }
 
     const isFullLabelNode = (node: NodeSingular) =>
@@ -1094,7 +1128,7 @@ export class GraphController {
           this.pendingRelationSourceId = null;
           this.delegate.onRequestCreateRelation(sourceId, target.domain_id!);
         } else {
-          this.delegate.showToast("请选择另一个内容单元作为目标节点", "error");
+          this.delegate.showToast(t("graph.toast.pickOtherUnit"), "error");
         }
         return;
       }
@@ -1174,10 +1208,10 @@ export class GraphController {
     core.on("cxttap", (event) => {
       if (event.target !== core) return;
       const items: ContextMenuItem[] = [
-        { label: "整理全图布局", onSelect: () => this.relayout() },
+        { label: t("graph.ctx.relayoutAll"), onSelect: () => this.relayout() },
       ];
       if (this.focusRootId !== null) {
-        items.push({ label: "返回全图", onSelect: () => this.exitFocus() });
+        items.push({ label: t("graph.ctx.backToFullMap"), onSelect: () => this.exitFocus() });
       }
       const hidden = this.delegate.getSnapshot()?.hidden_materials?.length ?? 0;
       if (hidden > 0 && this.delegate.onRestoreMaterials) {
@@ -1199,7 +1233,7 @@ export class GraphController {
         (m) => m.artifact_id === targetMatId || (m.aliased_artifact_ids ?? []).includes(targetMatId),
       );
       items.push({
-        label: "在研读透镜中展开此材料",
+        label: t("graph.ctx.openStudyLens"),
         onSelect: () => this.enterStudyPosture(matMatch?.artifact_id ?? targetMatId),
       });
       if (this.delegate.onHideMaterial) {
@@ -1212,14 +1246,14 @@ export class GraphController {
     }
     if (node?.domain_kind === "SourceSemanticUnit" && node.domain_id !== null) {
       items.push({
-        label: "以此为父节点新建内容单元",
+        label: t("graph.ctx.newChildUnit"),
         onSelect: () => this.delegate.onRequestCreateUnit(node.domain_id!),
       });
       items.push({
-        label: "从此节点创建来源关系",
+        label: t("graph.ctx.newRelationFrom"),
         onSelect: () => {
           this.pendingRelationSourceId = node.id;
-          this.delegate.showToast("请点击地图中的另一个内容单元作为目标", "success");
+          this.delegate.showToast(t("graph.toast.clickTargetUnit"), "success");
         },
       });
     }
@@ -1227,26 +1261,26 @@ export class GraphController {
       const defaultDepth = this.defaultFocusDepthFor(node);
       items.push(
         {
-          label: "以此为中心聚焦",
+          label: t("graph.ctx.focusHere"),
           disabled: this.focusRootId === id && this.focusDepth === defaultDepth,
           onSelect: () => this.setFocus(id, defaultDepth),
         },
         {
-          label: "仅展开一层",
+          label: t("graph.ctx.expandOneHop"),
           disabled: this.focusRootId === id && this.focusDepth === 1,
           onSelect: () => this.setFocus(id, 1),
         },
       );
       if (defaultDepth !== "all") {
         items.push({
-          label: "展开全部关联",
+          label: t("graph.ctx.expandAll"),
           disabled: this.focusRootId === id && this.focusDepth === "all",
           onSelect: () => this.setFocus(id, "all"),
         });
       }
     }
     items.push({
-      label: "返回全图",
+      label: t("graph.ctx.backToFullMap"),
       disabled: this.focusRootId === null,
       onSelect: () => this.exitFocus(),
     });
@@ -1260,8 +1294,8 @@ export class GraphController {
     focusRootLabel.textContent =
       graph.nodes.find((node) => node.id === this.focusRootId)?.label ?? "—";
     const contracted =
-      focus.contractedCount > 0 ? ` · 折叠了 ${focus.contractedCount} 个被过滤的中间节点` : "";
-    focusSummary.textContent = `展开 ${focus.reachedCount} 个节点${contracted}`;
+      focus.contractedCount > 0 ? t("graph.focus.contracted", { count: focus.contractedCount }) : "";
+    focusSummary.textContent = t("graph.focus.summary", { count: focus.reachedCount, contracted });
     document.querySelectorAll<HTMLButtonElement>(".depth-button").forEach((button) => {
       const active = button.dataset.depth === String(this.focusDepth);
       button.classList.toggle("is-active", active);
@@ -1303,10 +1337,10 @@ export class GraphController {
       }
     }
     if (core.nodes(".is-staged").nonempty()) {
-      items.push(this.legendItem(this.nodeSwatch({ ...NODE_TYPES.shared_entity, background: "var(--ms-candidate)", border: "var(--ms-candidate)", borderStyle: "dashed" }), "候选／未审批"));
+      items.push(this.legendItem(this.nodeSwatch({ ...NODE_TYPES.shared_entity, background: "var(--ms-candidate)", border: "var(--ms-candidate)", borderStyle: "dashed" }), t("graph.legend.staged")));
     }
     if (core.nodes(`.${INK_NOTE_NODE_CLASS}`).nonempty()) {
-      items.push(this.legendItem(this.nodeSwatch({ shape: "round-rectangle", background: "var(--ms-candidate)", border: "var(--ms-candidate)", borderStyle: "solid" } as NodeTypeVisual), "我的手稿"));
+      items.push(this.legendItem(this.nodeSwatch({ shape: "round-rectangle", background: "var(--ms-candidate)", border: "var(--ms-candidate)", borderStyle: "solid" } as NodeTypeVisual), t("graph.legend.inkNotes")));
     }
     this.elements.graphLegend.replaceChildren(...items);
   }

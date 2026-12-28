@@ -4,11 +4,11 @@
 
 来源层保存“哪份材料、哪段原文、如何得到”：Work/Edition 表达书目，Artifact 表达内容，ConversionRun 表达派生，SourceSpan 定位证据，SourceSemanticUnit 表达局部数学言语单元，SourceUnitRelation 表达有证据的来源关系。
 
-首条语义实现包含 SemanticEntity（concept / declaration / theory / problem_schema）、Alignment、地图 Debt 和最小 DialectScope，由 DomainPayload 包裹来源与语义 payload。对齐层连接来源局部表达与共享实体，并保留假设、证据和未完成义务；这些对象经提案、人工接受进入地图，接受不提升可信状态。不同书中相似文字仍是不同来源，不因名称、相似度或模型判断直接合并。
+语义实现（E1–E5）覆盖共享数学实体（`SemanticEntity`：concept / declaration / theory / problem_schema 及证明/方法子类）、局部证明上下文与状态（`ProofContext` / `ProofState` / 过渡）、跨来源对齐（`Alignment`）、推理/运输/宏与守卫/失败见证（D/T/X）、地图 `Debt`、`DialectScope` 与表示绑定（`RepresentationCore` / `RepresentationBinding`），由 `DomainPayload` 包裹来源与语义 payload。这些对象均须经 `propose_changes` 提案、确定性校验与人工审核（可接受前修改 R4）进入地图，接受不提升可信状态。不同书中相似文字仍是不同来源，不因名称、相似度或模型判断直接合并。
 
-R 是表示，D 是固定表示内推理，T 是跨表示运输，X 是图扩展与宏。它们应从语义、对齐与证明状态派生，不能取代来源证据。完整证明、R/D/T/X 构建及 Lean 编排仍未形成端到端实现；首条语义写路径见 [契约](semantic-write-contract.md)。研究依据是外部 [EMIR](../../docs/rdtx/emir-source-semantics-alignment.md) 与 [R/D/T/X](../../docs/rdtx/rdtx-map-construction-spec.md)，不是当前数据库的完整实现说明。
+R 是表示，D 是固定表示内推理，T 是跨表示运输，X 是图扩展与宏。它们应从语义、对齐与证明状态派生，不能取代来源证据；目前核心写入与读回矩阵（E1–E5）已接通，端到端自动化 Lean 证明编排与完整自动化 R/D/T/X 证明综合仍未实现。正式写路径契约见[语义写契约](semantic-write-contract.md)与[核心写入覆盖矩阵](proposals/emir-proposal-coverage-v0.1.md)。
 
-EMIR 区分来源方言 DialectScope、连接方言与共享表示的 RepresentationBinding，以及证明局部 ProofContext/ProofState。单个证明步骤不应复制整套方言环境；当前已实现 DialectScope、局部符号表、RepresentationCore 和 RepresentationBinding（见[语义写契约 §S14](semantic-write-contract.md)）。ProofContext/ProofState 仍待设计接入，来源登记可保留未上下文化状态。
+EMIR 区分来源方言 `DialectScope`、连接方言与共享表示的 `RepresentationBinding`，以及证明局部 `ProofContext`/`ProofState`；单个证明步骤不复制整套方言环境，来源登记亦可保留未上下文化状态。用户层的共识草稿（C1 `working_claims`）与接受前改写/溯源（R4 / C2 `origin_draft_id`）独立记录作者归属与评议结论，不伪造形式证明。
 
 ## 身份与修订
 
