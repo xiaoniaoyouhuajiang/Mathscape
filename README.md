@@ -1,12 +1,25 @@
 <p align="center">
-  <img src="docs/assets/mathscape-hero.png" alt="Mathscape — Mathematics, in perspective. Concept artwork: an open mathematical atlas becomes paper mountains, crowned by the seven-star M constellation with a golden beacon on the left summit." width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/readme-lockup-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/readme-lockup-light.svg">
+    <img src="docs/assets/brand/readme-lockup-light.svg" alt="Mathscape" width="300">
+  </picture>
 </p>
 
-<h1 align="center">Mathscape</h1>
+<h3 align="center">Read. Work it out. Keep the trail.</h3>
 
 <p align="center">
-  <strong>A local-first agent notebook &amp; traceable knowledge map for mathematics.</strong><br>
-  Read sources. Derive with Xiao-Pi. Review into your map.
+  A local-first mathematical notebook and traceable knowledge map.<br>
+  Keep primary texts, handwritten derivations, questions, and reviewed concepts in one durable workspace.
+</p>
+
+<p align="center">
+  <a href="https://github.com/xiaoniaoyouhuajiang/Mathscape/releases">Download</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
@@ -18,84 +31,58 @@
 <a id="中文"></a>
 
 <p align="center">
-  <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="#why-mathscape">Why Mathscape</a> ·
-  <a href="#interactive-demos">Demos</a> ·
-  <a href="#architecture-at-a-glance">Architecture</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#documentation">Documentation</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
+  <img src="docs/assets/mathscape-hero.png" alt="Mathscape — AI can answer. You make sense of it. Editorial illustration: inside a dark silhouette, a solitary figure lays down the missing stone to bridge a gap." width="100%">
 </p>
 
 ---
 
-## Mathematics is connected. Your reading should be, too.
+## How it works
 
-A definition in one book. A proof in another. A convergence condition you almost overlooked when substituting a value.
+Understanding hard theory does not come from flashy animations or fluent chat summaries. It happens when you read primary texts carefully, work through derivations and exercises yourself, ask pointed questions, record what actually holds up, and repeat.
 
-Mathscape is a **local-first desktop workspace** for turning mathematical sources into a **traceable hypergraph**: a living map of definitions, theorems, derivations, and cross-book relationships that stays anchored to its original evidence. It is built for learners and researchers who want to interrogate proofs, work through exercises, and connect ideas across texts—without burying their reasoning in a disposable chat log.
+Mathscape is a local recording instrument built around that loop:
 
-**Sources stay central. AI proposes; you review.** The workspace assistant (**Xiao-Pi**) gives non-spoiler hints, runs symbolic probes, sketches interactive 2D/3D scenes, and stages structured proposals, while deterministic validation and explicit human review control every write to your map. **Accepting a proposal does not make it mathematically verified.**
+1. **Read** — Store PDFs and Markdown locally (optional **Marker 2.x** page-range conversion). Notes and claims anchor to exact byte spans and pages rather than loose summaries.
+2. **Write** — Work through derivations and exercises on a virtualized infinite Ink canvas (paper or dark blackboard) on desktop or a LAN-paired tablet (**InkPad**).
+3. **Question** — When stuck, ask **Xiao-Pi** (backed by your local **Codex** or **OpenCode** CLI) for a hint, a counterexample, or a computation check via optional **SageMath/SymPy** and **Lean 4** tools—not to skip the thinking.
+4. **Review & record** — AI-proposed definitions, cross-book alignments, and caveats stay staged until you inspect them beside the original text, amend if needed, and explicitly accept them into your map.
+5. **Return** — Weeks later, click any node in the map to recover the exact passage, handwritten stroke, and question that produced it.
 
-> **Experimental software, actively taking shape.** The local source-to-map pipeline, EMIR semantic proposals, map-linked split review, Xiao-Pi workspace tools, interactive 2D/3D math scenes, Sage probes, infinite Ink canvas, and tablet InkPad pairing are working today; end-to-end automated Lean proof verification is not. The header banner is a concept illustration, not an application screenshot.
+> **Experimental software.** Accepting a proposal records your own judgment, not a formal mathematical proof. End-to-end automated Lean proof orchestration is not implemented.
 
-## Why Mathscape?
-
-| Typical workflow | What breaks down in mathematics | How Mathscape approaches it |
-| --- | --- | --- |
-| **Chat-only AI** | Explanations scroll away, notation drifts between books, and fluent answers hide missing hypotheses. | **Source-anchored & review-gated**: Xiao-Pi stages proposals with byte-level citations; you inspect original KaTeX text and amend or accept item by item. |
-| **General note apps** | Manual backlinks rarely separate *original text*, *shared concepts*, *representation boundaries*, and *open debts*. | **EMIR knowledge map**: Explicit layers for source units, shared mathematical entities, alignments, representation bindings, and unresolved debts. |
-| **Disconnected tools** | PDFs, handwritten scratchpads, symbolic calculators, and 3D plots live in separate windows. | **One local-first workspace**: PDF/Markdown reader, infinite blackboard Ink (+ tablet InkPad), Sage/SymPy probes, and interactive 3D/2D scenes share one SQLite + immutable object pool. |
-
-## What you can do today
-
-| Import & read sources | Derive with Xiao-Pi | Review into the map | Sketch on an infinite canvas |
-| --- | --- | --- | --- |
-| Import PDFs and Markdown locally, convert page ranges on demand with **Marker 2.x**, read with KaTeX, sticky outlines, and non-destructive errata overlays. | Use `/` math commands, ask for non-spoiler hints, inspect **SageMath/SymPy** symbolic receipts, manipulate **2D/3D math scenes**, and track multi-step **study routes**. | Draft **working claims**, compare AI-staged proposals side by side with original source text, amend before accepting, and jump back from any map node. | Write derivations on a virtualized **infinite Ink board** (dark blackboard or light paper, lasso clipboard) or pair a tablet over LAN HTTPS (**InkPad**) with offline sync. |
-
-### Three desktop themes, one traceable workspace
+## The workspace
 
 <p align="center">
-  <img src="docs/assets/screenshots/00-theme-showcase.png" alt="Mathscape desktop across all three built-in themes: Obsidian (left), Warm Parchment (center), and Slate (right)." width="100%">
-  <br><em>Built-in desktop themes — Obsidian, Warm Parchment, and Slate — rendered on the synthetic two-book generating-functions workspace.</em>
-</p>
-
-### Interactive demos
-
-Recorded directly from the Mathscape desktop frontend on the synthetic two-book sample workspace (no mocked animations):
-
-#### 1. Xiao-Pi `/` math tools: symbolic verification & live 3D scene
-<p align="center">
-  <img src="docs/assets/demos/demo-01-pi-math-tools.gif" alt="Live demo in Obsidian theme: invoking Xiao-Pi math tools, inspecting a Sage symbolic receipt, and interactively dragging parameter alpha and rotating a 3D orthogonal projection scene." width="100%">
-</p>
-
-#### 2. Map-linked proposal review: check source text → accept → jump back
-<p align="center">
-  <img src="docs/assets/demos/demo-02-review-to-map.gif" alt="Live demo in Warm Parchment theme: opening a staged proposal, reviewing items side by side with KaTeX source text, accepting selected changes into the map, and jumping from a map node back to the Markdown reader." width="100%">
-</p>
-
-#### 3. Dark blackboard Ink canvas & linked study references
-<p align="center">
-  <img src="docs/assets/demos/demo-03-ink-and-assets.gif" alt="Live demo of the infinite dark blackboard Ink canvas: handwriting a derivation, opening Xiao-Pi hints, and inspecting linked study references." width="100%">
+  <img src="docs/assets/screenshots/03-review-map-linked.png" alt="High-resolution Mathscape workspace: map canvas on the left, side-by-side proposal review against original KaTeX textbook text in the center, and Xiao-Pi discussion on the right." width="100%">
+  <br><em>Native 2× capture — inspecting a staged convergence condition beside the original text before deciding what enters the map.</em>
 </p>
 
 <details>
-<summary><strong>More workspace screenshots (6 detailed views)</strong></summary>
+<summary><strong>More views, recorded workflows &amp; architecture diagram</strong></summary>
 <br>
 
-| Warm Parchment workbench | Obsidian starry workbench |
+#### Recorded workflows
+
+- **Review & source backlink** — inspect staged items beside original KaTeX text, accept into the map, jump back to the reader:
+  <p align="center"><img src="docs/assets/demos/demo-02-review-to-map.gif" alt="Map-linked proposal review and reader backlink demo" width="100%"></p>
+- **Blackboard Ink & study references** — handwrite derivations on an infinite dark canvas alongside Xiao-Pi hints and saved references:
+  <p align="center"><img src="docs/assets/demos/demo-03-ink-and-assets.gif" alt="Blackboard Ink handwriting and study reference demo" width="100%"></p>
+- **Symbolic probes & 3D inspection** — optional Sage symbolic receipt and interactive parameter check when testing a conjecture:
+  <p align="center"><img src="docs/assets/demos/demo-01-pi-math-tools.gif" alt="Sage probe and interactive 3D scene demo" width="100%"></p>
+
+#### Additional high-resolution views (2880 × 1800)
+
+| Warm Parchment workbench | Obsidian workbench |
 | --- | --- |
-| <img src="docs/assets/screenshots/01-workbench-parchment.png" alt="Warm Parchment workspace with map, inspector, and Xiao-Pi dock" width="100%"> | <img src="docs/assets/screenshots/02-workbench-obsidian.png" alt="Obsidian dark workspace with map, inspector, and Xiao-Pi dock" width="100%"> |
-| **Map-linked split proposal review** | **Interactive 3D scene & Sage probe** |
-| <img src="docs/assets/screenshots/03-review-map-linked.png" alt="Wide map-linked split proposal review with KaTeX source text preview" width="100%"> | <img src="docs/assets/screenshots/04-interactive-math-tools.png" alt="Interactive Three.js 3D vector space orthogonal projection scene inside Xiao-Pi dock" width="100%"> |
-| **Dark blackboard Ink & references** | **Markdown Reader & saved study route** |
-| <img src="docs/assets/screenshots/05-ink-blackboard-and-assets.png" alt="Dark blackboard infinite Ink canvas with chalk strokes and Xiao-Pi dock" width="100%"> | <img src="docs/assets/screenshots/06-reader-route-and-claims.png" alt="Markdown Reader with KaTeX rendering, node inspector, and multi-step study route" width="100%"> |
+| <img src="docs/assets/screenshots/01-workbench-parchment.png" alt="Warm Parchment workspace" width="100%"> | <img src="docs/assets/screenshots/02-workbench-obsidian.png" alt="Obsidian dark workspace" width="100%"> |
+| **Dark blackboard Ink & references** | **Markdown Reader & study route** |
+| <img src="docs/assets/screenshots/05-ink-blackboard-and-assets.png" alt="Dark blackboard Ink canvas" width="100%"> | <img src="docs/assets/screenshots/06-reader-route-and-claims.png" alt="Markdown Reader and saved study route" width="100%"> |
+| **Interactive 3D & Sage probe** | **Slate workbench** |
+| <img src="docs/assets/screenshots/04-interactive-math-tools.png" alt="Interactive 3D scene and Sage probe" width="100%"> | <img src="docs/assets/screenshots/07-workbench-slate.png" alt="Slate workspace" width="100%"> |
 
-*Also available in the third built-in theme: [Slate workbench screenshot](docs/assets/screenshots/07-workbench-slate.png).*
+*Three-theme overview: [00-theme-showcase.png](docs/assets/screenshots/00-theme-showcase.png).*
 
-</details>
-
-## Architecture at a glance
+#### Epistemic & storage boundary
 
 <p align="center">
   <picture>
@@ -105,104 +92,84 @@ Recorded directly from the Mathscape desktop frontend on the synthetic two-book 
   </picture>
 </p>
 
-1. **Import & capture** — Bring PDFs, Markdown, web snapshots, or handwritten Ink snapshots into a content-addressed local object pool and SQLite store.
-2. **Read & probe** — Read passages, ask Xiao-Pi for guided hints or research curation, run optional Sage/SymPy or Lean/mathlib tools, and explore interactive 2D/3D mathematical scenes.
-3. **Review & register** — Every AI-proposed source unit, semantic entity, alignment, debt, or representation binding stays staged until deterministic checks pass and you inspect, optionally amend, and explicitly accept it.
-4. **Navigate & revisit** — Traverse the resulting EMIR hypergraph and jump straight back to the exact page, byte span, working claim, or inquiry that motivated a note.
-
-The **EMIR semantic pipeline** supports proposals, user amendments, and human acceptance for shared entities, local proof contexts, alignments, inference/transport/macro links, debts, representation cores/bindings, and dialect scopes. Acceptance **does not increase mathematical trust**.
-
-**Not yet end to end:** automated Lean proof orchestration and full automated R/D/T/X proof synthesis. See [architecture and current capabilities](docs/architecture.md) for the exact implementation boundary.
+</details>
 
 ## Quick start
 
-### 1. Try the desktop app (zero setup required for built-in tutorials)
+### 1. Install and open the built-in tutorials
 
-Tagged releases publish Linux `.deb`, macOS `.dmg`, and Windows NSIS installers on the [Releases page](https://github.com/xiaoniaoyouhuajiang/Mathscape/releases).
+Download Linux `.deb`, macOS `.dmg`, or Windows installers from [Releases](https://github.com/xiaoniaoyouhuajiang/Mathscape/releases).
 
-Once launched, open **Help (`?`)** in the top-right bar to run two **read-only interactive tutorials** without configuring any LLM or external tool:
+Click **Help (`?`)** in the top bar to walk through two **read-only interactive tutorials** without configuring any AI or external tool:
 
-- **Tutorial 1** — *Are two books saying the same thing?* (two-book Fibonacci comparison & map navigation)
-- **Tutorial 2** — *Degenerate boundaries & changing representations* (two-book generating-functions formal vs. real series convergence)
+- **Tutorial 1** — *Are two books saying the same thing?* (Fibonacci two-book comparison)
+- **Tutorial 2** — *Degenerate boundaries & changing representations* (formal power series vs. real convergence)
 
-> **UI language note:** Simplified Chinese (`zh-CN`) is currently the primary UI language; English (`en`) localization is rolling out module by module.
+Switch between Chinese and English UI using the top-bar `中 / EN` toggle (English coverage continues to expand module by module).
 
-### 2. Connect your local agent & optional math tools
+### 2. Optional local tools
 
-Mathscape works offline for reading, Ink handwriting, and map browsing. To enable Xiao-Pi and external math/PDF engines, connect only what you need—**Mathscape never bundles third-party models or uploads your workspace by default**:
+Reading, Ink handwriting, and map navigation work fully offline. Connect external tools only when needed—Mathscape bundles no third-party models and never uploads your workspace by default:
 
-| Integration | How it works | Configuration |
+| Tool | Role | Setup |
 | --- | --- | --- |
-| **Xiao-Pi Workspace Agent** | Bring your own local CLI login: **Codex** (`codex app-server`, strongest workspace isolation) or **OpenCode** (ACP, approval-layer path checks, shell/network disabled; weaker OS isolation than Codex). | Install `codex` or `opencode` locally and select it in the Xiao-Pi runtime menu. Direct LLM API profiles can also be configured in **Settings** (keys stored in your OS keyring, never in SQLite). |
-| **Marker 2.x (PDF → Markdown)** | Optional on-demand page-range conversion for scanned or math-heavy PDFs. | Run `scripts/install/marker.sh` (auto-detected venv) or set `MATHSCAPE_MARKER_EXECUTABLE`. Set `HF_HUB_OFFLINE=1` once weights are cached locally. |
-| **SageMath / SymPy** | Optional resident worker for symbolic/numeric probes with float-contamination guardrails and immutable receipts. | Auto-discovered on `PATH` / standard installs, or set `MATHSCAPE_SAGE_BINARY` / `MATHSCAPE_SAGE_PYTHON`. |
-| **Lean 4 / mathlib + Loogle** | Optional early `mathlib.search` and scratch `lean.check` MCP tools (not yet full automated proof orchestration). | Configure a managed profile via `MATHSCAPE_LEAN_PROFILE_ROOT` (or `MATHSCAPE_LEAN_PROJECT` / `MATHSCAPE_LEAN_EXECUTABLE`). |
-| **Tablet InkPad** | Built-in LAN HTTPS/WSS server for iPad / Android stylus handwriting with offline queue & durable sync. | Open any Ink document → **Tablet writing** (`平板书写`, default port `1443`) and scan the pairing QR code. |
+| **Codex / OpenCode** | Local CLI backing Xiao-Pi (`codex app-server` offers stronger isolation; OpenCode ACP checks paths at approval layer with shell/network disabled). | Install locally and choose in the Xiao-Pi menu; direct LLM API keys can also be stored in your OS keyring via **Settings** (never in SQLite). |
+| **Marker 2.x** | Optional PDF page-range conversion to Markdown. | Run `scripts/install/marker.sh` or set `MATHSCAPE_MARKER_EXECUTABLE`; set `HF_HUB_OFFLINE=1` once weights are cached. |
+| **SageMath / SymPy** | Optional resident symbolic/numeric probe with float-contamination checks and immutable receipts. | Auto-detected, or set `MATHSCAPE_SAGE_BINARY` / `MATHSCAPE_SAGE_PYTHON`. |
+| **Lean 4 / mathlib + Loogle** | Optional early `mathlib.search` and scratch `lean.check` tools. | Set `MATHSCAPE_LEAN_PROFILE_ROOT` (or `MATHSCAPE_LEAN_PROJECT` / `MATHSCAPE_LEAN_EXECUTABLE`). |
+| **Tablet InkPad** | Built-in LAN HTTPS/WSS server for stylus handwriting with offline queue & sync. | Open any Ink note → **Tablet writing** (`平板书写`, default port `1443`) and scan the QR code. |
 
-### 3. Build and run from source
+### 3. Build from source
 
-#### Prerequisites
-
-- **Rust 1.99.1** and **Node.js 24** with npm, matching [CI](.github/workflows/ci.yml). The workspace declares Rust `1.92` (`edition = "2024"`) as its minimum.
-- The [Tauri v2 platform prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system.
-
-#### Launch in development mode
-
-From the repository root in a POSIX shell:
+Requires **Rust 1.99.1** (MSRV `1.92`, `edition = "2024"`) and **Node.js 24** matching [CI](.github/workflows/ci.yml), plus [Tauri v2 platform prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
 npm --prefix frontend install
 npm --prefix frontend run tauri:dev:local_1
 ```
 
-This keeps development data inside the Git-ignored **`.mathscape-dev/workspace/`** directory. Standard `tauri:dev` uses the OS app-data directory; set `MATHSCAPE_WORKSPACE_ROOT` to choose a custom workspace path.
+Development data stays inside the Git-ignored `.mathscape-dev/workspace/`. Standard `tauri:dev` uses your OS app-data directory; set `MATHSCAPE_WORKSPACE_ROOT` to override.
 
 <details>
-<summary><strong>Enable optional Marker 2.x PDF conversion</strong></summary>
-
-Install Marker 2.x in an isolated Python environment via the [installation guide](scripts/install/README.md) (`scripts/install/marker.sh`), or point Mathscape at an existing `marker_single` binary:
+<summary><strong>Marker 2.x environment &amp; license note</strong></summary>
 
 ```sh
 MATHSCAPE_MARKER_EXECUTABLE=/absolute/path/to/marker/bin/marker_single \
   npm --prefix frontend run tauri:dev:local_1
 ```
 
-Select a PDF artifact in the map to convert a consecutive page range from the inspector or reader. Marker is **not distributed with Mathscape**: [Marker 2.x](https://pypi.org/project/marker-pdf/) licenses its code under Apache-2.0 and its model weights separately under a modified AI Pubs Open Rail-M license with usage restrictions.
+See [scripts/install/README.md](scripts/install/README.md). Marker is **not distributed with Mathscape**: [Marker 2.x](https://pypi.org/project/marker-pdf/) licenses code under Apache-2.0 and model weights under a modified AI Pubs Open Rail-M license with usage restrictions.
 
 </details>
 
 ## Documentation
 
-| If you want to… | Start here |
+| Topic | Document |
 | --- | --- |
-| Understand the goals, crates, and implementation boundaries | [Architecture and capabilities](docs/architecture.md) |
-| Work with the graph, EMIR layers, and trust invariants | [Data model](docs/data-model.md) |
-| Understand SQLite storage, Ink LAN, Sage, Lean, and Marker | [Storage and integrations](docs/storage-and-integrations.md) |
-| Set up multi-worktree development, tests, and CI | [Development and verification](docs/development.md) |
-| Track public preview milestones and open release gates | [Preview roadmap](docs/roadmap.md) & [Backlog](docs/backlog.md) |
-| Follow design proposals and their status | [Proposal index](docs/proposals/README.md) |
-| Inspect visual assets, SVGs, demos, and Studio provenance | [Visual asset catalog](docs/assets/README.md) |
+| Goals, crate boundaries & current capabilities | [Architecture](docs/architecture.md) |
+| Hypergraph, EMIR layers & trust invariants | [Data model](docs/data-model.md) |
+| SQLite store, Ink LAN, Sage, Lean & Marker | [Storage and integrations](docs/storage-and-integrations.md) |
+| Multi-worktree setup, tests & CI | [Development](docs/development.md) |
+| Preview milestones & open release gates | [Roadmap](docs/roadmap.md) · [Backlog](docs/backlog.md) |
+| Design proposals & status | [Proposal index](docs/proposals/README.md) |
+| Visual assets & Studio provenance | [Asset catalog](docs/assets/README.md) |
 
-The engineering guides are currently written primarily in Chinese.
+Engineering guides are currently written primarily in Chinese.
 
 <details>
-<summary><strong>Repository at a glance</strong></summary>
+<summary><strong>Repository layout &amp; checks</strong></summary>
 
 ```text
-apps/        Desktop Tauri application (mathscape-desktop) and CLI (mathscape-cli)
-crates/      Rust domain kernel, SQLite store, graph/query, agent/MCP, Sage, Lean, Scene, PDF, Ink
-frontend/    TypeScript web UI (Cytoscape map, KaTeX reader, Three.js scenes, Ink canvas, InkPad)
-prompts/     Versioned LLM prompts and structured output contracts
+apps/        Desktop Tauri app (mathscape-desktop) and CLI (mathscape-cli)
+crates/      Rust kernel, SQLite store, graph/query, agent/MCP, Sage, Lean, Scene, PDF, Ink
+frontend/    TypeScript UI (Cytoscape map, KaTeX reader, Three.js scenes, Ink canvas, InkPad)
+prompts/     Versioned LLM prompts and structured output schemas
 skills/      Workspace agent skill packs (mathscape-worknet)
 migrations/  Sequential SQLite schema migrations
 docs/        Engineering documentation, proposals, and visual assets
-fixtures/    Two-book EMIR tutorial fixtures (Fibonacci & generating functions)
-testdata/    Small, versioned fixtures used by default tests
+fixtures/    Two-book EMIR tutorial fixtures
+testdata/    Small, versioned fixtures for default tests
 ```
-
-Large PDFs and experimental corpora live outside the repository and are located through `MATHSCAPE_CORPUS_ROOT`. Default tests never require API keys, Marker models, or external corpora.
-
-For workspace checks:
 
 ```sh
 cargo check --workspace
@@ -211,14 +178,12 @@ npm --prefix frontend run typecheck
 npm --prefix frontend run test:unit
 ```
 
-For targeted tests, Playwright suites, and prerequisites (including building InkPad via `npm --prefix frontend run pad:build`), follow the [development guide](docs/development.md).
+See [docs/development.md](docs/development.md) for Playwright suites and `pad:build`.
 
 </details>
 
-## Contribute
+## Contribute & License
 
-Help shape a more traceable way to work with mathematics. Read the [contribution guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md); discuss substantial changes in an issue before implementing them. Report vulnerabilities through the [security policy](SECURITY.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before substantial changes; report security issues via [SECURITY.md](SECURITY.md).
 
-## License
-
-Mathscape is licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for the copyright notice. Editable promotional artwork, architecture diagrams, Xiao-Pi mascot vectors, and demo assets are documented in [docs/assets/README.md](docs/assets/README.md).
+Licensed under [Apache-2.0](LICENSE) (see [NOTICE](NOTICE)). Visual assets and their `mathscape-studio` provenance are documented in [docs/assets/README.md](docs/assets/README.md).
