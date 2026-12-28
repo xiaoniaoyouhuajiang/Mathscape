@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" role="img" aria-label="Mathscape 小π (parchment)">
+  <title>Mathscape 小π · 暖宣手稿 · Parchment</title>
+  <defs>
+    <radialGradient id="pi-parchment-bg" cx="36%" cy="26%" r="72%">
+      <stop offset="0%" stop-color="#fdfcf8"/>
+      <stop offset="58%" stop-color="#f3ede0"/>
+      <stop offset="100%" stop-color="#e3dac6"/>
+    </radialGradient>
+    <linearGradient id="pi-parchment-pi" x1="18%" y1="12%" x2="82%" y2="92%">
+      <stop offset="0%" stop-color="#3368ad"/>
+      <stop offset="52%" stop-color="#234b80"/>
+      <stop offset="100%" stop-color="#17345b"/>
+    </linearGradient>
+    <linearGradient id="pi-parchment-head" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#fbf8f0"/>
+      <stop offset="100%" stop-color="#e7dfd0"/>
+    </linearGradient>
+    <radialGradient id="pi-parchment-flare" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e5a93c" stop-opacity="0.76"/>
+      <stop offset="100%" stop-color="#e5a93c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+    <g id="mascot-parchment">
+      <circle cx="32" cy="32" r="30.5" fill="url(#pi-parchment-bg)" stroke="#b5791f" stroke-opacity="0.64" stroke-width="1.35"/>
+      <circle cx="32" cy="32" r="27.2" fill="none" stroke="#26538d" stroke-opacity="0.24" stroke-width="0.85"/>
+      <path d="M 32 4.8 V 6.7 M 32 57.3 V 59.2 M 4.8 32 H 6.7 M 57.3 32 H 59.2" stroke="#b5791f" stroke-opacity="0.48" stroke-width="1.05" stroke-linecap="round"/>
+      <path d="M 18.4 8.5 L 19.3 10.0 M 45.6 8.5 L 44.7 10.0 M 8.5 18.4 L 10.0 19.3 M 55.5 18.4 L 54.0 19.3 M 8.5 45.6 L 10.0 44.7 M 55.5 45.6 L 54.0 44.7 M 18.4 55.5 L 19.3 54.0 M 45.6 55.5 L 44.7 54.0" stroke="#26538d" stroke-opacity="0.28" stroke-width="0.85" stroke-linecap="round"/>
+      <ellipse cx="32" cy="55.2" rx="11.2" ry="1.8" fill="#5c4928" fill-opacity="0.22"/>
+      <g id="character-parchment">
+        <line x1="32" y1="11.6" x2="32" y2="15.6" stroke="#234b80" stroke-width="1.65" stroke-linecap="round"/>
+        <circle cx="32" cy="9.8" r="6.5" fill="url(#pi-parchment-flare)"/>
+        <path d="M 32 5.2 L 33.3 8.5 L 36.6 9.8 L 33.3 11.1 L 32 14.4 L 30.7 11.1 L 27.4 9.8 L 30.7 8.5 Z" fill="#c2811f"/>
+        <path d="M 24.4 36.2 L 28.5 36.2 C 28.2 42.4, 26.8 47.9, 24.1 52.1 C 23.3 53.3, 21.4 53.4, 20.9 52.1 C 20.5 51.1, 21.1 50.0, 21.8 48.8 C 23.6 45.8, 24.3 41.6, 24.4 36.2 Z" fill="url(#pi-parchment-pi)" stroke="#b5791f" stroke-width="0.65" stroke-linejoin="round"/>
+        <path d="M 35.5 36.2 L 39.6 36.2 L 39.6 47.1 C 39.6 48.9, 40.4 49.7, 41.7 49.7 C 42.7 49.7, 43.5 49.0, 44.2 48.0 C 44.8 47.2, 46.0 47.7, 45.6 48.9 C 44.6 51.5, 42.6 53.1, 40.1 53.1 C 37.2 53.1, 35.5 51.1, 35.5 47.5 Z" fill="url(#pi-parchment-pi)" stroke="#b5791f" stroke-width="0.65" stroke-linejoin="round"/>
+        <path d="M 24.7 40.3 H 28.0 M 35.9 40.3 H 39.2" stroke="#9ec5f8" stroke-opacity="0.45" stroke-width="0.8" stroke-linecap="round"/>
+        <rect x="14.2" y="25.2" width="3.6" height="8.4" rx="1.8" fill="#ede5d4" stroke="#9c6b1e" stroke-width="0.9"/>
+        <rect x="46.2" y="25.2" width="3.6" height="8.4" rx="1.8" fill="#ede5d4" stroke="#9c6b1e" stroke-width="0.9"/>
+        <circle cx="16.0" cy="29.4" r="0.7" fill="#b5791f"/>
+        <circle cx="48.0" cy="29.4" r="0.7" fill="#b5791f"/>
+        <path d="M 12.1 29.4 H 14.2 M 49.8 29.4 H 51.9" stroke="#b5791f" stroke-width="1.25" stroke-linecap="round"/>
+        <rect x="17.5" y="18.8" width="29.0" height="19.4" rx="7.2" fill="url(#pi-parchment-head)" stroke="#9c6b1e" stroke-width="1.15"/>
+        <path d="M 20.5 20.4 H 43.5" stroke="#ffffff" stroke-opacity="0.42" stroke-width="0.85" stroke-linecap="round"/>
+        <rect x="20.4" y="21.9" width="23.2" height="13.2" rx="4.8" fill="#182638" stroke="#b5791f" stroke-width="0.9"/>
+        <path d="M 23.0 23.3 H 31.5" stroke="#ffffff" stroke-opacity="0.12" stroke-width="0.8" stroke-linecap="round"/>
+        <g id="eyes-parchment">
+          <rect x="24.4" y="25.1" width="4.1" height="5.5" rx="2.05" fill="#ffe094"/>
+          <rect x="35.5" y="25.1" width="4.1" height="5.5" rx="2.05" fill="#ffe094"/>
+          <circle cx="27.2" cy="26.6" r="0.92" fill="#ffffff" fill-opacity="0.94"/>
+          <circle cx="38.3" cy="26.6" r="0.92" fill="#ffffff" fill-opacity="0.94"/>
+          <circle cx="25.6" cy="29.4" r="0.48" fill="#fffdf7" fill-opacity="0.78"/>
+          <circle cx="36.7" cy="29.4" r="0.48" fill="#fffdf7" fill-opacity="0.78"/>
+          <path d="M 30.1 31.9 Q 32 33.5 33.9 31.9" fill="none" stroke="#f3c567" stroke-width="1.35" stroke-linecap="round"/>
+        </g>
+        <path d="M 11.4 22.0 C 13.0 16.8, 16.8 15.2, 22.4 15.2 L 45.0 15.2 C 48.0 15.2, 50.3 14.4, 52.0 13.0 C 52.7 12.5, 53.5 13.2, 53.0 14.2 C 51.2 17.8, 48.0 19.5, 43.6 19.5 L 20.4 19.5 C 17.1 19.5, 14.8 20.4, 13.1 22.6 C 12.4 23.4, 11.1 22.8, 11.4 22.0 Z" fill="url(#pi-parchment-pi)" stroke="#b5791f" stroke-width="0.7" stroke-linejoin="round"/>
+        <path d="M 19.0 16.6 H 43.0" stroke="#9ec5f8" stroke-opacity="0.45" stroke-width="0.75" stroke-linecap="round"/>
+      </g>
+    </g>
+</svg>

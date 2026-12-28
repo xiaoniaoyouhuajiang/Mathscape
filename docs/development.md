@@ -9,7 +9,7 @@ npm --prefix frontend install
 npm --prefix frontend run tauri:dev:local_1
 ```
 
-该命令使用被忽略的 `.mathscape-dev/workspace/`。普通 `tauri:dev` 使用应用数据目录；可用 `MATHSCAPE_WORKSPACE_ROOT` 显式指定。Marker 为可选外部安装，通过 `MATHSCAPE_MARKER_EXECUTABLE` 指向绝对 `marker_single` 路径；模型连接在桌面设置页配置。
+该命令使用被忽略的 `.mathscape-dev/workspace/`。普通 `tauri:dev` 使用应用数据目录；可用 `MATHSCAPE_WORKSPACE_ROOT` 显式指定。Marker 为可选外部安装，通过 `MATHSCAPE_MARKER_EXECUTABLE` 指向绝对 `marker_single` 路径（也可通过 `MATHSCAPE_SAGE_BINARY` / `MATHSCAPE_SAGE_PYTHON` 与 `MATHSCAPE_LEAN_PROFILE_ROOT` 指定可选 Sage 与 Lean profile）；模型连接在桌面设置页或小π运行器菜单配置。
 
 ### 多个 Git worktree 同机开发
 
@@ -121,13 +121,13 @@ cargo run -p mathscape-orchestrator --example discovery_workflow_demo --quiet
 
 来源发现的修复约束：修复响应优先使用带 `base_fingerprint` 的局部 patch（单元 issue evidence、事实锚点或事实 issue evidence）；只有结构变化才使用完整 `replace_units`/`replace_task`。重复且未绑定的引用作为 `warning_*` 非阻塞诊断保留，不自动猜测目标。Desktop 审核投影会按 owner、issue kind 和重叠证据聚合 Stage A/B 的同源问题，并保留各阶段与原始 issue 引用。
 
-EMIR 小型教程夹具另见 [`fixtures/emir/fibonacci-two-books/`](../fixtures/emir/fibonacci-two-books/)：`objects.json` 经真实暂存 / 接受生成只读教程投影，校验与更新入口见 [语义契约 §S11](semantic-write-contract.md#s11-夹具与测试-实现)。
+EMIR 双教材只读教程夹具见 [`fixtures/emir/fibonacci-two-books/`](../fixtures/emir/fibonacci-two-books/)（教程一）与 [`fixtures/emir/generating-functions-two-books/`](../fixtures/emir/generating-functions-two-books/)（教程二）：`objects.json` 经真实暂存 / 接受生成只读教程投影，校验与更新入口见 [语义契约 §S11](semantic-write-contract.md#s11-夹具与测试-实现)。
 
 ## 数据库升级
 
 [migrations](../migrations/) 顺序追加；已发布 migration 不原地改写。升级在打开 Workspace 时执行，必须覆盖已有数据库，而不是要求用户删库重建。检查旧版本升级、重开和拒绝未知未来版本；历史异常 schema 的修复应有专门回归。
 
-migration 25 增加用户本地 `study_marks`；migration 26 增加不可变 Markdown 的 `markdown_block_errata` 与 `markdown_errata_unit_reviews` sidecar。校对须覆盖替代、撤销、物理定位不漂移与有效正文往返，不能通过改写池内字节实现；现有 `--test schema` 包含校对存储回归。
+migration 25 增加用户本地 `study_marks`；migration 26 增加不可变 Markdown 的 `markdown_block_errata` 与 `markdown_errata_unit_reviews` sidecar；migration 27–39 顺序追加学习问题与演绎回执、取材与资料架、对象级回执覆盖（R3）、学习路线、共识草稿（C1）、手稿剪贴托盘与草稿溯源评议（C2）。校对须覆盖替代、撤销、物理定位不漂移与有效正文往返，不能通过改写池内字节实现；现有 `--test schema` 包含全序列迁移回归。
 
 跨文件与 SQLite 的失败边界、接受与提交的幂等不可破坏。修改持久 DTO 或身份规则时同时检查重验证、旧运行回放和登记冲突；不要将反序列化当作恢复可信对象。
 
