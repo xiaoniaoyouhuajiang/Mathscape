@@ -480,7 +480,7 @@ export class DesktopInkWorkspace {
     });
     const boardHost = element(this.host, "#desktop-ink-board");
     boardHost.addEventListener("dragover", (event) => {
-      if (this.readOnly || this.trashedView || !this.documentState || !this.board) return;
+      if (!this.canEditCanvasStickers() || !this.board) return;
       if (!event.dataTransfer?.types.includes(STUDY_LINK_DRAG_MIME)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = "copy";
@@ -493,7 +493,7 @@ export class DesktopInkWorkspace {
     });
     boardHost.addEventListener("drop", (event) => {
       boardHost.classList.remove("is-sticker-drop");
-      if (this.readOnly || this.trashedView || !this.documentState || !this.board) return;
+      if (!this.canEditCanvasStickers() || !this.board) return;
       const linkId = event.dataTransfer?.getData(STUDY_LINK_DRAG_MIME);
       if (!linkId) return;
       event.preventDefault();
@@ -910,8 +910,19 @@ export class DesktopInkWorkspace {
     }
   }
 
+  /**
+   * Batch 4B canvas stickers live in `study_asset_links.host_anchor_json`, never in
+   * `InkLabOperation`. Editing/pinning them on Desktop is therefore safe even while
+   * the tablet holds the ink stroke lease (`mirrorMode` / `readOnly`), and pushes live
+   * to the paired iPad via `Control::StudyCards`. Only trashed notes and frozen
+   * historical snapshots disallow sticker edits.
+   */
+  private canEditCanvasStickers(): boolean {
+    return Boolean(this.documentState && !this.trashedView && !this.currentSnapshot);
+  }
+
   private toggleCanvasPin(item: ResolvedStudyAssetLink): void {
-    if (this.readOnly || this.trashedView || !this.board || !this.documentState) return;
+    if (!this.canEditCanvasStickers() || !this.board || !this.documentState) return;
     if (item.link.host_anchor?.canvas_card) {
       void this.persistCanvasCard(item.link.link_id, null, null);
       return;
@@ -977,7 +988,15 @@ export class DesktopInkWorkspace {
       ? t("studyAssets.ink.drawerToggleCount", { count: this.studyAssets.length })
       : t("studyAssets.ink.drawerToggle");
     toggle.setAttribute("aria-expanded", String(available && this.studyAssetsOpen));
+    const wasHidden = drawer.hidden;
     drawer.hidden = !(available && this.studyAssetsOpen);
+    drawer.closest(".ink-desktop-body")?.classList.toggle("has-study-drawer", !drawer.hidden);
+    if (wasHidden !== drawer.hidden) {
+      requestAnimationFrame(() => {
+        this.board?.refresh();
+        this.stickerLayer?.syncViewport();
+      });
+    }
     if (drawer.hidden || !doc) {
       drawer.replaceChildren();
       return;
@@ -1056,7 +1075,7 @@ export class DesktopInkWorkspace {
       empty.textContent = t("studyAssets.ink.empty");
       list.append(empty);
     } else {
-      const canPinToCanvas = !this.readOnly && !this.trashedView && !this.currentSnapshot;
+      const canPinToCanvas = this.canEditCanvasStickers();
       for (const item of visibleItems) {
         list.append(renderStudyAssetCard({
           item,
@@ -1829,7 +1848,7 @@ export class DesktopInkWorkspace {
       viewport: () => this.board?.viewport() ?? { scale: 1, offsetX: 0, offsetY: 0, width: 1, height: 1 },
       pageId: () => this.currentPage,
       isDarkPaper: () => Boolean(this.board?.currentPaper().dark),
-      readOnly: () => this.readOnly || this.trashedView || Boolean(this.currentSnapshot),
+      readOnly: () => !this.canEditCanvasStickers(),
       canUnpin: true,
       canJumpDialogue: true,
       canReplayVisual: true,
@@ -1862,6 +1881,7 @@ export class DesktopInkWorkspace {
     this.piDock?.render();
     this.board.refresh();
     this.syncStudyStickers();
+    this.renderStudyAssetsDrawer();
     this.lassoMenu?.update();
     this.renderPanState();
     this.renderSummary();

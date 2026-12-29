@@ -42,9 +42,18 @@ test.describe("Batch 4B · Pinned Canvas Reference Stickers & Focus Mode", () =>
   }) => {
     const { docId, linkId } = await openInkWithSeededExcerpt(page);
 
-    // Open「本稿参考」drawer and pin card onto canvas
+    // Open「本稿参考」drawer and verify it docks cleanly on the RIGHT side beside the canvas (never wrapping to row 2)
     await page.locator("#ink-study-assets-toggle").click();
     const drawer = page.locator("#ink-study-assets-drawer");
+    await expect(drawer).toBeVisible();
+    const [boardRect, drawerRect] = await Promise.all([
+      page.locator("#desktop-ink-board").boundingBox(),
+      drawer.boundingBox(),
+    ]);
+    expect(boardRect && drawerRect).toBeTruthy();
+    expect(drawerRect!.x).toBeGreaterThanOrEqual(boardRect!.x + boardRect!.width - 4);
+    expect(drawerRect!.height).toBeGreaterThanOrEqual(boardRect!.height);
+
     const drawerCard = drawer.locator(".study-asset-card", { hasText: "正交投影贴纸参考" });
     await expect(drawerCard).toBeVisible();
 
@@ -198,5 +207,36 @@ test.describe("Batch 4B · Pinned Canvas Reference Stickers & Focus Mode", () =>
     await expect(page.locator(".ink-desktop-shell")).not.toHaveClass(/is-focus-canvas/);
     await expect(page.locator("#ink-session-panel")).toBeVisible();
     await expect(page.locator(".ink-desktop-footer")).toBeVisible();
+  });
+
+  test("tablet mirror (电脑只读) still allows pinning, folding, and unpinning 4B stickers from Desktop", async ({
+    page,
+  }) => {
+    const { linkId } = await openInkWithSeededExcerpt(page);
+
+    // Pair with tablet so desktop enters `平板镜像` (`readOnly = true`)
+    await page.getByRole("button", { name: "平板书写", exact: true }).click();
+    await page.getByRole("button", { name: "生成配对二维码", exact: true }).click();
+    await expect(page.locator("#ink-mode-badge")).toHaveText("平板镜像");
+    await expect(page.locator("#desktop-ink-pen")).toBeDisabled();
+    await page.locator('#ink-lan-panel [data-action="close"]').click();
+    await expect(page.locator("#ink-lan-panel")).toBeHidden();
+
+    // Open「本稿参考」drawer in tablet mirror mode:「贴到画布」and drag-to-canvas remain available!
+    await page.locator("#ink-study-assets-toggle").click();
+    const drawerCard = page.locator("#ink-study-assets-drawer .study-asset-card", {
+      hasText: "正交投影贴纸参考",
+    });
+    await expect(drawerCard).toHaveAttribute("draggable", "true");
+    await drawerCard.getByRole("button", { name: "贴到画布" }).click();
+
+    const sticker = page.locator(`#desktop-ink-board .ink-study-sticker[data-sticker-link-id="${linkId}"]`);
+    await expect(sticker).toBeVisible();
+
+    const handle = page.locator(`#desktop-ink-board .ink-sticker-handle[data-sticker-handle-link-id="${linkId}"]`);
+    await handle.getByRole("button", { name: "折叠" }).click();
+    await expect(sticker).toHaveClass(/is-collapsed/);
+    await handle.locator(".ink-sticker-btn.is-unpin").click();
+    await expect(sticker).toHaveCount(0);
   });
 });
