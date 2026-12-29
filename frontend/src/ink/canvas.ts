@@ -3,7 +3,7 @@ import { paintPaper, type WorldRect } from "./paper-render";
 import type { ExportOptions } from "./paper-picker";
 import { isInfinite } from "./model";
 import { PastePlacement, type InkClipboard } from "./clipboard";
-import { paperOf, displayColor, paperColor, lightPaper } from "./paper";
+import { paperOf, displayColor, paperColor, lightPaper, type InkPaper } from "./paper";
 import { getStroke } from "perfect-freehand";
 import { inkId, MAX_INK_POINTS, projectInk, type InkBrush, type InkDocument, type InkPage, type InkPoint, type InkProjection, type InkStroke, type InkTransform } from "./model";
 import { cornerDirections, cornerScale } from "./transform-math";
@@ -42,6 +42,8 @@ export interface InkCanvasOptions {
   onSelectionDragMove?: (clientX: number, clientY: number) => boolean;
   onSelectionDragDrop?: (strokeIds: string[], clientX: number, clientY: number) => boolean;
   onSelectionDragCancel?: () => void;
+  /** Optional Batch 4B underlay compositor drawn between paper and strokes during PNG export. */
+  drawUnderlay?: (ctx: CanvasRenderingContext2D, box: WorldRect, paper: InkPaper) => void;
   onMessage: (message: string) => void;
   onMetrics: (metrics: CanvasMetrics) => void;
 }
@@ -159,6 +161,7 @@ export class InkCanvas {
   private cachedProjection: InkProjection | undefined;
   private spatialIndex: PageIndex | undefined;
   private metrics: CanvasMetrics = { pointerEvents: 0, coalescedSamples: 0, cancelled: 0, lastPointer: "—", frameMs: 0, activePoints: 0, candidateStrokes: 0, previewStrokes: 0, lassoPreview: 0 };
+  private readonly paperCanvas = document.createElement("canvas");
   private readonly settledCanvas = document.createElement("canvas");
   private readonly previewCanvas = document.createElement("canvas");
   private readonly input = document.createElement("canvas");
@@ -171,12 +174,13 @@ export class InkCanvas {
   private readonly visibility = () => { if (document.hidden) this.blur(); };
 
   constructor(private readonly host: HTMLElement, private readonly options: InkCanvasOptions) {
+    this.paperCanvas.className = "ink-canvas ink-paper";
     this.settledCanvas.className = "ink-canvas ink-settled";
     this.previewCanvas.className = "ink-canvas ink-preview";
     this.input.className = "ink-canvas ink-input";
     this.input.setAttribute("aria-label", "手写画板");
     this.input.dataset.cursor = "crosshair";
-    host.append(this.settledCanvas, this.previewCanvas, this.input);
+    host.append(this.paperCanvas, this.settledCanvas, this.previewCanvas, this.input);
     this.input.addEventListener("pointerdown", e => this.down(e));
     this.input.addEventListener("pointermove", e => this.move(e));
     this.input.addEventListener("pointerup", e => this.up(e, "completed"));
@@ -229,7 +233,7 @@ export class InkCanvas {
     this.width = width;
     this.height = height;
     this.dpr = dpr;
-    for (const canvas of [this.settledCanvas, this.previewCanvas, this.input]) {
+    for (const canvas of [this.paperCanvas, this.settledCanvas, this.previewCanvas, this.input]) {
       canvas.width = Math.round(this.width * this.dpr);
       canvas.height = Math.round(this.height * this.dpr);
     }
@@ -242,6 +246,14 @@ export class InkCanvas {
   /** Current view: scale and pixel offset of page coordinates inside the host. */
   viewport(): { scale: number; offsetX: number; offsetY: number; width: number; height: number; fitted: boolean } {
     return { scale: this.scale, offsetX: this.offset.x, offsetY: this.offset.y, width: this.width, height: this.height, fitted: this.fitted };
+  }
+  /** Converts viewport client coordinates into stable page world coordinates. */
+  screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
+    return this.world(this.local(clientX, clientY));
+  }
+  /** Current projected paper configuration (dark/adapt/layout). */
+  currentPaper(): InkPaper {
+    return this.paper;
   }
   /** Pan the view only; never touches strokes or emits operations. */
   panBy(dx: number, dy: number): void {
@@ -542,9 +554,12 @@ export class InkCanvas {
     if (this.paste && (!this.canPaste() || this.paste.page.id !== this.options.page().id)) this.cancelPaste();
     const page = this.options.page();
     const visible = this.viewportStrokes();
-    const settled = this.setup(this.settledCanvas, true);
+    const paperCtx = this.setup(this.paperCanvas, true);
     const area = this.infinite ? this.worldView() : { x:0, y:0, width:page.width, height:page.height };
-    paintPaper(settled, this.paper, area, this.scale);
+    paintPaper(paperCtx, this.paper, area, this.scale);
+    paperCtx.restore();
+
+    const settled = this.setup(this.settledCanvas, true);
     this.pageClip(settled, page);
     const selected = this.transform && !this.dragOverDropTarget ? this.selected : new Set<string>();
     for (const stroke of visible) {
@@ -1109,6 +1124,11 @@ export class InkCanvas {
       ctx.fillStyle = paperColor(paper); ctx.fillRect(box.x,box.y,box.width,box.height);
     } else paintPaper(ctx, paper, box, scale);
     this.pageClip(ctx,page);
+    if (this.options.drawUnderlay) {
+      ctx.save();
+      this.options.drawUnderlay(ctx, box, paper);
+      ctx.restore();
+    }
     for (const stroke of strokes) drawInkStroke(ctx, stroke, true, paper);
     ctx.restore();
     return canvas;
@@ -1123,6 +1143,7 @@ export class InkCanvas {
     this.persistView();
     document.removeEventListener("visibilitychange", this.visibility);
     cancelAnimationFrame(this.frame);
+    this.paperCanvas.remove();
     this.settledCanvas.remove();
     this.previewCanvas.remove();
     this.input.remove();

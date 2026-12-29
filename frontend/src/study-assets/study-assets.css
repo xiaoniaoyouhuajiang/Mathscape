@@ -761,3 +761,45 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Batch 4B: Pinned Canvas Reference Sticker Layer (below ink strokes, handles above) */
+.study-asset-card.is-draggable-to-canvas {
+  cursor: grab;
+}
+
+.study-asset-card.is-draggable-to-canvas.is-dragging {
+  opacity: 0.6;
+  cursor: grabbing;
+}
+
+.study-asset-pill-subtle.is-canvas-pinned {
+  color: var(--ms-accent);
+  background: color-mix(in srgb, var(--ms-accent) 14%, var(--ms-panel));
+  border: 1px solid color-mix(in srgb, var(--ms-accent) 35%, transparent);
+}
+
+.ink-desktop-board.is-sticker-drop {
+  outline: 2px dashed var(--ms-accent);
+  outline-offset: -4px;
+}
+
+/* Desktop Ink distraction-free focus canvas mode */
+.ink-desktop-shell.is-focus-canvas .ink-desktop-actions,
+.ink-desktop-shell.is-focus-canvas #ink-session-panel,
+.ink-desktop-shell.is-focus-canvas .ink-session-panel,
+.ink-desktop-shell.is-focus-canvas #ink-link-bar,
+.ink-desktop-shell.is-focus-canvas .ink-desktop-footer {
+  display: none !important;
+}
+
+.ink-desktop-shell.is-focus-canvas .ink-desktop-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ink-desktop-shell.is-focus-canvas .ink-desktop-header {
+  padding: 6px 14px;
+}
+
+.ink-desktop-shell.is-focus-canvas .ink-state-row {
+  display: none;
+}
