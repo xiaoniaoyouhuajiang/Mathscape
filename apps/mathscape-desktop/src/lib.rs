@@ -1450,6 +1450,7 @@ pub fn run() {
             study_assets::create_or_attach_study_asset,
             study_assets::attach_study_asset,
             study_assets::update_study_asset_link,
+            study_assets::set_study_asset_canvas_card,
             study_assets::unlink_study_asset,
             study_assets::delete_study_asset,
             study_assets::list_host_study_assets,
