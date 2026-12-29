@@ -16,7 +16,7 @@
     "tauri:dev": "node scripts/tauri-dev.mjs default",
     "tauri:dev:local_1": "node scripts/tauri-dev.mjs local_1",
     "tauri:dev:local_2": "node scripts/tauri-dev.mjs local_2",
-    "tauri:build": "cd ../apps/mathscape-desktop && node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build",
+    "tauri:build": "cd ../apps/mathscape-desktop && node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build --config tauri.bundle.conf.json",
     "ink:build": "tsc --noEmit && vite build --config vite.ink.config.ts && vite build --config vite.ink.config.ts --mode contract",
     "ink:lab": "npm run ink:build && node scripts/ink-lab-server.mjs",
     "test:ink-server": "npm run ink:build && node --test tests/ink-server.test.mjs",

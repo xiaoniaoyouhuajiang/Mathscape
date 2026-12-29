@@ -71,12 +71,28 @@ jobs:
         working-directory: apps/mathscape-desktop
         run: |
           node -e '
-            const config = { bundle: { active: true } };
+            const fs = require("node:fs");
+            const config = JSON.parse(fs.readFileSync("tauri.bundle.conf.json", "utf8"));
             if (process.env.GITHUB_REF_TYPE === "tag") config.version = process.env.GITHUB_REF_NAME.slice(1);
-            require("node:fs").writeFileSync("tauri.ci.json", JSON.stringify(config));
+            fs.writeFileSync("tauri.ci.json", JSON.stringify(config));
           '
           node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build \
             --config tauri.ci.json --bundles ${{ matrix.bundles }}
+      - name: verify bundled CLI and skills
+        shell: bash
+        run: |
+          case "${{ matrix.os }}" in
+            macos-*)
+              node scripts/verify-bundle.mjs macos target/release/bundle/macos/Mathscape.app
+              ;;
+            ubuntu-*)
+              deb_file=$(ls target/release/bundle/deb/*.deb | head -n 1)
+              node scripts/verify-bundle.mjs linux "$deb_file"
+              ;;
+            windows-*)
+              node scripts/verify-bundle.mjs windows target/release
+              ;;
+          esac
       - uses: actions/upload-artifact@v4
         with:
           name: mathscape-${{ matrix.os }}-${{ matrix.bundles }}

@@ -47,8 +47,8 @@ use futures::StreamExt;
 use mathscape_agent::{
     AgentBackend, AgentEffort, AgentExecutor, AgentModel, CODEX_PREFIX_VERSION, CapabilityProbe,
     CodexConfig, CodexExecutor, ContextNote, EventPayload, HarnessContext, LoadThread,
-    OpenCodeConfig, OpenCodeExecutor, Prompt, RoundId, SessionSpec, ThreadBinding,
-    ThreadContinuity, TurnOutcome,
+    OpenCodeConfig, OpenCodeExecutor, Prompt, RoundId, SessionSpec, SystemCommandRunner,
+    ThreadBinding, ThreadContinuity, TurnOutcome,
 };
 use mathscape_sandbox::{
     DialogueThread, DialogueThreadPatch, HarnessThreadBinding, MAX_MESSAGE_CHARS, SandboxError,
@@ -483,6 +483,9 @@ fn build_side_ask_harness() -> HarnessContext {
             harness.env.push((sage_var.to_owned(), value));
         }
     }
+    if let Some(path) = crate::runtime_env::enriched_path_string() {
+        harness.env.push(("PATH".to_owned(), path));
+    }
     harness
 }
 
@@ -646,6 +649,9 @@ pub(crate) fn round_harness_for_inquiry(
             harness.env.push((sage_var.to_owned(), value));
         }
     }
+    if let Some(path) = crate::runtime_env::enriched_path_string() {
+        harness.env.push(("PATH".to_owned(), path));
+    }
     if let Some(investigation_id) = investigation_id.filter(|value| !value.trim().is_empty()) {
         harness.env.push((
             "MATHSCAPE_INVESTIGATION_ID".to_owned(),
@@ -690,13 +696,31 @@ fn env_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn default_mcp_program() -> PathBuf {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum McpProgramSource {
+    EnvOverride,
+    ExecutableSibling,
+    PathFallback,
+}
+
+pub(crate) fn resolve_mcp_program_with_source() -> (PathBuf, McpProgramSource) {
+    if let Some(path) = env_path(MCP_PROGRAM_ENVIRONMENT_VARIABLE) {
+        return (path, McpProgramSource::EnvOverride);
+    }
     let file = format!("mathscape{}", env::consts::EXE_SUFFIX);
-    env::current_exe()
+    if let Some(sibling) = env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join(&file)))
         .filter(|candidate| candidate.is_file())
-        .unwrap_or_else(|| PathBuf::from("mathscape"))
+    {
+        return (sibling, McpProgramSource::ExecutableSibling);
+    }
+    (PathBuf::from("mathscape"), McpProgramSource::PathFallback)
+}
+
+fn default_mcp_program() -> PathBuf {
+    resolve_mcp_program_with_source().0
 }
 
 async fn with_home<T, F>(home: &Arc<Mutex<SandboxHome>>, work: F) -> Result<T, String>
@@ -1153,14 +1177,14 @@ impl SandboxDialogueState {
     pub(crate) fn from_environment(resident_log: Option<PathBuf>, state_dir: PathBuf) -> Self {
         let config = CodexConfig {
             program: env_path(CODEX_PROGRAM_ENVIRONMENT_VARIABLE)
-                .unwrap_or_else(|| PathBuf::from("codex")),
+                .unwrap_or_else(|| crate::runtime_env::resolve_program(Path::new("codex"))),
             mcp_program: env_path(MCP_PROGRAM_ENVIRONMENT_VARIABLE)
                 .unwrap_or_else(default_mcp_program),
             ..CodexConfig::default()
         };
         let opencode = OpenCodeConfig {
             program: env_path(OPENCODE_PROGRAM_ENVIRONMENT_VARIABLE)
-                .unwrap_or_else(|| PathBuf::from("opencode")),
+                .unwrap_or_else(|| crate::runtime_env::resolve_program(Path::new("opencode"))),
             mcp_program: config.mcp_program.clone(),
             state_dir: state_dir.join("opencode"),
             ..OpenCodeConfig::default()
@@ -1199,15 +1223,22 @@ impl SandboxDialogueState {
             .ok()
             .and_then(|value| parse_backend(&value).ok())
             .unwrap_or(AgentBackend::Codex);
+        let runner = Arc::new(
+            SystemCommandRunner::default()
+                .with_path_override(crate::runtime_env::enriched_path_override()),
+        );
         Self {
             inner: Arc::new(Inner {
                 codex_program: config.program.clone(),
                 mcp_program: config.mcp_program.clone(),
                 opencode_program: opencode.program.clone(),
                 opencode: Arc::new(
-                    OpenCodeExecutor::new(opencode).with_event_sink(Arc::clone(&sink)),
+                    OpenCodeExecutor::with_runner(opencode, runner.clone())
+                        .with_event_sink(Arc::clone(&sink)),
                 ),
-                executor: Arc::new(CodexExecutor::new(config).with_event_sink(sink)),
+                executor: Arc::new(
+                    CodexExecutor::with_runner(config, runner).with_event_sink(sink),
+                ),
                 selected: Mutex::new(selected),
                 backend_override,
                 backend_file,

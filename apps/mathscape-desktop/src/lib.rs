@@ -38,12 +38,14 @@ mod receipt_listen;
 mod registration;
 mod resident_log;
 mod review_delta;
+mod runtime_env;
 mod sandbox;
 mod sandbox_continuity;
 mod sandbox_dialogue;
 mod search;
 mod semantic;
 mod skill_pack;
+mod startup_diagnostics;
 pub use registration::RegistrationSourceContext;
 mod web_snapshot;
 mod workspace_settings;
@@ -1209,9 +1211,11 @@ async fn parse_pdf(
 }
 
 pub fn run() {
+    let _ = runtime_env::init_gui_path();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            skill_pack::set_bundle_resource_dir(app.path().resource_dir().ok());
             let root = workspace_root(app.handle())?;
             let mother = root.clone();
             let service = match env::var_os(MARKER_EXECUTABLE_ENVIRONMENT_VARIABLE) {
@@ -1259,6 +1263,12 @@ pub fn run() {
             app.manage(desktop_state);
             app.manage(dialogue_state);
             app.manage(sandbox_state);
+            let diag_workspace = mother;
+            let diag_log_dir = log_dir;
+            tauri::async_runtime::spawn_blocking(move || {
+                let diag = startup_diagnostics::collect(&diag_workspace, diag_log_dir.as_deref());
+                startup_diagnostics::write_to_log_dir(&diag, diag_log_dir.as_deref());
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1308,6 +1318,7 @@ pub fn run() {
             workspace_settings::get_workspace_settings,
             workspace_settings::save_workspace_settings,
             set_display_locale,
+            startup_diagnostics::get_startup_diagnostics,
             loogle_host::get_loogle_resident_status,
             discovery::get_active_discovery,
             discovery::list_discovery_runs,

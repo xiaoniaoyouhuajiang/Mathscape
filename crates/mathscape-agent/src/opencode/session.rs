@@ -379,7 +379,12 @@ impl AgentExecutor for OpenCodeExecutor {
         let mut catalog = self.shared.catalog.lock().expect("OpenCode catalog");
         if catalog.models.is_none() {
             catalog.update(
-                &probe_models(&self.shared.config, self.shared.sink.clone()).map_err(error)?,
+                &probe_models(
+                    &self.shared.config,
+                    self.shared.sink.clone(),
+                    self.shared.runner.env_var("PATH"),
+                )
+                .map_err(error)?,
             );
         }
         catalog

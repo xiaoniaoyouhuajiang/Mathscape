@@ -474,7 +474,11 @@ impl Driver {
     }
 }
 
-pub(crate) fn probe_models(config: &OpenCodeConfig, sink: EventSink) -> Result<Value, String> {
+pub(crate) fn probe_models(
+    config: &OpenCodeConfig,
+    sink: EventSink,
+    path_override: Option<std::ffi::OsString>,
+) -> Result<Value, String> {
     let n = NEXT_HOST.fetch_add(1, Ordering::Relaxed);
     let dir = config
         .state_dir
@@ -482,12 +486,16 @@ pub(crate) fn probe_models(config: &OpenCodeConfig, sink: EventSink) -> Result<V
         .join(format!("{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let result = (|| {
+        let mut harness = crate::HarnessContext::default();
+        if let Some(path) = path_override.and_then(|value| value.into_string().ok()) {
+            harness.env.push(("PATH".to_owned(), path));
+        }
         let spec = SessionSpec {
             backend: AgentBackend::OpenCode,
             session_key: "model-probe".into(),
             workspace: dir.clone(),
             tools_allow: vec![],
-            harness: Default::default(),
+            harness,
             round_file: None,
             ephemeral: true,
         };

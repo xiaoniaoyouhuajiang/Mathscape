@@ -62,6 +62,7 @@ export interface AppElements {
   helpMenu: HTMLElement;
   tutorialMenuItem: HTMLButtonElement;
   tutorialEp2MenuItem: HTMLButtonElement;
+  diagnosticsMenuItem: HTMLButtonElement;
   /** Outer overlay that may host the N3c split layout. */
   inkWorkspace: HTMLElement;
   inkSplitReader: HTMLElement;
@@ -205,6 +206,7 @@ export class AppShell {
           <div id="help-menu" class="help-menu-list" role="menu" hidden>
             <button id="tutorial-menu-item" type="button" role="menuitem" data-i18n="tutorial.ep1.menuTitle">${t("tutorial.ep1.menuTitle")}</button>
             <button id="tutorial-ep2-menu-item" type="button" role="menuitem" data-i18n="tutorial.ep2.menuTitle">${t("tutorial.ep2.menuTitle")}</button>
+            <button id="diagnostics-menu-item" type="button" role="menuitem" data-i18n="diagnostics.menuTitle">${t("diagnostics.menuTitle")}</button>
           </div>
         </div>
         <div id="import-menu-root" class="help-menu import-menu">
@@ -426,6 +428,7 @@ export class AppShell {
       helpMenu: requiredElement<HTMLElement>("#help-menu", root),
       tutorialMenuItem: requiredElement<HTMLButtonElement>("#tutorial-menu-item", root),
       tutorialEp2MenuItem: requiredElement<HTMLButtonElement>("#tutorial-ep2-menu-item", root),
+      diagnosticsMenuItem: requiredElement<HTMLButtonElement>("#diagnostics-menu-item", root),
       inkWorkspace: requiredElement<HTMLElement>("#ink-workspace", root),
       inkSplitReader: requiredElement<HTMLElement>("#ink-split-reader", root),
       inkSplitResizer: requiredElement<HTMLElement>("#ink-split-resizer", root),

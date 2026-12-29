@@ -152,11 +152,12 @@ fn enforce_policy(
 /// The executable directory of `rg` (Codex's minimal profile cannot read
 /// Homebrew), so the curation round can search with it.
 fn ripgrep_dir() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join("rg"))
-        .find(|candidate| candidate.is_file())
-        .and_then(|rg| std::fs::canonicalize(rg).ok())
+    let resolved = crate::runtime_env::resolve_program(Path::new("rg"));
+    if !resolved.is_file() {
+        return None;
+    }
+    std::fs::canonicalize(resolved)
+        .ok()
         .and_then(|rg| rg.parent().map(Path::to_path_buf))
 }
 
@@ -192,6 +193,9 @@ fn curation_harness(
         "MATHSCAPE_CURATION_REQUEST".to_owned(),
         request.request_id.clone(),
     ));
+    if let Some(path) = crate::runtime_env::enriched_path_string() {
+        harness.env.push(("PATH".to_owned(), path));
+    }
     harness
 }
 

@@ -427,6 +427,7 @@ impl AgentExecutor for CodexExecutor {
                 timeout: config
                     .handshake_timeout
                     .min(std::time::Duration::from_secs(8)),
+                path_override: self.shared.runner.env_var("PATH"),
             }),
         )
     }

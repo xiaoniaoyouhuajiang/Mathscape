@@ -12,6 +12,7 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 use serde::Serialize;
@@ -22,8 +23,32 @@ pub const SKILLS_ROOT_ENV: &str = "MATHSCAPE_SKILLS_ROOT";
 /// The skill the sandbox injects.
 pub const WORKNET_SKILL: &str = "mathscape-worknet";
 
-/// Repository `skills/` as seen at build time (development builds).
+/// Repository `skills/` as seen at build time (development builds only).
+#[cfg(debug_assertions)]
 const BUILD_TIME_SKILLS_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills");
+
+static BUNDLE_RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Registers Tauri's runtime resource directory once during app startup so
+/// packaged builds locate `skills/mathscape-worknet` across macOS, Linux, and Windows.
+pub fn set_bundle_resource_dir(dir: Option<PathBuf>) {
+    if let Some(dir) = dir.filter(|path| !path.as_os_str().is_empty()) {
+        let _ = BUNDLE_RESOURCE_DIR.set(dir);
+    }
+}
+
+pub fn bundle_resource_dir() -> Option<&'static Path> {
+    BUNDLE_RESOURCE_DIR.get().map(PathBuf::as_path)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillLocationSource {
+    EnvOverride,
+    BundleResourceDir,
+    ExecutableSibling,
+    DevSourceTree,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct SkillPack {
@@ -39,25 +64,80 @@ pub struct SkillPack {
     pub files: usize,
 }
 
-/// First existing of `$MATHSCAPE_SKILLS_ROOT`, the build-time repository
-/// `skills/`, and `skills/` beside or above the executable (bundles).
-pub fn locate_skills_root() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(root) = env::var_os(SKILLS_ROOT_ENV).filter(|v| !v.is_empty()) {
-        candidates.push(PathBuf::from(root));
-    }
-    candidates.push(PathBuf::from(BUILD_TIME_SKILLS_ROOT));
-    if let Some(dir) = env::current_exe()
+/// Locates the skills root with bundle-first precedence:
+/// 1. `$MATHSCAPE_SKILLS_ROOT` (explicit override)
+/// 2. `<tauri resource_dir>/skills` (macOS Resources, Linux `/usr/lib/...`, Windows install dir)
+/// 3. `skills/` relative to the running executable
+/// 4. Build-time repository `skills/` (debug/dev builds only — never used by release bundles)
+pub fn locate_skills_root_with_source() -> Option<(PathBuf, SkillLocationSource)> {
+    let exe_dir = env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    locate_skills_root_from(
+        env::var_os(SKILLS_ROOT_ENV)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .as_deref(),
+        bundle_resource_dir(),
+        exe_dir.as_deref(),
+        dev_source_skills_root(),
+    )
+}
+
+pub fn locate_skills_root() -> Option<PathBuf> {
+    locate_skills_root_with_source().map(|(root, _)| root)
+}
+
+fn dev_source_skills_root() -> Option<&'static Path> {
+    #[cfg(debug_assertions)]
     {
-        candidates.push(dir.join("skills"));
-        candidates.push(dir.join("../Resources/skills"));
+        Some(Path::new(BUILD_TIME_SKILLS_ROOT))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
+fn locate_skills_root_from(
+    env_override: Option<&Path>,
+    resource_dir: Option<&Path>,
+    exe_dir: Option<&Path>,
+    dev_source_root: Option<&Path>,
+) -> Option<(PathBuf, SkillLocationSource)> {
+    let mut candidates: Vec<(PathBuf, SkillLocationSource)> = Vec::new();
+    if let Some(root) = env_override {
+        candidates.push((root.to_path_buf(), SkillLocationSource::EnvOverride));
+    }
+    if let Some(res) = resource_dir {
+        candidates.push((res.join("skills"), SkillLocationSource::BundleResourceDir));
+    }
+    if let Some(dir) = exe_dir {
+        candidates.push((dir.join("skills"), SkillLocationSource::ExecutableSibling));
+        candidates.push((
+            dir.join("../Resources/skills"),
+            SkillLocationSource::ExecutableSibling,
+        ));
+        candidates.push((
+            dir.join("../lib/Mathscape/skills"),
+            SkillLocationSource::ExecutableSibling,
+        ));
+        candidates.push((
+            dir.join("../lib/mathscape/skills"),
+            SkillLocationSource::ExecutableSibling,
+        ));
+        candidates.push((
+            dir.join("../share/mathscape/skills"),
+            SkillLocationSource::ExecutableSibling,
+        ));
+    }
+    if let Some(dev) = dev_source_root {
+        candidates.push((dev.to_path_buf(), SkillLocationSource::DevSourceTree));
     }
     candidates
         .into_iter()
-        .find(|root| root.join(WORKNET_SKILL).join("SKILL.md").is_file())
-        .map(|root| fs::canonicalize(&root).unwrap_or(root))
+        .find(|(root, _)| root.join(WORKNET_SKILL).join("SKILL.md").is_file())
+        .map(|(root, source)| (fs::canonicalize(&root).unwrap_or(root), source))
 }
 
 pub fn load_worknet_skill(root: &Path) -> Result<SkillPack, String> {
@@ -357,5 +437,53 @@ mod tests {
         }
         assert!(skill.contains("`proof_local`") || skill.contains("\"proof_local\""));
         assert!(capabilities.contains("`proof_local`"));
+    }
+
+    fn write_stub_skill(root: &Path) {
+        let dir = root.join(WORKNET_SKILL);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), "---\nname: mathscape-worknet\n---\n").unwrap();
+    }
+
+    #[test]
+    fn locate_prefers_env_then_resource_dir_then_exe_sibling_before_dev_tree() {
+        let env_dir = tempfile::tempdir().unwrap();
+        let res_dir = tempfile::tempdir().unwrap();
+        let exe_dir = tempfile::tempdir().unwrap();
+        let dev_dir = tempfile::tempdir().unwrap();
+
+        write_stub_skill(env_dir.path());
+        write_stub_skill(&res_dir.path().join("skills"));
+        write_stub_skill(&exe_dir.path().join("skills"));
+        write_stub_skill(dev_dir.path());
+
+        let (_, src) = locate_skills_root_from(
+            Some(env_dir.path()),
+            Some(res_dir.path()),
+            Some(exe_dir.path()),
+            Some(dev_dir.path()),
+        )
+        .unwrap();
+        assert_eq!(src, SkillLocationSource::EnvOverride);
+
+        let (_, src) = locate_skills_root_from(
+            None,
+            Some(res_dir.path()),
+            Some(exe_dir.path()),
+            Some(dev_dir.path()),
+        )
+        .unwrap();
+        assert_eq!(src, SkillLocationSource::BundleResourceDir);
+
+        let (_, src) =
+            locate_skills_root_from(None, None, Some(exe_dir.path()), Some(dev_dir.path()))
+                .unwrap();
+        assert_eq!(src, SkillLocationSource::ExecutableSibling);
+
+        let (_, src) = locate_skills_root_from(None, None, None, Some(dev_dir.path())).unwrap();
+        assert_eq!(src, SkillLocationSource::DevSourceTree);
+
+        // Release builds pass dev_source_root = None and never silently fall back to source tree.
+        assert!(locate_skills_root_from(None, None, None, None).is_none());
     }
 }

@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "active": true,
+    "externalBin": [
+      "binaries/mathscape"
+    ]
+  }
+}

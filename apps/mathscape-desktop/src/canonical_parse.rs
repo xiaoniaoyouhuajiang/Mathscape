@@ -114,7 +114,8 @@ impl DesktopService {
                     .marker
                     .as_ref()
                     .map(|marker| marker.executable().to_owned()),
-                system: SystemCommandRunner::default(),
+                system: SystemCommandRunner::default()
+                    .with_path_override(crate::runtime_env::enriched_path_override()),
             }))
             .with_ensure_policy(policy);
         ensure_canonical_pages(&workspace, &canonical_id, pages, LEASE_OWNER)

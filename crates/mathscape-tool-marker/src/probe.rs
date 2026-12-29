@@ -87,10 +87,18 @@ impl MarkerRunner {
         validate_executable(installation.python_executable(), "marker.python_executable")?;
         validate_directory(installation.working_directory(), "marker.working_directory")?;
 
-        let output = Command::new(installation.python_executable())
+        let mut command = Command::new(installation.python_executable());
+        command
             .args(["-c", VERSION_SCRIPT])
             .current_dir(installation.working_directory())
-            .env("PYTHONUNBUFFERED", "1")
+            .env("PYTHONUNBUFFERED", "1");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let output = command
             .output()
             .map_err(|source| MarkerExecutionError::Access {
                 field: "marker.python_executable",
