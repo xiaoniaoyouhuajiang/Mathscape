@@ -387,6 +387,63 @@ async fn main() {
                             serde_json::to_value(service.ink_problem_card(&document_id).unwrap())
                                 .unwrap();
                     }
+                    "pin_study_card" => {
+                        let doc = service
+                            .open_ink_document(document_id.clone())
+                            .unwrap()
+                            .unwrap();
+                        let page_id = doc.document.pages[0].id.clone();
+                        let mut db = mathscape_store_sqlite::SqliteArtifactStore::open(
+                            &workspace.join("mathscape.sqlite3"),
+                        )
+                        .unwrap();
+                        let created = db
+                            .create_and_attach_study_asset(
+                                &mathscape_store_sqlite::CreateStudyAssetRequest {
+                                    request_id: format!("browser-study-card-{id}"),
+                                    kind: mathscape_store_sqlite::StudyAssetKind::DialogueExcerpt,
+                                    title: command["title"]
+                                        .as_str()
+                                        .unwrap_or("正交分解参考贴纸")
+                                        .into(),
+                                    summary: String::new(),
+                                    author_attribution: "小π".into(),
+                                    markdown_copy: Some(
+                                        command["markdown"]
+                                            .as_str()
+                                            .unwrap_or("任意向量分解为 $v = p + r$，其中 $p \\in U$ 且 $r \\perp U$。")
+                                            .into(),
+                                    ),
+                                    dialogue_source: None,
+                                    external_ref_id: None,
+                                    targets: vec![
+                                        mathscape_store_sqlite::StudyAssetAttachTarget {
+                                            host_kind: mathscape_store_sqlite::StudyAssetHostKind::InkNote,
+                                            host_id: document_id.clone(),
+                                            reader_note: "写证明时对照这里".into(),
+                                            host_anchor: Some(
+                                                mathscape_store_sqlite::StudyAssetHostAnchor {
+                                                    page_id: Some(page_id.clone()),
+                                                    canvas_card: Some(
+                                                        mathscape_store_sqlite::StudyAssetCanvasCard {
+                                                            x: command["x"].as_f64().unwrap_or(140.0),
+                                                            y: command["y"].as_f64().unwrap_or(140.0),
+                                                            width: command["width"].as_f64().unwrap_or(360.0),
+                                                            height: None,
+                                                            collapsed: false,
+                                                        },
+                                                    ),
+                                                    ..Default::default()
+                                                },
+                                            ),
+                                        },
+                                    ],
+                                },
+                            )
+                            .unwrap();
+                        service.ink_study_cards_changed(&document_id);
+                        ready["pinned_link_id"] = created.links[0].link_id.clone().into();
+                    }
                     "status" => {}
                     "stop" => {
                         service.shutdown_ink_lan(false).await.unwrap();
@@ -418,6 +475,7 @@ async fn main() {
                         service.list_ink_snapshots(document_id.clone()).unwrap(),
                     )
                     .unwrap();
+                    ready["study_cards"] = service.ink_study_cards(&document_id);
                 }
                 publish(&output.join("ready.json"), &ready);
             }
