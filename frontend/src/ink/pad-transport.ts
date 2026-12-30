@@ -8,7 +8,20 @@ export class PadTransportError extends Error { constructor(readonly code:string,
 /** N1 note metadata; older desktops omit it and the document title is used. */
 export interface PadNote { document_id:string;title:string;title_mode:"auto"|"manual";title_revision:number;lifecycle:"active"|"trashed";lifecycle_revision:number }
 export const TRASHED_REASON="document_trashed";
-export interface PadContext { type:"session_context";protocol_version:string;lease:PadLease;note?:PadNote;document:InkDocument;head_seq:number;limits:{operation_bytes:number;document_bytes:number;queue_bytes:number};problem_card?:PadProblemCard|null;standby_token?:string;capabilities?:{pi_turn?:boolean;clip_heads?:boolean;clip_tray?:boolean;paper_clipboard?:boolean;layout?:boolean};pi_target_available?:boolean }
+export interface PadStudyCard {
+  link_id:string;
+  asset_id:string;
+  kind:"dialogue_excerpt"|"sketch"|"math_scene";
+  title:string;
+  summary:string;
+  author_attribution:string;
+  epistemic_role:string;
+  markdown_copy?:string|null;
+  reader_note:string;
+  page_id:string;
+  canvas_card:{ x:number; y:number; width:number; height?:number|null; collapsed:boolean };
+}
+export interface PadContext { type:"session_context";protocol_version:string;lease:PadLease;note?:PadNote;document:InkDocument;head_seq:number;limits:{operation_bytes:number;document_bytes:number;queue_bytes:number};problem_card?:PadProblemCard|null;study_cards?:PadStudyCard[];standby_token?:string;capabilities?:{pi_turn?:boolean;clip_heads?:boolean;clip_tray?:boolean;paper_clipboard?:boolean;layout?:boolean};pi_target_available?:boolean }
 /** N3a: desktop push-switch offer. */
 export interface PadSwitchOffer { type:"switch_offer";offer_id:string;document_id:string;title:string;pairing_token:string;expires_at:number;requires_takeover:boolean;message:string }
 /** N3b: primary-link excerpt. Markdown is rendered locally with the shared math renderer. */
@@ -71,6 +84,8 @@ export class InkPadTransport {
     private readonly onProblemCard:(card:PadProblemCard|null,documentId:string)=>void=()=>{},
     /** Slice 1b: later states of a submission (and answers to `queryPiTurn`). */
     private readonly onPiStatus:(status:PiTurnStatus)=>void=()=>{},
+    /** Batch 4B: live push of pinned canvas reference stickers for the leased note. */
+    private readonly onStudyCards:(cards:PadStudyCard[],documentId:string)=>void=()=>{},
   ) {}
   isReady():boolean{return this.ready;}
   connect():void {
@@ -134,6 +149,21 @@ export class InkPadTransport {
     if(message.type==="problem_card_clear") {
       const payload=message as unknown as PadProblemCardClear;
       this.onProblemCard(null,String(payload.document_id??""));
+      return;
+    }
+    if(message.type==="study_cards") {
+      const cards=Array.isArray(message.cards)?(message.cards as PadStudyCard[]):[];
+      this.onStudyCards(cards,String(message.document_id??""));
+      return;
+    }
+    if(message.type==="study_card_receipt"||message.type==="study_card_rejected") {
+      const id=message.request_id as string;
+      const task=this.pending.get(id);
+      if(!task)return;
+      clearTimeout(task.timer);
+      this.pending.delete(id);
+      if(message.type==="study_card_receipt")task.resolve(message);
+      else task.reject(new PadTransportError("study_card_rejected","study_card_rejected"));
       return;
     }
     if (message.type === "clip_receipt" || message.type === "clip_rejected") {
@@ -212,6 +242,15 @@ export class InkPadTransport {
   async submitPiTurn(payload:PiTurnPayload):Promise<PiTurnStatus> {return await this.request(payload.request_id,{type:"submit_pi_turn",...payload},120000) as unknown as PiTurnStatus;}
   /** The answer arrives on `onPiStatus`. */
   queryPiTurn(id:string):void {this.raw({type:"pi_turn_status",request_id:id});}
+  async updateStudyCard(
+    requestId:string,
+    linkId:string,
+    pageId:string,
+    canvasCard:PadStudyCard["canvas_card"],
+  ):Promise<PadStudyCard[]|null> {
+    const reply=await this.request(requestId,{type:"update_study_card",request_id:requestId,link_id:linkId,page_id:pageId,canvas_card:canvasCard});
+    return Array.isArray(reply.cards)?(reply.cards as PadStudyCard[]):null;
+  }
   async snapshot(id:string,head:number):Promise<Record<string,unknown>> {return this.request(id,{type:"snapshot_request",request_id:id,expected_head:head});}
   close():void {this.closed=true;this.ready=false;if(this.retry)clearTimeout(this.retry);if(this.heartbeat)clearInterval(this.heartbeat);this.liveness.stop();for(const task of this.pending.values()){clearTimeout(task.timer);task.reject(new PadTransportError("offline","连接已关闭，原操作保留在本机。"));}this.pending.clear();this.socket?.close();}
 }

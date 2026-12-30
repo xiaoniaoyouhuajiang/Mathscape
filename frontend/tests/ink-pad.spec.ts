@@ -22,7 +22,7 @@ test("HTTPS InkPad automatically persists writing and creates a desktop snapshot
 test("the tablet writing surface refits when changing from landscape to portrait",async({page})=>{
   await page.setViewportSize({width:1280,height:800});
   await page.setViewportSize({width:800,height:1280});
-  await expect.poll(()=>page.locator("#pad-board .ink-settled").evaluate((element)=>{
+  await expect.poll(()=>page.locator("#pad-board .ink-paper").evaluate((element)=>{
     const canvas=element as HTMLCanvasElement;
     return canvas.getContext("2d")!.getImageData(Math.floor(canvas.width/2),Math.floor(canvas.height/2),1,1).data[3];
   })).toBe(255);
@@ -643,4 +643,99 @@ test("infinite tablet keeps negative world coordinates, texture and local view o
   expect(ops[3].stroke.points[0].x).toBeCloseTo(ops[2].stroke.points[0].x, 0);
   await page.locator("#pad-fit").click();
   await expect(page.locator("#pad-desktop-status")).toContainText("head 4");
+});
+
+test("InkPad focus fullscreen mode hides chrome, keeps minimal pen pill and Xiao-Pi dock, and writes cleanly", async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  const beforeBoard = (await page.locator("#pad-board").boundingBox())!;
+
+  // Enter focus mode
+  await page.locator("#pad-focus-enter").click();
+  await expect(page.locator(".lab-pad")).toHaveClass(/is-focus-mode/);
+  await expect(page.locator(".pad-header")).toBeHidden();
+  await expect(page.locator(".ink-toolbar")).toBeHidden();
+  await expect(page.locator(".pad-footer")).toBeHidden();
+  await expect(page.locator("#pad-focus-dock")).toBeVisible();
+  await expect(page.locator("#pad-pi-badge")).toBeVisible();
+
+  // Canvas expands to occupy nearly the full viewport height
+  await expect.poll(async () => (await page.locator("#pad-board").boundingBox())!.height).toBeGreaterThan(beforeBoard.height + 80);
+
+  // Switch quick color swatch, write a stroke, undo & redo inside focus pill
+  const secondSwatch = page.locator("#pad-focus-swatches .pad-focus-swatch").nth(1);
+  await secondSwatch.click();
+  await expect(secondSwatch).toHaveAttribute("aria-pressed", "true");
+
+  await writeLine(page, 40);
+  await expect.poll(async () => (await control("status")).document.document.operations.length).toBe(1);
+
+  await page.locator("#pad-focus-undo").click();
+  await expect.poll(async () => (await control("status")).document.document.operations.length).toBe(2);
+
+  await page.locator("#pad-focus-redo").click();
+  await expect.poll(async () => (await control("status")).document.document.operations.length).toBe(3);
+
+  // Collapse pill into minimal chip, expand back, open overflow popover
+  await page.locator("#pad-focus-collapse").click();
+  await expect(page.locator("#pad-focus-pill")).toBeHidden();
+  await expect(page.locator("#pad-focus-expand")).toBeVisible();
+  await page.locator("#pad-focus-expand").click();
+  await expect(page.locator("#pad-focus-pill")).toBeVisible();
+
+  await page.locator("#pad-focus-more").click();
+  await expect(page.locator("#pad-focus-popover")).toBeVisible();
+
+  // Exit focus mode cleanly restores full chrome
+  await page.locator("#pad-focus-exit").click();
+  await expect(page.locator(".lab-pad")).not.toHaveClass(/is-focus-mode/);
+  await expect(page.locator(".pad-header")).toBeVisible();
+  await expect(page.locator(".ink-toolbar")).toBeVisible();
+  await expect(page.locator(".pad-footer")).toBeVisible();
+});
+
+test("Batch 4B pinned study sticker pushes live to InkPad beneath strokes and syncs tablet collapse back to desktop", async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  const pinned = await control("pin_study_card", {
+    title: "平板正交贴纸",
+    markdown: "正交分解满足 $v = p + r$ 且 $p \\perp r$。",
+    x: 220,
+    y: 220,
+    width: 360,
+  });
+
+  // Live WSS push renders the KaTeX sticker on the tablet canvas
+  const sticker = page.locator(`#pad-board .ink-study-sticker[data-sticker-link-id="${pinned.pinned_link_id}"]`);
+  await expect(sticker).toBeVisible();
+  await expect(sticker.locator(".katex")).toHaveCount(2);
+
+  // Verify strict layering: sticker content (z=1, pointer-events: none) < settled strokes (z=2) < input (z=4)
+  const layers = await page.evaluate(() => {
+    const content = document.querySelector("#pad-board .ink-sticker-content-layer")!;
+    const settled = document.querySelector("#pad-board .ink-settled")!;
+    const input = document.querySelector("#pad-board .ink-input")!;
+    return {
+      contentZ: Number(getComputedStyle(content).zIndex),
+      contentPe: getComputedStyle(content).pointerEvents,
+      settledZ: Number(getComputedStyle(settled).zIndex),
+      inputZ: Number(getComputedStyle(input).zIndex),
+    };
+  });
+  expect(layers.contentPe).toBe("none");
+  expect(layers.contentZ).toBeLessThan(layers.settledZ);
+  expect(layers.settledZ).toBeLessThan(layers.inputZ);
+
+  // Drawing a stroke across the canvas still commits normally and leaves sticker untouched
+  await writeLine(page, 0);
+  await expect(page.locator("#pad-desktop-status")).toContainText("head 1");
+  await expect(sticker).toBeVisible();
+
+  // Folding the sticker on the tablet syncs `collapsed: true` back to desktop SQLite and survives reload
+  const handle = page.locator(`#pad-board .ink-sticker-handle[data-sticker-handle-link-id="${pinned.pinned_link_id}"]`);
+  await handle.getByRole("button", { name: "折叠" }).click();
+  await expect(sticker).toHaveClass(/is-collapsed/);
+  await expect.poll(async () => (await control("status")).study_cards?.[0]?.canvas_card?.collapsed).toBe(true);
+
+  await page.reload();
+  await expect(page.locator("#pad-connection")).toContainText("电脑已连接");
+  await expect(page.locator(`#pad-board .ink-study-sticker[data-sticker-link-id="${pinned.pinned_link_id}"]`)).toHaveClass(/is-collapsed/);
 });

@@ -1,7 +1,8 @@
 use mathscape_store_sqlite::{
     AttachExistingStudyAssetRequest, CreateStudyAssetRequest, EPISTEMIC_ROLE_PI_SCAFFOLD,
-    SqliteArtifactStore, StudyAssetAttachTarget, StudyAssetDialogueSource, StudyAssetHostAnchor,
-    StudyAssetHostKind, StudyAssetKind, StudyAssetWorldBbox, UpdateStudyAssetLinkRequest,
+    SetStudyAssetCanvasCardRequest, SqliteArtifactStore, StudyAssetAttachTarget,
+    StudyAssetCanvasCard, StudyAssetDialogueSource, StudyAssetHostAnchor, StudyAssetHostKind,
+    StudyAssetKind, StudyAssetWorldBbox, UpdateStudyAssetLinkRequest,
 };
 use rusqlite::Connection;
 
@@ -91,6 +92,7 @@ fn create_attach_multi_host_idempotent_retry_and_independent_unlink() {
                         max_x: 310.0,
                         max_y: 88.25,
                     }),
+                    canvas_card: None,
                     object_revision: None,
                 }),
             },
@@ -282,4 +284,114 @@ fn sketch_and_scene_reuse_canonical_asset_across_attachments_and_search() {
         .unwrap();
     assert_eq!(library.len(), 1);
     assert_eq!(library[0].active_link_count, 3);
+}
+
+#[test]
+fn canvas_card_pin_move_collapse_unpin_preserves_ink_anchor_and_link() {
+    let mut store = SqliteArtifactStore::prepare(&temp_db("canvas_card")).unwrap();
+    let created = store
+        .create_and_attach_study_asset(&CreateStudyAssetRequest {
+            request_id: "req-card-1".into(),
+            kind: StudyAssetKind::DialogueExcerpt,
+            title: "Cauchy-Schwarz 直觉".into(),
+            summary: String::new(),
+            author_attribution: "小π".into(),
+            markdown_copy: Some("内积满足 $|\\langle u, v \\rangle| \\le \\|u\\|\\|v\\|$。".into()),
+            external_ref_id: None,
+            dialogue_source: None,
+            targets: vec![StudyAssetAttachTarget {
+                host_kind: StudyAssetHostKind::InkNote,
+                host_id: "doc-cards".into(),
+                reader_note: "放草稿上方对照".into(),
+                host_anchor: Some(StudyAssetHostAnchor {
+                    page_id: Some("p-1".into()),
+                    captured_head_seq: Some(7),
+                    stroke_ids: vec!["s-keep".into()],
+                    bbox: None,
+                    canvas_card: None,
+                    object_revision: None,
+                }),
+            }],
+        })
+        .unwrap();
+    let link_id = created.links[0].link_id.clone();
+
+    // Pin onto infinite canvas with negative coordinates.
+    let pinned = store
+        .set_study_asset_canvas_card(&SetStudyAssetCanvasCardRequest {
+            link_id: link_id.clone(),
+            page_id: Some("p-1".into()),
+            canvas_card: Some(StudyAssetCanvasCard {
+                x: -240.5,
+                y: 84.0,
+                width: 340.0,
+                height: Some(165.0),
+                collapsed: false,
+            }),
+        })
+        .unwrap();
+    let anchor = pinned.link.host_anchor.as_ref().unwrap();
+    assert_eq!(anchor.stroke_ids, vec!["s-keep"]);
+    assert_eq!(anchor.captured_head_seq, Some(7));
+    let card = anchor.canvas_card.as_ref().unwrap();
+    assert_eq!(card.x, -240.5);
+    assert_eq!(card.y, 84.0);
+    assert_eq!(card.width, 340.0);
+    assert_eq!(card.height, Some(165.0));
+    assert!(!card.collapsed);
+
+    // Move, resize (clamped to MAX_CANVAS_CARD_WIDTH), and collapse.
+    let moved = store
+        .set_study_asset_canvas_card(&SetStudyAssetCanvasCardRequest {
+            link_id: link_id.clone(),
+            page_id: None,
+            canvas_card: Some(StudyAssetCanvasCard {
+                x: 120.0,
+                y: 220.0,
+                width: 999.0,
+                height: Some(42.0),
+                collapsed: true,
+            }),
+        })
+        .unwrap();
+    let card2 = moved
+        .link
+        .host_anchor
+        .as_ref()
+        .unwrap()
+        .canvas_card
+        .as_ref()
+        .unwrap();
+    assert_eq!(card2.x, 120.0);
+    assert_eq!(card2.width, 720.0);
+    assert!(card2.collapsed);
+
+    // Unpinning from canvas keeps the link in the drawer and preserves stroke anchor.
+    let unpinned = store
+        .set_study_asset_canvas_card(&SetStudyAssetCanvasCardRequest {
+            link_id: link_id.clone(),
+            page_id: None,
+            canvas_card: None,
+        })
+        .unwrap();
+    assert!(
+        unpinned
+            .link
+            .host_anchor
+            .as_ref()
+            .unwrap()
+            .canvas_card
+            .is_none()
+    );
+    assert_eq!(
+        unpinned.link.host_anchor.as_ref().unwrap().stroke_ids,
+        vec!["s-keep"]
+    );
+    assert_eq!(
+        store
+            .list_study_assets_for_host(StudyAssetHostKind::InkNote, "doc-cards")
+            .unwrap()
+            .len(),
+        1
+    );
 }

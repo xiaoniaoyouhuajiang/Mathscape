@@ -12,6 +12,7 @@ import {
   unlinkStudyAsset,
   type ResolvedStudyAssetLink,
 } from "./api";
+import { STUDY_LINK_DRAG_MIME } from "../ink/study-stickers";
 import { kindBadgeText, openStudyAssetPreview } from "./preview-modal";
 
 export interface RenderStudyAssetCardOptions {
@@ -19,6 +20,9 @@ export interface RenderStudyAssetCardOptions {
   onToast: (message: string, tone?: "success" | "error") => void;
   onChanged?: () => void;
   onLocateSelection?: (item: ResolvedStudyAssetLink) => void;
+  /** Optional Batch 4B: enable dragging from Ink drawer onto canvas and pin/unpin button. */
+  draggableToCanvas?: boolean;
+  onToggleCanvasPin?: (item: ResolvedStudyAssetLink) => void;
   /** Optional Inquiry-context action: insert highlighted sub-selection or full excerpt into receipt draft. */
   onInsertIntoReceipt?: (
     payload: { text: string; isSelection: boolean },
@@ -82,6 +86,22 @@ export function renderStudyAssetCard(options: RenderStudyAssetCardOptions): HTML
   card.dataset.assetId = item.asset.asset_id;
   card.dataset.linkId = item.link.link_id;
   card.dataset.assetKind = item.asset.kind;
+  const isPinnedOnCanvas = Boolean(item.link.host_anchor?.canvas_card);
+  if (options.draggableToCanvas) {
+    card.draggable = true;
+    card.classList.add("is-draggable-to-canvas");
+    card.title = t("studyAssets.sticker.dragFromDrawerHint");
+    card.addEventListener("dragstart", (event) => {
+      if (!event.dataTransfer) return;
+      event.dataTransfer.setData(STUDY_LINK_DRAG_MIME, item.link.link_id);
+      event.dataTransfer.setData("text/plain", item.link.link_id);
+      event.dataTransfer.effectAllowed = "copyMove";
+      card.classList.add("is-dragging");
+    });
+    card.addEventListener("dragend", () => {
+      card.classList.remove("is-dragging");
+    });
+  }
 
   // Top badges row
   const top = el("div", "study-asset-card-top");
@@ -89,6 +109,9 @@ export function renderStudyAssetCard(options: RenderStudyAssetCardOptions): HTML
     el("span", `study-asset-kind-badge is-${item.asset.kind}`, kindBadgeText(item.asset.kind)),
     el("span", "study-asset-pill-subtle", item.asset.author_attribution),
   );
+  if (isPinnedOnCanvas) {
+    top.append(el("span", "study-asset-pill-subtle is-canvas-pinned", t("studyAssets.sticker.pinnedBadge")));
+  }
   if (item.link.host_kind === "ink_note" && item.inkPageIndex != null) {
     top.append(
       el("span", "study-asset-pill-subtle", t("studyAssets.status.pageOnly", { page: item.inkPageIndex + 1 })),
@@ -182,6 +205,17 @@ export function renderStudyAssetCard(options: RenderStudyAssetCardOptions): HTML
         onLocateSelection: options.onLocateSelection,
       });
     actions.append(replayBtn);
+  }
+
+  if (options.onToggleCanvasPin) {
+    const pinBtn = el(
+      "button",
+      `secondary-button study-asset-canvas-pin-btn${isPinnedOnCanvas ? " is-pinned" : ""}`,
+      isPinnedOnCanvas ? t("studyAssets.sticker.unpin") : t("studyAssets.sticker.pinToCanvas"),
+    );
+    pinBtn.type = "button";
+    pinBtn.onclick = () => options.onToggleCanvasPin?.(item);
+    actions.append(pinBtn);
   }
 
   if (

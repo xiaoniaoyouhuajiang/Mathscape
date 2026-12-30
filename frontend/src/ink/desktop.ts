@@ -68,13 +68,23 @@ import { eventBus } from "../core/events";
 import type { InkSelection } from "./persistence";
 import { errorCode, safeInvoke } from "../core/ipc";
 import {
+  DEFAULT_CANVAS_CARD_WIDTH,
   listHostStudyAssets,
+  setStudyAssetCanvasCard,
   type ActiveInkAttachContext,
   type ResolvedStudyAssetLink,
+  type StudyAssetCanvasCard,
   type StudyAssetWorldBbox,
 } from "../study-assets/api";
 import { renderStudyAssetCard } from "../study-assets/asset-card";
 import { openAttachLibraryAssetDialog } from "../study-assets/attach-dialog";
+import { openStudyAssetPreview } from "../study-assets/preview-modal";
+import {
+  STUDY_LINK_DRAG_MIME,
+  StudyStickerLayer,
+  drawStudyStickersOnCanvas,
+  type CanvasStudySticker,
+} from "./study-stickers";
 import {
   INK_LINK_ROLES,
   exportInkUnsavedWriting,
@@ -235,6 +245,9 @@ export class DesktopInkWorkspace {
   private studyAssetsRevision = 0;
   private studyAssetsOpen = false;
   private studyAssetsFilterPageOnly = false;
+  private stickersHidden = false;
+  private focusCanvasMode = false;
+  private stickerLayer: StudyStickerLayer | undefined;
   private tabletOnlineCount = 0;
   private lanPresenceTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -432,6 +445,8 @@ export class DesktopInkWorkspace {
   private render(): void {
     const studyAssetsNav =
       `<button id="ink-study-assets-toggle" class="secondary-button" type="button" aria-expanded="false" aria-controls="ink-study-assets-drawer">${t("studyAssets.ink.drawerToggle")}</button>`
+      + `<button id="ink-stickers-toggle" class="secondary-button" type="button" aria-pressed="true" hidden>${t("studyAssets.sticker.hideAll")}</button>`
+      + `<button id="ink-focus-toggle" class="secondary-button" type="button" aria-pressed="false" title="${t("ink.focus.desktopTitle")}">${t("ink.focus.desktopEnter")}</button>`
       + `<button id="ink-open-pi-dock" class="secondary-button" type="button" title="${t("studyAssets.action.openPiTitle")}">${t("studyAssets.ink.openPiShort")}</button>`;
     this.host.innerHTML = [
       '<div class="ink-desktop-shell">',
@@ -452,8 +467,47 @@ export class DesktopInkWorkspace {
       this.renderStudyAssetsDrawer();
       if (this.studyAssetsOpen) void this.refreshStudyAssets();
     });
+    element<HTMLButtonElement>(this.host, "#ink-stickers-toggle").addEventListener("click", () => {
+      this.stickersHidden = !this.stickersHidden;
+      this.stickerLayer?.setHidden(this.stickersHidden);
+      this.syncStickersToggleButton();
+    });
+    element<HTMLButtonElement>(this.host, "#ink-focus-toggle").addEventListener("click", () => {
+      this.setFocusCanvasMode(!this.focusCanvasMode);
+    });
     element<HTMLButtonElement>(this.host, "#ink-open-pi-dock").addEventListener("click", () => {
       eventBus.emit("reopen-sandbox-dialogue", { tab: "dialogue" });
+    });
+    const boardHost = element(this.host, "#desktop-ink-board");
+    boardHost.addEventListener("dragover", (event) => {
+      if (!this.canEditCanvasStickers() || !this.board) return;
+      if (!event.dataTransfer?.types.includes(STUDY_LINK_DRAG_MIME)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      boardHost.classList.add("is-sticker-drop");
+    });
+    boardHost.addEventListener("dragleave", (event) => {
+      if (!boardHost.contains(event.relatedTarget as Node | null)) {
+        boardHost.classList.remove("is-sticker-drop");
+      }
+    });
+    boardHost.addEventListener("drop", (event) => {
+      boardHost.classList.remove("is-sticker-drop");
+      if (!this.canEditCanvasStickers() || !this.board) return;
+      const linkId = event.dataTransfer?.getData(STUDY_LINK_DRAG_MIME);
+      if (!linkId) return;
+      event.preventDefault();
+      const item = this.studyAssets.find((entry) => entry.link.link_id === linkId);
+      if (!item) return;
+      const worldPt = this.board.screenToWorld(event.clientX, event.clientY);
+      const width = item.link.host_anchor?.canvas_card?.width ?? DEFAULT_CANVAS_CARD_WIDTH;
+      void this.persistCanvasCard(linkId, this.currentPage, {
+        x: Math.round((worldPt.x - width / 2) * 10) / 10,
+        y: Math.round((worldPt.y - 24) * 10) / 10,
+        width,
+        height: item.link.host_anchor?.canvas_card?.height ?? null,
+        collapsed: false,
+      });
     });
     const splitBtn = element<HTMLButtonElement>(this.host, "#ink-split-toggle");
     if (this.listMode === "split") {
@@ -703,6 +757,8 @@ export class DesktopInkWorkspace {
     this.navigationRevision++;
     this.board?.finish();
     this.board?.dispose();
+    this.stickerLayer?.dispose();
+    this.stickerLayer = undefined;
     this.board = undefined;
     this.gestureActive = false;
     this.lassoMenu?.hide();
@@ -762,6 +818,7 @@ export class DesktopInkWorkspace {
     if (!documentId || this.currentSnapshot) {
       this.studyAssets = [];
       this.renderStudyAssetsDrawer();
+      this.syncStudyStickers();
       return;
     }
     try {
@@ -773,6 +830,122 @@ export class DesktopInkWorkspace {
       this.studyAssets = [];
     }
     this.renderStudyAssetsDrawer();
+    this.syncStudyStickers();
+  }
+
+  private setFocusCanvasMode(enabled: boolean): void {
+    this.focusCanvasMode = enabled;
+    const shell = this.host.querySelector<HTMLElement>(".ink-desktop-shell");
+    shell?.classList.toggle("is-focus-canvas", enabled);
+    const btn = this.host.querySelector<HTMLButtonElement>("#ink-focus-toggle");
+    if (btn) {
+      btn.setAttribute("aria-pressed", String(enabled));
+      btn.textContent = enabled ? t("ink.focus.desktopExit") : t("ink.focus.desktopEnter");
+    }
+    requestAnimationFrame(() => {
+      this.board?.refresh();
+      this.stickerLayer?.syncViewport();
+    });
+  }
+
+  private syncStickersToggleButton(): void {
+    const btn = this.host.querySelector<HTMLButtonElement>("#ink-stickers-toggle");
+    if (!btn) return;
+    const count = this.studyAssets.filter((item) => Boolean(item.link.host_anchor?.canvas_card)).length;
+    btn.hidden = count === 0 || !this.documentState || Boolean(this.currentSnapshot);
+    btn.setAttribute("aria-pressed", String(!this.stickersHidden));
+    btn.textContent = this.stickersHidden
+      ? t("studyAssets.sticker.showAll", { count })
+      : t("studyAssets.sticker.hideAll");
+  }
+
+  private toCanvasStickers(): CanvasStudySticker[] {
+    const fallbackPage = this.documentState?.pages[0]?.id ?? this.currentPage;
+    return this.studyAssets
+      .filter((item) => Boolean(item.link.host_anchor?.canvas_card))
+      .map((item) => ({
+        linkId: item.link.link_id,
+        assetId: item.asset.asset_id,
+        kind: item.asset.kind,
+        title: item.asset.title,
+        summary: item.asset.summary,
+        authorAttribution: item.asset.author_attribution,
+        markdownCopy: item.asset.markdown_copy,
+        readerNote: item.link.reader_note,
+        pageId: item.link.host_anchor?.page_id || fallbackPage,
+        card: { ...item.link.host_anchor!.canvas_card! },
+        source: item.asset.dialogue_source,
+        sourceStatus: item.sourceStatus,
+      }));
+  }
+
+  private syncStudyStickers(): void {
+    this.syncStickersToggleButton();
+    if (!this.stickerLayer) return;
+    this.stickerLayer.setHidden(this.stickersHidden);
+    this.stickerLayer.setStickers(this.toCanvasStickers());
+    this.stickerLayer.syncViewport();
+  }
+
+  private async persistCanvasCard(
+    linkId: string,
+    pageId: string | null,
+    canvasCard: StudyAssetCanvasCard | null,
+  ): Promise<void> {
+    try {
+      await setStudyAssetCanvasCard({
+        link_id: linkId,
+        page_id: pageId,
+        canvas_card: canvasCard,
+      });
+      if (canvasCard) {
+        this.stickersHidden = false;
+        this.showToast(t("studyAssets.toast.stickerPinned"), "success");
+      } else {
+        this.showToast(t("studyAssets.toast.stickerUnpinned"), "success");
+      }
+      await this.refreshStudyAssets();
+    } catch (error) {
+      this.showToast(errorText(error), "error");
+    }
+  }
+
+  /**
+   * Batch 4B canvas stickers live in `study_asset_links.host_anchor_json`, never in
+   * `InkLabOperation`. Editing/pinning them on Desktop is therefore safe even while
+   * the tablet holds the ink stroke lease (`mirrorMode` / `readOnly`), and pushes live
+   * to the paired iPad via `Control::StudyCards`. Only trashed notes and frozen
+   * historical snapshots disallow sticker edits.
+   */
+  private canEditCanvasStickers(): boolean {
+    return Boolean(this.documentState && !this.trashedView && !this.currentSnapshot);
+  }
+
+  private toggleCanvasPin(item: ResolvedStudyAssetLink): void {
+    if (!this.canEditCanvasStickers() || !this.board || !this.documentState) return;
+    if (item.link.host_anchor?.canvas_card) {
+      void this.persistCanvasCard(item.link.link_id, null, null);
+      return;
+    }
+    const view = this.board.viewport();
+    const centerWorld = {
+      x: (view.width / 2 - view.offsetX) / Math.max(0.05, view.scale),
+      y: (view.height / 2 - view.offsetY) / Math.max(0.05, view.scale),
+    };
+    const existingCount = this.studyAssets.filter(
+      (entry) =>
+        entry.link.host_anchor?.canvas_card &&
+        entry.link.host_anchor?.page_id === this.currentPage,
+    ).length;
+    const width = DEFAULT_CANVAS_CARD_WIDTH;
+    const cascade = (existingCount % 5) * 28;
+    void this.persistCanvasCard(item.link.link_id, this.currentPage, {
+      x: Math.round((centerWorld.x - width / 2 + cascade) * 10) / 10,
+      y: Math.round((centerWorld.y - 110 + cascade) * 10) / 10,
+      width,
+      height: null,
+      collapsed: false,
+    });
   }
 
   private locateStudyAssetSelection(item: ResolvedStudyAssetLink): void {
@@ -815,7 +988,15 @@ export class DesktopInkWorkspace {
       ? t("studyAssets.ink.drawerToggleCount", { count: this.studyAssets.length })
       : t("studyAssets.ink.drawerToggle");
     toggle.setAttribute("aria-expanded", String(available && this.studyAssetsOpen));
+    const wasHidden = drawer.hidden;
     drawer.hidden = !(available && this.studyAssetsOpen);
+    drawer.closest(".ink-desktop-body")?.classList.toggle("has-study-drawer", !drawer.hidden);
+    if (wasHidden !== drawer.hidden) {
+      requestAnimationFrame(() => {
+        this.board?.refresh();
+        this.stickerLayer?.syncViewport();
+      });
+    }
     if (drawer.hidden || !doc) {
       drawer.replaceChildren();
       return;
@@ -894,9 +1075,12 @@ export class DesktopInkWorkspace {
       empty.textContent = t("studyAssets.ink.empty");
       list.append(empty);
     } else {
+      const canPinToCanvas = this.canEditCanvasStickers();
       for (const item of visibleItems) {
         list.append(renderStudyAssetCard({
           item,
+          draggableToCanvas: canPinToCanvas,
+          onToggleCanvasPin: canPinToCanvas ? (target) => this.toggleCanvasPin(target) : undefined,
           onToast: (message, tone) => this.showToast(message, tone ?? "success"),
           onChanged: () => void this.refreshStudyAssets(),
           onLocateSelection: (target) => this.locateStudyAssetSelection(target),
@@ -1580,6 +1764,8 @@ export class DesktopInkWorkspace {
     if (revision !== this.navigationRevision) return;
     this.board?.finish();
     this.board?.dispose();
+    this.stickerLayer?.dispose();
+    this.stickerLayer = undefined;
     this.gestureActive = false;
     this.lassoMenu?.hide();
     this.piDock?.setReceiving(false);
@@ -1639,16 +1825,63 @@ export class DesktopInkWorkspace {
       onBandStart: active => this.selectionTools.markStart(active),
       onSelection: ids => { this.selectedStrokeIds = ids; this.selectionMode = "lasso"; this.evidencePanel?.update(); this.lassoMenu?.update(); this.renderSummary(); eventBus.emit("study-shelf-context-changed"); },
       fitButton: element(this.host, "#desktop-ink-fit"),
-      onViewportChange: () => this.lassoMenu?.update(),
-      onGestureChange: active => { this.gestureActive = active; if (active) this.lassoMenu?.hide(); else this.lassoMenu?.update(); },
+      onViewportChange: () => { this.lassoMenu?.update(); this.stickerLayer?.syncViewport(); },
+      onGestureChange: active => { this.gestureActive = active; this.stickerLayer?.setGestureActive(active); if (active) this.lassoMenu?.hide(); else this.lassoMenu?.update(); },
+      drawUnderlay: (ctx, box, paper) => {
+        const stickers = this.stickerLayer?.visibleStickersForPage(this.currentPage) ?? [];
+        drawStudyStickersOnCanvas(
+          ctx,
+          stickers,
+          box,
+          paper,
+          (id) => this.stickerLayer?.measuredWorldHeight(id) ?? null,
+        );
+      },
       onSelectionDragMove: (clientX, clientY) => { const hit = this.piDock?.hitTestDropZone(clientX, clientY) ?? false; this.piDock?.setReceiving(hit); return hit; },
       onSelectionDragDrop: (_ids, clientX, clientY) => { const hit = this.piDock?.hitTestDropZone(clientX, clientY) ?? false; this.piDock?.setReceiving(false); if (!hit) return false; this.stageSelectionToPi(); return true; },
       onSelectionDragCancel: () => { this.piDock?.setReceiving(false); },
       onMessage: message => this.status(message, false),
       onMetrics: metrics => { this.metrics = metrics; this.renderSummary(); },
     });
+    this.stickerLayer = new StudyStickerLayer({
+      host: element(this.host, "#desktop-ink-board"),
+      viewport: () => this.board?.viewport() ?? { scale: 1, offsetX: 0, offsetY: 0, width: 1, height: 1 },
+      pageId: () => this.currentPage,
+      isDarkPaper: () => Boolean(this.board?.currentPaper().dark),
+      readOnly: () => !this.canEditCanvasStickers(),
+      canUnpin: true,
+      canJumpDialogue: true,
+      canReplayVisual: true,
+      onUpdatePlacement: (linkId, pageId, card) => {
+        void setStudyAssetCanvasCard({ link_id: linkId, page_id: pageId, canvas_card: card })
+          .then(() => void this.refreshStudyAssets())
+          .catch((error) => this.showToast(errorText(error), "error"));
+      },
+      onUnpin: (linkId) => void this.persistCanvasCard(linkId, null, null),
+      onJumpDialogue: (sticker) => {
+        if (!sticker.source) return;
+        eventBus.emit("jump-to-dialogue-round", {
+          sessionId: sticker.source.session_id,
+          threadId: sticker.source.thread_id,
+          roundId: sticker.source.round_id,
+          sourceStatus: sticker.sourceStatus,
+        });
+      },
+      onReplayVisual: (sticker) => {
+        const match = this.studyAssets.find((entry) => entry.link.link_id === sticker.linkId);
+        if (!match) return;
+        openStudyAssetPreview({
+          item: match,
+          onToast: (message, tone) => this.showToast(message, tone ?? "success"),
+          onChanged: () => void this.refreshStudyAssets(),
+        });
+      },
+      onToast: (message, tone) => this.showToast(message, tone ?? "success"),
+    });
     this.piDock?.render();
     this.board.refresh();
+    this.syncStudyStickers();
+    this.renderStudyAssetsDrawer();
     this.lassoMenu?.update();
     this.renderPanState();
     this.renderSummary();

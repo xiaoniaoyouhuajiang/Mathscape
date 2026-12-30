@@ -23,6 +23,11 @@ pub const MAX_SUMMARY_CHARS: usize = 280;
 pub const MAX_MARKDOWN_BYTES: usize = 64 * 1024;
 pub const MAX_READER_NOTE_CHARS: usize = 2_000;
 pub const MAX_STROKE_IDS: usize = 2_000;
+pub const MIN_CANVAS_CARD_WIDTH: f64 = 180.0;
+pub const MAX_CANVAS_CARD_WIDTH: f64 = 720.0;
+pub const MIN_CANVAS_CARD_HEIGHT: f64 = 28.0;
+pub const MAX_CANVAS_CARD_HEIGHT: f64 = 2_400.0;
+pub const MAX_CANVAS_CARD_COORD: f64 = 1_000_000.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -110,6 +115,19 @@ pub struct StudyAssetWorldBbox {
     pub max_y: f64,
 }
 
+/// Batch 4B pinned canvas reference card placement (world coordinates under the ink layer).
+/// Supports infinite canvas negative coordinates; never converts text/LaTeX into fake strokes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StudyAssetCanvasCard {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
 /// Optional host-specific anchor payload stored in `study_asset_links.host_anchor_json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StudyAssetHostAnchor {
@@ -125,6 +143,9 @@ pub struct StudyAssetHostAnchor {
     /// For `ink_note`: optional world-coordinate bounding box of the selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bbox: Option<StudyAssetWorldBbox>,
+    /// For `ink_note`: optional Batch 4B pinned reference sticker placement on the canvas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_card: Option<StudyAssetCanvasCard>,
     /// For `map_object`: accepted object revision observed at attach time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_revision: Option<String>,
@@ -220,6 +241,17 @@ pub struct UpdateStudyAssetLinkRequest {
     pub reader_note: String,
     #[serde(default)]
     pub title: Option<String>,
+}
+
+/// Pin, move, resize, collapse, or unpin (`canvas_card = None`) a Batch 4B reference
+/// sticker on an existing `ink_note` study-asset link without touching `InkLabOperation`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SetStudyAssetCanvasCardRequest {
+    pub link_id: String,
+    #[serde(default)]
+    pub page_id: Option<String>,
+    #[serde(default)]
+    pub canvas_card: Option<StudyAssetCanvasCard>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -326,6 +358,34 @@ fn validate_request_id(request_id: &str) -> Result<&str, SqliteStoreError> {
     Ok(trimmed)
 }
 
+fn validate_canvas_card(
+    card: &StudyAssetCanvasCard,
+) -> Result<StudyAssetCanvasCard, SqliteStoreError> {
+    if !card.x.is_finite()
+        || !card.y.is_finite()
+        || !card.width.is_finite()
+        || card.x.abs() > MAX_CANVAS_CARD_COORD
+        || card.y.abs() > MAX_CANVAS_CARD_COORD
+    {
+        return Err(invariant("study_asset_invalid_canvas_card"));
+    }
+    let width = card
+        .width
+        .clamp(MIN_CANVAS_CARD_WIDTH, MAX_CANVAS_CARD_WIDTH);
+    let height = match card.height {
+        Some(h) if h.is_finite() => Some(h.clamp(MIN_CANVAS_CARD_HEIGHT, MAX_CANVAS_CARD_HEIGHT)),
+        Some(_) => return Err(invariant("study_asset_invalid_canvas_card")),
+        None => None,
+    };
+    Ok(StudyAssetCanvasCard {
+        x: card.x,
+        y: card.y,
+        width,
+        height,
+        collapsed: card.collapsed,
+    })
+}
+
 fn validate_anchor(
     host_kind: StudyAssetHostKind,
     anchor: Option<&StudyAssetHostAnchor>,
@@ -364,6 +424,9 @@ fn validate_anchor(
                     return Err(invariant("study_asset_invalid_bbox"));
                 }
                 normalized.bbox = Some(bbox.clone());
+            }
+            if let Some(card) = &raw.canvas_card {
+                normalized.canvas_card = Some(validate_canvas_card(card)?);
             }
         }
         StudyAssetHostKind::MapObject => {
@@ -557,10 +620,15 @@ fn upsert_link_in_tx(
         } else {
             existing.reader_note.clone()
         };
-        let next_anchor = if anchor.is_some() {
-            anchor
-        } else {
-            existing.host_anchor.clone()
+        let next_anchor = match (anchor, existing.host_anchor.clone()) {
+            (Some(mut incoming), Some(prev)) => {
+                if incoming.canvas_card.is_none() {
+                    incoming.canvas_card = prev.canvas_card;
+                }
+                Some(incoming)
+            }
+            (Some(incoming), None) => Some(incoming),
+            (None, prev) => prev,
         };
         let anchor_json = next_anchor
             .as_ref()
@@ -847,6 +915,57 @@ pub fn update_study_asset_link(
             params![existing.asset_id, title, now],
         )?;
     }
+    let asset = load_asset_by_id(&tx, &existing.asset_id)?
+        .filter(|a| a.deleted_at.is_none())
+        .ok_or_else(|| invariant("study_asset_not_found"))?;
+    let link = load_link_by_id(&tx, &existing.link_id)?
+        .ok_or_else(|| invariant("study_asset_link_not_found"))?;
+    tx.commit()?;
+    Ok(StudyAssetWithLink { asset, link })
+}
+
+pub fn set_study_asset_canvas_card(
+    connection: &mut Connection,
+    request: &SetStudyAssetCanvasCardRequest,
+) -> Result<StudyAssetWithLink, SqliteStoreError> {
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let existing = load_link_by_id(&tx, request.link_id.trim())?
+        .filter(|link| link.removed_at.is_none())
+        .ok_or_else(|| invariant("study_asset_link_not_found"))?;
+    if existing.host_kind != StudyAssetHostKind::InkNote {
+        return Err(invariant("study_asset_canvas_card_requires_ink_note"));
+    }
+    let validated_card = request
+        .canvas_card
+        .as_ref()
+        .map(validate_canvas_card)
+        .transpose()?;
+    let mut next_anchor = existing.host_anchor.clone().unwrap_or_default();
+    if let Some(page_id) = request
+        .page_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        next_anchor.page_id = Some(page_id.to_owned());
+    }
+    next_anchor.canvas_card = validated_card;
+    let stored_anchor = if next_anchor == StudyAssetHostAnchor::default() {
+        None
+    } else {
+        Some(next_anchor)
+    };
+    let anchor_json = stored_anchor
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    let now = now_ms();
+    tx.execute(
+        "UPDATE study_asset_links
+            SET host_anchor_json = ?2, updated_at = ?3
+          WHERE link_id = ?1",
+        params![existing.link_id, anchor_json, now],
+    )?;
     let asset = load_asset_by_id(&tx, &existing.asset_id)?
         .filter(|a| a.deleted_at.is_none())
         .ok_or_else(|| invariant("study_asset_not_found"))?;

@@ -15,7 +15,7 @@ use mathscape_agent::ContextNote;
 use mathscape_domain::{InkLabStroke, InkSnapshotManifest};
 use mathscape_ink_raster::{
     InkStrokeInput, RENDERER_ID, Rect, StrokeOptions, ink_bounds, outline_stroke, outline_touches,
-    parse_hex_color, render_png_within_on_paper,
+    parse_hex_color, render_png_within_on_paper_with_underlays,
 };
 use mathscape_sandbox::SandboxHome;
 use mathscape_store_sqlite::SqliteArtifactStore;
@@ -388,8 +388,14 @@ fn freeze_inner(
             .filter(|outline| outline_touches(outline, &crop))
             .collect();
         outlines.extend(selected);
-        let image = render_png_within_on_paper(
+        let underlays = crate::study_assets::pinned_underlays_for_page(
+            &store,
+            &request.document_id,
+            &clip.page_id,
+        );
+        let image = render_png_within_on_paper_with_underlays(
             &outlines,
+            &underlays,
             &crop,
             CLIP_MAX_EDGE_PX,
             CLIP_MAX_BYTES,

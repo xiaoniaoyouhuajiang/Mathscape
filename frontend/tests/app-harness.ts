@@ -1793,6 +1793,36 @@ extraCommands.set("update_study_asset_link", (args) => {
   return { asset: structuredClone(asset), link: structuredClone(link) };
 });
 
+extraCommands.set("set_study_asset_canvas_card", (args) => {
+  sandboxCalls.push({ command: "set_study_asset_canvas_card", args });
+  const req = args.request as {
+    link_id: string;
+    page_id?: string | null;
+    canvas_card?: { x: number; y: number; width: number; height?: number | null; collapsed: boolean } | null;
+  };
+  const link = mockStudyAssetLinks.get(req.link_id);
+  if (!link || link.removed_at !== null) throw new Error("study_asset_link_not_found");
+  if (link.host_kind !== "ink_note") throw new Error("study_asset_canvas_card_requires_ink_note");
+  const asset = mockStudyAssets.get(link.asset_id);
+  if (!asset || asset.deleted_at !== null) throw new Error("study_asset_not_found");
+  const anchor: Record<string, unknown> = link.host_anchor ? { ...(link.host_anchor as Record<string, unknown>) } : {};
+  if (req.page_id) anchor.page_id = req.page_id;
+  if (req.canvas_card) {
+    anchor.canvas_card = {
+      x: req.canvas_card.x,
+      y: req.canvas_card.y,
+      width: Math.min(720, Math.max(180, req.canvas_card.width)),
+      ...(typeof req.canvas_card.height === "number" ? { height: req.canvas_card.height } : {}),
+      collapsed: Boolean(req.canvas_card.collapsed),
+    };
+  } else {
+    delete anchor.canvas_card;
+  }
+  link.host_anchor = Object.keys(anchor).length > 0 ? anchor : null;
+  link.updated_at = Date.now();
+  return { asset: structuredClone(asset), link: structuredClone(link) };
+});
+
 extraCommands.set("unlink_study_asset", (args) => {
   const reqId = String(args.requestId);
   if (mockStudyAssetWrites.has(reqId)) {

@@ -10,8 +10,9 @@
 use mathscape_agent::{ToolError, ToolErrorCode, ToolStatus};
 use mathscape_domain::{EntityKind, InkLabDocument, InkLabPage, InkLabStroke, InkSnapshotManifest};
 use mathscape_ink_raster::{
-    InkStrokeInput, Outline, RENDERER_ID, Rect, StrokeOptions, image_size, ink_bounds,
-    outline_stroke, outline_touches, parse_hex_color, render_png_within_on_paper,
+    InkStrokeInput, Outline, RENDERER_ID, Rect, StrokeOptions, UnderlayCard, image_size,
+    ink_bounds, outline_stroke, outline_touches, parse_hex_color,
+    render_png_within_on_paper_with_underlays,
 };
 use mathscape_store_sqlite::{InkLifecycle, SqliteArtifactStore, StoredInkSnapshot};
 use serde::{Deserialize, Serialize};
@@ -274,7 +275,25 @@ struct Output {
     image: Option<Option<ImageOut>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     renderer: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pinned_study_cards: Vec<PinnedStudyCardOut>,
     diagnostics: Vec<Value>,
+}
+
+#[derive(Serialize)]
+struct PinnedStudyCardOut {
+    link_id: String,
+    asset_id: String,
+    kind: String,
+    origin: &'static str,
+    author: String,
+    title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reader_note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    excerpt_preview: Option<String>,
+    bounds: RectOut,
+    collapsed: bool,
 }
 
 impl Output {
@@ -293,6 +312,7 @@ impl Output {
             strokes: None,
             image: None,
             renderer: None,
+            pinned_study_cards: Vec::new(),
             diagnostics: Vec::new(),
         }
     }
@@ -693,6 +713,12 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<ToolOut
                 (document, source, Some(span.revision.clone()), Some(span))
             }
         };
+    let doc_study_assets = store
+        .list_study_assets_for_host(
+            mathscape_store_sqlite::StudyAssetHostKind::InkNote,
+            &source.document_id,
+        )
+        .unwrap_or_default();
     drop(store);
 
     // Page.
@@ -861,6 +887,60 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<ToolOut
         .filter(|outline| outline_touches(outline, &crop))
         .count();
 
+    let mut underlays = Vec::new();
+    let mut pinned_cards_out = Vec::new();
+    for item in doc_study_assets {
+        let Some(anchor) = item.link.host_anchor.as_ref() else {
+            continue;
+        };
+        if anchor.page_id.as_deref() != Some(page.id.as_str()) {
+            continue;
+        }
+        let Some(card) = anchor.canvas_card.as_ref() else {
+            continue;
+        };
+        let height = card
+            .height
+            .filter(|h| h.is_finite() && *h > 0.0)
+            .unwrap_or(if card.collapsed { 42.0 } else { 160.0 });
+        let card_rect = Rect {
+            x: card.x,
+            y: card.y,
+            width: card.width,
+            height,
+        };
+        if card_rect.x + card_rect.width < crop.x
+            || card_rect.x > crop.x + crop.width
+            || card_rect.y + card_rect.height < crop.y
+            || card_rect.y > crop.y + crop.height
+        {
+            continue;
+        }
+        underlays.push(UnderlayCard {
+            x: card.x,
+            y: card.y,
+            width: card.width,
+            height,
+            collapsed: card.collapsed,
+        });
+        pinned_cards_out.push(PinnedStudyCardOut {
+            link_id: item.link.link_id,
+            asset_id: item.asset.asset_id,
+            kind: item.asset.kind.as_str().to_owned(),
+            origin: mathscape_store_sqlite::EPISTEMIC_ROLE_PI_SCAFFOLD,
+            author: item.asset.author_attribution,
+            title: item.asset.title,
+            reader_note: (!item.link.reader_note.trim().is_empty())
+                .then_some(item.link.reader_note),
+            excerpt_preview: item
+                .asset
+                .markdown_copy
+                .map(|s| s.chars().take(420).collect()),
+            bounds: card_rect.into(),
+            collapsed: card.collapsed,
+        });
+    }
+
     let mut output = Output::new(ToolStatus::Ok);
     output.source = Some(source);
     output.revision = revision;
@@ -882,6 +962,7 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<ToolOut
         ink_bounds: page_ink.map(RectOut::from),
     });
     output.renderer = Some(RENDERER_ID);
+    output.pinned_study_cards = pinned_cards_out;
 
     if !applied.include_image {
         let (width, height, scale) = image_size(&crop, applied.max_edge_px);
@@ -897,8 +978,9 @@ pub(super) fn call(workspace: &McpWorkspace, arguments: Value) -> Result<ToolOut
         return finish(output, None);
     }
 
-    let fitted = render_png_within_on_paper(
+    let fitted = render_png_within_on_paper_with_underlays(
         &outlines,
+        &underlays,
         &crop,
         applied.max_edge_px,
         applied.max_bytes,

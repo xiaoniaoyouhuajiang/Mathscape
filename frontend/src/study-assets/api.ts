@@ -33,11 +33,24 @@ export interface StudyAssetWorldBbox {
   max_y: number;
 }
 
+export interface StudyAssetCanvasCard {
+  x: number;
+  y: number;
+  width: number;
+  height?: number | null;
+  collapsed: boolean;
+}
+
+export const DEFAULT_CANVAS_CARD_WIDTH = 340;
+export const MIN_CANVAS_CARD_WIDTH = 180;
+export const MAX_CANVAS_CARD_WIDTH = 720;
+
 export interface StudyAssetHostAnchor {
   page_id?: string | null;
   captured_head_seq?: number | null;
   stroke_ids?: string[];
   bbox?: StudyAssetWorldBbox | null;
+  canvas_card?: StudyAssetCanvasCard | null;
   object_revision?: string | null;
 }
 
@@ -124,6 +137,12 @@ export interface UpdateStudyAssetLinkRequest {
   link_id: string;
   reader_note: string;
   title?: string | null;
+}
+
+export interface SetStudyAssetCanvasCardRequest {
+  link_id: string;
+  page_id?: string | null;
+  canvas_card: StudyAssetCanvasCard | null;
 }
 
 export interface StudyAssetMutationReceipt {
@@ -310,6 +329,22 @@ export async function updateStudyAssetLink(
 ): Promise<{ asset: StudyAssetRecord; link: StudyAssetLinkRecord }> {
   const updated = await safeInvoke<{ asset: StudyAssetRecord; link: StudyAssetLinkRecord }>(
     "update_study_asset_link",
+    { request, investigationId },
+  );
+  eventBus.emit("study-assets-changed", {
+    hostKind: updated.link.host_kind,
+    hostId: updated.link.host_id,
+    assetId: updated.asset.asset_id,
+  });
+  return updated;
+}
+
+export async function setStudyAssetCanvasCard(
+  request: SetStudyAssetCanvasCardRequest,
+  investigationId: string | null = getActiveInvestigationId(),
+): Promise<{ asset: StudyAssetRecord; link: StudyAssetLinkRecord }> {
+  const updated = await safeInvoke<{ asset: StudyAssetRecord; link: StudyAssetLinkRecord }>(
+    "set_study_asset_canvas_card",
     { request, investigationId },
   );
   eventBus.emit("study-assets-changed", {

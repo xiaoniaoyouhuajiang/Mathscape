@@ -10,10 +10,10 @@ use mathscape_sandbox::{SandboxHome, TranscriptRole};
 use mathscape_scene::{MathSceneStore, MathSketchStore};
 use mathscape_store_sqlite::{
     AttachExistingStudyAssetRequest, CreateStudyAssetRequest, EPISTEMIC_ROLE_PI_SCAFFOLD,
-    InkLifecycle, SqliteArtifactStore, StudyAssetAttachTarget, StudyAssetDeleteReceipt,
-    StudyAssetDialogueSource, StudyAssetHostAnchor, StudyAssetHostKind, StudyAssetKind,
-    StudyAssetLinkRecord, StudyAssetMutationReceipt, StudyAssetRecord, StudyAssetUnlinkReceipt,
-    StudyAssetWithLink, UpdateStudyAssetLinkRequest,
+    InkLifecycle, SetStudyAssetCanvasCardRequest, SqliteArtifactStore, StudyAssetAttachTarget,
+    StudyAssetCanvasCard, StudyAssetDeleteReceipt, StudyAssetDialogueSource, StudyAssetHostAnchor,
+    StudyAssetHostKind, StudyAssetKind, StudyAssetLinkRecord, StudyAssetMutationReceipt,
+    StudyAssetRecord, StudyAssetUnlinkReceipt, StudyAssetWithLink, UpdateStudyAssetLinkRequest,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -91,6 +91,109 @@ pub struct AttachStudyAssetCommandRequest {
     #[serde(default)]
     pub external_ref_id: Option<String>,
     pub target: StudyAssetAttachTarget,
+}
+
+/// Lightweight Batch 4B pinned canvas reference card pushed to paired InkPad tablets over LAN.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PadStudyCard {
+    pub link_id: String,
+    pub asset_id: String,
+    pub kind: StudyAssetKind,
+    pub title: String,
+    pub summary: String,
+    pub author_attribution: String,
+    pub epistemic_role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown_copy: Option<String>,
+    pub reader_note: String,
+    pub page_id: String,
+    pub canvas_card: StudyAssetCanvasCard,
+}
+
+pub(crate) fn estimate_canvas_card_height(
+    card: &StudyAssetCanvasCard,
+    markdown_copy: Option<&str>,
+    reader_note: &str,
+) -> f64 {
+    if let Some(h) = card.height
+        && h.is_finite()
+        && h > 0.0
+    {
+        return h;
+    }
+    if card.collapsed {
+        return 42.0;
+    }
+    let text_len = markdown_copy.map_or(0, |s| s.chars().count()) + reader_note.chars().count();
+    let chars_per_line = ((card.width - 28.0) / 13.0).max(12.0);
+    let est_lines = (text_len as f64 / chars_per_line).ceil().clamp(2.0, 14.0);
+    (68.0 + est_lines * 22.0).clamp(110.0, 420.0)
+}
+
+/// Returns Batch 4B underlay boxes for `mathscape-ink-raster` on one Ink page.
+pub(crate) fn pinned_underlays_for_page(
+    store: &SqliteArtifactStore,
+    document_id: &str,
+    page_id: &str,
+) -> Vec<mathscape_ink_raster::UnderlayCard> {
+    let Ok(items) = store.list_study_assets_for_host(StudyAssetHostKind::InkNote, document_id)
+    else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .filter_map(|StudyAssetWithLink { asset, link }| {
+            let anchor = link.host_anchor.as_ref()?;
+            if anchor.page_id.as_deref() != Some(page_id) {
+                return None;
+            }
+            let card = anchor.canvas_card.as_ref()?;
+            let height = estimate_canvas_card_height(
+                card,
+                asset.markdown_copy.as_deref(),
+                &link.reader_note,
+            );
+            Some(mathscape_ink_raster::UnderlayCard {
+                x: card.x,
+                y: card.y,
+                width: card.width,
+                height,
+                collapsed: card.collapsed,
+            })
+        })
+        .collect()
+}
+
+/// Returns lightweight pinned canvas cards for one Ink document (sent to authorized InkPad tablets).
+pub(crate) fn pad_study_cards_for_document(
+    store: &SqliteArtifactStore,
+    document_id: &str,
+) -> Vec<PadStudyCard> {
+    let Ok(items) = store.list_study_assets_for_host(StudyAssetHostKind::InkNote, document_id)
+    else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .filter_map(|StudyAssetWithLink { asset, link }| {
+            let anchor = link.host_anchor.as_ref()?;
+            let page_id = anchor.page_id.as_ref()?.clone();
+            let canvas_card = anchor.canvas_card.clone()?;
+            Some(PadStudyCard {
+                link_id: link.link_id,
+                asset_id: asset.asset_id,
+                kind: asset.kind,
+                title: asset.title,
+                summary: asset.summary,
+                author_attribution: asset.author_attribution,
+                epistemic_role: asset.epistemic_role,
+                markdown_copy: asset.markdown_copy,
+                reader_note: link.reader_note,
+                page_id,
+                canvas_card,
+            })
+        })
+        .collect()
 }
 
 fn open_store(root: &Path) -> Result<SqliteArtifactStore, String> {
@@ -596,6 +699,27 @@ pub(crate) fn collect_ink_study_assets_json(
             if let Some(page_id) = link.host_anchor.as_ref().and_then(|a| a.page_id.as_ref()) {
                 obj.insert("page_id".into(), json!(page_id));
             }
+            if let Some(card) = link
+                .host_anchor
+                .as_ref()
+                .and_then(|a| a.canvas_card.as_ref())
+            {
+                let height = estimate_canvas_card_height(
+                    card,
+                    asset.markdown_copy.as_deref(),
+                    &link.reader_note,
+                );
+                obj.insert(
+                    "canvas_card".into(),
+                    json!({
+                        "x": card.x,
+                        "y": card.y,
+                        "width": card.width,
+                        "height": height,
+                        "collapsed": card.collapsed,
+                    }),
+                );
+            }
             if let Some(md) = asset.markdown_copy.as_deref() {
                 obj.insert(
                     "excerpt_preview".into(),
@@ -681,15 +805,26 @@ pub async fn create_or_attach_study_asset(
     desktop: State<'_, DesktopState>,
     sandbox: State<'_, SandboxState>,
 ) -> Result<StudyAssetMutationReceipt, String> {
+    let is_mother = investigation_id
+        .as_deref()
+        .is_none_or(|id| id.trim().is_empty());
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
     let home = sandbox.home();
-    blocking(move || {
+    let receipt = blocking(move || {
         let guard = home
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         create_or_attach_in(&root, &guard, request)
     })
-    .await
+    .await?;
+    if is_mother {
+        for link in &receipt.links {
+            if link.host_kind == StudyAssetHostKind::InkNote {
+                desktop.service().ink_study_cards_changed(&link.host_id);
+            }
+        }
+    }
+    Ok(receipt)
 }
 
 #[tauri::command]
@@ -699,15 +834,26 @@ pub async fn attach_study_asset(
     desktop: State<'_, DesktopState>,
     sandbox: State<'_, SandboxState>,
 ) -> Result<StudyAssetMutationReceipt, String> {
+    let is_mother = investigation_id
+        .as_deref()
+        .is_none_or(|id| id.trim().is_empty());
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
     let home = sandbox.home();
-    blocking(move || {
+    let receipt = blocking(move || {
         let guard = home
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         attach_in(&root, &guard, request)
     })
-    .await
+    .await?;
+    if is_mother {
+        for link in &receipt.links {
+            if link.host_kind == StudyAssetHostKind::InkNote {
+                desktop.service().ink_study_cards_changed(&link.host_id);
+            }
+        }
+    }
+    Ok(receipt)
 }
 
 #[tauri::command]
@@ -717,13 +863,47 @@ pub async fn update_study_asset_link(
     desktop: State<'_, DesktopState>,
     sandbox: State<'_, SandboxState>,
 ) -> Result<StudyAssetWithLink, String> {
+    let is_mother = investigation_id
+        .as_deref()
+        .is_none_or(|id| id.trim().is_empty());
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
-    blocking(move || {
+    let updated = blocking(move || {
         open_store(&root)?
             .update_study_asset_link(&request)
             .map_err(|e| e.to_string())
     })
-    .await
+    .await?;
+    if is_mother && updated.link.host_kind == StudyAssetHostKind::InkNote {
+        desktop
+            .service()
+            .ink_study_cards_changed(&updated.link.host_id);
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn set_study_asset_canvas_card(
+    request: SetStudyAssetCanvasCardRequest,
+    investigation_id: Option<String>,
+    desktop: State<'_, DesktopState>,
+    sandbox: State<'_, SandboxState>,
+) -> Result<StudyAssetWithLink, String> {
+    let is_mother = investigation_id
+        .as_deref()
+        .is_none_or(|id| id.trim().is_empty());
+    let root = root_for(investigation_id, &desktop, &sandbox).await?;
+    let updated = blocking(move || {
+        open_store(&root)?
+            .set_study_asset_canvas_card(&request)
+            .map_err(|e| e.to_string())
+    })
+    .await?;
+    if is_mother && updated.link.host_kind == StudyAssetHostKind::InkNote {
+        desktop
+            .service()
+            .ink_study_cards_changed(&updated.link.host_id);
+    }
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -734,13 +914,20 @@ pub async fn unlink_study_asset(
     desktop: State<'_, DesktopState>,
     sandbox: State<'_, SandboxState>,
 ) -> Result<StudyAssetUnlinkReceipt, String> {
+    let is_mother = investigation_id
+        .as_deref()
+        .is_none_or(|id| id.trim().is_empty());
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
-    blocking(move || {
+    let receipt = blocking(move || {
         open_store(&root)?
             .unlink_study_asset(&request_id, &link_id)
             .map_err(|e| e.to_string())
     })
-    .await
+    .await?;
+    if is_mother {
+        desktop.service().ink_study_cards_broadcast_all();
+    }
+    Ok(receipt)
 }
 
 #[tauri::command]
@@ -751,13 +938,20 @@ pub async fn delete_study_asset(
     desktop: State<'_, DesktopState>,
     sandbox: State<'_, SandboxState>,
 ) -> Result<StudyAssetDeleteReceipt, String> {
+    let is_mother = investigation_id
+        .as_deref()
+        .is_none_or(|id| id.trim().is_empty());
     let root = root_for(investigation_id, &desktop, &sandbox).await?;
-    blocking(move || {
+    let receipt = blocking(move || {
         open_store(&root)?
             .delete_study_asset(&request_id, &asset_id)
             .map_err(|e| e.to_string())
     })
-    .await
+    .await?;
+    if is_mother {
+        desktop.service().ink_study_cards_broadcast_all();
+    }
+    Ok(receipt)
 }
 
 #[tauri::command]
@@ -926,6 +1120,7 @@ mod tests {
                         captured_head_seq: Some(1),
                         stroke_ids: vec!["stroke-a".into()],
                         bbox: None,
+                        canvas_card: None,
                         object_revision: None,
                     }),
                 }],
