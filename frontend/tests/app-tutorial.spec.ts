@@ -599,7 +599,7 @@ test.describe("tutorial episode 2 (branches & representations)", () => {
 
     await page.locator("#help-button").click();
     const menu = page.getByRole("menu");
-    await expect(menu.getByRole("menuitem")).toHaveText([TITLE, EP2_TITLE]);
+    await expect(menu.getByRole("menuitem")).toHaveText([TITLE, EP2_TITLE, "运行环境与打包诊断"]);
     await menu.getByRole("menuitem", { name: EP2_TITLE }).click();
 
     const dialog = page.getByRole("dialog", { name: EP2_TITLE });

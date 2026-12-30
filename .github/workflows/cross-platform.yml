@@ -83,7 +83,8 @@ jobs:
         run: |
           case "${{ matrix.os }}" in
             macos-*)
-              node scripts/verify-bundle.mjs macos target/release/bundle/macos/Mathscape.app
+              dmg_file=$(ls target/release/bundle/dmg/*.dmg | head -n 1)
+              node scripts/verify-bundle.mjs macos "$dmg_file"
               ;;
             ubuntu-*)
               deb_file=$(ls target/release/bundle/deb/*.deb | head -n 1)

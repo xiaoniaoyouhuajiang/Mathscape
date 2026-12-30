@@ -5,8 +5,9 @@
 //   node scripts/verify-bundle.mjs linux <path/to/Mathscape_*.deb>
 //   node scripts/verify-bundle.mjs windows <path/to/bundle-or-target-release-dir>
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const [platform, rawTarget] = process.argv.slice(2)
@@ -36,9 +37,9 @@ function requireFile(path, label, checkExec = false) {
   console.log(`[verify-bundle] OK ${label}: ${path} (${st.size} bytes)`)
 }
 
-if (platform === 'macos') {
-  const macosDir = join(target, 'Contents', 'MacOS')
-  const resDir = join(target, 'Contents', 'Resources')
+function verifyMacosApp(appPath) {
+  const macosDir = join(appPath, 'Contents', 'MacOS')
+  const resDir = join(appPath, 'Contents', 'Resources')
   requireFile(join(macosDir, 'mathscape-desktop'), 'desktop binary', true)
   const cliPath = join(macosDir, 'mathscape')
   requireFile(cliPath, 'bundled mathscape CLI sidecar', true)
@@ -51,6 +52,27 @@ if (platform === 'macos') {
     throw new Error(`包内 mathscape --help 未包含 mcp 子命令:\n${helpOut}`)
   }
   console.log('[verify-bundle] macOS .app 校验全部通过（CLI + Skill + mcp 冒烟）')
+}
+
+if (platform === 'macos') {
+  if (target.endsWith('.dmg')) {
+    requireFile(target, 'macOS dmg installer')
+    const mountPoint = mkdtempSync(join(tmpdir(), 'mathscape-verify-dmg-'))
+    execFileSync('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mountPoint, target], {
+      stdio: 'inherit',
+    })
+    try {
+      verifyMacosApp(join(mountPoint, 'Mathscape.app'))
+      console.log('[verify-bundle] macOS .dmg 挂载校验全部通过')
+    } finally {
+      try {
+        execFileSync('hdiutil', ['detach', mountPoint, '-force'], { stdio: 'ignore' })
+      } catch {}
+      rmSync(mountPoint, { recursive: true, force: true })
+    }
+  } else {
+    verifyMacosApp(target)
+  }
 } else if (platform === 'linux') {
   const listing = execFileSync('dpkg', ['-c', target], { encoding: 'utf8' })
   const lines = listing.split(/\r?\n/)

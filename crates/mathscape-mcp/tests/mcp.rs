@@ -4203,6 +4203,11 @@ fn slice_g_shelf_search_grep_and_focused_inquiry_archiving() {
                 "2026-12-15T00:00:00Z",
             )
             .unwrap();
+        let exp8_root = if cfg!(windows) {
+            "C:/work/exp8"
+        } else {
+            "/work/exp8"
+        };
         store
             .create_curation_request(
                 "mathscape:curation/sliceg",
@@ -4210,7 +4215,7 @@ fn slice_g_shelf_search_grep_and_focused_inquiry_archiving() {
                 CurationOrigin::User,
                 &NewCurationRequest {
                     inquiry_id: Some(inquiry_id.into()),
-                    roots: vec!["/work/exp8".into()],
+                    roots: vec![exp8_root.into()],
                     urls: vec![],
                     queries: vec![],
                     network: false,
@@ -4244,7 +4249,7 @@ fn slice_g_shelf_search_grep_and_focused_inquiry_archiving() {
                 "mathscape:curation/sliceg",
                 &[NewCurationItem {
                     kind: CurationItemKind::File,
-                    locator: "/work/exp8/trajectory.md".into(),
+                    locator: format!("{exp8_root}/trajectory.md"),
                     media: CurationMedia::Markdown,
                     byte_size: Some(256),
                     reason: "记录稀疏列更新".into(),
