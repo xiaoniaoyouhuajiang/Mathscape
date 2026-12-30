@@ -20,11 +20,11 @@ mod inquiry_receipts;
 mod study_assets;
 pub use study_assets::{
     AttachExistingStudyAssetRequest, CreateStudyAssetRequest, EPISTEMIC_ROLE_PI_SCAFFOLD,
-    STUDY_ASSET_ID_PREFIX, STUDY_ASSET_LINK_ID_PREFIX, StudyAssetAttachTarget,
-    StudyAssetDeleteReceipt, StudyAssetDialogueSource, StudyAssetHostAnchor, StudyAssetHostKind,
-    StudyAssetKind, StudyAssetLibraryEntry, StudyAssetLinkRecord, StudyAssetMutationReceipt,
-    StudyAssetRecord, StudyAssetUnlinkReceipt, StudyAssetWithLink, StudyAssetWorldBbox,
-    UpdateStudyAssetLinkRequest,
+    STUDY_ASSET_ID_PREFIX, STUDY_ASSET_LINK_ID_PREFIX, SetStudyAssetCanvasCardRequest,
+    StudyAssetAttachTarget, StudyAssetCanvasCard, StudyAssetDeleteReceipt,
+    StudyAssetDialogueSource, StudyAssetHostAnchor, StudyAssetHostKind, StudyAssetKind,
+    StudyAssetLibraryEntry, StudyAssetLinkRecord, StudyAssetMutationReceipt, StudyAssetRecord,
+    StudyAssetUnlinkReceipt, StudyAssetWithLink, StudyAssetWorldBbox, UpdateStudyAssetLinkRequest,
 };
 mod study_routes;
 pub use study_routes::{ReadingPin, StudyReading, StudyRoute, StudyStep};
@@ -650,6 +650,13 @@ impl SqliteArtifactStore {
         request: &UpdateStudyAssetLinkRequest,
     ) -> Result<StudyAssetWithLink, SqliteStoreError> {
         study_assets::update_study_asset_link(&mut self.connection, request)
+    }
+
+    pub fn set_study_asset_canvas_card(
+        &mut self,
+        request: &SetStudyAssetCanvasCardRequest,
+    ) -> Result<StudyAssetWithLink, SqliteStoreError> {
+        study_assets::set_study_asset_canvas_card(&mut self.connection, request)
     }
 
     pub fn unlink_study_asset(

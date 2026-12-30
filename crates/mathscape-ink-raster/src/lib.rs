@@ -197,13 +197,23 @@ pub struct RenderedPng {
     pub rendered: usize,
 }
 
+/// A Batch 4B pinned study-reference card box drawn beneath ink strokes in world coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnderlayCard {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub collapsed: bool,
+}
+
 /// Fills `outlines` (in order) over `crop` on white and encodes a PNG.
 pub fn render_png(
     outlines: &[Outline],
     crop: &Rect,
     max_edge_px: u32,
 ) -> Result<RenderedPng, RasterError> {
-    render_on_paper(outlines, crop, max_edge_px, (false, false))
+    render_on_paper(outlines, &[], crop, max_edge_px, (false, false))
 }
 
 // Keep in sync with frontend/src/ink/paper.ts. Preserve the stored RGB.
@@ -219,8 +229,84 @@ fn display_color(color: [u8; 3], (dark, adapt): (bool, bool)) -> [u8; 3] {
     }
 }
 
+fn draw_underlay_card(
+    pixmap: &mut tiny_skia::Pixmap,
+    card: &UnderlayCard,
+    crop: &Rect,
+    sx: f64,
+    sy: f64,
+    dark_paper: bool,
+) {
+    if !card.x.is_finite()
+        || !card.y.is_finite()
+        || !card.width.is_finite()
+        || !card.height.is_finite()
+        || card.width <= 0.0
+        || card.height <= 0.0
+    {
+        return;
+    }
+    if card.x + card.width < crop.x
+        || card.x > crop.x + crop.width
+        || card.y + card.height < crop.y
+        || card.y > crop.y + crop.height
+    {
+        return;
+    }
+    let x = ((card.x - crop.x) * sx) as f32;
+    let y = ((card.y - crop.y) * sy) as f32;
+    let w = (card.width * sx) as f32;
+    let h = (card.height * sy) as f32;
+    let Some(rect) = tiny_skia::Rect::from_xywh(x, y, w.max(1.0), h.max(1.0)) else {
+        return;
+    };
+    let mut fill = tiny_skia::Paint::default();
+    if dark_paper {
+        fill.set_color_rgba8(44, 52, 64, 215);
+    } else {
+        fill.set_color_rgba8(244, 248, 245, 225);
+    }
+    pixmap.fill_rect(rect, &fill, tiny_skia::Transform::identity(), None);
+
+    // Subtle top accent bar signaling the pinned Xiao-Pi scaffold region underneath ink strokes.
+    let header_h = (if card.collapsed { h } else { 10.0 * sy as f32 }).clamp(2.0, h.max(2.0));
+    if let Some(bar) = tiny_skia::Rect::from_xywh(x, y, w.max(1.0), header_h) {
+        let mut bar_paint = tiny_skia::Paint::default();
+        if dark_paper {
+            bar_paint.set_color_rgba8(72, 134, 122, 150);
+        } else {
+            bar_paint.set_color_rgba8(44, 137, 118, 60);
+        }
+        pixmap.fill_rect(bar, &bar_paint, tiny_skia::Transform::identity(), None);
+    }
+
+    let mut stroke_paint = tiny_skia::Paint::default();
+    if dark_paper {
+        stroke_paint.set_color_rgba8(118, 178, 165, 190);
+    } else {
+        stroke_paint.set_color_rgba8(44, 137, 118, 160);
+    }
+    stroke_paint.anti_alias = true;
+    let mut path_builder = tiny_skia::PathBuilder::new();
+    path_builder.push_rect(rect);
+    if let Some(path) = path_builder.finish() {
+        let stroke = tiny_skia::Stroke {
+            width: 1.5,
+            ..Default::default()
+        };
+        pixmap.stroke_path(
+            &path,
+            &stroke_paint,
+            &stroke,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+    }
+}
+
 fn render_on_paper(
     outlines: &[Outline],
+    underlays: &[UnderlayCard],
     crop: &Rect,
     max_edge_px: u32,
     paper: (bool, bool),
@@ -246,6 +332,9 @@ fn render_on_paper(
     });
     let sx = f64::from(width) / crop.width;
     let sy = f64::from(height) / crop.height;
+    for card in underlays {
+        draw_underlay_card(&mut pixmap, card, crop, sx, sy, paper.0);
+    }
     let mut rendered = 0;
     for outline in outlines {
         if !outline_touches(outline, crop) {
@@ -363,12 +452,24 @@ pub fn render_png_within_on_paper(
     max_bytes: usize,
     paper: (bool, bool),
 ) -> Result<FittedPng, RasterError> {
+    render_png_within_on_paper_with_underlays(outlines, &[], crop, max_edge_px, max_bytes, paper)
+}
+
+/// Renders ink outlines over optional Batch 4B pinned study-reference underlay cards.
+pub fn render_png_within_on_paper_with_underlays(
+    outlines: &[Outline],
+    underlays: &[UnderlayCard],
+    crop: &Rect,
+    max_edge_px: u32,
+    max_bytes: usize,
+    paper: (bool, bool),
+) -> Result<FittedPng, RasterError> {
     let mut edge = max_edge_px;
-    let mut attempt = render_on_paper(outlines, crop, edge, paper)?;
+    let mut attempt = render_on_paper(outlines, underlays, crop, edge, paper)?;
     let mut steps = 0;
     while attempt.png.len() > max_bytes && steps < MAX_DOWNSCALE_STEPS && edge > MIN_EDGE_PX {
         edge = ((f64::from(edge) * DOWNSCALE_FACTOR).floor() as u32).max(MIN_EDGE_PX);
-        attempt = render_on_paper(outlines, crop, edge, paper)?;
+        attempt = render_on_paper(outlines, underlays, crop, edge, paper)?;
         steps += 1;
     }
     let last_bytes = attempt.png.len();
@@ -378,4 +479,77 @@ pub fn render_png_within_on_paper(
         returned_edge_px: edge,
         last_bytes,
     })
+}
+
+#[cfg(test)]
+mod underlay_tests {
+    use super::*;
+
+    #[test]
+    fn underlay_renders_beneath_ink_strokes() {
+        let crop = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 400.0,
+        };
+        let card = UnderlayCard {
+            x: 40.0,
+            y: 40.0,
+            width: 220.0,
+            height: 140.0,
+            collapsed: false,
+        };
+        let stroke = outline_stroke(&InkStrokeInput {
+            points: vec![[80.0, 110.0, 0.5], [180.0, 110.0, 0.5]],
+            color: [220, 20, 20],
+            opacity: 1.0,
+            options: StrokeOptions {
+                size: 14.0,
+                thinning: 0.4,
+                smoothing: 0.35,
+                streamline: 0.15,
+            },
+        });
+        let plain = render_png_within_on_paper_with_underlays(
+            std::slice::from_ref(&stroke),
+            &[],
+            &crop,
+            400,
+            1_000_000,
+            (false, false),
+        )
+        .unwrap()
+        .image
+        .unwrap();
+        let with_card = render_png_within_on_paper_with_underlays(
+            &[stroke],
+            &[card],
+            &crop,
+            400,
+            1_000_000,
+            (false, false),
+        )
+        .unwrap()
+        .image
+        .unwrap();
+        assert_ne!(plain.png, with_card.png);
+
+        let decoder = png::Decoder::new(std::io::Cursor::new(&with_card.png));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let px = |x: u32, y: u32| -> [u8; 3] {
+            let idx = ((y * info.width + x) * 3) as usize;
+            [buf[idx], buf[idx + 1], buf[idx + 2]]
+        };
+        // Outside card stays pure white.
+        assert_eq!(px(10, 10), [255, 255, 255]);
+        // Inside card (away from stroke) is tinted by the underlay.
+        let card_bg = px(60, 150);
+        assert_ne!(card_bg, [255, 255, 255]);
+        // Red ink stroke drawn over the card stays bright red on top.
+        let on_stroke = px(130, 110);
+        assert!(on_stroke[0] > 180 && on_stroke[1] < 80, "got {on_stroke:?}");
+    }
 }

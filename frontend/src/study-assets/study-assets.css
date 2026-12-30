@@ -403,12 +403,28 @@
   border-color: color-mix(in srgb, var(--ms-error, #c94c4c) 45%, var(--ms-border));
 }
 
-/* Ink workspace collapsible side drawer ("本稿参考") */
+/* Ink workspace collapsible side drawer ("本稿参考") — docks in right grid column */
+.ink-desktop-body.has-study-drawer {
+  grid-template-columns: 235px minmax(0, 1fr) min(320px, 34vw);
+}
+
+@media (max-width: 960px) {
+  .ink-desktop-body.has-study-drawer {
+    grid-template-columns: 165px minmax(0, 1fr) min(280px, 40vw);
+  }
+}
+
+.ink-desktop-body.is-list-collapsed.has-study-drawer,
+.ink-desktop-shell.is-focus-canvas .ink-desktop-body.has-study-drawer {
+  grid-template-columns: minmax(0, 1fr) min(320px, 36vw);
+}
+
 .ink-study-assets-drawer {
-  flex: 0 0 320px;
-  width: 320px;
-  max-width: 44vw;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--ms-border);
@@ -421,6 +437,7 @@
 }
 
 .ink-study-assets-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -434,6 +451,7 @@
 }
 
 .ink-study-assets-subbar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -452,6 +470,10 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.ink-study-assets-list > * {
+  flex-shrink: 0;
 }
 
 /* Shared compact card used in both Ink Drawer and Map Inspector */
@@ -495,6 +517,10 @@
   font-size: 12px;
   line-height: 1.45;
   color: var(--ms-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .study-asset-card-status {
@@ -760,4 +786,55 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Batch 4B: Pinned Canvas Reference Sticker Layer (below ink strokes, handles above) */
+.study-asset-card.is-draggable-to-canvas {
+  cursor: grab;
+}
+
+.study-asset-card.is-draggable-to-canvas.is-dragging {
+  opacity: 0.6;
+  cursor: grabbing;
+}
+
+.study-asset-pill-subtle.is-canvas-pinned {
+  color: var(--ms-accent);
+  background: color-mix(in srgb, var(--ms-accent) 14%, var(--ms-panel));
+  border: 1px solid color-mix(in srgb, var(--ms-accent) 35%, transparent);
+}
+
+.study-asset-canvas-pin-btn {
+  border-color: color-mix(in srgb, var(--ms-accent) 45%, var(--ms-control-border));
+  color: var(--ms-accent);
+}
+
+.study-asset-canvas-pin-btn.is-pinned {
+  background: color-mix(in srgb, var(--ms-accent) 12%, var(--ms-panel));
+}
+
+.ink-desktop-board.is-sticker-drop {
+  outline: 2px dashed var(--ms-accent);
+  outline-offset: -4px;
+}
+
+/* Desktop Ink distraction-free focus canvas mode */
+.ink-desktop-shell.is-focus-canvas .ink-desktop-actions,
+.ink-desktop-shell.is-focus-canvas #ink-session-panel,
+.ink-desktop-shell.is-focus-canvas .ink-session-panel,
+.ink-desktop-shell.is-focus-canvas #ink-link-bar,
+.ink-desktop-shell.is-focus-canvas .ink-desktop-footer {
+  display: none !important;
+}
+
+.ink-desktop-shell.is-focus-canvas .ink-desktop-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ink-desktop-shell.is-focus-canvas .ink-desktop-header {
+  padding: 6px 14px;
+}
+
+.ink-desktop-shell.is-focus-canvas .ink-state-row {
+  display: none;
 }

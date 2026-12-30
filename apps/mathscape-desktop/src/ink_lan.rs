@@ -299,6 +299,11 @@ enum Control {
         document_id: String,
         payload: Value,
     },
+    /// Batch 4B: pinned study-reference sticker cards for one document.
+    StudyCards {
+        document_id: String,
+        payload: Value,
+    },
     /// Slice 1b: `pi_turn_status` for the tablet writing this document.
     PiStatus {
         document_id: String,
@@ -711,6 +716,14 @@ enum ClientMessage {
     PiTurnStatus {
         request_id: String,
     },
+    /// Batch 4B: tablet moves, resizes, or collapses an already-pinned study sticker on the leased note.
+    UpdateStudyCard {
+        request_id: String,
+        link_id: String,
+        #[serde(default)]
+        page_id: Option<String>,
+        canvas_card: mathscape_store_sqlite::StudyAssetCanvasCard,
+    },
     Ping,
 }
 /// Remote rename outcome mapped to a wire reply.
@@ -939,6 +952,14 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState, paper_clipboard:
                 .insert("problem_card".into(), Value::Null);
         }
     }
+    // Batch 4B: pinned canvas reference stickers for this authorized note only.
+    let study_cards = store(&state.service)
+        .map(|db| crate::study_assets::pad_study_cards_for_document(&db, &lease.document_id))
+        .unwrap_or_default();
+    full.as_object_mut().unwrap().insert(
+        "study_cards".into(),
+        serde_json::to_value(study_cards).unwrap_or_else(|_| json!([])),
+    );
     if full.to_string().len() > INK_LAN_DOCUMENT_BYTES {
         send(
             socket,
@@ -979,6 +1000,10 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState, paper_clipboard:
                 }
                 if let Ok(Control::ProblemCard{document_id,payload})=&event {
                     // §10: only the tablet writing this note sees its card.
+                    if document_id==&lease.document_id && !send(socket, payload.clone()).await {break;}
+                    continue;
+                }
+                if let Ok(Control::StudyCards{document_id,payload})=&event {
                     if document_id==&lease.document_id && !send(socket, payload.clone()).await {break;}
                     continue;
                 }
@@ -1069,6 +1094,27 @@ async fn serve_socket(socket: &mut WebSocket, state: HttpState, paper_clipboard:
                             match receipt {
                                 Some(receipt) if receipt.document_id==lease.document_id=>Some(pi_status_payload(&receipt)),
                                 _=>Some(json!({"type":"pi_turn_status","request_id":request_id,"state":"unknown","seq":0})),
+                            }
+                        }
+                        ClientMessage::UpdateStudyCard{request_id,link_id,page_id,canvas_card}=>{
+                            let service=state.service.clone();
+                            let doc_id=lease.document_id.clone();
+                            let outcome=tokio::task::spawn_blocking(move||{
+                                let mut db=store(&service)?;
+                                let links=db.list_study_assets_for_host(mathscape_store_sqlite::StudyAssetHostKind::InkNote,&doc_id).map_err(|e|e.to_string())?;
+                                if !links.iter().any(|item|item.link.link_id==link_id){
+                                    return Err("study_asset_link_not_found".to_owned());
+                                }
+                                db.set_study_asset_canvas_card(&mathscape_store_sqlite::SetStudyAssetCanvasCardRequest{
+                                    link_id,
+                                    page_id,
+                                    canvas_card:Some(canvas_card),
+                                }).map_err(|e|e.to_string())?;
+                                Ok::<_,String>(crate::study_assets::pad_study_cards_for_document(&db,&doc_id))
+                            }).await;
+                            match outcome {
+                                Ok(Ok(cards))=>Some(json!({"type":"study_card_receipt","request_id":request_id,"cards":cards})),
+                                _=>Some(json!({"type":"study_card_rejected","request_id":request_id})),
                             }
                         }
                         ClientMessage::Ping=>Some(json!({"type":"pong"})),
@@ -1807,6 +1853,45 @@ impl DesktopService {
             document_id: document_id.into(),
             payload,
         });
+    }
+    /// Batch 4B: return pinned canvas study cards for `document_id` as wire JSON.
+    pub fn ink_study_cards(&self, document_id: &str) -> Value {
+        let cards = SqliteArtifactStore::open(&self.workspace_root().join("mathscape.sqlite3"))
+            .map(|db| crate::study_assets::pad_study_cards_for_document(&db, document_id))
+            .unwrap_or_default();
+        serde_json::to_value(cards).unwrap_or_else(|_| json!([]))
+    }
+    /// Batch 4B: push the current pinned canvas study cards to tablets connected to `document_id`.
+    pub fn ink_study_cards_changed(&self, document_id: &str) {
+        let cards = SqliteArtifactStore::open(&self.workspace_root().join("mathscape.sqlite3"))
+            .map(|db| crate::study_assets::pad_study_cards_for_document(&db, document_id))
+            .unwrap_or_default();
+        let payload = json!({
+            "type": "study_cards",
+            "document_id": document_id,
+            "cards": cards,
+        });
+        let _ = self.ink_lan.live.control.send(Control::StudyCards {
+            document_id: document_id.into(),
+            payload,
+        });
+    }
+    /// Batch 4B: refresh pinned study cards on every currently connected tablet document.
+    pub(crate) fn ink_study_cards_broadcast_all(&self) {
+        let doc_ids: Vec<String> = self
+            .ink_lan
+            .live
+            .slots
+            .lock()
+            .unwrap()
+            .values()
+            .map(|slot| slot.document_id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for doc_id in doc_ids {
+            self.ink_study_cards_changed(&doc_id);
+        }
     }
     /// Called after documents move to the trash: closes their tablet
     /// connections, drops live previews and ends a setup bound to them.

@@ -6,13 +6,14 @@ import { InkCanvas,type CanvasMetrics,type InkTool } from "./canvas";
 import { appendInk,encodeInk,inkId,inkMetadata,normalizeInkTitle,INK_TITLE_MAX,parseInkDocument,projectInk,type InkDocument,type InkStroke,type InkBrush,type CaptureSegment,type InkPage,type InkProjection } from "./model";
 import { formatPadDraftLabel,reconcilePadDrafts,type PadDraftSummary } from "./pad-drafts";
 import { InkPadStore,hasHistoryConflict,type PadBinding,type PadDraft } from "./pad-store";
-import { InkPadStandbyTransport,InkPadTransport,PadTransportError,TRASHED_REASON,type PadContext,type PadNote,type PadProblemCard,type PadSwitchOffer,type StandbyCredentials } from "./pad-transport";
+import { InkPadStandbyTransport,InkPadTransport,PadTransportError,TRASHED_REASON,type PadContext,type PadNote,type PadProblemCard,type PadStudyCard,type PadSwitchOffer,type StandbyCredentials } from "./pad-transport";
 /** Keep role labels here so the pad bundle does not pull Tauri IPC via links.ts. */
 const PAD_ROLE_LABELS:Record<string,string>={attempt:"尝试",alt_proof:"另证",check:"验算",study:"学习笔记",question:"疑问",reference:"参考"};
 function padRoleLabel(role:string):string{return PAD_ROLE_LABELS[role]??role;}
 import type { InkOutboxItem } from "./outbox";
 import { isDeleteKey,isTypingTarget } from "./keys";
-import { createInkPalette,INK_DEFAULT_COLOR,PAD_COLOR_KEY,type InkPalette } from "./palette";
+import { createInkPalette,INK_DEFAULT_COLOR,PAD_COLOR_KEY,presets,type InkPalette } from "./palette";
+import { drawStudyStickersOnCanvas,StudyStickerLayer,type CanvasStudySticker } from "./study-stickers";
 import { problemCardMarkdown } from "./problem-card";
 import { LOCALE_CHANGED,t } from "../i18n/core";
 import { buildInkClip,InkClipTrayStore,PAD_CLIPS_KEY,piTurnPayload,piTurnStateMessage,postureLabel,type InkClip,type PiSubmissionDraft,type PiTurnStatus } from "./clips";
@@ -84,10 +85,19 @@ class InkPad {
   private navigationRevision=0;
   private note:PadNote|undefined;
   private problemCard:PadProblemCard|null|undefined;
+  private studyCards:PadStudyCard[]=[];
+  private stickerLayer:StudyStickerLayer|undefined;
+  private stickersHidden=false;
+  private focusMode=false;
+  private focusPillCollapsed=false;
+  private focusPopoverOpen=false;
+  private focusProblemPeek=false;
+  private enteredNativeFullscreen=false;
   private renaming:Promise<void>|undefined;
+  private static readonly FOCUS_MODE_KEY="mathscape:ink-pad-focus-mode";
 
   async start():Promise<void> {
-    root.innerHTML=`<main class="lab-pad"><header class="pad-header"><div class="pad-title"><span class="lab-mark">M</span><strong id="pad-title">Mathscape InkPad</strong><button id="pad-rename" type="button" class="pad-rename-button" title="修改手稿标题">改名</button><span class="lab-badge">P3</span></div><span id="pad-connection" role="status">正在准备本机存储…</span></header>
+    root.innerHTML=`<main class="lab-pad"><header class="pad-header"><div class="pad-title"><span class="lab-mark">M</span><strong id="pad-title">Mathscape InkPad</strong><button id="pad-rename" type="button" class="pad-rename-button" title="修改手稿标题">改名</button><span class="lab-badge">P3</span></div><div class="pad-header-right"><button id="pad-focus-enter" type="button" class="pad-focus-enter-btn" title="${t("ink.pad.focusEnterTitle")}">${t("ink.pad.focusEnter")}</button><span id="pad-connection" role="status">正在准备本机存储…</span></div></header>
       <form id="pad-rename-form" class="pad-rename" hidden><input id="pad-rename-input" maxlength="${INK_TITLE_MAX}" aria-label="手稿标题" placeholder="留空恢复自动标题" autocomplete="off"><button id="pad-rename-save" type="submit">保存标题</button><button id="pad-rename-cancel" type="button">取消</button></form>
       <div id="pad-title-choice" class="pad-rename" role="group" aria-label="标题冲突" hidden><span id="pad-title-choice-text"></span><button id="pad-title-theirs" type="button"></button><button id="pad-title-mine" type="button"></button></div>
       <nav class="ink-toolbar" aria-label="书写工具"><div class="ink-tool-group"><button id="pad-pen" class="is-active">笔</button><button id="pad-select">套索选择</button><button id="pad-erase">整笔擦除</button><button id="pad-partial_erase">局部擦除</button><button id="pad-undo">撤销</button><button id="pad-redo">重做</button></div>
@@ -100,14 +110,52 @@ class InkPad {
         <p id="pad-problem-card-truncated" class="pad-problem-card-truncated" hidden>正文已截断</p>
         <button id="pad-problem-card-retry" class="pad-problem-card-retry" type="button" hidden>重新读取原文</button>
       </details>
-      <section id="pad-board" class="ink-board" aria-label="平板画板"></section>
+      <section id="pad-board" class="ink-board" aria-label="平板画板">
+        <div id="pad-focus-dock" class="pad-focus-dock" hidden>
+          <div id="pad-focus-pill" class="pad-focus-pill" role="toolbar" aria-label="${t("ink.pad.focusBarAria")}">
+            <span id="pad-focus-dot" class="pad-focus-dot" data-state="offline" aria-hidden="true"></span>
+            <button id="pad-focus-pen" type="button" class="pad-focus-tool is-active" title="${t("ink.pad.toolPen")}">${t("ink.pad.toolPen")}</button>
+            <button id="pad-focus-partial_erase" type="button" class="pad-focus-tool" title="${t("ink.pad.toolPartialErase")}">${t("ink.pad.toolEraseShort")}</button>
+            <button id="pad-focus-select" type="button" class="pad-focus-tool" title="${t("ink.pad.toolSelect")}">${t("ink.pad.toolSelectShort")}</button>
+            <span class="pad-focus-sep" aria-hidden="true"></span>
+            <span id="pad-focus-swatches" class="pad-focus-swatches" role="group" aria-label="${t("ink.pad.focusColors")}"></span>
+            <span class="pad-focus-sep" aria-hidden="true"></span>
+            <button id="pad-focus-undo" type="button" class="pad-focus-tool" title="${t("ink.pad.toolUndo")}" aria-label="${t("ink.pad.toolUndo")}">↶</button>
+            <button id="pad-focus-redo" type="button" class="pad-focus-tool" title="${t("ink.pad.toolRedo")}" aria-label="${t("ink.pad.toolRedo")}">↷</button>
+            <button id="pad-focus-more" type="button" class="pad-focus-tool" aria-expanded="false" aria-controls="pad-focus-popover" title="${t("ink.pad.focusMore")}">⋯</button>
+            <button id="pad-focus-collapse" type="button" class="pad-focus-tool" title="${t("ink.pad.focusCollapseBar")}" aria-label="${t("ink.pad.focusCollapseBar")}">‹</button>
+            <button id="pad-focus-exit" type="button" class="pad-focus-exit" title="${t("ink.pad.focusExitTitle")}">${t("ink.pad.focusExit")}</button>
+          </div>
+          <button id="pad-focus-expand" type="button" class="pad-focus-mini-pill" hidden title="${t("ink.pad.focusExpandBar")}">${t("ink.pad.focusToolsShort")} ›</button>
+          <div id="pad-focus-popover" class="pad-focus-popover" hidden>
+            <div class="pad-focus-pop-row">
+              <label class="pad-focus-pop-label"><span>${t("ink.pad.focusWidth")}</span><input id="pad-focus-width" type="range" min="1" max="16" step="0.5" value="4"></label>
+            </div>
+            <div class="pad-focus-pop-row">
+              <button id="pad-focus-erase" type="button" class="pad-focus-pop-btn">${t("ink.pad.toolWholeErase")}</button>
+              <label class="pad-focus-pop-check"><input id="pad-focus-finger" type="checkbox"><span>${t("ink.pad.focusFinger")}</span></label>
+            </div>
+            <div class="pad-focus-pop-row">
+              <select id="pad-focus-page" class="pad-focus-pop-select" aria-label="${t("ink.pad.focusPage")}"></select>
+              <button id="pad-focus-add-page" type="button" class="pad-focus-pop-btn">${t("ink.pad.focusAddPage")}</button>
+              <button id="pad-focus-fit" type="button" class="pad-focus-pop-btn">${t("ink.pad.focusFit")}</button>
+              <button id="pad-focus-paper" type="button" class="pad-focus-pop-btn">${t("ink.pad.focusPaper")}</button>
+            </div>
+            <div class="pad-focus-pop-row">
+              <button id="pad-focus-stickers" type="button" class="pad-focus-pop-btn" hidden>${t("studyAssets.sticker.hideAll")}</button>
+              <button id="pad-focus-problem" type="button" class="pad-focus-pop-btn" hidden>${t("ink.pad.focusProblemCard")}</button>
+            </div>
+            <p id="pad-focus-status" class="pad-focus-pop-status"></p>
+          </div>
+        </div>
+      </section>
       <footer class="pad-footer"><div class="pad-save-state"><span id="pad-local-status">尚未打开手稿</span><span id="pad-desktop-status">尚未连接电脑</span></div><div class="ink-file-actions"><button id="pad-sync">立即同步</button><button id="pad-snapshot">保存快照</button><button id="pad-export">导出恢复草稿</button><button id="pad-png">导出 PNG</button><button id="pad-retry">重试连接</button><select id="pad-drafts" aria-label="最近手稿"></select><button id="pad-clean-stale" type="button" class="pad-clean-stale" hidden title="仅清理已完全同步且失去写入权的旧缓存，绝不删除任何未同步笔迹">清理旧缓存</button></div><p id="pad-status" class="lab-status" role="status">请使用 Mathscape 中展示的二维码配对。</p><details class="ink-diagnostics"><summary>输入与恢复诊断</summary><div id="pad-diagnostics"></div></details></footer></main>`;
     // N3.0: shared presets + custom colour; the tablet remembers its own choice.
-    this.palette=createInkPalette({storageKey:PAD_COLOR_KEY,idPrefix:"pad",onPaper:()=>this.openPaper()});element("#pad-palette-host").replaceWith(this.palette.element);
+    this.palette=createInkPalette({storageKey:PAD_COLOR_KEY,idPrefix:"pad",onPaper:()=>this.openPaper(),onChange:()=>this.syncFocusSwatches()});element("#pad-palette-host").replaceWith(this.palette.element);
     element("#pad-redo").after(this.clipboard.button);
     this.recovery = new PadRecoveryPanel(element(".pad-footer"));
     this.initPiWidgets();
-    this.events();this.controls();this.initProblemCard();
+    this.events();this.initFocusMode();this.controls();this.initProblemCard();
     let pairing = false;
     try{
       this.database=await InkPadStore.open(false);
@@ -185,6 +233,7 @@ class InkPad {
     if(this.gestureActive)return;
     const delayed = this.disconnectedAt !== undefined && Date.now() - this.disconnectedAt >= 5000;
     const code = this.startupIssue ?? (this.fenced ? this.fenceCode : delayed ? "unreachable" : undefined);
+    if (code && code !== "unreachable" && this.focusMode) this.setFocusMode(false, false);
     this.recovery.render(code ? {
       code, document: !!this.document, pending: this.pending, buffered: this.buffered.size,
       standby: this.standbyReady, host: location.host,
@@ -205,8 +254,8 @@ class InkPad {
     });
     window.addEventListener("keydown",event=>{if(document.querySelector("dialog[open]")||!isDeleteKey(event)||isTypingTarget(event.target)||!this.document||this.fenced||this.tool!=="select"||!this.board?.selectionCount())return;event.preventDefault();this.board.deleteSelection();this.summary();});
     for(const kind of ["undo","redo"] as const)element<HTMLButtonElement>("#pad-"+kind).onclick=()=>{if(!this.document||this.fenced)return;this.board?.resetTransientInteraction();const target=projectInk(this.document)[kind].at(-1);if(target)this.commit({kind,target_command_id:target});};
-    element<HTMLButtonElement>("#pad-add-page").onclick=()=>{if(!this.document||this.fenced)return;this.board?.resetTransientInteraction();const page:InkPage={id:inkId(),width:1200,height:1600};this.document.pages.push(page);this.commit({kind:"page_add",page});this.page=page.id;this.pages();this.board?.setSelection([]);this.board?.fit();};
-    element<HTMLSelectElement>("#pad-page").onchange=()=>{this.board?.resetTransientInteraction();this.page=element<HTMLSelectElement>("#pad-page").value;this.board?.setSelection([]);this.board?.fit();this.summary();};
+    element<HTMLButtonElement>("#pad-add-page").onclick=()=>{if(!this.document||this.fenced)return;this.board?.resetTransientInteraction();const page:InkPage={id:inkId(),width:1200,height:1600};this.document.pages.push(page);this.commit({kind:"page_add",page});this.page=page.id;this.pages();this.board?.setSelection([]);this.board?.fit();this.stickerLayer?.syncViewport();this.syncFocusToolbar();};
+    element<HTMLSelectElement>("#pad-page").onchange=()=>{this.board?.resetTransientInteraction();this.page=element<HTMLSelectElement>("#pad-page").value;element<HTMLSelectElement>("#pad-focus-page").value=this.page;this.board?.setSelection([]);this.board?.fit();this.stickerLayer?.syncViewport();this.summary();};
     element<HTMLButtonElement>("#pad-fit").onclick=()=>this.board?.fit();element<HTMLButtonElement>("#pad-zoom-in").onclick=()=>this.board?.zoom(1.3);element<HTMLButtonElement>("#pad-zoom-out").onclick=()=>this.board?.zoom(1/1.3);
     element<HTMLButtonElement>("#pad-sync").onclick=()=>{this.board?.finish();void this.retryBuffered().then(()=>{if(this.storageBlocked()&&!this.buffered.size)this.connect();else void this.flush();});};
     element<HTMLButtonElement>("#pad-retry").onclick=async()=>{
@@ -287,6 +336,7 @@ class InkPad {
     for(const value of ["pen","erase","partial_erase"])element("#pad-"+value).classList.toggle("is-active",value===tool);
     this.board?.refresh();
     this.lassoMenu?.update();
+    this.syncFocusToolbar();
     this.summary();
   }
   private initPiWidgets():void {
@@ -420,10 +470,12 @@ class InkPad {
   private mount(document:InkDocument,pageId?:string):void {
     this.recovery.render(null);
     if (this.document?.document_id !== document.document_id) this.selectionTools.stopCollecting();
+    this.stickerLayer?.dispose();this.stickerLayer=undefined;
     this.board?.dispose();this.gestureActive=false;this.lassoMenu?.hide();this.piDock?.setReceiving(false);this.document=document;this.page=document.pages.some(page=>page.id===pageId)?pageId!:document.pages[0].id;this.segment=undefined;
     if (this.binding) this.clipStore.bind(document, this.binding.key, () => void this.syncClips(), () => !!this.piDock?.composing());
     this.clipboard.bind(location.origin);
-    this.board=new InkCanvas(element("#pad-board"),{document:()=>this.document!,page:()=>this.document!.pages.find(page=>page.id===this.page)!,segmentId:()=>this.segmentId(),brush:()=>this.brush(),tool:()=>this.tool,fingerWriting:()=>element<HTMLInputElement>("#pad-finger").checked,readOnly:this.fenced,refitOnResize:true,
+    const boardHost = element("#pad-board");
+    this.board=new InkCanvas(boardHost,{document:()=>this.document!,page:()=>this.document!.pages.find(page=>page.id===this.page)!,segmentId:()=>this.segmentId(),brush:()=>this.brush(),tool:()=>this.tool,fingerWriting:()=>element<HTMLInputElement>("#pad-finger").checked,readOnly:this.fenced,refitOnResize:true,
       fitButton: element("#pad-fit"),
       onCollect: () => this.selectionTools.collecting && this.stageSelectionToPi(),
       clipboard: this.clipboard,
@@ -434,11 +486,48 @@ class InkPad {
       },
       selectionShape: () => this.selectionTools.shape,
       onBandStart: active => this.selectionTools.markStart(active),
-      onStroke:stroke=>this.commit({kind:"stroke",stroke}),onErase:stroke_ids=>this.commit({kind:"erase",stroke_ids}),onPartialErase:(source_stroke_id,fragments)=>this.commit(fragments.length?{kind:"partial_erase",source_stroke_id,fragments}:{kind:"erase",stroke_ids:[source_stroke_id]}),onTransform:(stroke_ids,matrix)=>this.commit({kind:"transform",stroke_ids,matrix}),onSelection:()=>{this.lassoMenu?.update();this.summary();},onViewportChange:()=>this.lassoMenu?.update(),onGestureChange:active=>{this.gestureActive=active;if(active)this.lassoMenu?.hide();else this.lassoMenu?.update();},onSelectionDragMove:(clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(hit);return hit;},onSelectionDragDrop:(_ids,clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(false);if(!hit)return false;this.stageSelectionToPi();return true;},onSelectionDragCancel:()=>{this.piDock?.setReceiving(false);},onMetrics:metrics=>{this.metrics=metrics;if(performance.now()-this.lastMetricsSummary>=100){this.lastMetricsSummary=performance.now();this.summary();}},onMessage:message=>this.message(message),onPreview:stroke=>this.transport?.preview(stroke)});
-    element("#pad-title").textContent=document.title;this.pages();this.controls();this.piDock?.render();this.board.refresh();this.lassoMenu?.update();
+      drawUnderlay: (ctx, box, paper) => {
+        const stickers = this.stickerLayer?.visibleStickersForPage(this.page) ?? [];
+        if (stickers.length) {
+          drawStudyStickersOnCanvas(ctx, stickers, box, paper, (linkId) =>
+            this.stickerLayer?.measuredWorldHeight(linkId) ?? null,
+          );
+        }
+      },
+      onStroke:stroke=>this.commit({kind:"stroke",stroke}),onErase:stroke_ids=>this.commit({kind:"erase",stroke_ids}),onPartialErase:(source_stroke_id,fragments)=>this.commit(fragments.length?{kind:"partial_erase",source_stroke_id,fragments}:{kind:"erase",stroke_ids:[source_stroke_id]}),onTransform:(stroke_ids,matrix)=>this.commit({kind:"transform",stroke_ids,matrix}),onSelection:()=>{this.lassoMenu?.update();this.summary();},onViewportChange:()=>{this.lassoMenu?.update();this.stickerLayer?.syncViewport();},onGestureChange:active=>{this.gestureActive=active;this.stickerLayer?.setGestureActive(active);if(active){this.lassoMenu?.hide();this.setFocusPopoverOpen(false);}else this.lassoMenu?.update();},onSelectionDragMove:(clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(hit);return hit;},onSelectionDragDrop:(_ids,clientX,clientY)=>{const hit=this.piDock?.hitTestDropZone(clientX,clientY)??false;this.piDock?.setReceiving(false);if(!hit)return false;this.stageSelectionToPi();return true;},onSelectionDragCancel:()=>{this.piDock?.setReceiving(false);},onMetrics:metrics=>{this.metrics=metrics;if(performance.now()-this.lastMetricsSummary>=100){this.lastMetricsSummary=performance.now();this.summary();}},onMessage:message=>this.message(message),onPreview:stroke=>this.transport?.preview(stroke)});
+    this.stickerLayer = new StudyStickerLayer({
+      host: boardHost,
+      viewport: () => this.board?.viewport() ?? { scale: 1, offsetX: 0, offsetY: 0, width: 0, height: 0 },
+      pageId: () => this.page,
+      isDarkPaper: () => !!this.document && paperOf(this.document).dark,
+      readOnly: () => this.fenced || !this.transport?.isReady(),
+      canUnpin: false,
+      canJumpDialogue: false,
+      canReplayVisual: false,
+      onUpdatePlacement: (linkId, cardPageId, card) => {
+        this.studyCards = this.studyCards.map((entry) =>
+          entry.link_id === linkId ? { ...entry, page_id: cardPageId, canvas_card: card } : entry,
+        );
+        this.stickerLayer?.setStickers(this.toCanvasStickers());
+        this.stickerLayer?.syncViewport();
+        void this.transport
+          ?.updateStudyCard(inkId(), linkId, cardPageId, card)
+          .then((cards) => {
+            if (cards && this.binding) this.applyStudyCards(cards, this.binding.lease.document_id);
+          })
+          .catch(() => { /* Keep optimistic tablet placement until reconnect. */ });
+      },
+      onToast: (msg) => this.message(msg),
+    });
+    this.stickerLayer.setHidden(this.stickersHidden);
+    this.stickerLayer.setStickers(this.toCanvasStickers());
+    element("#pad-title").textContent=document.title;this.pages();this.controls();this.piDock?.render();this.board.refresh();this.stickerLayer.syncViewport();this.lassoMenu?.update();this.syncFocusToolbar();
   }
   /** Tear down the canvas before clearing the document so callbacks cannot read `.pages` on undefined. */
   private clearSurface():void {
+    this.stickerLayer?.dispose();
+    this.stickerLayer=undefined;
+    this.studyCards=[];
     this.board?.finish();
     this.board?.dispose();
     this.board=undefined;
@@ -460,6 +549,7 @@ class InkPad {
     this.recovery.render(null);
     this.confirmed=0;
     this.pending=0;
+    if (this.focusMode) this.setFocusMode(false, false);
     element("#pad-title").textContent="Mathscape InkPad";
     this.controls();
   }
@@ -607,7 +697,8 @@ class InkPad {
     }, note => { if (current()) void this.applyNote(note); },
     offer => { if (current()) void this.handleSwitchOffer(offer); },
     (card, documentId) => { if (current()) this.applyProblemCard(card, documentId); },
-    status => { if (current()) this.applyPiStatus(status); });
+    status => { if (current()) this.applyPiStatus(status); },
+    (cards, documentId) => { if (current()) this.applyStudyCards(cards, documentId); });
     this.transport = transport;
     transport.connect();
   }
@@ -655,6 +746,9 @@ class InkPad {
     if(!current())return;
     // N3b: session_context may carry the primary-link card (or null / omitted).
     if("problem_card" in context)this.applyProblemCard(context.problem_card??null,binding.lease.document_id);
+    if("study_cards" in context && Array.isArray(context.study_cards)){
+      this.applyStudyCards(context.study_cards,binding.lease.document_id);
+    }
   }
   private async requestRename(raw:string):Promise<void> {
     const binding=this.binding,document=this.document;if(!binding||!document||!this.database||this.fenced)return;
@@ -851,7 +945,189 @@ class InkPad {
   private applyProblemCard(card:PadProblemCard|null,documentId:string):void {
     if(this.binding&&documentId&&documentId!==this.binding.lease.document_id)return;
     this.problemCard=card;
+    if (!card) this.setFocusProblemPeek(false);
     this.renderProblemCard();
+    this.syncFocusToolbar();
+  }
+  private toCanvasStickers():CanvasStudySticker[] {
+    return this.studyCards.map((item)=>({
+      linkId:item.link_id,
+      assetId:item.asset_id,
+      kind:item.kind,
+      title:item.title,
+      summary:item.summary,
+      authorAttribution:item.author_attribution,
+      markdownCopy:item.markdown_copy,
+      readerNote:item.reader_note,
+      pageId:item.page_id,
+      card:item.canvas_card,
+    }));
+  }
+  private applyStudyCards(cards:PadStudyCard[],documentId:string):void {
+    if(this.binding&&documentId&&documentId!==this.binding.lease.document_id)return;
+    this.studyCards=cards;
+    this.stickerLayer?.setStickers(this.toCanvasStickers());
+    this.stickerLayer?.syncViewport();
+    this.syncFocusToolbar();
+  }
+  private initFocusMode():void {
+    element<HTMLButtonElement>("#pad-focus-enter").onclick=()=>this.setFocusMode(true);
+    element<HTMLButtonElement>("#pad-focus-exit").onclick=()=>this.setFocusMode(false);
+    element<HTMLButtonElement>("#pad-focus-collapse").onclick=()=>{
+      this.focusPillCollapsed=true;
+      this.setFocusPopoverOpen(false);
+      this.syncFocusToolbar();
+    };
+    element<HTMLButtonElement>("#pad-focus-expand").onclick=()=>{
+      this.focusPillCollapsed=false;
+      this.syncFocusToolbar();
+    };
+    element<HTMLButtonElement>("#pad-focus-more").onclick=()=>{
+      this.setFocusPopoverOpen(!this.focusPopoverOpen);
+    };
+    element<HTMLButtonElement>("#pad-focus-pen").onclick=()=>this.setTool("pen");
+    element<HTMLButtonElement>("#pad-focus-partial_erase").onclick=()=>this.setTool("partial_erase");
+    element<HTMLButtonElement>("#pad-focus-select").onclick=()=>this.setTool("select");
+    element<HTMLButtonElement>("#pad-focus-erase").onclick=()=>{this.setTool("erase");this.setFocusPopoverOpen(false);};
+    element<HTMLButtonElement>("#pad-focus-undo").onclick=()=>element<HTMLButtonElement>("#pad-undo").click();
+    element<HTMLButtonElement>("#pad-focus-redo").onclick=()=>element<HTMLButtonElement>("#pad-redo").click();
+    const mainWidth=element<HTMLInputElement>("#pad-width");
+    const focusWidth=element<HTMLInputElement>("#pad-focus-width");
+    focusWidth.value=mainWidth.value;
+    mainWidth.addEventListener("input",()=>{focusWidth.value=mainWidth.value;});
+    focusWidth.addEventListener("input",()=>{mainWidth.value=focusWidth.value;});
+    const mainFinger=element<HTMLInputElement>("#pad-finger");
+    const focusFinger=element<HTMLInputElement>("#pad-focus-finger");
+    focusFinger.checked=mainFinger.checked;
+    mainFinger.addEventListener("change",()=>{focusFinger.checked=mainFinger.checked;});
+    focusFinger.addEventListener("change",()=>{mainFinger.checked=focusFinger.checked;});
+    element<HTMLSelectElement>("#pad-focus-page").onchange=()=>{
+      const value=element<HTMLSelectElement>("#pad-focus-page").value;
+      element<HTMLSelectElement>("#pad-page").value=value;
+      this.board?.resetTransientInteraction();
+      this.page=value;
+      this.board?.setSelection([]);
+      this.board?.fit();
+      this.stickerLayer?.syncViewport();
+      this.summary();
+    };
+    element<HTMLButtonElement>("#pad-focus-add-page").onclick=()=>{element<HTMLButtonElement>("#pad-add-page").click();this.setFocusPopoverOpen(false);};
+    element<HTMLButtonElement>("#pad-focus-fit").onclick=()=>{this.board?.fit();this.setFocusPopoverOpen(false);};
+    element<HTMLButtonElement>("#pad-focus-paper").onclick=()=>{this.setFocusPopoverOpen(false);this.openPaper();};
+    element<HTMLButtonElement>("#pad-focus-stickers").onclick=()=>{
+      this.stickersHidden=!this.stickersHidden;
+      this.stickerLayer?.setHidden(this.stickersHidden);
+      this.syncFocusToolbar();
+    };
+    element<HTMLButtonElement>("#pad-focus-problem").onclick=()=>{
+      this.setFocusProblemPeek(!this.focusProblemPeek);
+      this.setFocusPopoverOpen(false);
+    };
+    document.addEventListener("fullscreenchange",()=>{
+      if(this.enteredNativeFullscreen&&!document.fullscreenElement){
+        this.enteredNativeFullscreen=false;
+        if(this.focusMode)this.setFocusMode(false);
+      }
+    });
+    window.addEventListener("keydown",(event)=>{
+      if(event.key==="Escape"&&this.focusMode&&!isTypingTarget(event.target)&&!document.querySelector('[role="dialog"]:not([hidden]), dialog[open]')){
+        if(this.focusPopoverOpen){this.setFocusPopoverOpen(false);return;}
+        if(this.focusProblemPeek){this.setFocusProblemPeek(false);return;}
+        this.setFocusMode(false);
+      }
+    });
+    this.syncFocusSwatches();
+    this.syncFocusToolbar();
+  }
+  private setFocusMode(enabled:boolean,persist=true):void {
+    if(enabled&&(!this.document||this.fenced))return;
+    this.focusMode=enabled;
+    if(!enabled){
+      this.focusPillCollapsed=false;
+      this.setFocusPopoverOpen(false);
+      this.setFocusProblemPeek(false);
+    }
+    element(".lab-pad").classList.toggle("is-focus-mode",enabled);
+    element("#pad-focus-dock").hidden=!enabled;
+    if(persist){
+      try{localStorage.setItem(InkPad.FOCUS_MODE_KEY,enabled?"1":"0");}catch{/* optional */}
+    }
+    if(enabled){
+      const shell=document.documentElement;
+      if(!document.fullscreenElement&&typeof shell.requestFullscreen==="function"){
+        void shell.requestFullscreen().then(()=>{this.enteredNativeFullscreen=true;}).catch(()=>{this.enteredNativeFullscreen=false;});
+      }
+    }else if(this.enteredNativeFullscreen&&document.fullscreenElement&&typeof document.exitFullscreen==="function"){
+      this.enteredNativeFullscreen=false;
+      void document.exitFullscreen().catch(()=>{/* ignore */});
+    }
+    this.syncFocusSwatches();
+    this.syncFocusToolbar();
+    requestAnimationFrame(()=>{this.board?.fit();this.stickerLayer?.syncViewport();});
+  }
+  private setFocusPopoverOpen(open:boolean):void {
+    this.focusPopoverOpen=open&&this.focusMode&&!this.focusPillCollapsed;
+    element("#pad-focus-popover").hidden=!this.focusPopoverOpen;
+    element<HTMLButtonElement>("#pad-focus-more").setAttribute("aria-expanded",String(this.focusPopoverOpen));
+  }
+  private setFocusProblemPeek(open:boolean):void {
+    this.focusProblemPeek=open&&this.focusMode&&Boolean(this.problemCard);
+    element(".lab-pad").classList.toggle("is-focus-problem-peek",this.focusProblemPeek);
+    if(this.focusProblemPeek)element<HTMLDetailsElement>("#pad-problem-card").open=true;
+    element<HTMLButtonElement>("#pad-focus-problem").classList.toggle("is-active",this.focusProblemPeek);
+  }
+  private syncFocusSwatches():void {
+    const host=element("#pad-focus-swatches");
+    const dark=!!this.document&&paperOf(this.document).dark;
+    const current=this.palette?.value()??INK_DEFAULT_COLOR;
+    const quick=presets(dark).slice(0,4);
+    host.replaceChildren();
+    for(const item of quick){
+      const btn=document.createElement("button");
+      btn.type="button";
+      btn.className="pad-focus-swatch";
+      btn.style.setProperty("--swatch",item.color);
+      btn.dataset.color=item.color;
+      btn.title=item.name;
+      btn.setAttribute("aria-label",item.name);
+      btn.setAttribute("aria-pressed",String(item.color===current));
+      btn.disabled=!this.document||this.fenced;
+      btn.onclick=()=>{this.palette?.set(item.color);this.syncFocusSwatches();};
+      host.append(btn);
+    }
+  }
+  private syncFocusToolbar():void {
+    const dock=element("#pad-focus-dock");
+    const dark=!!this.document&&paperOf(this.document).dark;
+    dock.classList.toggle("is-dark-paper",dark);
+    dock.hidden=!this.focusMode;
+    element("#pad-focus-pill").hidden=this.focusPillCollapsed;
+    element("#pad-focus-expand").hidden=!this.focusPillCollapsed;
+    if(this.focusPillCollapsed)this.setFocusPopoverOpen(false);
+    element("#pad-focus-dot").dataset.state=this.state;
+    const disabled=!this.document||this.fenced;
+    element<HTMLButtonElement>("#pad-focus-enter").disabled=disabled;
+    for(const tool of ["pen","partial_erase","select","erase"] as const){
+      const btn=element<HTMLButtonElement>("#pad-focus-"+tool);
+      btn.classList.toggle("is-active",this.tool===tool);
+      btn.disabled=disabled;
+    }
+    element<HTMLButtonElement>("#pad-focus-undo").disabled=element<HTMLButtonElement>("#pad-undo").disabled;
+    element<HTMLButtonElement>("#pad-focus-redo").disabled=element<HTMLButtonElement>("#pad-redo").disabled;
+    element<HTMLButtonElement>("#pad-focus-add-page").disabled=disabled;
+    element<HTMLButtonElement>("#pad-focus-paper").disabled=disabled||!this.layoutEnabled;
+    element<HTMLSelectElement>("#pad-focus-page").disabled=!this.document;
+    const stickerBtn=element<HTMLButtonElement>("#pad-focus-stickers");
+    const stickerCount=this.studyCards.length;
+    stickerBtn.hidden=stickerCount===0;
+    stickerBtn.textContent=this.stickersHidden
+      ? t("studyAssets.sticker.showAll",{count:stickerCount})
+      : t("studyAssets.sticker.hideAll");
+    stickerBtn.classList.toggle("is-active",!this.stickersHidden&&stickerCount>0);
+    const problemBtn=element<HTMLButtonElement>("#pad-focus-problem");
+    problemBtn.hidden=!this.problemCard;
+    problemBtn.classList.toggle("is-active",this.focusProblemPeek);
+    element("#pad-focus-status").textContent=`${element("#pad-connection").textContent??""} · ${element("#pad-local-status").textContent??""}`;
   }
   private renderProblemCard():void {
     const host=element<HTMLDetailsElement>("#pad-problem-card");
@@ -1015,14 +1291,29 @@ class InkPad {
     await this.mountCached(draft);
     if(revision===this.navigationRevision)this.connect();
   }
-  private pages():void {const select=element<HTMLSelectElement>("#pad-page");select.replaceChildren();this.document?.pages.forEach((page,index)=>select.add(new Option(`第 ${index+1} 页`,page.id)));select.value=this.page;}
+  private pages():void {
+    const select=element<HTMLSelectElement>("#pad-page");
+    const focusSelect=element<HTMLSelectElement>("#pad-focus-page");
+    select.replaceChildren();
+    focusSelect.replaceChildren();
+    this.document?.pages.forEach((page,index)=>{
+      const label=t("studyAssets.dialog.inkPageOption",{index:index+1});
+      select.add(new Option(label,page.id));
+      focusSelect.add(new Option(label,page.id));
+    });
+    select.value=this.page;
+    focusSelect.value=this.page;
+  }
   private controls():void {
     element<HTMLButtonElement>("#pad-sync").disabled=!this.document||(this.fenced&&!this.storageBlocked());
     element<HTMLButtonElement>("#pad-retry").disabled=!this.binding||!!this.startupIssue;
-    const disabled=!this.document||this.fenced;element<HTMLButtonElement>("#pad-rename").disabled=disabled;if(disabled)element("#pad-rename-form").hidden=true;for(const name of ["pen","erase","partial_erase","undo","redo","add-page"])element<HTMLButtonElement>("#pad-"+name).disabled=disabled;for(const name of ["export","png"])element<HTMLButtonElement>("#pad-"+name).disabled=!this.document;element<HTMLButtonElement>("#pad-snapshot").disabled=!this.transport?.isReady()||this.fenced;}
+    const disabled=!this.document||this.fenced;element<HTMLButtonElement>("#pad-rename").disabled=disabled;if(disabled)element("#pad-rename-form").hidden=true;for(const name of ["pen","erase","partial_erase","undo","redo","add-page"])element<HTMLButtonElement>("#pad-"+name).disabled=disabled;for(const name of ["export","png"])element<HTMLButtonElement>("#pad-"+name).disabled=!this.document;element<HTMLButtonElement>("#pad-snapshot").disabled=!this.transport?.isReady()||this.fenced;
+    this.syncFocusSwatches();
+    this.syncFocusToolbar();
+  }
   private summary():void {
     this.showRecovery();
-    if(!this.document)return;
+    if(!this.document){this.syncFocusToolbar();return;}
     if(this.projection?.document!==this.document||this.projection.count!==this.document.operations.length)this.projection={document:this.document,count:this.document.operations.length,value:this.board?.projection() ?? projectInk(this.document)};
     this.clipboard.refresh();
     this.palette?.setPaper(paperOf(this.document), this.fenced || !this.layoutEnabled);
@@ -1031,6 +1322,8 @@ class InkPad {
     element("#pad-local-status").textContent=this.persisted?`本机已保存 · 待同步 ${this.pending} 个操作`:`本机尚有 ${this.buffered.size} 个操作未保存`;
     element("#pad-desktop-status").textContent=`电脑已保存至 head ${this.confirmed}`;
     element("#pad-diagnostics").textContent=`安全上下文：${window.isSecureContext} · IndexedDB 恢复队列：${!!this.database}\n${projection.visible.length} 笔 · ${projection.pointCount+this.metrics.activePoints} 点 · 本机 head ${this.document.operations.length}\n输入：${this.metrics.lastPointer} · 合并采样 ${this.metrics.coalescedSamples} · 前景绘制 ${this.metrics.frameMs.toFixed(2)} ms\n连接：${this.state} · 待命推送：${this.standbyReady?"已在线":"未连接"} · 写入 epoch ${this.binding?.lease.writer_epoch??"—"}`;
+    this.syncFocusSwatches();
+    this.syncFocusToolbar();
   }
   private message(text:string):void {element("#pad-status").textContent=text;}
 }
