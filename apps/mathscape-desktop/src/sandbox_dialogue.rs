@@ -5253,12 +5253,13 @@ mod tests {
                 )
                 .unwrap()
         };
+        let inside_root = Path::new(&root).join("sub").display().to_string();
         let outside_root = if cfg!(windows) {
             "C:/elsewhere"
         } else {
             "/elsewhere"
         };
-        agent_request("mathscape:curation/inside", &format!("{root}/sub"));
+        agent_request("mathscape:curation/inside", &inside_root);
         agent_request("mathscape:curation/outside", outside_root);
         let (sink, updates) = channel_sink();
         tauri::async_runtime::block_on(state.after_round_curation(

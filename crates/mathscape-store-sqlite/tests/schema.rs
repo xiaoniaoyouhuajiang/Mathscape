@@ -2679,7 +2679,7 @@ fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
             CurationOrigin::User,
             &NewCurationRequest {
                 inquiry_id: Some(inquiry.inquiry_id.clone()),
-                roots: vec!["/work/exp8_repo".into()],
+                roots: vec![exp8_repo.into()],
                 urls: vec![],
                 queries: vec![],
                 network: false,
@@ -2707,7 +2707,7 @@ fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
             "cur-g",
             &[NewCurationItem {
                 kind: CurationItemKind::File,
-                locator: "/work/exp8_repo/trajectory.md".into(),
+                locator: format!("{exp8_repo}/trajectory.md"),
                 media: CurationMedia::Markdown,
                 byte_size: Some(128),
                 reason: "稀疏秩一权重更新公式".into(),
