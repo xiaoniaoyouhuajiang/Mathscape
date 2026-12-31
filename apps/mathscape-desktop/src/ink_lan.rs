@@ -32,6 +32,10 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::{Semaphore, broadcast};
 
 include!(concat!(env!("OUT_DIR"), "/inkpad_assets.rs"));
+
+pub(crate) fn embedded_asset_count() -> usize {
+    INKPAD_ASSETS.len()
+}
 /// A setup link only exposes the public CA and guide; it never grants writing.
 const SETUP_SECONDS: i64 = 15 * 60;
 /// Setup hand-off pairings are reissued on demand, so they stay short-lived.

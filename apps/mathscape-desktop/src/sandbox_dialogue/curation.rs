@@ -152,11 +152,12 @@ fn enforce_policy(
 /// The executable directory of `rg` (Codex's minimal profile cannot read
 /// Homebrew), so the curation round can search with it.
 fn ripgrep_dir() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join("rg"))
-        .find(|candidate| candidate.is_file())
-        .and_then(|rg| std::fs::canonicalize(rg).ok())
+    let resolved = crate::runtime_env::resolve_program(Path::new("rg"));
+    if !resolved.is_file() {
+        return None;
+    }
+    std::fs::canonicalize(resolved)
+        .ok()
         .and_then(|rg| rg.parent().map(Path::to_path_buf))
 }
 
@@ -192,6 +193,9 @@ fn curation_harness(
         "MATHSCAPE_CURATION_REQUEST".to_owned(),
         request.request_id.clone(),
     ));
+    if let Some(path) = crate::runtime_env::enriched_path_string() {
+        harness.env.push(("PATH".to_owned(), path));
+    }
     harness
 }
 
@@ -949,65 +953,82 @@ mod tests {
         }
     }
 
+    fn abs(path: &str) -> String {
+        #[cfg(windows)]
+        {
+            format!("C:{path}")
+        }
+        #[cfg(not(windows))]
+        {
+            path.to_owned()
+        }
+    }
+
     #[test]
     fn grants_cover_subdirectories_of_the_same_question_and_network_only_when_granted() {
+        let work_attn = abs("/work/attn");
+        let work_attn_nb = abs("/work/attn/nb");
+        let work_attnx = abs("/work/attnx");
+        let work_attn_up = abs("/work/attn/../etc");
+        let papers = abs("/papers");
+        let papers_a = abs("/papers/a");
         let session = vec![SessionGrant {
-            root: "/work/attn".into(),
+            root: work_attn.clone(),
             network: false,
         }];
         let inquiry = vec![CurationGrant {
             grant_id: "g".into(),
             investigation_id: "sandbox:s".into(),
             inquiry_id: "q1".into(),
-            root: "/papers".into(),
+            root: papers,
             network: true,
             granted_at: "t".into(),
         }];
         let allowed = CurationNetworkPolicy::Allowed;
         assert!(covered_by_grants(
-            &request(&["/work/attn/nb"], false, None),
+            &request(&[&work_attn_nb], false, None),
             &session,
             &inquiry,
             allowed
         ));
         assert!(!covered_by_grants(
-            &request(&["/work/attnx"], false, None),
+            &request(&[&work_attnx], false, None),
             &session,
             &inquiry,
             allowed
         ));
         assert!(!covered_by_grants(
-            &request(&["/work/attn/../etc"], false, None),
+            &request(&[&work_attn_up], false, None),
             &session,
             &inquiry,
             allowed
         ));
         assert!(!covered_by_grants(
-            &request(&["/work/attn"], true, None),
+            &request(&[&work_attn], true, None),
             &session,
             &inquiry,
             allowed
         ));
         assert!(covered_by_grants(
-            &request(&["/papers/a"], true, Some("q1")),
+            &request(&[&papers_a], true, Some("q1")),
             &session,
             &inquiry,
             allowed
         ));
         assert!(!covered_by_grants(
-            &request(&["/papers/a"], false, Some("q2")),
+            &request(&[&papers_a], false, Some("q2")),
             &session,
             &inquiry,
             allowed
         ));
         assert!(!covered_by_grants(
-            &request(&["/papers/a"], true, Some("q1")),
+            &request(&[&papers_a], true, Some("q1")),
             &session,
             &inquiry,
             CurationNetworkPolicy::Off
         ));
         assert!(!covered_by_grants(
-            &request(&["/work/attn"], false, None),
+            &request(&[&work_attn], false, None),
             &[],
             &[],
             allowed

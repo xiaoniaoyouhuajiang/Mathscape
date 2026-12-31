@@ -64,6 +64,7 @@ import "./semantic/semantic.css";
 import { scaffoldMarkdownOutline } from "./semantic/api";
 import { StudyHudController } from "./semantic/study-hud";
 import { TutorialPlayer } from "./tutorial/player";
+import { DiagnosticsModal } from "./shell/diagnostics-modal";
 import "./tutorial/tutorial.css";
 import { InquiryMapLens } from "./inquiry/map-lens";
 
@@ -1314,6 +1315,7 @@ eventBus.on("review-map-scope", (detail) => {
 
 // 帮助菜单 → 只读教程「两本书讲的是不是同一个东西」（不写工作区）。
 const tutorial = new TutorialPlayer(document.body);
+const diagnosticsModal = new DiagnosticsModal(document.body);
 const setHelpMenu = (open: boolean) => {
   el.helpMenu.hidden = !open;
   el.helpButton.setAttribute("aria-expanded", String(open));
@@ -1332,6 +1334,10 @@ el.tutorialMenuItem.addEventListener("click", () => {
 el.tutorialEp2MenuItem.addEventListener("click", () => {
   setHelpMenu(false);
   void tutorial.open("ep2");
+});
+el.diagnosticsMenuItem.addEventListener("click", () => {
+  setHelpMenu(false);
+  void diagnosticsModal.open();
 });
 eventBus.on("open-tutorial", (payload) => void tutorial.open(payload?.episode ?? "ep1"));
 

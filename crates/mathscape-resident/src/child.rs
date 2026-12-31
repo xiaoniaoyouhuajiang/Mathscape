@@ -96,11 +96,119 @@ impl std::fmt::Debug for ResidentChild {
     }
 }
 
+/// Builds a [`Command`] for `program` + `args`. Resolves bare program names
+/// against `path_override` (and on Windows also against process `PATH` for
+/// `.exe`, `.cmd`, `.bat`) so GUI launches with an enriched `PATH` and npm
+/// shims such as `codex.cmd` or `opencode.cmd` launch cleanly.
+fn build_command(
+    program: &std::path::Path,
+    args: &[std::ffi::OsString],
+    path_override: Option<&std::ffi::OsStr>,
+) -> Command {
+    #[cfg(windows)]
+    {
+        let resolved = resolve_program(program, path_override);
+        let is_batch = resolved
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+        if is_batch {
+            let mut cmd = Command::new("cmd.exe");
+            cmd.args(["/D", "/S", "/C"]);
+            cmd.arg(&resolved);
+            cmd.args(args);
+            return cmd;
+        }
+        let mut cmd = Command::new(resolved);
+        cmd.args(args);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        let resolved = if let Some(path_var) = path_override {
+            resolve_program(program, Some(path_var))
+        } else {
+            program.to_path_buf()
+        };
+        let mut cmd = Command::new(resolved);
+        cmd.args(args);
+        cmd
+    }
+}
+
+fn resolve_program(
+    program: &std::path::Path,
+    path_override: Option<&std::ffi::OsStr>,
+) -> std::path::PathBuf {
+    if program.is_file() || program.components().count() > 1 {
+        return program.to_path_buf();
+    }
+    let inherited;
+    let path_var = match path_override {
+        Some(value) => value,
+        None => match std::env::var_os("PATH") {
+            Some(value) => {
+                inherited = value;
+                inherited.as_os_str()
+            }
+            None => return program.to_path_buf(),
+        },
+    };
+    #[cfg(windows)]
+    let exts: &[&str] = if program.extension().is_some() {
+        &[""]
+    } else {
+        &[".exe", ".cmd", ".bat"]
+    };
+    #[cfg(not(windows))]
+    let exts: &[&str] = &[""];
+    for dir in std::env::split_paths(path_var) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        for ext in exts {
+            let mut name = program.as_os_str().to_os_string();
+            name.push(ext);
+            let candidate = dir.join(name);
+            if is_executable_file(&candidate) {
+                return candidate;
+            }
+        }
+    }
+    program.to_path_buf()
+}
+
+fn is_executable_file(path: &std::path::Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .map(|meta| meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn env_path_override(env: &[(OsString, OsString)]) -> Option<&std::ffi::OsStr> {
+    env.iter()
+        .rev()
+        .find(|(key, _)| {
+            key.to_str()
+                .is_some_and(|name| name.eq_ignore_ascii_case("PATH"))
+        })
+        .map(|(_, value)| value.as_os_str())
+}
+
 impl ResidentChild {
     pub fn spawn(spec: &ProcessSpec) -> io::Result<Self> {
-        let mut command = Command::new(&spec.program);
+        let mut command = build_command(&spec.program, &spec.args, env_path_override(&spec.env));
         command
-            .args(&spec.args)
             .envs(spec.env.iter().map(|(key, value)| (key, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -112,6 +220,12 @@ impl ResidentChild {
         {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = command.spawn()?;
         let stdin = child.stdin.take();

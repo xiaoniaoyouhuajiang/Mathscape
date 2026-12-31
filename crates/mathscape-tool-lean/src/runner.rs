@@ -509,7 +509,12 @@ fn terminate_child(
 
 #[cfg(windows)]
 fn spawn_child(command: &mut Command) -> io::Result<Child> {
-    command.group().kill_on_drop(true).spawn()
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command
+        .group()
+        .creation_flags(CREATE_NO_WINDOW)
+        .kill_on_drop(true)
+        .spawn()
 }
 
 #[cfg(not(windows))]

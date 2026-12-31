@@ -16,7 +16,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -186,6 +186,7 @@ pub(crate) struct AppServerProbe<'a> {
     pub program: &'a Path,
     pub args: &'a [String],
     pub timeout: Duration,
+    pub path_override: Option<std::ffi::OsString>,
 }
 
 pub(crate) fn list_models(
@@ -402,12 +403,21 @@ fn list_models_via_app_server(
     probe: &AppServerProbe<'_>,
     home: Option<&Path>,
 ) -> Option<Vec<AgentModel>> {
-    let mut command = Command::new(probe.program);
+    let mut command = crate::capability::build_system_command(
+        probe.program,
+        probe.args,
+        probe.path_override.as_deref(),
+    );
     command
-        .args(probe.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     if let Some(home) = home {
         command.env("CODEX_HOME", home);
     }
@@ -761,6 +771,7 @@ mod tests {
                 program: &program,
                 args: &[],
                 timeout: Duration::from_secs(1),
+                path_override: None,
             }),
         )
         .unwrap();

@@ -372,7 +372,7 @@ pub struct InquiryMountedRoot {
 /// and never a broad OS/system root.
 pub fn clean_mounted_root(root: &str) -> Result<String, SqliteStoreError> {
     let cleaned = clean_root(root)?;
-    let lower = cleaned.to_ascii_lowercase();
+    let lower = cleaned.replace('\\', "/").to_ascii_lowercase();
     const FORBIDDEN_EXACT: &[&str] = &[
         "/system",
         "/usr",
@@ -390,6 +390,11 @@ pub fn clean_mounted_root(root: &str) -> Result<String, SqliteStoreError> {
         "/users",
         "/home",
         "/root",
+        "c:/windows",
+        "c:/program files",
+        "c:/program files (x86)",
+        "c:/programdata",
+        "c:/users",
     ];
     const FORBIDDEN_PREFIXES: &[&str] = &[
         "/system/",
@@ -401,6 +406,7 @@ pub fn clean_mounted_root(root: &str) -> Result<String, SqliteStoreError> {
         "/proc/",
         "/sys/",
         "/private/etc/",
+        "c:/windows/",
     ];
     if FORBIDDEN_EXACT.contains(&lower.as_str())
         || FORBIDDEN_PREFIXES
@@ -444,8 +450,12 @@ pub fn clean_root(root: &str) -> Result<String, SqliteStoreError> {
             "curation directory {root:?} must be an absolute path without '..'"
         )));
     }
-    let root = root.trim_end_matches('/');
-    if root.is_empty() {
+    let root = root.trim_end_matches(['/', '\\']);
+    if root.is_empty()
+        || !Path::new(root)
+            .components()
+            .any(|c| matches!(c, Component::Normal(_)))
+    {
         return Err(invariant("the file system root cannot be granted"));
     }
     Ok(root.to_owned())

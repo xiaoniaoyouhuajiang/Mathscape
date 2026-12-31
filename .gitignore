@@ -10,6 +10,8 @@
 .mathscape-dev/
 .test-runs/
 /apps/mathscape-desktop/gen/
+/apps/mathscape-desktop/binaries/
+/apps/mathscape-desktop/tauri.ci.json
 __pycache__/
 *.py[cod]
 

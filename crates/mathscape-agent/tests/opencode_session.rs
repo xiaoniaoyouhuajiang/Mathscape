@@ -1,6 +1,7 @@
 //! ACP subprocess round trips and resident-session contract tests; no model login.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -96,7 +97,12 @@ impl Env {
     }
 }
 fn prompt(executor: &OpenCodeExecutor, thread: &str) -> RoundId {
-    let image = std::env::temp_dir().join(format!("mathscape-acp-clip-{}.png", std::process::id()));
+    static NEXT_IMAGE: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT_IMAGE.fetch_add(1, Ordering::Relaxed);
+    let image = std::env::temp_dir().join(format!(
+        "mathscape-acp-clip-{}-{seq}.png",
+        std::process::id()
+    ));
     std::fs::write(&image, b"\x89PNG").unwrap();
     block_on(executor.prompt(
         "test-session",

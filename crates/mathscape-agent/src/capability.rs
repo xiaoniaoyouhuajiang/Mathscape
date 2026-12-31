@@ -115,24 +115,152 @@ pub trait CommandRunner: Send + Sync {
 #[derive(Clone, Debug)]
 pub struct SystemCommandRunner {
     pub timeout: Duration,
+    /// Optional `PATH` override used both for resolving bare executables and
+    /// for child process environments (supports GUI launches without mutating
+    /// process-global `PATH`).
+    pub path_override: Option<OsString>,
 }
 
 impl Default for SystemCommandRunner {
     fn default() -> Self {
         Self {
             timeout: Duration::from_secs(10),
+            path_override: None,
         }
+    }
+}
+
+impl SystemCommandRunner {
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    #[must_use]
+    pub fn with_path_override(mut self, path: Option<OsString>) -> Self {
+        self.path_override = path;
+        self
+    }
+}
+
+/// Builds a [`Command`] for probing or launching external CLIs.
+/// Resolves bare names against `path_override` (and on Windows also against
+/// `PATH` for `.exe`/`.cmd`/`.bat` shims) and propagates `path_override` as the
+/// child's `PATH` so shebang wrappers (`#!/usr/bin/env node`) work under GUI
+/// launches.
+pub(crate) fn build_system_command<S: AsRef<std::ffi::OsStr>>(
+    program: &Path,
+    args: &[S],
+    path_override: Option<&std::ffi::OsStr>,
+) -> Command {
+    #[cfg(windows)]
+    let mut cmd = {
+        let resolved = resolve_program_in_path(program, path_override);
+        let is_batch = resolved
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+        if is_batch {
+            let mut cmd = Command::new("cmd.exe");
+            cmd.args(["/D", "/S", "/C"]);
+            cmd.arg(&resolved);
+            cmd.args(args);
+            cmd
+        } else {
+            let mut cmd = Command::new(resolved);
+            cmd.args(args);
+            cmd
+        }
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let resolved = if let Some(path_var) = path_override {
+            resolve_program_in_path(program, Some(path_var))
+        } else {
+            program.to_path_buf()
+        };
+        let mut cmd = Command::new(resolved);
+        cmd.args(args);
+        cmd
+    };
+    if let Some(path_var) = path_override {
+        cmd.env("PATH", path_var);
+    }
+    cmd
+}
+
+fn resolve_program_in_path(program: &Path, path_override: Option<&std::ffi::OsStr>) -> PathBuf {
+    if program.is_file() || program.components().count() > 1 {
+        return program.to_path_buf();
+    }
+    let inherited;
+    let path_var = match path_override {
+        Some(value) => value,
+        None => match std::env::var_os("PATH") {
+            Some(value) => {
+                inherited = value;
+                inherited.as_os_str()
+            }
+            None => return program.to_path_buf(),
+        },
+    };
+    #[cfg(windows)]
+    let exts: &[&str] = if program.extension().is_some() {
+        &[""]
+    } else {
+        &[".exe", ".cmd", ".bat"]
+    };
+    #[cfg(not(windows))]
+    let exts: &[&str] = &[""];
+
+    for dir in std::env::split_paths(path_var) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        for ext in exts {
+            let mut name = program.as_os_str().to_os_string();
+            name.push(ext);
+            let candidate = dir.join(name);
+            if is_executable_file(&candidate) {
+                return candidate;
+            }
+        }
+    }
+    program.to_path_buf()
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .map(|meta| meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
     }
 }
 
 impl CommandRunner for SystemCommandRunner {
     fn run(&self, program: &Path, args: &[&str]) -> io::Result<CommandOutput> {
-        let mut child = Command::new(program)
-            .args(args)
+        let mut command = build_system_command(program, args, self.path_override.as_deref());
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command.spawn()?;
         let deadline = Instant::now() + self.timeout;
         loop {
             if child.try_wait()?.is_some() {
@@ -154,6 +282,11 @@ impl CommandRunner for SystemCommandRunner {
     }
 
     fn env_var(&self, key: &str) -> Option<OsString> {
+        if key.eq_ignore_ascii_case("PATH")
+            && let Some(path) = &self.path_override
+        {
+            return Some(path.clone());
+        }
         std::env::var_os(key)
     }
 
@@ -526,5 +659,44 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn system_runner_resolves_bare_program_from_path_override() {
+        let dir = std::env::temp_dir().join(format!(
+            "mathscape-path-override-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(windows)]
+        let script = {
+            let p = dir.join("mathscape-fake-probe.cmd");
+            std::fs::write(&p, "@echo off\r\necho fake-cli 1.2.3\r\n").unwrap();
+            p
+        };
+        #[cfg(not(windows))]
+        let script = {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join("mathscape-fake-probe");
+            std::fs::write(&p, "#!/bin/sh\necho fake-cli 1.2.3\n").unwrap();
+            let mut perms = std::fs::metadata(&p).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&p, perms).unwrap();
+            p
+        };
+        let path_override = std::env::join_paths([&dir]).unwrap();
+        let runner = SystemCommandRunner::default().with_path_override(Some(path_override.clone()));
+        assert_eq!(runner.env_var("PATH"), Some(path_override));
+        let output = runner
+            .run(Path::new("mathscape-fake-probe"), &["--version"])
+            .unwrap();
+        assert!(output.success);
+        assert!(output.stdout.contains("1.2.3"));
+        let _ = std::fs::remove_file(&script);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

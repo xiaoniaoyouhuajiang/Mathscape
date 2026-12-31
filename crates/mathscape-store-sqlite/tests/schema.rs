@@ -2152,18 +2152,34 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
             .create_curation_request(id, inv, CurationOrigin::Agent, input, "agent:codex", "t1")
             .map(|_| ())
     };
+    let abs = |path: &str| -> String {
+        if cfg!(windows) {
+            format!("C:{path}")
+        } else {
+            path.to_owned()
+        }
+    };
+    let work_attn = abs("/work/attn");
+    let work_attn_slash = abs("/work/attn/");
+    let work_attn_a = abs("/work/attn/a.py");
+    let work_attn_b = abs("/work/attn/b.py");
+    let work_attn_c = abs("/work/attn/c.py");
+    let work_attn_md = abs("/work/attn/a.md");
+    let fs_root = abs("/");
+    let dotdot = abs("/a/../etc");
+
     invariant(create(&mut store, "c-empty", &request(&[], &[], false)));
     invariant(create(
         &mut store,
         "c-rel",
         &request(&["notes"], &[], false),
     ));
-    invariant(create(&mut store, "c-root", &request(&["/"], &[], false)));
     invariant(create(
         &mut store,
-        "c-up",
-        &request(&["/a/../etc"], &[], false),
+        "c-root",
+        &request(&[&fs_root], &[], false),
     ));
+    invariant(create(&mut store, "c-up", &request(&[&dotdot], &[], false)));
     invariant(create(
         &mut store,
         "c-net",
@@ -2177,16 +2193,16 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
     create(
         &mut store,
         "c-1",
-        &request(&["/work/attn/", "/work/attn"], &[], false),
+        &request(&[&work_attn_slash, &work_attn], &[], false),
     )
     .unwrap();
     let pending = store.get_curation_request("c-1").unwrap().unwrap();
     assert_eq!(pending.state, CurationState::Pending);
-    assert_eq!(pending.roots, vec!["/work/attn".to_owned()]);
+    assert_eq!(pending.roots, vec![work_attn.clone()]);
 
     // Items only while running, inside the request's limits.
     invariant(store.replace_curation_items("c-1", &[], "t2").map(|_| ()));
-    let mut widened = request(&["/work/attn"], &["https://example.org/post"], true);
+    let mut widened = request(&[&work_attn], &["https://example.org/post"], true);
     widened.reason = "x".into();
     let approved = store
         .approve_curation_request("c-1", Some(&widened), 2, 1024, "t2")
@@ -2226,8 +2242,8 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
             .replace_curation_items(
                 "c-1",
                 &[
-                    item("/work/attn/a.py", CurationItemKind::File),
-                    item("/work/attn/b.py", CurationItemKind::File),
+                    item(&work_attn_a, CurationItemKind::File),
+                    item(&work_attn_b, CurationItemKind::File),
                     item("https://example.org/post", CurationItemKind::Url),
                 ],
                 "t4",
@@ -2238,7 +2254,7 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
         .replace_curation_items(
             "c-1",
             &[
-                item("/work/attn/a.py", CurationItemKind::File),
+                item(&work_attn_a, CurationItemKind::File),
                 item("https://example.org/post", CurationItemKind::Url),
             ],
             "t4",
@@ -2260,11 +2276,7 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
     invariant(store.set_curation_item_shelved(&items[0].item_id, &shelved, "t5"));
     // A new list keeps shelved items and replaces the proposed ones.
     let items = store
-        .replace_curation_items(
-            "c-1",
-            &[item("/work/attn/c.py", CurationItemKind::File)],
-            "t6",
-        )
+        .replace_curation_items("c-1", &[item(&work_attn_c, CurationItemKind::File)], "t6")
         .unwrap();
     assert_eq!(
         items
@@ -2272,8 +2284,8 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
             .map(|i| (i.locator.as_str(), i.state))
             .collect::<Vec<_>>(),
         vec![
-            ("/work/attn/a.py", CurationItemState::Shelved),
-            ("/work/attn/c.py", CurationItemState::Proposed),
+            (work_attn_a.as_str(), CurationItemState::Shelved),
+            (work_attn_c.as_str(), CurationItemState::Proposed),
         ]
     );
     // Registering is explicit and once; removing takes it off the shelf.
@@ -2347,14 +2359,14 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
             grant_id: "g-1".into(),
             investigation_id: inv.into(),
             inquiry_id: "mathscape:inquiry/attn".into(),
-            root: "/work/attn/".into(),
+            root: work_attn_slash.clone(),
             network: false,
             granted_at: "t9".into(),
         })
         .unwrap();
     let grants = store.list_curation_grants(inv).unwrap();
     assert_eq!(grants.len(), 1);
-    assert_eq!(grants[0].root, "/work/attn");
+    assert_eq!(grants[0].root, work_attn);
     store
         .update_inquiry(
             &InquiryUpdate {
@@ -2382,7 +2394,7 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
 
     // Schema 33: structured dossier + index_shelf_path round-trip and inquiry queries.
     use mathscape_store_sqlite::{CurationDossier, DossierFollowUp, DossierSection};
-    let req2 = request(&["/work/attn"], &[], false);
+    let req2 = request(&[&work_attn], &[], false);
     store
         .create_curation_request("c-dossier", inv, CurationOrigin::User, &req2, "u", "t11")
         .unwrap();
@@ -2418,7 +2430,7 @@ fn curation_migrates_from_v30_and_keeps_rounds_inside_the_approved_scope() {
             "c-dossier",
             &[NewCurationItem {
                 kind: CurationItemKind::File,
-                locator: "/work/attn/a.md".into(),
+                locator: work_attn_md,
                 media: CurationMedia::Markdown,
                 byte_size: Some(42),
                 reason: "核心推导".into(),
@@ -2518,21 +2530,27 @@ fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
     );
 
     // Mount, dedup, detach, and re-activate an identical root path.
+    let exp8_repo = if cfg!(windows) {
+        "C:/work/exp8_repo"
+    } else {
+        "/work/exp8_repo"
+    };
+    let exp8_repo_slash = format!("{exp8_repo}/");
     let mounted = store
         .mount_inquiry_root(
             "m-1",
             &inquiry.inquiry_id,
-            "/work/exp8_repo/",
+            &exp8_repo_slash,
             Some("exp8 仓库"),
             "t1",
         )
         .unwrap();
-    assert_eq!(mounted.root_path, "/work/exp8_repo");
+    assert_eq!(mounted.root_path, exp8_repo);
     assert_eq!(mounted.label.as_deref(), Some("exp8 仓库"));
     assert_eq!(mounted.status, MountedRootStatus::Active);
 
     let dedup = store
-        .mount_inquiry_root("m-dup", &inquiry.inquiry_id, "/work/exp8_repo", None, "t2")
+        .mount_inquiry_root("m-dup", &inquiry.inquiry_id, exp8_repo, None, "t2")
         .unwrap();
     assert_eq!(dedup.mount_id, "m-1");
     assert_eq!(dedup.label.as_deref(), Some("exp8 仓库"));
@@ -2558,7 +2576,7 @@ fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
         .mount_inquiry_root(
             "m-2",
             &inquiry.inquiry_id,
-            "/work/exp8_repo",
+            exp8_repo,
             Some("exp8 完整日志"),
             "t4",
         )
@@ -2661,7 +2679,7 @@ fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
             CurationOrigin::User,
             &NewCurationRequest {
                 inquiry_id: Some(inquiry.inquiry_id.clone()),
-                roots: vec!["/work/exp8_repo".into()],
+                roots: vec![exp8_repo.into()],
                 urls: vec![],
                 queries: vec![],
                 network: false,
@@ -2689,7 +2707,7 @@ fn inquiry_mounted_roots_receipt_shelf_refs_and_shelf_search_corpus() {
             "cur-g",
             &[NewCurationItem {
                 kind: CurationItemKind::File,
-                locator: "/work/exp8_repo/trajectory.md".into(),
+                locator: format!("{exp8_repo}/trajectory.md"),
                 media: CurationMedia::Markdown,
                 byte_size: Some(128),
                 reason: "稀疏秩一权重更新公式".into(),
