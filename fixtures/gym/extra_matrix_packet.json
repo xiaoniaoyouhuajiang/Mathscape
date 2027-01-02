@@ -1,0 +1,845 @@
+{
+  "description": "Playable matrix_orbit/v1 packet (contractive vs non-normal transient amplification).",
+  "fixture_id": "EXTRA-MATRIX",
+  "gate_a": {
+    "failures": [],
+    "passed": true,
+    "policy_version": "gate-a/1",
+    "schema": "gym-gate-a/1"
+  },
+  "reader_packet": {
+    "domain_task": "matrix_orbit/v1",
+    "experimental": false,
+    "group_id": "grp_b0e835a6f9a71472",
+    "items": [
+      {
+        "answer_format": {
+          "goal": "energy",
+          "kind": "enum",
+          "values": [
+            "contractive",
+            "transient"
+          ]
+        },
+        "hint_count": 5,
+        "item_id": "item_1",
+        "prompt_title": "问题 1",
+        "public": {
+          "M": [
+            [
+              "3/4",
+              "0"
+            ],
+            [
+              "0",
+              "1/2"
+            ]
+          ],
+          "field": "Q",
+          "goal": "energy",
+          "limit": 8,
+          "task": "matrix_orbit/v1",
+          "tau": "100"
+        },
+        "statement": "每按一次，把当前一列数左乘下表。起点算第 0 步。\n\n    [ 3/4   0 ]\n    [ 0   1/2 ]\n\n证明每个非零起点的平方和都逐步严格变小，或找一个起点，8 步内平方和超过起点的 100 倍，并证明继续按下去总会趋向零。"
+      },
+      {
+        "answer_format": {
+          "goal": "energy",
+          "kind": "enum",
+          "values": [
+            "contractive",
+            "transient"
+          ]
+        },
+        "hint_count": 5,
+        "item_id": "item_2",
+        "prompt_title": "问题 2",
+        "public": {
+          "M": [
+            [
+              "3/4",
+              "10"
+            ],
+            [
+              "0",
+              "1/2"
+            ]
+          ],
+          "field": "Q",
+          "goal": "energy",
+          "limit": 8,
+          "task": "matrix_orbit/v1",
+          "tau": "100"
+        },
+        "statement": "每按一次，把当前一列数左乘下表。起点算第 0 步。\n\n    [ 3/4   10 ]\n    [ 0   1/2 ]\n\n证明每个非零起点的平方和都逐步严格变小，或找一个起点，8 步内平方和超过起点的 100 倍，并证明继续按下去总会趋向零。"
+      }
+    ],
+    "origin": "builtin",
+    "packet_id": "pkt_grp_b0e835a6f9a71472",
+    "reveal_policy": {
+      "group_review_requires": "all_items_answered_or_explicitly_revealed",
+      "hint_mode": "per_item_1_to_5",
+      "single_item_feedback": "independent_only"
+    },
+    "review_version": "gym-review/1",
+    "schema": "gym-reader-packet/1",
+    "unlock_dependencies": [
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_feedback:item_1",
+        "kind": "single_item_feedback",
+        "requires_items": [
+          "item_1"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:1",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:2",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:3",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:4",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:5",
+        "kind": "progressive_hint",
+        "marks_exposed": true,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_feedback:item_2",
+        "kind": "single_item_feedback",
+        "requires_items": [
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:1",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:2",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:3",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:4",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:5",
+        "kind": "progressive_hint",
+        "marks_exposed": true,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_1",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_2",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_3",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_4",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_5",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      }
+    ]
+  },
+  "teacher_packet": {
+    "candidate_index": 0,
+    "domain_task": "matrix_orbit/v1",
+    "generator_ref": "builtin:matrix_orbit/twin@1",
+    "items": [
+      {
+        "certificate": {
+          "action": {
+            "P": [
+              [
+                "1",
+                "0"
+              ],
+              [
+                "0",
+                "1"
+              ]
+            ],
+            "op": "metric"
+          },
+          "proof": {
+            "charpoly": [
+              "1",
+              "-5/4",
+              "3/8"
+            ],
+            "source": {
+              "kind": "contractive",
+              "loss": [
+                [
+                  "7/16",
+                  "0"
+                ],
+                [
+                  "0",
+                  "3/4"
+                ]
+              ],
+              "loss_minors": [
+                "7/16",
+                "21/64"
+              ],
+              "minors": [
+                "1",
+                "1"
+              ]
+            }
+          }
+        },
+        "certificate_sha256": "sha256:249aee310b1d22530ab5e4b4a26063c38a37702cb09d031e38f86348a9a92780",
+        "conclusion": {
+          "goal": "energy",
+          "kind": "contractive"
+        },
+        "item_id": "item_1",
+        "scope": "given_problem"
+      },
+      {
+        "certificate": {
+          "action": {
+            "k": 1,
+            "op": "gain",
+            "x": [
+              "0",
+              "1"
+            ]
+          },
+          "proof": {
+            "charpoly": [
+              "1",
+              "-5/4",
+              "3/8"
+            ],
+            "source": {
+              "kind": "transient",
+              "path": [
+                [
+                  "0",
+                  "1"
+                ],
+                [
+                  "10",
+                  "1/2"
+                ]
+              ],
+              "ratio": "401/4"
+            }
+          }
+        },
+        "certificate_sha256": "sha256:5daa01d42c4bbe602651aa9f868524ff98d37917bac2b819dcde34b4624616eb",
+        "conclusion": {
+          "goal": "energy",
+          "kind": "transient",
+          "ratio": "401/4"
+        },
+        "item_id": "item_2",
+        "scope": "given_problem"
+      }
+    ],
+    "origin": "builtin",
+    "packet_id": "pkt_grp_b0e835a6f9a71472",
+    "policy_version": "gate-a/1",
+    "reader_canonical_sha256": "sha256:8a8f2613588ee87c6a94e8be63597087ba842eda02d24b7b506ab33c2a3e058b",
+    "review": {
+      "contrast_spec": {
+        "branch_count": 2,
+        "kind": "transient"
+      },
+      "domain_task": "matrix_orbit/v1",
+      "facts": [
+        {
+          "fact_id": "item_1.verdict",
+          "item_id": "item_1",
+          "label": "判定结论",
+          "source_ref": "certificate:item_1.proof.source.kind",
+          "value": "contractive"
+        },
+        {
+          "fact_id": "item_1.scope",
+          "item_id": "item_1",
+          "label": "结论作用域",
+          "source_ref": "certificate:item_1.scope",
+          "value": "given_problem"
+        },
+        {
+          "fact_id": "item_1.goal",
+          "item_id": "item_1",
+          "label": "考察目标",
+          "source_ref": "public:item_1.goal",
+          "value": "energy"
+        },
+        {
+          "fact_id": "item_1.dim",
+          "item_id": "item_1",
+          "label": "格子数",
+          "source_ref": "public:item_1.M",
+          "value": "2"
+        },
+        {
+          "fact_id": "item_1.loss_minors",
+          "item_id": "item_1",
+          "label": "能耗递减检验值",
+          "source_ref": "certificate:item_1.proof.source.loss_minors",
+          "value": "（7/16，21/64）"
+        },
+        {
+          "fact_id": "item_2.verdict",
+          "item_id": "item_2",
+          "label": "判定结论",
+          "source_ref": "certificate:item_2.proof.source.kind",
+          "value": "transient"
+        },
+        {
+          "fact_id": "item_2.scope",
+          "item_id": "item_2",
+          "label": "结论作用域",
+          "source_ref": "certificate:item_2.scope",
+          "value": "given_problem"
+        },
+        {
+          "fact_id": "item_2.goal",
+          "item_id": "item_2",
+          "label": "考察目标",
+          "source_ref": "public:item_2.goal",
+          "value": "energy"
+        },
+        {
+          "fact_id": "item_2.dim",
+          "item_id": "item_2",
+          "label": "格子数",
+          "source_ref": "public:item_2.M",
+          "value": "2"
+        },
+        {
+          "fact_id": "item_2.ratio",
+          "item_id": "item_2",
+          "label": "最大放大倍率",
+          "source_ref": "certificate:item_2.proof.source.ratio",
+          "value": "401/4"
+        },
+        {
+          "fact_id": "group.changed_fields",
+          "item_id": null,
+          "label": "对照改动位置",
+          "source_ref": "group:public_diff",
+          "value": "M"
+        }
+      ],
+      "item_hints": {
+        "item_1": [
+          "先写出按一次之后各格的平方和。",
+          "只把第二格填 1、其余填 0，看第一格会收到多少？",
+          "按一次变成 （0，1/2），再按一次继续观察第一格。",
+          "把每次从后一格传到前一格的数按步数拆开，看看先涨还是直降。",
+          "直接把各格的平方相加，按一次后少掉的分量依次按数表 （7/16，0）；（0，3/4） 计算，恒为正。"
+        ],
+        "item_2": [
+          "先写出按一次之后各格的平方和。",
+          "只把第二格填 1、其余填 0，看第一格会收到多少？",
+          "按一次变成 （10，1/2），再按一次继续观察第一格。",
+          "把每次从后一格传到前一格的数按步数拆开，看看先涨还是直降。",
+          "从 （0，1） 出发连按 1 次，平方和达到起点的 401/4 倍。"
+        ]
+      },
+      "item_ids": [
+        "item_1",
+        "item_2"
+      ],
+      "reveal_policy": {
+        "group_review_requires": "all_items_answered_or_explicitly_revealed",
+        "hint_mode": "per_item_1_to_5",
+        "single_item_feedback": "independent_only"
+      },
+      "review_version": "gym-review/1",
+      "schema": "gym-review/1",
+      "stages": [
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_1",
+          "data": {
+            "changed_fields": [
+              "M"
+            ],
+            "item_ids": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_2.verdict",
+            "item_2.scope",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 1,
+          "text": "本组共 2 道对照题，表面条件几乎一模一样（只动了 M）。为什么改动这么小，最终结果却可能完全翻转？",
+          "title": "痛点直击"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_2",
+          "data": {
+            "conclusions": {
+              "item_1": {
+                "goal": "energy",
+                "kind": "contractive"
+              },
+              "item_2": {
+                "goal": "energy",
+                "kind": "transient",
+                "ratio": "401/4"
+              }
+            },
+            "scopes": {
+              "item_1": "given_problem",
+              "item_2": "given_problem"
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_1.goal",
+            "item_1.dim",
+            "item_1.loss_minors",
+            "item_2.verdict",
+            "item_2.scope",
+            "item_2.goal",
+            "item_2.dim",
+            "item_2.ratio"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 2,
+          "text": "item_1：找到按步严格下降的能量尺度（检验值 （7/16，21/64）），每一步都稳步收缩。\nitem_2：从特定起点出发经过有限步，平方和被瞬间放大到起点的 401/4 倍。",
+          "title": "构造因果"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_3",
+          "data": {
+            "changed_fields": {
+              "M": [
+                [
+                  [
+                    "3/4",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "1/2"
+                  ]
+                ],
+                [
+                  [
+                    "3/4",
+                    "10"
+                  ],
+                  [
+                    "0",
+                    "1/2"
+                  ]
+                ]
+              ]
+            },
+            "contrast_spec": {
+              "branch_count": 2,
+              "kind": "transient"
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_2.verdict",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 3,
+          "text": "对照 item_1 与 item_2：只改动了 M。\nitem_1 判定为 contractive；item_2 判定为 transient。",
+          "title": "孪生反差翻转"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_4",
+          "data": {
+            "roles": {
+              "D": "相似基矩阵 T（对角化/Jordan 块）、初始放大方向 x 与正定度量矩阵 P",
+              "R": "有理矩阵幂轨道 Mᵏ 的结构分解、非正规瞬态放大与二次型李雅普诺夫能量单调性",
+              "T": "基变换 T⁻¹MT 与二次能量函数 V(x) = xᵀPx 的一步差分检验",
+              "X": "精确相似基证书、具体 k 步放大轨道或顺序主子式全正的度量证书"
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_2.verdict"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 4,
+          "text": "R · 有理矩阵幂轨道 Mᵏ 的结构分解、非正规瞬态放大与二次型李雅普诺夫能量单调性　D · 相似基矩阵 T（对角化/Jordan 块）、初始放大方向 x 与正定度量矩阵 P　T · 基变换 T⁻¹MT 与二次能量函数 V(x) = xᵀPx 的一步差分检验　X · 精确相似基证书、具体 k 步放大轨道或顺序主子式全正的度量证书",
+          "title": "事后命名"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_5",
+          "data": {
+            "domain_task": "matrix_orbit/v1",
+            "item_ids": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_1.goal",
+            "item_1.dim",
+            "item_1.loss_minors",
+            "item_2.verdict",
+            "item_2.scope",
+            "item_2.goal",
+            "item_2.dim",
+            "item_2.ratio",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 5,
+          "text": "在动力系统、流体稳定性与现代控制理论里，仅看谱半径会漏掉非正规系统的巨大瞬态放大，必须区分特征结构与正定能量度量。",
+          "title": "往高楼看一眼"
+        }
+      ],
+      "unlock_dependencies": [
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_feedback:item_1",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_1"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_feedback:item_2",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_1",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_2",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_3",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_4",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_5",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        }
+      ]
+    },
+    "schema": "gym-teacher-packet/1",
+    "seed": "20270102"
+  }
+}

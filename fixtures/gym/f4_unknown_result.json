@@ -1,0 +1,418 @@
+{
+  "description": "Clean `unknown` verdict (never coerced to false/ambiguous), independent acceptance of self-supplied witness, rejection of bad witness with `disproves_proposition=false`, and judge succeeding via accepted witness.",
+  "exchanges": [
+    {
+      "label": "solve_budget_unknown",
+      "request": {
+        "id": "f4-solve-unknown",
+        "jsonrpc": "2.0",
+        "method": "gym.solve",
+        "params": {
+          "limits": {
+            "max_actions": 0
+          },
+          "public": {
+            "A": [
+              [
+                "1",
+                "1",
+                "0",
+                "0"
+              ],
+              [
+                "0",
+                "1",
+                "1",
+                "0"
+              ],
+              [
+                "0",
+                "0",
+                "1",
+                "1"
+              ]
+            ],
+            "c": [
+              "1",
+              "0",
+              "0",
+              "1"
+            ],
+            "field": "Q",
+            "task": "linear_observation/v1",
+            "y": [
+              "6",
+              "10",
+              "15"
+            ]
+          }
+        }
+      },
+      "response": {
+        "id": "f4-solve-unknown",
+        "jsonrpc": "2.0",
+        "result": {
+          "certificate": null,
+          "conclusion": null,
+          "details": {
+            "max_actions": 0,
+            "tried_actions": 0
+          },
+          "domain_task": "linear_observation/v1",
+          "reason_code": "budget_exceeded",
+          "schema": "gym-verification/1",
+          "scope": null,
+          "status": "unknown"
+        }
+      }
+    },
+    {
+      "label": "verify_self_supplied_witness_accepted",
+      "request": {
+        "id": "f4-verify-self-witness-ok",
+        "jsonrpc": "2.0",
+        "method": "gym.verify",
+        "params": {
+          "claim": "recoverable",
+          "public": {
+            "A": [
+              [
+                "1",
+                "1",
+                "0",
+                "0"
+              ],
+              [
+                "0",
+                "1",
+                "1",
+                "0"
+              ],
+              [
+                "0",
+                "0",
+                "1",
+                "1"
+              ]
+            ],
+            "c": [
+              "1",
+              "0",
+              "0",
+              "1"
+            ],
+            "field": "Q",
+            "task": "linear_observation/v1",
+            "y": [
+              "6",
+              "10",
+              "15"
+            ]
+          },
+          "witness": {
+            "op": "combine",
+            "vector": [
+              "1",
+              "-1",
+              "1"
+            ]
+          }
+        }
+      },
+      "response": {
+        "id": "f4-verify-self-witness-ok",
+        "jsonrpc": "2.0",
+        "result": {
+          "certificate": {
+            "action": {
+              "op": "combine",
+              "vector": [
+                "1",
+                "-1",
+                "1"
+              ]
+            },
+            "proof": {
+              "X": {
+                "checks": [
+                  "w*A=c",
+                  "w*y=value"
+                ],
+                "requires": [
+                  0,
+                  1,
+                  2
+                ],
+                "support": [
+                  0,
+                  1,
+                  2
+                ],
+                "type": "weights",
+                "vector": [
+                  "1",
+                  "-1",
+                  "1"
+                ]
+              },
+              "source": {
+                "kind": "recoverable",
+                "value": "11",
+                "weights": [
+                  "1",
+                  "-1",
+                  "1"
+                ],
+                "x": [
+                  "11",
+                  "-5",
+                  "15",
+                  "0"
+                ]
+              }
+            }
+          },
+          "conclusion": {
+            "kind": "recoverable",
+            "value": "11"
+          },
+          "disproves_proposition": false,
+          "domain_task": "linear_observation/v1",
+          "reason_code": null,
+          "schema": "gym-verify/1",
+          "scope": "given_readings",
+          "verdict": "accepted"
+        }
+      }
+    },
+    {
+      "label": "verify_bad_witness_rejected_not_disproved",
+      "request": {
+        "id": "f4-verify-bad-witness",
+        "jsonrpc": "2.0",
+        "method": "gym.verify",
+        "params": {
+          "claim": "recoverable",
+          "public": {
+            "A": [
+              [
+                "1",
+                "1",
+                "0",
+                "0"
+              ],
+              [
+                "0",
+                "1",
+                "1",
+                "0"
+              ],
+              [
+                "0",
+                "0",
+                "1",
+                "1"
+              ]
+            ],
+            "c": [
+              "1",
+              "0",
+              "0",
+              "1"
+            ],
+            "field": "Q",
+            "task": "linear_observation/v1",
+            "y": [
+              "6",
+              "10",
+              "15"
+            ]
+          },
+          "witness": {
+            "op": "combine",
+            "vector": [
+              "0",
+              "0",
+              "0"
+            ]
+          }
+        }
+      },
+      "response": {
+        "id": "f4-verify-bad-witness",
+        "jsonrpc": "2.0",
+        "result": {
+          "certificate": null,
+          "conclusion": null,
+          "disproves_proposition": false,
+          "domain_task": "linear_observation/v1",
+          "reason_code": "wrong_witness",
+          "schema": "gym-verify/1",
+          "scope": null,
+          "verdict": "rejected"
+        }
+      }
+    },
+    {
+      "label": "judge_prediction_via_witness_when_solver_unknown",
+      "request": {
+        "id": "f4-judge-unknown-with-good-witness",
+        "jsonrpc": "2.0",
+        "method": "gym.judge",
+        "params": {
+          "limits": {
+            "max_actions": 0
+          },
+          "prediction": "recoverable",
+          "public": {
+            "A": [
+              [
+                "1",
+                "1",
+                "0",
+                "0"
+              ],
+              [
+                "0",
+                "1",
+                "1",
+                "0"
+              ],
+              [
+                "0",
+                "0",
+                "1",
+                "1"
+              ]
+            ],
+            "c": [
+              "1",
+              "0",
+              "0",
+              "1"
+            ],
+            "field": "Q",
+            "task": "linear_observation/v1",
+            "y": [
+              "6",
+              "10",
+              "15"
+            ]
+          },
+          "witness": {
+            "op": "combine",
+            "vector": [
+              "1",
+              "-1",
+              "1"
+            ]
+          }
+        }
+      },
+      "response": {
+        "id": "f4-judge-unknown-with-good-witness",
+        "jsonrpc": "2.0",
+        "result": {
+          "domain_task": "linear_observation/v1",
+          "host_feedback": {
+            "certificate_sha256": "sha256:0aaea06593d27155ce0dd2c7bfbee5b11c9de3cb5d11b8af1be79b90badd2126",
+            "conclusion": {
+              "kind": "recoverable",
+              "value": "11"
+            },
+            "scope": "given_readings",
+            "statement": "各通道有一个固定偏差，可以是任意有理数。仪器按下面的式子精确报告读数。\n\n1. a + b = 6\n2. b + c = 10\n3. c + d = 15\n\n这些记录能唯一确定 a + d 吗？若能，请算出来。请给出可以核对的理由。"
+          },
+          "learner_projection": {
+            "prediction_verdict": "correct",
+            "reason_code": null,
+            "scope": "given_readings",
+            "status": "verified",
+            "witness_verdict": "accepted"
+          },
+          "prediction_verdict": "correct",
+          "reason_code": null,
+          "schema": "gym-judge/1",
+          "scope": "given_readings",
+          "solved": {
+            "certificate": null,
+            "conclusion": null,
+            "details": {
+              "max_actions": 0,
+              "tried_actions": 0
+            },
+            "domain_task": "linear_observation/v1",
+            "reason_code": "budget_exceeded",
+            "schema": "gym-verification/1",
+            "scope": null,
+            "status": "unknown"
+          },
+          "status": "verified",
+          "witness_result": {
+            "certificate": {
+              "action": {
+                "op": "combine",
+                "vector": [
+                  "1",
+                  "-1",
+                  "1"
+                ]
+              },
+              "proof": {
+                "X": {
+                  "checks": [
+                    "w*A=c",
+                    "w*y=value"
+                  ],
+                  "requires": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "support": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "type": "weights",
+                  "vector": [
+                    "1",
+                    "-1",
+                    "1"
+                  ]
+                },
+                "source": {
+                  "kind": "recoverable",
+                  "value": "11",
+                  "weights": [
+                    "1",
+                    "-1",
+                    "1"
+                  ],
+                  "x": [
+                    "11",
+                    "-5",
+                    "15",
+                    "0"
+                  ]
+                }
+              }
+            },
+            "conclusion": {
+              "kind": "recoverable",
+              "value": "11"
+            },
+            "disproves_proposition": false,
+            "domain_task": "linear_observation/v1",
+            "reason_code": null,
+            "schema": "gym-verify/1",
+            "scope": "given_readings",
+            "verdict": "accepted"
+          },
+          "witness_verdict": "accepted"
+        }
+      }
+    }
+  ],
+  "fixture_id": "F4"
+}

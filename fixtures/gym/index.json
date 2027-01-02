@@ -1,0 +1,80 @@
+{
+  "byte_digest_vectors": {
+    "canonical_u64_boundary": {
+      "canonical_sha256": "sha256:18f584310ded025d663d03a36b9a926e83785340cc0580cd4a81dccfa29047e8",
+      "object": {
+        "label": "边界测试",
+        "seed": "18446744073709551615"
+      }
+    },
+    "utf8_crlf": {
+      "bytes": 24,
+      "sha256": "sha256:3db59bc3e1ad94eb72200634d80817b7bd48ec000652521be216b315505af8ce",
+      "text": "数学演练场\r\ngym/1\r\n"
+    },
+    "utf8_lf": {
+      "bytes": 22,
+      "sha256": "sha256:b9bfe818624112201f235f31cf1512ebe412b70343af7d84cb67c6ec0498f8b2",
+      "text": "数学演练场\ngym/1\n"
+    }
+  },
+  "core_sha256": "sha256:d5ffe175d7e690eaf196f07a3881455f5b91a6394a13799c5f5beeeb5684d8de",
+  "core_version": "0.1.0",
+  "fixtures": [
+    {
+      "bytes": 18730,
+      "file": "f1_hello.json",
+      "sha256": "sha256:937466a9aad09879f52e256f9be51a5de2f096f538d9574acd73b2590e58adb0"
+    },
+    {
+      "bytes": 46150,
+      "file": "f2_linear_twin.json",
+      "sha256": "sha256:54f928a71239790303b6ded61a3d88b6c420c5c2d87e9a7e5dbb35a576c3bb0a"
+    },
+    {
+      "bytes": 136983,
+      "file": "f3_inequality_d06.json",
+      "sha256": "sha256:5bf12a3bbcd77bf3e73412f29eb15a208c484aa9649c2eaf98264c072fa8d259"
+    },
+    {
+      "bytes": 10349,
+      "file": "f4_unknown_result.json",
+      "sha256": "sha256:31e421f040ca65e2a544b33a2aa4def6d52956a6075959bea9c9829c1558350f"
+    },
+    {
+      "bytes": 7616,
+      "file": "f5_protocol_errors.json",
+      "sha256": "sha256:5ebad61dbd13631bda30cbbfa18ecb4012e93c5c7f03adbce55001e7fdc8848d"
+    },
+    {
+      "bytes": 89215,
+      "file": "f6_review_5step.json",
+      "sha256": "sha256:bbab3183490d158f90beb8ef2a2f9ee6d2a8bd7e46a82aedb3c89f6e7838639e"
+    },
+    {
+      "bytes": 26348,
+      "file": "extra_affine_packet.json",
+      "sha256": "sha256:4f4c5848c2df1a6bfe7e2e77a53a09cb7cf81e2da8cd68e1f844cc470dc8d3aa"
+    },
+    {
+      "bytes": 55948,
+      "file": "extra_duality_packet.json",
+      "sha256": "sha256:d379f134999fcd15fc65dda43a904c2fb66778fe608c40e1abefe87a833a7996"
+    },
+    {
+      "bytes": 23043,
+      "file": "extra_matrix_packet.json",
+      "sha256": "sha256:ed914d382ca2c3a9fc36c5f07a2348263e1c3f86d7989cbd5c4a8c8dd1514a53"
+    },
+    {
+      "bytes": 32909,
+      "file": "extra_time_packet.json",
+      "sha256": "sha256:dfde3fa3ef2c0298a5f9a33b1ceb6a87e2a8d8082ae9b3c16522f0f77280a9ee"
+    }
+  ],
+  "protocol": "gym/1",
+  "schema": "gym-fixtures-index/1",
+  "schema_sha256": "sha256:9561667ce1bd454924b20944e4aa162242c02969b4a434f247b5a6fa31ad5c1c",
+  "schema_validated_objects": 73,
+  "verifier_sha256": "sha256:50f7d235c2c0b02c0a44ebb57eef992f84b4e67caf60aa45c3e15ff9292128ca"
+}

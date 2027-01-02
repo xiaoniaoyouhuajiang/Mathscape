@@ -1,0 +1,3334 @@
+{
+  "description": "Complete 5-step ReviewManifest + separated ReaderPacket/TeacherPacket on experimental 3-item triad + tamper rejection vectors.",
+  "fixture_id": "F6",
+  "gate_a": {
+    "failures": [],
+    "passed": true,
+    "policy_version": "gate-a/1",
+    "schema": "gym-gate-a/1"
+  },
+  "reader_packet": {
+    "domain_task": "linear_observation/v1",
+    "experimental": true,
+    "group_id": "grp_0c67d9256fe20334",
+    "items": [
+      {
+        "answer_format": {
+          "kind": "enum",
+          "values": [
+            "recoverable",
+            "ambiguous",
+            "inconsistent"
+          ]
+        },
+        "hint_count": 5,
+        "item_id": "item_1",
+        "prompt_title": "问题 1",
+        "public": {
+          "A": [
+            [
+              "1",
+              "1",
+              "0",
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "1",
+              "1",
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "1",
+              "1",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "1",
+              "0",
+              "1"
+            ],
+            [
+              "0",
+              "0",
+              "0",
+              "1",
+              "1"
+            ]
+          ],
+          "c": [
+            "1",
+            "0",
+            "1",
+            "0",
+            "0"
+          ],
+          "field": "Q",
+          "task": "linear_observation/v1",
+          "y": [
+            "11",
+            "15",
+            "9",
+            "12",
+            "7"
+          ]
+        },
+        "statement": "各通道有一个固定偏差，可以是任意有理数。仪器按下面的式子精确报告读数。\n\n1. a + b = 11\n2. b + c = 15\n3. c + d = 9\n4. c + e = 12\n5. d + e = 7\n\n这些记录能唯一确定 a + c 吗？若能，请算出来。请给出可以核对的理由。"
+      },
+      {
+        "answer_format": {
+          "kind": "enum",
+          "values": [
+            "recoverable",
+            "ambiguous",
+            "inconsistent"
+          ]
+        },
+        "hint_count": 5,
+        "item_id": "item_2",
+        "prompt_title": "问题 2",
+        "public": {
+          "A": [
+            [
+              "1",
+              "1",
+              "0",
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "1",
+              "1",
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "1",
+              "1",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "1",
+              "0",
+              "1"
+            ],
+            [
+              "0",
+              "0",
+              "0",
+              "1",
+              "-1"
+            ]
+          ],
+          "c": [
+            "1",
+            "0",
+            "1",
+            "0",
+            "0"
+          ],
+          "field": "Q",
+          "task": "linear_observation/v1",
+          "y": [
+            "11",
+            "15",
+            "9",
+            "12",
+            "-3"
+          ]
+        },
+        "statement": "各通道有一个固定偏差，可以是任意有理数。仪器按下面的式子精确报告读数。\n\n1. a + b = 11\n2. b + c = 15\n3. c + d = 9\n4. c + e = 12\n5. d − e = -3\n\n这些记录能唯一确定 a + c 吗？若能，请算出来。请给出可以核对的理由。"
+      },
+      {
+        "answer_format": {
+          "kind": "enum",
+          "values": [
+            "recoverable",
+            "ambiguous",
+            "inconsistent"
+          ]
+        },
+        "hint_count": 5,
+        "item_id": "item_3",
+        "prompt_title": "问题 3",
+        "public": {
+          "A": [
+            [
+              "1",
+              "1",
+              "0",
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "1",
+              "1",
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "1",
+              "1",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "1",
+              "0",
+              "1"
+            ],
+            [
+              "0",
+              "0",
+              "0",
+              "1",
+              "-1"
+            ]
+          ],
+          "c": [
+            "1",
+            "0",
+            "1",
+            "0",
+            "0"
+          ],
+          "field": "Q",
+          "task": "linear_observation/v1",
+          "y": [
+            "11",
+            "15",
+            "9",
+            "12",
+            "-2"
+          ]
+        },
+        "statement": "各通道有一个固定偏差，可以是任意有理数。仪器按下面的式子精确报告读数。\n\n1. a + b = 11\n2. b + c = 15\n3. c + d = 9\n4. c + e = 12\n5. d − e = -2\n\n这些记录能唯一确定 a + c 吗？若能，请算出来。请给出可以核对的理由。"
+      }
+    ],
+    "origin": "experiment",
+    "packet_id": "pkt_grp_0c67d9256fe20334",
+    "reveal_policy": {
+      "group_review_requires": "all_items_answered_or_explicitly_revealed",
+      "hint_mode": "per_item_1_to_5",
+      "single_item_feedback": "independent_only"
+    },
+    "review_version": "gym-review/1",
+    "schema": "gym-reader-packet/1",
+    "unlock_dependencies": [
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_feedback:item_1",
+        "kind": "single_item_feedback",
+        "requires_items": [
+          "item_1"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:1",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:2",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:3",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:4",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:5",
+        "kind": "progressive_hint",
+        "marks_exposed": true,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_feedback:item_2",
+        "kind": "single_item_feedback",
+        "requires_items": [
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:1",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:2",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:3",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:4",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:5",
+        "kind": "progressive_hint",
+        "marks_exposed": true,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_3"
+        ],
+        "block_id": "item_feedback:item_3",
+        "kind": "single_item_feedback",
+        "requires_items": [
+          "item_3"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_3"
+        ],
+        "block_id": "item_hint:item_3:1",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_3"
+        ],
+        "block_id": "item_hint:item_3:2",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_3"
+        ],
+        "block_id": "item_hint:item_3:3",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_3"
+        ],
+        "block_id": "item_hint:item_3:4",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_3"
+        ],
+        "block_id": "item_hint:item_3:5",
+        "kind": "progressive_hint",
+        "marks_exposed": true,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2",
+          "item_3"
+        ],
+        "block_id": "stage_1",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2",
+          "item_3"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2",
+          "item_3"
+        ],
+        "block_id": "stage_2",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2",
+          "item_3"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2",
+          "item_3"
+        ],
+        "block_id": "stage_3",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2",
+          "item_3"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2",
+          "item_3"
+        ],
+        "block_id": "stage_4",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2",
+          "item_3"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2",
+          "item_3"
+        ],
+        "block_id": "stage_5",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2",
+          "item_3"
+        ]
+      }
+    ]
+  },
+  "review_exchange": {
+    "request": {
+      "id": "f6-review-triad",
+      "jsonrpc": "2.0",
+      "method": "gym.review",
+      "params": {
+        "contrast_spec": {
+          "branch_count": 3,
+          "kind": "declarative_sign_graph",
+          "mutated_edge_index": 4
+        },
+        "items": [
+          {
+            "item_id": "item_1",
+            "public": {
+              "A": [
+                [
+                  "1",
+                  "1",
+                  "0",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "1",
+                  "1",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "1",
+                  "1",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "1",
+                  "0",
+                  "1"
+                ],
+                [
+                  "0",
+                  "0",
+                  "0",
+                  "1",
+                  "1"
+                ]
+              ],
+              "c": [
+                "1",
+                "0",
+                "1",
+                "0",
+                "0"
+              ],
+              "field": "Q",
+              "task": "linear_observation/v1",
+              "y": [
+                "11",
+                "15",
+                "9",
+                "12",
+                "7"
+              ]
+            }
+          },
+          {
+            "item_id": "item_2",
+            "public": {
+              "A": [
+                [
+                  "1",
+                  "1",
+                  "0",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "1",
+                  "1",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "1",
+                  "1",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "1",
+                  "0",
+                  "1"
+                ],
+                [
+                  "0",
+                  "0",
+                  "0",
+                  "1",
+                  "-1"
+                ]
+              ],
+              "c": [
+                "1",
+                "0",
+                "1",
+                "0",
+                "0"
+              ],
+              "field": "Q",
+              "task": "linear_observation/v1",
+              "y": [
+                "11",
+                "15",
+                "9",
+                "12",
+                "-3"
+              ]
+            }
+          },
+          {
+            "item_id": "item_3",
+            "public": {
+              "A": [
+                [
+                  "1",
+                  "1",
+                  "0",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "1",
+                  "1",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "1",
+                  "1",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "1",
+                  "0",
+                  "1"
+                ],
+                [
+                  "0",
+                  "0",
+                  "0",
+                  "1",
+                  "-1"
+                ]
+              ],
+              "c": [
+                "1",
+                "0",
+                "1",
+                "0",
+                "0"
+              ],
+              "field": "Q",
+              "task": "linear_observation/v1",
+              "y": [
+                "11",
+                "15",
+                "9",
+                "12",
+                "-2"
+              ]
+            }
+          }
+        ],
+        "review_version": "gym-review/1",
+        "verified_records": [
+          {
+            "action": {
+              "op": "rows",
+              "steps": []
+            },
+            "proof": {
+              "T": {
+                "U": [
+                  [
+                    "1",
+                    "0",
+                    "0",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "1",
+                    "0",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "1",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "0",
+                    "1",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "0",
+                    "0",
+                    "1"
+                  ]
+                ],
+                "constraints": [
+                  {
+                    "coefficients": [
+                      "1",
+                      "1"
+                    ],
+                    "rhs": "11",
+                    "row": 0,
+                    "vertices": [
+                      0,
+                      1
+                    ]
+                  },
+                  {
+                    "coefficients": [
+                      "1",
+                      "1"
+                    ],
+                    "rhs": "15",
+                    "row": 1,
+                    "vertices": [
+                      1,
+                      2
+                    ]
+                  },
+                  {
+                    "coefficients": [
+                      "1",
+                      "1"
+                    ],
+                    "rhs": "9",
+                    "row": 2,
+                    "vertices": [
+                      2,
+                      3
+                    ]
+                  },
+                  {
+                    "coefficients": [
+                      "1",
+                      "1"
+                    ],
+                    "rhs": "12",
+                    "row": 3,
+                    "vertices": [
+                      2,
+                      4
+                    ]
+                  },
+                  {
+                    "coefficients": [
+                      "1",
+                      "1"
+                    ],
+                    "rhs": "7",
+                    "row": 4,
+                    "vertices": [
+                      3,
+                      4
+                    ]
+                  }
+                ],
+                "domain": "Q",
+                "forward": "B=UA, d=Uy",
+                "from": "rational_linear_system",
+                "lost_information": [],
+                "rebuild": "x=x, h=h, w=transpose(U)*mu",
+                "scope": "exact_linear_equalities",
+                "status": "instance_checked",
+                "target": [
+                  "1",
+                  "0",
+                  "1",
+                  "0",
+                  "0"
+                ],
+                "to": "affine_constraint_graph"
+              },
+              "X": {
+                "checks": [
+                  "w*A=c",
+                  "w*y=value"
+                ],
+                "requires": [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4
+                ],
+                "support": [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4
+                ],
+                "type": "weights",
+                "vector": [
+                  "1",
+                  "-1",
+                  "1",
+                  "1",
+                  "-1"
+                ]
+              },
+              "source": {
+                "kind": "recoverable",
+                "value": "10",
+                "weights": [
+                  "1",
+                  "-1",
+                  "1",
+                  "1",
+                  "-1"
+                ],
+                "x": [
+                  "3",
+                  "8",
+                  "7",
+                  "2",
+                  "5"
+                ]
+              },
+              "steps": [
+                {
+                  "rule": "parameter",
+                  "vertex": 0
+                },
+                {
+                  "from": 0,
+                  "row": 0,
+                  "rule": "propagate",
+                  "slope": "-1",
+                  "to": 1,
+                  "weights": [
+                    "1",
+                    "0",
+                    "0",
+                    "0",
+                    "0"
+                  ]
+                },
+                {
+                  "from": 1,
+                  "row": 1,
+                  "rule": "propagate",
+                  "slope": "1",
+                  "to": 2,
+                  "weights": [
+                    "-1",
+                    "1",
+                    "0",
+                    "0",
+                    "0"
+                  ]
+                },
+                {
+                  "from": 2,
+                  "row": 2,
+                  "rule": "propagate",
+                  "slope": "-1",
+                  "to": 3,
+                  "weights": [
+                    "1",
+                    "-1",
+                    "1",
+                    "0",
+                    "0"
+                  ]
+                },
+                {
+                  "from": 2,
+                  "row": 3,
+                  "rule": "propagate",
+                  "slope": "-1",
+                  "to": 4,
+                  "weights": [
+                    "1",
+                    "-1",
+                    "0",
+                    "1",
+                    "0"
+                  ]
+                },
+                {
+                  "row": 4,
+                  "rule": "fix_parameter",
+                  "vertex": 0,
+                  "weights": [
+                    "1",
+                    "-1",
+                    "1/2",
+                    "1/2",
+                    "-1/2"
+                  ]
+                }
+              ],
+              "target": {
+                "kind": "recoverable",
+                "value": "10",
+                "weights": [
+                  "1",
+                  "-1",
+                  "1",
+                  "1",
+                  "-1"
+                ],
+                "x": [
+                  "3",
+                  "8",
+                  "7",
+                  "2",
+                  "5"
+                ]
+              }
+            }
+          },
+          {
+            "action": {
+              "op": "rows",
+              "steps": []
+            },
+            "proof": {
+              "T": {
+                "U": [
+                  [
+                    "1",
+                    "0",
+                    "0",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "1",
+                    "0",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "1",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "0",
+                    "1",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "0",
+                    "0",
+                    "1"
+                  ]
+                ],
+                "constraints": [
+                  {
+                    "coefficients": [
+                      "1",
+                      "1"
+                    ],
+                    "rhs": "11",
+                    "row": 0,
+                    "vertices": [
+                      0,
+                      1
+                    ]
+                  },
+                  {
+                    "coefficients": [
+                      "1",
+                      "1"
+                    ],
+                    "rhs": "15",
+                    "row": 1,
+                    "vertices": [
+                      1,
+                      2
+                    ]
+                  },
+                  {
+                    "coefficients": [
+                      "1",
+                      "1"
+                    ],
+                    "rhs": "9",
+                    "row": 2,
+                    "vertices": [
+                      2,
+                      3
+                    ]
+                  },
+                  {
+                    "coefficients": [
+                      "1",
+                      "1"
+                    ],
+                    "rhs": "12",
+                    "row": 3,
+                    "vertices": [
+                      2,
+                      4
+                    ]
+                  },
+                  {
+                    "coefficients": [
+                      "1",
+                      "-1"
+                    ],
+                    "rhs": "-3",
+                    "row": 4,
+                    "vertices": [
+                      3,
+                      4
+                    ]
+                  }
+                ],
+                "domain": "Q",
+                "forward": "B=UA, d=Uy",
+                "from": "rational_linear_system",
+                "lost_information": [],
+                "rebuild": "x=x, h=h, w=transpose(U)*mu",
+                "scope": "exact_linear_equalities",
+                "status": "instance_checked",
+                "target": [
+                  "1",
+                  "0",
+                  "1",
+                  "0",
+                  "0"
+                ],
+                "to": "affine_constraint_graph"
+              },
+              "X": {
+                "checks": [
+                  "Ah=0",
+                  "c*h!=0"
+                ],
+                "requires": [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4
+                ],
+                "support": [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4
+                ],
+                "type": "perturbation",
+                "vector": [
+                  "1",
+                  "-1",
+                  "1",
+                  "-1",
+                  "-1"
+                ]
+              },
+              "source": {
+                "kind": "ambiguous",
+                "other": [
+                  "1",
+                  "10",
+                  "5",
+                  "4",
+                  "7"
+                ],
+                "x": [
+                  "0",
+                  "11",
+                  "4",
+                  "5",
+                  "8"
+                ]
+              },
+              "steps": [
+                {
+                  "rule": "parameter",
+                  "vertex": 0
+                },
+                {
+                  "from": 0,
+                  "row": 0,
+                  "rule": "propagate",
+                  "slope": "-1",
+                  "to": 1,
+                  "weights": [
+                    "1",
+                    "0",
+                    "0",
+                    "0",
+                    "0"
+                  ]
+                },
+                {
+                  "from": 1,
+                  "row": 1,
+                  "rule": "propagate",
+                  "slope": "1",
+                  "to": 2,
+                  "weights": [
+                    "-1",
+                    "1",
+                    "0",
+                    "0",
+                    "0"
+                  ]
+                },
+                {
+                  "from": 2,
+                  "row": 2,
+                  "rule": "propagate",
+                  "slope": "-1",
+                  "to": 3,
+                  "weights": [
+                    "1",
+                    "-1",
+                    "1",
+                    "0",
+                    "0"
+                  ]
+                },
+                {
+                  "from": 2,
+                  "row": 3,
+                  "rule": "propagate",
+                  "slope": "-1",
+                  "to": 4,
+                  "weights": [
+                    "1",
+                    "-1",
+                    "0",
+                    "1",
+                    "0"
+                  ]
+                }
+              ],
+              "target": {
+                "kind": "ambiguous",
+                "other": [
+                  "1",
+                  "10",
+                  "5",
+                  "4",
+                  "7"
+                ],
+                "x": [
+                  "0",
+                  "11",
+                  "4",
+                  "5",
+                  "8"
+                ]
+              }
+            }
+          },
+          {
+            "action": {
+              "op": "contradiction",
+              "vector": [
+                "0",
+                "0",
+                "-1",
+                "1",
+                "1"
+              ]
+            },
+            "proof": {
+              "X": {
+                "checks": [
+                  "w*A=0",
+                  "w*y!=0"
+                ],
+                "requires": [
+                  2,
+                  3,
+                  4
+                ],
+                "support": [
+                  2,
+                  3,
+                  4
+                ],
+                "type": "weights",
+                "vector": [
+                  "0",
+                  "0",
+                  "-1",
+                  "1",
+                  "1"
+                ]
+              },
+              "source": {
+                "kind": "inconsistent",
+                "weights": [
+                  "0",
+                  "0",
+                  "-1",
+                  "1",
+                  "1"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "response": {
+      "id": "f6-review-triad",
+      "jsonrpc": "2.0",
+      "result": {
+        "contrast_spec": {
+          "branch_count": 3,
+          "kind": "declarative_sign_graph",
+          "mutated_edge_index": 4
+        },
+        "domain_task": "linear_observation/v1",
+        "facts": [
+          {
+            "fact_id": "item_1.verdict",
+            "item_id": "item_1",
+            "label": "判定结论",
+            "source_ref": "certificate:item_1.proof.source.kind",
+            "value": "recoverable"
+          },
+          {
+            "fact_id": "item_1.scope",
+            "item_id": "item_1",
+            "label": "结论作用域",
+            "source_ref": "certificate:item_1.scope",
+            "value": "given_readings"
+          },
+          {
+            "fact_id": "item_1.target",
+            "item_id": "item_1",
+            "label": "待求组合",
+            "source_ref": "public:item_1.c",
+            "value": "a + c"
+          },
+          {
+            "fact_id": "item_1.equations_count",
+            "item_id": "item_1",
+            "label": "观测条数",
+            "source_ref": "public:item_1.A",
+            "value": "5"
+          },
+          {
+            "fact_id": "item_1.value",
+            "item_id": "item_1",
+            "label": "唯一确定值",
+            "source_ref": "certificate:item_1.proof.source.value",
+            "value": "10"
+          },
+          {
+            "fact_id": "item_1.weights",
+            "item_id": "item_1",
+            "label": "组合权重",
+            "source_ref": "certificate:item_1.proof.source.weights",
+            "value": "（1，-1，1，1，-1）"
+          },
+          {
+            "fact_id": "item_2.verdict",
+            "item_id": "item_2",
+            "label": "判定结论",
+            "source_ref": "certificate:item_2.proof.source.kind",
+            "value": "ambiguous"
+          },
+          {
+            "fact_id": "item_2.scope",
+            "item_id": "item_2",
+            "label": "结论作用域",
+            "source_ref": "certificate:item_2.scope",
+            "value": "given_readings"
+          },
+          {
+            "fact_id": "item_2.target",
+            "item_id": "item_2",
+            "label": "待求组合",
+            "source_ref": "public:item_2.c",
+            "value": "a + c"
+          },
+          {
+            "fact_id": "item_2.equations_count",
+            "item_id": "item_2",
+            "label": "观测条数",
+            "source_ref": "public:item_2.A",
+            "value": "5"
+          },
+          {
+            "fact_id": "item_2.state_1",
+            "item_id": "item_2",
+            "label": "合法状态一",
+            "source_ref": "certificate:item_2.proof.source.x",
+            "value": "（0，11，4，5，8）"
+          },
+          {
+            "fact_id": "item_2.state_2",
+            "item_id": "item_2",
+            "label": "合法状态二",
+            "source_ref": "certificate:item_2.proof.source.other",
+            "value": "（1，10，5，4，7）"
+          },
+          {
+            "fact_id": "item_3.verdict",
+            "item_id": "item_3",
+            "label": "判定结论",
+            "source_ref": "certificate:item_3.proof.source.kind",
+            "value": "inconsistent"
+          },
+          {
+            "fact_id": "item_3.scope",
+            "item_id": "item_3",
+            "label": "结论作用域",
+            "source_ref": "certificate:item_3.scope",
+            "value": "given_readings"
+          },
+          {
+            "fact_id": "item_3.target",
+            "item_id": "item_3",
+            "label": "待求组合",
+            "source_ref": "public:item_3.c",
+            "value": "a + c"
+          },
+          {
+            "fact_id": "item_3.equations_count",
+            "item_id": "item_3",
+            "label": "观测条数",
+            "source_ref": "public:item_3.A",
+            "value": "5"
+          },
+          {
+            "fact_id": "item_3.weights",
+            "item_id": "item_3",
+            "label": "矛盾组合权重",
+            "source_ref": "certificate:item_3.proof.source.weights",
+            "value": "（0，0，-1，1，1）"
+          },
+          {
+            "fact_id": "group.changed_fields",
+            "item_id": null,
+            "label": "对照改动位置",
+            "source_ref": "group:public_diff",
+            "value": "A、y"
+          }
+        ],
+        "item_hints": {
+          "item_1": [
+            "题目只关心 a + c，不需要把每一个未知数都单独算出来。",
+            "先看第一条记录 a + b = 11，注意其余 4 条记录里哪些量重复出现。",
+            "试试给每条记录配一个加减倍数，把不需要的未知数全部抵消掉。",
+            "把每条记录乘上合适系数后相加，核对左边是否恰好拼出 a + c。",
+            "按系数 （1，-1，1，1，-1） 把各条记录线性组合相加，右边恰好得到 10。"
+          ],
+          "item_2": [
+            "先试着凑一组满足全部 5 条记录的数字，记下此时 a + c 的值。",
+            "想一想：能不能把某些未知数一增一减，使所有已知记录的读数完全不变？",
+            "如果只调动几个相互关联的量，让每条式子的变化量正好相抵，读数就不会变。",
+            "检查你构造的两组不同数字，确认它们代回所有记录都成立，但 a + c 的值不同。",
+            "例如两组不同状态 （0，11，4，5，8） 与 （1，10，5，4，7） 满足全部读数，但目标 a + c 的取值不相同。"
+          ],
+          "item_3": [
+            "不要急着解每个未知数，先看看几条记录之间有没有互相打架的地方。",
+            "把几条记录加加减减，试着让左边的未知数全部抵消成 0（从 a + b = 11 入手）。",
+            "如果左边所有未知数都消光了，右边算出来的数也必须是 0 才说得通。",
+            "只要找到一种加减配方，使左边变成 0 而右边不等于 0，就说明记录互相矛盾。",
+            "按系数 （0，0，-1，1，1） 组合各条记录，左边全部消为 0，右边却非零，因此没有任何一致解。"
+          ]
+        },
+        "item_ids": [
+          "item_1",
+          "item_2",
+          "item_3"
+        ],
+        "reveal_policy": {
+          "group_review_requires": "all_items_answered_or_explicitly_revealed",
+          "hint_mode": "per_item_1_to_5",
+          "single_item_feedback": "independent_only"
+        },
+        "review_version": "gym-review/1",
+        "schema": "gym-review/1",
+        "stages": [
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "block_id": "stage_1",
+            "data": {
+              "changed_fields": [
+                "A",
+                "y"
+              ],
+              "item_ids": [
+                "item_1",
+                "item_2",
+                "item_3"
+              ]
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_2.verdict",
+              "item_2.scope",
+              "item_3.verdict",
+              "item_3.scope",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "stage_index": 1,
+            "text": "本组共 3 道对照题，表面条件几乎一模一样（只动了 A、y）。为什么改动这么小，最终结果却可能完全翻转？",
+            "title": "痛点直击"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "block_id": "stage_2",
+            "data": {
+              "conclusions": {
+                "item_1": {
+                  "kind": "recoverable",
+                  "value": "10"
+                },
+                "item_2": {
+                  "kind": "ambiguous"
+                },
+                "item_3": {
+                  "kind": "inconsistent"
+                }
+              },
+              "scopes": {
+                "item_1": "given_readings",
+                "item_2": "given_readings",
+                "item_3": "given_readings"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_1.target",
+              "item_1.equations_count",
+              "item_1.value",
+              "item_1.weights",
+              "item_2.verdict",
+              "item_2.scope",
+              "item_2.target",
+              "item_2.equations_count",
+              "item_2.state_1",
+              "item_2.state_2",
+              "item_3.verdict",
+              "item_3.scope",
+              "item_3.target",
+              "item_3.equations_count",
+              "item_3.weights"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "stage_index": 2,
+            "text": "item_1：按系数 （1，-1，1，1，-1） 组合各条记录，精确算出目标值为 10。\nitem_2：存在两组不同数字 （0，11，4，5，8） 与 （1，10，5，4，7） 满足全部读数，目标值不同。\nitem_3：按系数 （0，0，-1，1，1） 相加左边全消为 0 而右边非零，记录互相冲突。",
+            "title": "构造因果"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "block_id": "stage_3",
+            "data": {
+              "changed_fields": {
+                "A": [
+                  [
+                    [
+                      "1",
+                      "1",
+                      "0",
+                      "0",
+                      "0"
+                    ],
+                    [
+                      "0",
+                      "1",
+                      "1",
+                      "0",
+                      "0"
+                    ],
+                    [
+                      "0",
+                      "0",
+                      "1",
+                      "1",
+                      "0"
+                    ],
+                    [
+                      "0",
+                      "0",
+                      "1",
+                      "0",
+                      "1"
+                    ],
+                    [
+                      "0",
+                      "0",
+                      "0",
+                      "1",
+                      "1"
+                    ]
+                  ],
+                  [
+                    [
+                      "1",
+                      "1",
+                      "0",
+                      "0",
+                      "0"
+                    ],
+                    [
+                      "0",
+                      "1",
+                      "1",
+                      "0",
+                      "0"
+                    ],
+                    [
+                      "0",
+                      "0",
+                      "1",
+                      "1",
+                      "0"
+                    ],
+                    [
+                      "0",
+                      "0",
+                      "1",
+                      "0",
+                      "1"
+                    ],
+                    [
+                      "0",
+                      "0",
+                      "0",
+                      "1",
+                      "-1"
+                    ]
+                  ],
+                  [
+                    [
+                      "1",
+                      "1",
+                      "0",
+                      "0",
+                      "0"
+                    ],
+                    [
+                      "0",
+                      "1",
+                      "1",
+                      "0",
+                      "0"
+                    ],
+                    [
+                      "0",
+                      "0",
+                      "1",
+                      "1",
+                      "0"
+                    ],
+                    [
+                      "0",
+                      "0",
+                      "1",
+                      "0",
+                      "1"
+                    ],
+                    [
+                      "0",
+                      "0",
+                      "0",
+                      "1",
+                      "-1"
+                    ]
+                  ]
+                ],
+                "y": [
+                  [
+                    "11",
+                    "15",
+                    "9",
+                    "12",
+                    "7"
+                  ],
+                  [
+                    "11",
+                    "15",
+                    "9",
+                    "12",
+                    "-3"
+                  ],
+                  [
+                    "11",
+                    "15",
+                    "9",
+                    "12",
+                    "-2"
+                  ]
+                ]
+              },
+              "contrast_spec": {
+                "branch_count": 3,
+                "kind": "declarative_sign_graph",
+                "mutated_edge_index": 4
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_2.verdict",
+              "item_3.verdict",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "stage_index": 3,
+            "text": "对照 item_1 与 item_2 与 item_3：只改动了 A、y。\nitem_1 判定为 recoverable；item_2 判定为 ambiguous；item_3 判定为 inconsistent。",
+            "title": "孪生反差翻转"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "block_id": "stage_4",
+            "data": {
+              "roles": {
+                "D": "行空间组合系数 w（wᵀA = c）、核空间扰动 h（Ah = 0, c·h ≠ 0）与矛盾证人",
+                "R": "有理数线性观测方程组 A x = y 下对目标线性泛函 c·x 的可辨识性判定",
+                "T": "行消元等价变换与图传播重算，把多变量观测转写为低耦合差分网络",
+                "X": "可恢复权重证书、双状态不可区分证书与矛盾线性组合证书三选一"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_2.verdict",
+              "item_3.verdict"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "stage_index": 4,
+            "text": "R · 有理数线性观测方程组 A x = y 下对目标线性泛函 c·x 的可辨识性判定　D · 行空间组合系数 w（wᵀA = c）、核空间扰动 h（Ah = 0, c·h ≠ 0）与矛盾证人　T · 行消元等价变换与图传播重算，把多变量观测转写为低耦合差分网络　X · 可恢复权重证书、双状态不可区分证书与矛盾线性组合证书三选一",
+            "title": "事后命名"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "block_id": "stage_5",
+            "data": {
+              "domain_task": "linear_observation/v1",
+              "item_ids": [
+                "item_1",
+                "item_2",
+                "item_3"
+              ]
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_1.target",
+              "item_1.equations_count",
+              "item_1.value",
+              "item_1.weights",
+              "item_2.verdict",
+              "item_2.scope",
+              "item_2.target",
+              "item_2.equations_count",
+              "item_2.state_1",
+              "item_2.state_2",
+              "item_3.verdict",
+              "item_3.scope",
+              "item_3.target",
+              "item_3.equations_count",
+              "item_3.weights",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "stage_index": 5,
+            "text": "二楼和三楼的逆问题、信号重建与控制可观性，都把“能否从有限观测唯一恢复目标量”归结为同一套线性空间择一结构。",
+            "title": "往高楼看一眼"
+          }
+        ],
+        "unlock_dependencies": [
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_feedback:item_1",
+            "kind": "single_item_feedback",
+            "requires_items": [
+              "item_1"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:1",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:2",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:3",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:4",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:5",
+            "kind": "progressive_hint",
+            "marks_exposed": true,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_feedback:item_2",
+            "kind": "single_item_feedback",
+            "requires_items": [
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:1",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:2",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:3",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:4",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:5",
+            "kind": "progressive_hint",
+            "marks_exposed": true,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_3"
+            ],
+            "block_id": "item_feedback:item_3",
+            "kind": "single_item_feedback",
+            "requires_items": [
+              "item_3"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_3"
+            ],
+            "block_id": "item_hint:item_3:1",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_3"
+            ],
+            "block_id": "item_hint:item_3:2",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_3"
+            ],
+            "block_id": "item_hint:item_3:3",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_3"
+            ],
+            "block_id": "item_hint:item_3:4",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_3"
+            ],
+            "block_id": "item_hint:item_3:5",
+            "kind": "progressive_hint",
+            "marks_exposed": true,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "block_id": "stage_1",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "block_id": "stage_2",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "block_id": "stage_3",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "block_id": "stage_4",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ],
+            "block_id": "stage_5",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "tamper_checks": {
+    "tampered_fact_rejected": {
+      "failures": [
+        "fact_mismatch:item_1.verdict"
+      ],
+      "passed": false,
+      "policy_version": "gate-a/1",
+      "schema": "gym-gate-a/1"
+    },
+    "tampered_reader_rejected": {
+      "failures": [
+        "reader_canonical_sha256_mismatch"
+      ],
+      "passed": false,
+      "policy_version": "gate-a/1",
+      "schema": "gym-gate-a/1"
+    }
+  },
+  "teacher_packet": {
+    "candidate_index": 0,
+    "domain_task": "linear_observation/v1",
+    "generator_ref": "recipe:linear_observation/sign_graph@1",
+    "items": [
+      {
+        "certificate": {
+          "action": {
+            "op": "rows",
+            "steps": []
+          },
+          "proof": {
+            "T": {
+              "U": [
+                [
+                  "1",
+                  "0",
+                  "0",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "1",
+                  "0",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "1",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "0",
+                  "1",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "0",
+                  "0",
+                  "1"
+                ]
+              ],
+              "constraints": [
+                {
+                  "coefficients": [
+                    "1",
+                    "1"
+                  ],
+                  "rhs": "11",
+                  "row": 0,
+                  "vertices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "coefficients": [
+                    "1",
+                    "1"
+                  ],
+                  "rhs": "15",
+                  "row": 1,
+                  "vertices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "coefficients": [
+                    "1",
+                    "1"
+                  ],
+                  "rhs": "9",
+                  "row": 2,
+                  "vertices": [
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "coefficients": [
+                    "1",
+                    "1"
+                  ],
+                  "rhs": "12",
+                  "row": 3,
+                  "vertices": [
+                    2,
+                    4
+                  ]
+                },
+                {
+                  "coefficients": [
+                    "1",
+                    "1"
+                  ],
+                  "rhs": "7",
+                  "row": 4,
+                  "vertices": [
+                    3,
+                    4
+                  ]
+                }
+              ],
+              "domain": "Q",
+              "forward": "B=UA, d=Uy",
+              "from": "rational_linear_system",
+              "lost_information": [],
+              "rebuild": "x=x, h=h, w=transpose(U)*mu",
+              "scope": "exact_linear_equalities",
+              "status": "instance_checked",
+              "target": [
+                "1",
+                "0",
+                "1",
+                "0",
+                "0"
+              ],
+              "to": "affine_constraint_graph"
+            },
+            "X": {
+              "checks": [
+                "w*A=c",
+                "w*y=value"
+              ],
+              "requires": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "support": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "type": "weights",
+              "vector": [
+                "1",
+                "-1",
+                "1",
+                "1",
+                "-1"
+              ]
+            },
+            "source": {
+              "kind": "recoverable",
+              "value": "10",
+              "weights": [
+                "1",
+                "-1",
+                "1",
+                "1",
+                "-1"
+              ],
+              "x": [
+                "3",
+                "8",
+                "7",
+                "2",
+                "5"
+              ]
+            },
+            "steps": [
+              {
+                "rule": "parameter",
+                "vertex": 0
+              },
+              {
+                "from": 0,
+                "row": 0,
+                "rule": "propagate",
+                "slope": "-1",
+                "to": 1,
+                "weights": [
+                  "1",
+                  "0",
+                  "0",
+                  "0",
+                  "0"
+                ]
+              },
+              {
+                "from": 1,
+                "row": 1,
+                "rule": "propagate",
+                "slope": "1",
+                "to": 2,
+                "weights": [
+                  "-1",
+                  "1",
+                  "0",
+                  "0",
+                  "0"
+                ]
+              },
+              {
+                "from": 2,
+                "row": 2,
+                "rule": "propagate",
+                "slope": "-1",
+                "to": 3,
+                "weights": [
+                  "1",
+                  "-1",
+                  "1",
+                  "0",
+                  "0"
+                ]
+              },
+              {
+                "from": 2,
+                "row": 3,
+                "rule": "propagate",
+                "slope": "-1",
+                "to": 4,
+                "weights": [
+                  "1",
+                  "-1",
+                  "0",
+                  "1",
+                  "0"
+                ]
+              },
+              {
+                "row": 4,
+                "rule": "fix_parameter",
+                "vertex": 0,
+                "weights": [
+                  "1",
+                  "-1",
+                  "1/2",
+                  "1/2",
+                  "-1/2"
+                ]
+              }
+            ],
+            "target": {
+              "kind": "recoverable",
+              "value": "10",
+              "weights": [
+                "1",
+                "-1",
+                "1",
+                "1",
+                "-1"
+              ],
+              "x": [
+                "3",
+                "8",
+                "7",
+                "2",
+                "5"
+              ]
+            }
+          }
+        },
+        "certificate_sha256": "sha256:f2c39c35b06428e6cff47bc492d43da3cd69557ca09a3af4bdfe7eeeb9b83f6e",
+        "conclusion": {
+          "kind": "recoverable",
+          "value": "10"
+        },
+        "item_id": "item_1",
+        "scope": "given_readings"
+      },
+      {
+        "certificate": {
+          "action": {
+            "op": "rows",
+            "steps": []
+          },
+          "proof": {
+            "T": {
+              "U": [
+                [
+                  "1",
+                  "0",
+                  "0",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "1",
+                  "0",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "1",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "0",
+                  "1",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "0",
+                  "0",
+                  "1"
+                ]
+              ],
+              "constraints": [
+                {
+                  "coefficients": [
+                    "1",
+                    "1"
+                  ],
+                  "rhs": "11",
+                  "row": 0,
+                  "vertices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "coefficients": [
+                    "1",
+                    "1"
+                  ],
+                  "rhs": "15",
+                  "row": 1,
+                  "vertices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "coefficients": [
+                    "1",
+                    "1"
+                  ],
+                  "rhs": "9",
+                  "row": 2,
+                  "vertices": [
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "coefficients": [
+                    "1",
+                    "1"
+                  ],
+                  "rhs": "12",
+                  "row": 3,
+                  "vertices": [
+                    2,
+                    4
+                  ]
+                },
+                {
+                  "coefficients": [
+                    "1",
+                    "-1"
+                  ],
+                  "rhs": "-3",
+                  "row": 4,
+                  "vertices": [
+                    3,
+                    4
+                  ]
+                }
+              ],
+              "domain": "Q",
+              "forward": "B=UA, d=Uy",
+              "from": "rational_linear_system",
+              "lost_information": [],
+              "rebuild": "x=x, h=h, w=transpose(U)*mu",
+              "scope": "exact_linear_equalities",
+              "status": "instance_checked",
+              "target": [
+                "1",
+                "0",
+                "1",
+                "0",
+                "0"
+              ],
+              "to": "affine_constraint_graph"
+            },
+            "X": {
+              "checks": [
+                "Ah=0",
+                "c*h!=0"
+              ],
+              "requires": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "support": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "type": "perturbation",
+              "vector": [
+                "1",
+                "-1",
+                "1",
+                "-1",
+                "-1"
+              ]
+            },
+            "source": {
+              "kind": "ambiguous",
+              "other": [
+                "1",
+                "10",
+                "5",
+                "4",
+                "7"
+              ],
+              "x": [
+                "0",
+                "11",
+                "4",
+                "5",
+                "8"
+              ]
+            },
+            "steps": [
+              {
+                "rule": "parameter",
+                "vertex": 0
+              },
+              {
+                "from": 0,
+                "row": 0,
+                "rule": "propagate",
+                "slope": "-1",
+                "to": 1,
+                "weights": [
+                  "1",
+                  "0",
+                  "0",
+                  "0",
+                  "0"
+                ]
+              },
+              {
+                "from": 1,
+                "row": 1,
+                "rule": "propagate",
+                "slope": "1",
+                "to": 2,
+                "weights": [
+                  "-1",
+                  "1",
+                  "0",
+                  "0",
+                  "0"
+                ]
+              },
+              {
+                "from": 2,
+                "row": 2,
+                "rule": "propagate",
+                "slope": "-1",
+                "to": 3,
+                "weights": [
+                  "1",
+                  "-1",
+                  "1",
+                  "0",
+                  "0"
+                ]
+              },
+              {
+                "from": 2,
+                "row": 3,
+                "rule": "propagate",
+                "slope": "-1",
+                "to": 4,
+                "weights": [
+                  "1",
+                  "-1",
+                  "0",
+                  "1",
+                  "0"
+                ]
+              }
+            ],
+            "target": {
+              "kind": "ambiguous",
+              "other": [
+                "1",
+                "10",
+                "5",
+                "4",
+                "7"
+              ],
+              "x": [
+                "0",
+                "11",
+                "4",
+                "5",
+                "8"
+              ]
+            }
+          }
+        },
+        "certificate_sha256": "sha256:0bf135abf4ecf1c2072d1e90328f3ca28ef4db13bd570dc600f867c9763fa4f3",
+        "conclusion": {
+          "kind": "ambiguous"
+        },
+        "item_id": "item_2",
+        "scope": "given_readings"
+      },
+      {
+        "certificate": {
+          "action": {
+            "op": "contradiction",
+            "vector": [
+              "0",
+              "0",
+              "-1",
+              "1",
+              "1"
+            ]
+          },
+          "proof": {
+            "X": {
+              "checks": [
+                "w*A=0",
+                "w*y!=0"
+              ],
+              "requires": [
+                2,
+                3,
+                4
+              ],
+              "support": [
+                2,
+                3,
+                4
+              ],
+              "type": "weights",
+              "vector": [
+                "0",
+                "0",
+                "-1",
+                "1",
+                "1"
+              ]
+            },
+            "source": {
+              "kind": "inconsistent",
+              "weights": [
+                "0",
+                "0",
+                "-1",
+                "1",
+                "1"
+              ]
+            }
+          }
+        },
+        "certificate_sha256": "sha256:78fc5079630981eaf2bdc9bb36f8da6cf29912bb4bb25c5b225125b0339d476c",
+        "conclusion": {
+          "kind": "inconsistent"
+        },
+        "item_id": "item_3",
+        "scope": "given_readings"
+      }
+    ],
+    "origin": "experiment",
+    "packet_id": "pkt_grp_0c67d9256fe20334",
+    "policy_version": "gate-a/1",
+    "reader_canonical_sha256": "sha256:12a7e2e06a81199fff8864ef01a53a70e5ae85e1f111aedc2eb02c748ab2ae05",
+    "review": {
+      "contrast_spec": {
+        "branch_count": 3,
+        "kind": "declarative_sign_graph",
+        "mutated_edge_index": 4
+      },
+      "domain_task": "linear_observation/v1",
+      "facts": [
+        {
+          "fact_id": "item_1.verdict",
+          "item_id": "item_1",
+          "label": "判定结论",
+          "source_ref": "certificate:item_1.proof.source.kind",
+          "value": "recoverable"
+        },
+        {
+          "fact_id": "item_1.scope",
+          "item_id": "item_1",
+          "label": "结论作用域",
+          "source_ref": "certificate:item_1.scope",
+          "value": "given_readings"
+        },
+        {
+          "fact_id": "item_1.target",
+          "item_id": "item_1",
+          "label": "待求组合",
+          "source_ref": "public:item_1.c",
+          "value": "a + c"
+        },
+        {
+          "fact_id": "item_1.equations_count",
+          "item_id": "item_1",
+          "label": "观测条数",
+          "source_ref": "public:item_1.A",
+          "value": "5"
+        },
+        {
+          "fact_id": "item_1.value",
+          "item_id": "item_1",
+          "label": "唯一确定值",
+          "source_ref": "certificate:item_1.proof.source.value",
+          "value": "10"
+        },
+        {
+          "fact_id": "item_1.weights",
+          "item_id": "item_1",
+          "label": "组合权重",
+          "source_ref": "certificate:item_1.proof.source.weights",
+          "value": "（1，-1，1，1，-1）"
+        },
+        {
+          "fact_id": "item_2.verdict",
+          "item_id": "item_2",
+          "label": "判定结论",
+          "source_ref": "certificate:item_2.proof.source.kind",
+          "value": "ambiguous"
+        },
+        {
+          "fact_id": "item_2.scope",
+          "item_id": "item_2",
+          "label": "结论作用域",
+          "source_ref": "certificate:item_2.scope",
+          "value": "given_readings"
+        },
+        {
+          "fact_id": "item_2.target",
+          "item_id": "item_2",
+          "label": "待求组合",
+          "source_ref": "public:item_2.c",
+          "value": "a + c"
+        },
+        {
+          "fact_id": "item_2.equations_count",
+          "item_id": "item_2",
+          "label": "观测条数",
+          "source_ref": "public:item_2.A",
+          "value": "5"
+        },
+        {
+          "fact_id": "item_2.state_1",
+          "item_id": "item_2",
+          "label": "合法状态一",
+          "source_ref": "certificate:item_2.proof.source.x",
+          "value": "（0，11，4，5，8）"
+        },
+        {
+          "fact_id": "item_2.state_2",
+          "item_id": "item_2",
+          "label": "合法状态二",
+          "source_ref": "certificate:item_2.proof.source.other",
+          "value": "（1，10，5，4，7）"
+        },
+        {
+          "fact_id": "item_3.verdict",
+          "item_id": "item_3",
+          "label": "判定结论",
+          "source_ref": "certificate:item_3.proof.source.kind",
+          "value": "inconsistent"
+        },
+        {
+          "fact_id": "item_3.scope",
+          "item_id": "item_3",
+          "label": "结论作用域",
+          "source_ref": "certificate:item_3.scope",
+          "value": "given_readings"
+        },
+        {
+          "fact_id": "item_3.target",
+          "item_id": "item_3",
+          "label": "待求组合",
+          "source_ref": "public:item_3.c",
+          "value": "a + c"
+        },
+        {
+          "fact_id": "item_3.equations_count",
+          "item_id": "item_3",
+          "label": "观测条数",
+          "source_ref": "public:item_3.A",
+          "value": "5"
+        },
+        {
+          "fact_id": "item_3.weights",
+          "item_id": "item_3",
+          "label": "矛盾组合权重",
+          "source_ref": "certificate:item_3.proof.source.weights",
+          "value": "（0，0，-1，1，1）"
+        },
+        {
+          "fact_id": "group.changed_fields",
+          "item_id": null,
+          "label": "对照改动位置",
+          "source_ref": "group:public_diff",
+          "value": "A、y"
+        }
+      ],
+      "item_hints": {
+        "item_1": [
+          "题目只关心 a + c，不需要把每一个未知数都单独算出来。",
+          "先看第一条记录 a + b = 11，注意其余 4 条记录里哪些量重复出现。",
+          "试试给每条记录配一个加减倍数，把不需要的未知数全部抵消掉。",
+          "把每条记录乘上合适系数后相加，核对左边是否恰好拼出 a + c。",
+          "按系数 （1，-1，1，1，-1） 把各条记录线性组合相加，右边恰好得到 10。"
+        ],
+        "item_2": [
+          "先试着凑一组满足全部 5 条记录的数字，记下此时 a + c 的值。",
+          "想一想：能不能把某些未知数一增一减，使所有已知记录的读数完全不变？",
+          "如果只调动几个相互关联的量，让每条式子的变化量正好相抵，读数就不会变。",
+          "检查你构造的两组不同数字，确认它们代回所有记录都成立，但 a + c 的值不同。",
+          "例如两组不同状态 （0，11，4，5，8） 与 （1，10，5，4，7） 满足全部读数，但目标 a + c 的取值不相同。"
+        ],
+        "item_3": [
+          "不要急着解每个未知数，先看看几条记录之间有没有互相打架的地方。",
+          "把几条记录加加减减，试着让左边的未知数全部抵消成 0（从 a + b = 11 入手）。",
+          "如果左边所有未知数都消光了，右边算出来的数也必须是 0 才说得通。",
+          "只要找到一种加减配方，使左边变成 0 而右边不等于 0，就说明记录互相矛盾。",
+          "按系数 （0，0，-1，1，1） 组合各条记录，左边全部消为 0，右边却非零，因此没有任何一致解。"
+        ]
+      },
+      "item_ids": [
+        "item_1",
+        "item_2",
+        "item_3"
+      ],
+      "reveal_policy": {
+        "group_review_requires": "all_items_answered_or_explicitly_revealed",
+        "hint_mode": "per_item_1_to_5",
+        "single_item_feedback": "independent_only"
+      },
+      "review_version": "gym-review/1",
+      "schema": "gym-review/1",
+      "stages": [
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "block_id": "stage_1",
+          "data": {
+            "changed_fields": [
+              "A",
+              "y"
+            ],
+            "item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ]
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_2.verdict",
+            "item_2.scope",
+            "item_3.verdict",
+            "item_3.scope",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "stage_index": 1,
+          "text": "本组共 3 道对照题，表面条件几乎一模一样（只动了 A、y）。为什么改动这么小，最终结果却可能完全翻转？",
+          "title": "痛点直击"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "block_id": "stage_2",
+          "data": {
+            "conclusions": {
+              "item_1": {
+                "kind": "recoverable",
+                "value": "10"
+              },
+              "item_2": {
+                "kind": "ambiguous"
+              },
+              "item_3": {
+                "kind": "inconsistent"
+              }
+            },
+            "scopes": {
+              "item_1": "given_readings",
+              "item_2": "given_readings",
+              "item_3": "given_readings"
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_1.target",
+            "item_1.equations_count",
+            "item_1.value",
+            "item_1.weights",
+            "item_2.verdict",
+            "item_2.scope",
+            "item_2.target",
+            "item_2.equations_count",
+            "item_2.state_1",
+            "item_2.state_2",
+            "item_3.verdict",
+            "item_3.scope",
+            "item_3.target",
+            "item_3.equations_count",
+            "item_3.weights"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "stage_index": 2,
+          "text": "item_1：按系数 （1，-1，1，1，-1） 组合各条记录，精确算出目标值为 10。\nitem_2：存在两组不同数字 （0，11，4，5，8） 与 （1，10，5，4，7） 满足全部读数，目标值不同。\nitem_3：按系数 （0，0，-1，1，1） 相加左边全消为 0 而右边非零，记录互相冲突。",
+          "title": "构造因果"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "block_id": "stage_3",
+          "data": {
+            "changed_fields": {
+              "A": [
+                [
+                  [
+                    "1",
+                    "1",
+                    "0",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "1",
+                    "1",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "1",
+                    "1",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "1",
+                    "0",
+                    "1"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "0",
+                    "1",
+                    "1"
+                  ]
+                ],
+                [
+                  [
+                    "1",
+                    "1",
+                    "0",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "1",
+                    "1",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "1",
+                    "1",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "1",
+                    "0",
+                    "1"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "0",
+                    "1",
+                    "-1"
+                  ]
+                ],
+                [
+                  [
+                    "1",
+                    "1",
+                    "0",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "1",
+                    "1",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "1",
+                    "1",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "1",
+                    "0",
+                    "1"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "0",
+                    "1",
+                    "-1"
+                  ]
+                ]
+              ],
+              "y": [
+                [
+                  "11",
+                  "15",
+                  "9",
+                  "12",
+                  "7"
+                ],
+                [
+                  "11",
+                  "15",
+                  "9",
+                  "12",
+                  "-3"
+                ],
+                [
+                  "11",
+                  "15",
+                  "9",
+                  "12",
+                  "-2"
+                ]
+              ]
+            },
+            "contrast_spec": {
+              "branch_count": 3,
+              "kind": "declarative_sign_graph",
+              "mutated_edge_index": 4
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_2.verdict",
+            "item_3.verdict",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "stage_index": 3,
+          "text": "对照 item_1 与 item_2 与 item_3：只改动了 A、y。\nitem_1 判定为 recoverable；item_2 判定为 ambiguous；item_3 判定为 inconsistent。",
+          "title": "孪生反差翻转"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "block_id": "stage_4",
+          "data": {
+            "roles": {
+              "D": "行空间组合系数 w（wᵀA = c）、核空间扰动 h（Ah = 0, c·h ≠ 0）与矛盾证人",
+              "R": "有理数线性观测方程组 A x = y 下对目标线性泛函 c·x 的可辨识性判定",
+              "T": "行消元等价变换与图传播重算，把多变量观测转写为低耦合差分网络",
+              "X": "可恢复权重证书、双状态不可区分证书与矛盾线性组合证书三选一"
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_2.verdict",
+            "item_3.verdict"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "stage_index": 4,
+          "text": "R · 有理数线性观测方程组 A x = y 下对目标线性泛函 c·x 的可辨识性判定　D · 行空间组合系数 w（wᵀA = c）、核空间扰动 h（Ah = 0, c·h ≠ 0）与矛盾证人　T · 行消元等价变换与图传播重算，把多变量观测转写为低耦合差分网络　X · 可恢复权重证书、双状态不可区分证书与矛盾线性组合证书三选一",
+          "title": "事后命名"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "block_id": "stage_5",
+          "data": {
+            "domain_task": "linear_observation/v1",
+            "item_ids": [
+              "item_1",
+              "item_2",
+              "item_3"
+            ]
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_1.target",
+            "item_1.equations_count",
+            "item_1.value",
+            "item_1.weights",
+            "item_2.verdict",
+            "item_2.scope",
+            "item_2.target",
+            "item_2.equations_count",
+            "item_2.state_1",
+            "item_2.state_2",
+            "item_3.verdict",
+            "item_3.scope",
+            "item_3.target",
+            "item_3.equations_count",
+            "item_3.weights",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "stage_index": 5,
+          "text": "二楼和三楼的逆问题、信号重建与控制可观性，都把“能否从有限观测唯一恢复目标量”归结为同一套线性空间择一结构。",
+          "title": "往高楼看一眼"
+        }
+      ],
+      "unlock_dependencies": [
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_feedback:item_1",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_1"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_feedback:item_2",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_3"
+          ],
+          "block_id": "item_feedback:item_3",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_3"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_3"
+          ],
+          "block_id": "item_hint:item_3:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_3"
+          ],
+          "block_id": "item_hint:item_3:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_3"
+          ],
+          "block_id": "item_hint:item_3:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_3"
+          ],
+          "block_id": "item_hint:item_3:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_3"
+          ],
+          "block_id": "item_hint:item_3:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "block_id": "stage_1",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "block_id": "stage_2",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "block_id": "stage_3",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "block_id": "stage_4",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ],
+          "block_id": "stage_5",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2",
+            "item_3"
+          ]
+        }
+      ]
+    },
+    "schema": "gym-teacher-packet/1",
+    "seed": "20270102"
+  }
+}

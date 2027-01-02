@@ -1,4 +1,9 @@
 /fixtures/emir/**/*.md text eol=lf
 /fixtures/emir/**/*.json text eol=lf
+/fixtures/gym/**/*.json text eol=lf
+/crates/mathscape-gym/schemas/**/*.json text eol=lf
+/crates/mathscape-gym/schemas/**/*.md text eol=lf
+/crates/mathscape-gym/vendor/gym-core/**/*.py text eol=lf
+/crates/mathscape-gym/vendor/gym-core/**/*.json text eol=lf
 /testdata/marker/**/run/**/*.md text eol=lf
 /testdata/marker/**/run/**/*.json text eol=lf

@@ -1,0 +1,350 @@
+{
+  "core_sha256": "sha256:d5ffe175d7e690eaf196f07a3881455f5b91a6394a13799c5f5beeeb5684d8de",
+  "entry": "synthesis.gym.worker",
+  "file_count": 62,
+  "files": [
+    {
+      "bytes": 80,
+      "path": "__init__.py",
+      "sha256": "sha256:398e88d0169e3116423dbf35dd148cf44133be97dff7af252a671a83d75e53c7"
+    },
+    {
+      "bytes": 73,
+      "path": "discovery/__init__.py",
+      "sha256": "sha256:99b3ef0aa14cfeb1a137c716adbdd0a4e641cea55543edadddd6de1cfa7d70d7"
+    },
+    {
+      "bytes": 4196,
+      "path": "discovery/__main__.py",
+      "sha256": "sha256:d456d8637d0faf6d2145dfc19d4b841bf8aceac804c3c6bd8ab15dc2a292db41"
+    },
+    {
+      "bytes": 3600,
+      "path": "discovery/evaluation.py",
+      "sha256": "sha256:aa628994b2eb70feff3fec3c391d302d8ebe9e5faa5a62726b4b06e5cf171ba3"
+    },
+    {
+      "bytes": 2380,
+      "path": "discovery/forward.py",
+      "sha256": "sha256:672263e39cf2a503770c43ddb8a9a1a49c652b01c28ed7b66a4de5256eab8311"
+    },
+    {
+      "bytes": 3513,
+      "path": "discovery/induction.py",
+      "sha256": "sha256:c0dc3fe0ec76bb2fcb955c86202934979a29f84727e1d5fdef61497ac638f007"
+    },
+    {
+      "bytes": 2401,
+      "path": "discovery/linear.py",
+      "sha256": "sha256:a01a3b91cdfcfc474ee230cfa73c5ab6af15d3a147646e034260b539c625872d"
+    },
+    {
+      "bytes": 4978,
+      "path": "discovery/packet.py",
+      "sha256": "sha256:317d3cb0efbd9fe30da48e2def66a59cedb077551a3a30eabc9b05c4b519397f"
+    },
+    {
+      "bytes": 6585,
+      "path": "discovery/reverse.py",
+      "sha256": "sha256:b1e716b06ae00a7c87f61579dff0b89ce0c1d554b0b16514f305e7e92593b911"
+    },
+    {
+      "bytes": 4859,
+      "path": "discovery/search.py",
+      "sha256": "sha256:0e43e550f895d5000fd29ffd5826601066700e5c4118dced2b574760102b0b86"
+    },
+    {
+      "bytes": 6541,
+      "path": "discovery/transport.py",
+      "sha256": "sha256:1741dd1bb6d8277ad67a99cf6c890a6aef78002bfd5245a0d5c390623148c39c"
+    },
+    {
+      "bytes": 39,
+      "path": "domains/__init__.py",
+      "sha256": "sha256:f4cb028e60fa94f099473cad4a56a81b16983c306175d8565ccb8001aa5677d1"
+    },
+    {
+      "bytes": 2920,
+      "path": "domains/graph_route.py",
+      "sha256": "sha256:ae6c0e0e32a9a9dfa8a4337a6a9cb09b1f1dda079d9507d1572b5df9b03256c0"
+    },
+    {
+      "bytes": 2076,
+      "path": "domains/observation.py",
+      "sha256": "sha256:244acc2d6218cfb660836f234fa3add7bafadf8c03481e095d099574bad1c5ec"
+    },
+    {
+      "bytes": 3116,
+      "path": "domains/pairs.py",
+      "sha256": "sha256:738759b3804de8c4db7e05d6229b7fe312130b453dcaa005c85158681191124a"
+    },
+    {
+      "bytes": 1679,
+      "path": "domains/solver.py",
+      "sha256": "sha256:c1af4b5a9f58b49fcd788b8cfd8e0aabe9de8a8c556f3476ae2a2a2ef17078a3"
+    },
+    {
+      "bytes": 1755,
+      "path": "domains/verifier.py",
+      "sha256": "sha256:bbf62615ae9719981add9e916b34b640939ac1b2874a016408db632bc515318f"
+    },
+    {
+      "bytes": 9281,
+      "path": "experiment.py",
+      "sha256": "sha256:2b07baf747aa2387cf5417ed32b186787b8f33cc2e5b8e088a24e92dac7f29f5"
+    },
+    {
+      "bytes": 822,
+      "path": "gym/__init__.py",
+      "sha256": "sha256:0075912e454f32019c0b934ebad7620e786cf7e9767c64645c9a12a7ba7b452d"
+    },
+    {
+      "bytes": 9682,
+      "path": "gym/contracts.py",
+      "sha256": "sha256:dc8bff836b0f70a6d5e6ca716d0a7384726ba47e5b6e40071c44df7ca29d5e27"
+    },
+    {
+      "bytes": 8967,
+      "path": "gym/distribution.py",
+      "sha256": "sha256:9aa933486d197a6d1ab1b6abe8f28be71e174a75ba8c93ba4162e5388e3e2cb3"
+    },
+    {
+      "bytes": 12098,
+      "path": "gym/domains.py",
+      "sha256": "sha256:57d72a44d94610417b868a58ab10e88ea39697211e059eff2c95f077fc3f75ef"
+    },
+    {
+      "bytes": 24825,
+      "path": "gym/generators.py",
+      "sha256": "sha256:7de1473a4e7e9c684eb161456742bba827cc75c720270a10b59edee032f7530e"
+    },
+    {
+      "bytes": 33042,
+      "path": "gym/schemas/gym_v1.schema.json",
+      "sha256": "sha256:9561667ce1bd454924b20944e4aa162242c02969b4a434f247b5a6fa31ad5c1c"
+    },
+    {
+      "bytes": 56683,
+      "path": "gym/verifiers.py",
+      "sha256": "sha256:24d4a8df5e363839fa47af85d33a6bc5983d5cd568673b93c2b43109d17257a8"
+    },
+    {
+      "bytes": 14547,
+      "path": "gym/worker.py",
+      "sha256": "sha256:14ed17ed17ca9828311b56e37f7cd9b2e2b580af5e75c648653aae7f78e641b3"
+    },
+    {
+      "bytes": 55,
+      "path": "lab/__init__.py",
+      "sha256": "sha256:3c83f2a97a75aee0ea390be6c5444ae27bb21acdb1d658ee7173628828adfef3"
+    },
+    {
+      "bytes": 6798,
+      "path": "lab/__main__.py",
+      "sha256": "sha256:1f6de0b1142961b2909609655de8fbdb3b5cc91b522284ccba17d6b76e00c4f8"
+    },
+    {
+      "bytes": 7365,
+      "path": "lab/affine.py",
+      "sha256": "sha256:5612d8ce93f5a350c33eab4377969a0237e3cd080c7039f84c573b629e5b70e1"
+    },
+    {
+      "bytes": 2592,
+      "path": "lab/audit.py",
+      "sha256": "sha256:47c84595710c7a105a97791a2bf8f21091d7bd07c291c6be69b59170a4d426e0"
+    },
+    {
+      "bytes": 3107,
+      "path": "lab/core.py",
+      "sha256": "sha256:ffbef4075f3034955a38a9bc1767832aebeb5563fec091f6bc9df1316921a22e"
+    },
+    {
+      "bytes": 6219,
+      "path": "lab/evaluation.py",
+      "sha256": "sha256:ee6f125fb1866c33d1277b3d1822f377c618a443abaee5a4eaef235f90a5bc1c"
+    },
+    {
+      "bytes": 11456,
+      "path": "lab/observation.py",
+      "sha256": "sha256:eb08197eb4b065ab6f53a5262b5ee8d8156dce4fc99e26cc32b644b53e1f3dd9"
+    },
+    {
+      "bytes": 4905,
+      "path": "lab/packet.py",
+      "sha256": "sha256:be2b3979e105f6963920e1d29834dfbd50796e0a4e1ca8f5397909a5ceb8c692"
+    },
+    {
+      "bytes": 4082,
+      "path": "lab/proposer.py",
+      "sha256": "sha256:a5b6445018731166d5ed535432764a790e1cbe2e123b6001643e88f9a4e04832"
+    },
+    {
+      "bytes": 8352,
+      "path": "lab/quality.py",
+      "sha256": "sha256:eabbdfefd0bff986f3cf906e61479fadc990f17e84abda7f00cbbf4d8e6dac0a"
+    },
+    {
+      "bytes": 68,
+      "path": "lab/v2/__init__.py",
+      "sha256": "sha256:9e9a0a924f091052042d6e8c3eaaf5964c554300250d9ae24cc45775207f9416"
+    },
+    {
+      "bytes": 3403,
+      "path": "lab/v2/audit.py",
+      "sha256": "sha256:c0b43268fd122aa7a7015a375a88a6e798882a0c2989363f417e78a475801be6"
+    },
+    {
+      "bytes": 8116,
+      "path": "lab/v2/exchange.py",
+      "sha256": "sha256:39a01ccad293ebcee8ce2154b0698315bae28f73b556e60958bad7dedbdf6829"
+    },
+    {
+      "bytes": 17444,
+      "path": "lab/v2/lessons.py",
+      "sha256": "sha256:c59fe61c3a1e3c23884d58172a80cd3cb49bf6c6455377d21eb7f1de649ec51b"
+    },
+    {
+      "bytes": 6821,
+      "path": "lab/v2/materials.py",
+      "sha256": "sha256:250bcfeea178fa20e4f82b0b8efb48f7ecfdc3356f1e6d35fdaca00f262a89df"
+    },
+    {
+      "bytes": 5265,
+      "path": "lab/v2/packet.py",
+      "sha256": "sha256:6ca1de7c785b547486698a6dd28f865a6422cff85d5c7509ba355d832ba91ed0"
+    },
+    {
+      "bytes": 2919,
+      "path": "lab/v2/pose.py",
+      "sha256": "sha256:4704450b868987465719381afc5f6c3300672f7c1a116a936fe15cb5a05181a2"
+    },
+    {
+      "bytes": 7766,
+      "path": "lab/v2/temporal.py",
+      "sha256": "sha256:29ea8edeb9c1ea64189bdbcdf3ae8baa96158908efe312acf0ef30644d5fb954"
+    },
+    {
+      "bytes": 0,
+      "path": "lab/v3/__init__.py",
+      "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bytes": 5021,
+      "path": "lab/v3/audit.py",
+      "sha256": "sha256:0196e5501e9261ca7345be0ea9b8e228fb781fe25105a380d29379409dfe38a3"
+    },
+    {
+      "bytes": 18180,
+      "path": "lab/v3/exchange.py",
+      "sha256": "sha256:8ac892f57587348fd4a334e23440a7914b517600e82cf190afe84f198a205bf8"
+    },
+    {
+      "bytes": 11301,
+      "path": "lab/v3/lessons.py",
+      "sha256": "sha256:87872a1293e5d15b47331639f33b3faf26a805382cccd7932e4639bef811cef1"
+    },
+    {
+      "bytes": 4106,
+      "path": "lab/v3/materials.py",
+      "sha256": "sha256:03e73eab39230a01698f40c7f5dd1f8fbea83487c84d0ecf92e0db7fb494265a"
+    },
+    {
+      "bytes": 12335,
+      "path": "lab/v3/matrix.py",
+      "sha256": "sha256:61366ecec3b709ef3372c91f078317d7e33a7405038ee7afb41ff4707fcce700"
+    },
+    {
+      "bytes": 4844,
+      "path": "lab/v3/packet.py",
+      "sha256": "sha256:991efa388ade12ad58cc3c9a63f38209b0306a82e17a03de86f97ee15696449c"
+    },
+    {
+      "bytes": 1872,
+      "path": "lab/v3/pose.py",
+      "sha256": "sha256:7eaefa689ec860472f8e91bb36e1fb8fb67ee94ce2e81ecff114e08c2ebdcfb1"
+    },
+    {
+      "bytes": 0,
+      "path": "lab/v4/__init__.py",
+      "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bytes": 8993,
+      "path": "lab/v4/audit.py",
+      "sha256": "sha256:1319c651f6e35fa8ef26009c81eb129ba99f97c280b201934f7b28abaf71461a"
+    },
+    {
+      "bytes": 20324,
+      "path": "lab/v4/exchange.py",
+      "sha256": "sha256:a068582083d36a19519c5b319ae13836401a817f2d5e3d8055f9b123941197e2"
+    },
+    {
+      "bytes": 20003,
+      "path": "lab/v4/farkas.py",
+      "sha256": "sha256:0464968b7194848d332316a34fc5a4f23b659a2e22b90ec7d2c45868d77a868d"
+    },
+    {
+      "bytes": 45528,
+      "path": "lab/v4/inequality.py",
+      "sha256": "sha256:a9f07b8fd0fa17422232f6eaab16a0376428c5c9049120ec1221112eee3a965b"
+    },
+    {
+      "bytes": 17004,
+      "path": "lab/v4/lessons.py",
+      "sha256": "sha256:bdb92a52c82a404c153920a0809e9b590435ff89c63f9fa1900252c4c2a70fb2"
+    },
+    {
+      "bytes": 5773,
+      "path": "lab/v4/materials.py",
+      "sha256": "sha256:99a541c481ed28f0f68b39b74b05fd9b18808d6c7166dd33a3414782f14a49a1"
+    },
+    {
+      "bytes": 4906,
+      "path": "lab/v4/packet.py",
+      "sha256": "sha256:8303cfe7c45654ad840e1cdf86f4530ec1cf1af07e5771947fdd6f0ff580def5"
+    },
+    {
+      "bytes": 3084,
+      "path": "lab/v4/pose.py",
+      "sha256": "sha256:7f5ea4269e2f6bed8921851076d8d5209db47ddb1fdcd2f69c79e130b072c5d5"
+    },
+    {
+      "bytes": 591,
+      "path": "lab/view.py",
+      "sha256": "sha256:a5e9d1429924acfe09d03f873752927f70314abf1d7bbf930a2eb21796049243"
+    }
+  ],
+  "name": "mathscape-gym-core",
+  "optional_capabilities": [
+    "sagemath",
+    "sympy",
+    "numpy",
+    "scipy",
+    "cvxopt",
+    "z3",
+    "egglog"
+  ],
+  "policy_version": "gate-a/1",
+  "protocol": "gym/1",
+  "required_python": ">=3.11",
+  "schema": "gym-distribution/1",
+  "schema_path": "gym/schemas/gym_v1.schema.json",
+  "schema_sha256": "sha256:9561667ce1bd454924b20944e4aa162242c02969b4a434f247b5a6fa31ad5c1c",
+  "total_bytes": 511336,
+  "verifier_files": [
+    "domains/observation.py",
+    "domains/verifier.py",
+    "lab/core.py",
+    "lab/observation.py",
+    "lab/affine.py",
+    "lab/v2/temporal.py",
+    "lab/v3/matrix.py",
+    "lab/v4/farkas.py",
+    "lab/v4/inequality.py",
+    "gym/contracts.py",
+    "gym/domains.py",
+    "gym/verifiers.py"
+  ],
+  "verifier_sha256": "sha256:50f7d235c2c0b02c0a44ebb57eef992f84b4e67caf60aa45c3e15ff9292128ca",
+  "version": "0.1.0"
+}

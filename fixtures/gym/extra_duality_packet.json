@@ -1,0 +1,1868 @@
+{
+  "description": "Playable duality_farkas/v1 packets: flow network with hi_bridge=3 (`source_out_cap == '9'`) and Quant arbitrage twin.",
+  "fixture_id": "EXTRA-DUALITY",
+  "flow_network_cap_9": {
+    "gate_a": {
+      "failures": [],
+      "passed": true,
+      "policy_version": "gate-a/1",
+      "schema": "gym-gate-a/1"
+    },
+    "reader_packet": {
+      "domain_task": "duality_farkas/v1",
+      "experimental": false,
+      "group_id": "grp_041fe575f6bddb74",
+      "items": [
+        {
+          "answer_format": {
+            "kind": "enum",
+            "skin": "flow",
+            "values": [
+              "feasible_flow",
+              "cut_blocked"
+            ]
+          },
+          "hint_count": 5,
+          "item_id": "item_1",
+          "prompt_title": "问题 1",
+          "public": {
+            "edges": [
+              [
+                0,
+                1,
+                "6"
+              ],
+              [
+                0,
+                2,
+                "3"
+              ],
+              [
+                1,
+                2,
+                "3"
+              ],
+              [
+                1,
+                3,
+                "3"
+              ],
+              [
+                2,
+                3,
+                "6"
+              ]
+            ],
+            "field": "Q",
+            "n": 4,
+            "sink": 3,
+            "skin": "flow",
+            "source": 0,
+            "target": "9",
+            "task": "duality_farkas/v1"
+          },
+          "statement": "管网共有 4 个节点（编号 0 到 3），要把货物从起点 0 送到终点 3。每条单向管道标明了最大通行量：\n\n1. 0 → 1（上限 6）\n2. 0 → 2（上限 3）\n3. 1 → 2（上限 3）\n4. 1 → 3（上限 3）\n5. 2 → 3（上限 6）\n\n中间节点不囤货也不凭空产货。能否同时送出至少 9 的总货量？若能，写出每条管道的输送量；若不能，划出一道把起点和终点隔开的边界，证明正向跨过边界的管道上限总和不够。"
+        },
+        {
+          "answer_format": {
+            "kind": "enum",
+            "skin": "flow",
+            "values": [
+              "feasible_flow",
+              "cut_blocked"
+            ]
+          },
+          "hint_count": 5,
+          "item_id": "item_2",
+          "prompt_title": "问题 2",
+          "public": {
+            "edges": [
+              [
+                0,
+                1,
+                "6"
+              ],
+              [
+                0,
+                2,
+                "3"
+              ],
+              [
+                1,
+                2,
+                "2"
+              ],
+              [
+                1,
+                3,
+                "3"
+              ],
+              [
+                2,
+                3,
+                "6"
+              ]
+            ],
+            "field": "Q",
+            "n": 4,
+            "sink": 3,
+            "skin": "flow",
+            "source": 0,
+            "target": "9",
+            "task": "duality_farkas/v1"
+          },
+          "statement": "管网共有 4 个节点（编号 0 到 3），要把货物从起点 0 送到终点 3。每条单向管道标明了最大通行量：\n\n1. 0 → 1（上限 6）\n2. 0 → 2（上限 3）\n3. 1 → 2（上限 2）\n4. 1 → 3（上限 3）\n5. 2 → 3（上限 6）\n\n中间节点不囤货也不凭空产货。能否同时送出至少 9 的总货量？若能，写出每条管道的输送量；若不能，划出一道把起点和终点隔开的边界，证明正向跨过边界的管道上限总和不够。"
+        }
+      ],
+      "origin": "builtin",
+      "packet_id": "pkt_grp_041fe575f6bddb74",
+      "reveal_policy": {
+        "group_review_requires": "all_items_answered_or_explicitly_revealed",
+        "hint_mode": "per_item_1_to_5",
+        "single_item_feedback": "independent_only"
+      },
+      "review_version": "gym-review/1",
+      "schema": "gym-reader-packet/1",
+      "unlock_dependencies": [
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_feedback:item_1",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_1"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_feedback:item_2",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_1",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_2",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_3",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_4",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_5",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        }
+      ]
+    },
+    "teacher_packet": {
+      "candidate_index": 0,
+      "domain_task": "duality_farkas/v1",
+      "generator_ref": "builtin:duality_farkas/twin@1",
+      "items": [
+        {
+          "certificate": {
+            "action": {
+              "f": [
+                "6",
+                "3",
+                "3",
+                "3",
+                "6"
+              ],
+              "op": "flow"
+            },
+            "proof": {
+              "source": {
+                "divergences": [
+                  "9",
+                  "0",
+                  "0",
+                  "-9"
+                ],
+                "farkas": {
+                  "dual_alternative": "for every s-t cut S, cut_capacity(S) >= net_outflow >= target",
+                  "margin": "0"
+                },
+                "kind": "feasible_flow",
+                "net_outflow": "9",
+                "slacks": [
+                  "0",
+                  "0",
+                  "0",
+                  "0",
+                  "0"
+                ]
+              }
+            }
+          },
+          "certificate_sha256": "sha256:afdeb3634444b563d2a886d71728efd1df33a7b2bdb186d81d696caf5c84ec5c",
+          "conclusion": {
+            "kind": "feasible_flow",
+            "net_outflow": "9",
+            "skin": "flow"
+          },
+          "item_id": "item_1",
+          "scope": "given_problem"
+        },
+        {
+          "certificate": {
+            "action": {
+              "S": [
+                0,
+                1
+              ],
+              "op": "cut"
+            },
+            "proof": {
+              "source": {
+                "crossing_edges": [
+                  1,
+                  2,
+                  3
+                ],
+                "cut": [
+                  0,
+                  1
+                ],
+                "cut_capacity": "8",
+                "deficit": "1",
+                "farkas": {
+                  "lp_form": "f<=cap, -f<=0, -div_s<=-target, div_internal=0",
+                  "rhs_value": "-1",
+                  "y_cap": [
+                    "0",
+                    "1",
+                    "1",
+                    "1",
+                    "0"
+                  ],
+                  "y_low": [
+                    "0",
+                    "0",
+                    "0",
+                    "0",
+                    "0"
+                  ],
+                  "y_node": [
+                    "1",
+                    "1",
+                    "0",
+                    "0"
+                  ]
+                },
+                "kind": "cut_blocked"
+              }
+            }
+          },
+          "certificate_sha256": "sha256:3f659923b6bb084cc3aea3f36955e7810b516a933ceae26c6e64b4679e5522e0",
+          "conclusion": {
+            "cut": [
+              0,
+              1
+            ],
+            "cut_capacity": "8",
+            "kind": "cut_blocked",
+            "skin": "flow"
+          },
+          "item_id": "item_2",
+          "scope": "given_problem"
+        }
+      ],
+      "origin": "builtin",
+      "packet_id": "pkt_grp_041fe575f6bddb74",
+      "policy_version": "gate-a/1",
+      "reader_canonical_sha256": "sha256:557b4d4607e0561116832a64bcd1fa221f67b8532c028c95d193e31193f68534",
+      "review": {
+        "contrast_spec": {
+          "branch_count": 2,
+          "kind": "network",
+          "skin": "flow"
+        },
+        "domain_task": "duality_farkas/v1",
+        "facts": [
+          {
+            "fact_id": "item_1.verdict",
+            "item_id": "item_1",
+            "label": "判定结论",
+            "source_ref": "certificate:item_1.proof.source.kind",
+            "value": "feasible_flow"
+          },
+          {
+            "fact_id": "item_1.scope",
+            "item_id": "item_1",
+            "label": "结论作用域",
+            "source_ref": "certificate:item_1.scope",
+            "value": "given_problem"
+          },
+          {
+            "fact_id": "item_1.skin",
+            "item_id": "item_1",
+            "label": "问题场景",
+            "source_ref": "public:item_1.skin",
+            "value": "flow"
+          },
+          {
+            "fact_id": "item_1.target",
+            "item_id": "item_1",
+            "label": "目标输送量",
+            "source_ref": "public:item_1.target",
+            "value": "9"
+          },
+          {
+            "fact_id": "item_1.source_out_cap",
+            "item_id": "item_1",
+            "label": "起点发出管道总上限",
+            "source_ref": "public:item_1.edges",
+            "value": "9"
+          },
+          {
+            "fact_id": "item_1.sink_in_cap",
+            "item_id": "item_1",
+            "label": "终点接入管道总上限",
+            "source_ref": "public:item_1.edges",
+            "value": "9"
+          },
+          {
+            "fact_id": "item_1.net_outflow",
+            "item_id": "item_1",
+            "label": "净输送量",
+            "source_ref": "certificate:item_1.proof.source.net_outflow",
+            "value": "9"
+          },
+          {
+            "fact_id": "item_2.verdict",
+            "item_id": "item_2",
+            "label": "判定结论",
+            "source_ref": "certificate:item_2.proof.source.kind",
+            "value": "cut_blocked"
+          },
+          {
+            "fact_id": "item_2.scope",
+            "item_id": "item_2",
+            "label": "结论作用域",
+            "source_ref": "certificate:item_2.scope",
+            "value": "given_problem"
+          },
+          {
+            "fact_id": "item_2.skin",
+            "item_id": "item_2",
+            "label": "问题场景",
+            "source_ref": "public:item_2.skin",
+            "value": "flow"
+          },
+          {
+            "fact_id": "item_2.target",
+            "item_id": "item_2",
+            "label": "目标输送量",
+            "source_ref": "public:item_2.target",
+            "value": "9"
+          },
+          {
+            "fact_id": "item_2.source_out_cap",
+            "item_id": "item_2",
+            "label": "起点发出管道总上限",
+            "source_ref": "public:item_2.edges",
+            "value": "9"
+          },
+          {
+            "fact_id": "item_2.sink_in_cap",
+            "item_id": "item_2",
+            "label": "终点接入管道总上限",
+            "source_ref": "public:item_2.edges",
+            "value": "9"
+          },
+          {
+            "fact_id": "item_2.cut",
+            "item_id": "item_2",
+            "label": "阻断圈内节点",
+            "source_ref": "certificate:item_2.proof.source.cut",
+            "value": "[0, 1]"
+          },
+          {
+            "fact_id": "item_2.cut_capacity",
+            "item_id": "item_2",
+            "label": "跨界上限总和",
+            "source_ref": "certificate:item_2.proof.source.cut_capacity",
+            "value": "8"
+          },
+          {
+            "fact_id": "group.changed_fields",
+            "item_id": null,
+            "label": "对照改动位置",
+            "source_ref": "group:public_diff",
+            "value": "edges"
+          }
+        ],
+        "item_hints": {
+          "item_1": [
+            "先算起点 0 发出的所有管道上限总和，以及终点 3 收到的管道上限总和。",
+            "如果某一边直接通往终点的管道不够宽，能不能借中间连接管把多余货量转过去？",
+            "在每个中间节点核对：流进来的总量必须恰好等于流出去的总量。",
+            "逐条管道检查输送量有没有超过各自上限或变成负数。",
+            "依次按 （6，3，3，3，6） 输送，起点净送出 9。"
+          ],
+          "item_2": [
+            "起点发出的上限总和与终点收到的上限总和虽然不少于 9，但中间转运够不够宽？",
+            "试着画一条分界线，把起点留在圈内、终点留在圈外。",
+            "凡是从起点运到终点的货，途中至少要从圈内跨到圈外一次。",
+            "把所有从圈内指向圈外的管道上限加起来（圈外指回圈内的不算正向送出）。",
+            "把节点 [0, 1] 划在圈内，正向跨界管道上限总和只有 8，严格小于 9。"
+          ]
+        },
+        "item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "reveal_policy": {
+          "group_review_requires": "all_items_answered_or_explicitly_revealed",
+          "hint_mode": "per_item_1_to_5",
+          "single_item_feedback": "independent_only"
+        },
+        "review_version": "gym-review/1",
+        "schema": "gym-review/1",
+        "stages": [
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_1",
+            "data": {
+              "changed_fields": [
+                "edges"
+              ],
+              "item_ids": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_2.verdict",
+              "item_2.scope",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 1,
+            "text": "单看起点发出的管道总上限和终点接入的总上限，表面上都够用：item_1 起点总上限为 9、终点总上限为 9、目标为 9；item_2 起点总上限为 9、终点总上限为 9、目标为 9。只凭两端总上限，就能放心断定货物一定送得过去吗？",
+            "title": "痛点直击"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_2",
+            "data": {
+              "conclusions": {
+                "item_1": {
+                  "kind": "feasible_flow",
+                  "net_outflow": "9",
+                  "skin": "flow"
+                },
+                "item_2": {
+                  "cut": [
+                    0,
+                    1
+                  ],
+                  "cut_capacity": "8",
+                  "kind": "cut_blocked",
+                  "skin": "flow"
+                }
+              },
+              "scopes": {
+                "item_1": "given_problem",
+                "item_2": "given_problem"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_1.skin",
+              "item_1.target",
+              "item_1.source_out_cap",
+              "item_1.sink_in_cap",
+              "item_1.net_outflow",
+              "item_2.verdict",
+              "item_2.scope",
+              "item_2.skin",
+              "item_2.target",
+              "item_2.source_out_cap",
+              "item_2.sink_in_cap",
+              "item_2.cut",
+              "item_2.cut_capacity"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 2,
+            "text": "item_1：存在逐管不超限的真实输送方案，净送出 9。\nitem_2：把节点 [0, 1] 划在圈内，所有正向跨界管道总上限只有 8，严格小于目标 9。",
+            "title": "构造因果"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_3",
+            "data": {
+              "changed_fields": {
+                "edges": [
+                  [
+                    [
+                      0,
+                      1,
+                      "6"
+                    ],
+                    [
+                      0,
+                      2,
+                      "3"
+                    ],
+                    [
+                      1,
+                      2,
+                      "3"
+                    ],
+                    [
+                      1,
+                      3,
+                      "3"
+                    ],
+                    [
+                      2,
+                      3,
+                      "6"
+                    ]
+                  ],
+                  [
+                    [
+                      0,
+                      1,
+                      "6"
+                    ],
+                    [
+                      0,
+                      2,
+                      "3"
+                    ],
+                    [
+                      1,
+                      2,
+                      "2"
+                    ],
+                    [
+                      1,
+                      3,
+                      "3"
+                    ],
+                    [
+                      2,
+                      3,
+                      "6"
+                    ]
+                  ]
+                ]
+              },
+              "contrast_spec": {
+                "branch_count": 2,
+                "kind": "network",
+                "skin": "flow"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_2.verdict",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 3,
+            "text": "对照 item_1 与 item_2：只改动了 edges。\nitem_1 判定为 feasible_flow；item_2 判定为 cut_blocked。",
+            "title": "孪生反差翻转"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_4",
+            "data": {
+              "roles": {
+                "D": "严格正状态价格测度与套利组合，或可行流分配与源汇割集",
+                "R": "线性不等式系统的 Farkas 择一性：金融报价无套利/套利与管网最大流/最小割",
+                "T": "原问题可行性与对偶阻断证书的精确有理数互证",
+                "X": "无套利测度 / 净赚套利组合，或满额可行流 / 严格不足的最小割证书"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_2.verdict"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 4,
+            "text": "R · 线性不等式系统的 Farkas 择一性：金融报价无套利/套利与管网最大流/最小割　D · 严格正状态价格测度与套利组合，或可行流分配与源汇割集　T · 原问题可行性与对偶阻断证书的精确有理数互证　X · 无套利测度 / 净赚套利组合，或满额可行流 / 严格不足的最小割证书",
+            "title": "事后命名"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_5",
+            "data": {
+              "domain_task": "duality_farkas/v1",
+              "item_ids": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_1.skin",
+              "item_1.target",
+              "item_1.source_out_cap",
+              "item_1.sink_in_cap",
+              "item_1.net_outflow",
+              "item_2.verdict",
+              "item_2.scope",
+              "item_2.skin",
+              "item_2.target",
+              "item_2.source_out_cap",
+              "item_2.sink_in_cap",
+              "item_2.cut",
+              "item_2.cut_capacity",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 5,
+            "text": "经济学第一基本定价定理、组合优化最大流最小割定理以及线性规划强对偶，在底层共享同一条 Farkas 择一结构。",
+            "title": "往高楼看一眼"
+          }
+        ],
+        "unlock_dependencies": [
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_feedback:item_1",
+            "kind": "single_item_feedback",
+            "requires_items": [
+              "item_1"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:1",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:2",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:3",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:4",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:5",
+            "kind": "progressive_hint",
+            "marks_exposed": true,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_feedback:item_2",
+            "kind": "single_item_feedback",
+            "requires_items": [
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:1",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:2",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:3",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:4",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:5",
+            "kind": "progressive_hint",
+            "marks_exposed": true,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_1",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_2",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_3",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_4",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_5",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          }
+        ]
+      },
+      "schema": "gym-teacher-packet/1",
+      "seed": "0"
+    }
+  },
+  "quant_arbitrage": {
+    "gate_a": {
+      "failures": [],
+      "passed": true,
+      "policy_version": "gate-a/1",
+      "schema": "gym-gate-a/1"
+    },
+    "reader_packet": {
+      "domain_task": "duality_farkas/v1",
+      "experimental": false,
+      "group_id": "grp_639627f46f3f4bcc",
+      "items": [
+        {
+          "answer_format": {
+            "kind": "enum",
+            "skin": "arbitrage",
+            "values": [
+              "no_arbitrage",
+              "arbitrage"
+            ]
+          },
+          "hint_count": 5,
+          "item_id": "item_1",
+          "prompt_title": "问题 1",
+          "public": {
+            "field": "Q",
+            "payoffs": [
+              [
+                "1",
+                "1",
+                "1",
+                "1"
+              ],
+              [
+                "3",
+                "2",
+                "1",
+                "0"
+              ],
+              [
+                "1",
+                "0",
+                "1",
+                "2"
+              ]
+            ],
+            "prices": [
+              "1",
+              "3/2",
+              "53/100"
+            ],
+            "skin": "arbitrage",
+            "task": "duality_farkas/v1"
+          },
+          "statement": "明天只会出现 4 种结果之一。今天有 3 份合约，按份数自由买卖（允许卖空或拆成有理数份）：\n\n1. 今天报价 1，明天在各结果下依次兑付 （1，1，1，1）\n2. 今天报价 3/2，明天在各结果下依次兑付 （3，2，1，0）\n3. 今天报价 53/100，明天在各结果下依次兑付 （1，0，1，2）\n\n能否给每种结果配一个严格为正的折算权重，使每份合约今天的报价恰好等于明天兑付的加权和？若不能，请配出一组买卖份数，使今天净支出不超过 0，明天任何结果下都不亏，且至少一处净赚。"
+        },
+        {
+          "answer_format": {
+            "kind": "enum",
+            "skin": "arbitrage",
+            "values": [
+              "no_arbitrage",
+              "arbitrage"
+            ]
+          },
+          "hint_count": 5,
+          "item_id": "item_2",
+          "prompt_title": "问题 2",
+          "public": {
+            "field": "Q",
+            "payoffs": [
+              [
+                "1",
+                "1",
+                "1",
+                "1"
+              ],
+              [
+                "3",
+                "2",
+                "1",
+                "0"
+              ],
+              [
+                "1",
+                "0",
+                "1",
+                "2"
+              ]
+            ],
+            "prices": [
+              "1",
+              "3/2",
+              "1/2"
+            ],
+            "skin": "arbitrage",
+            "task": "duality_farkas/v1"
+          },
+          "statement": "明天只会出现 4 种结果之一。今天有 3 份合约，按份数自由买卖（允许卖空或拆成有理数份）：\n\n1. 今天报价 1，明天在各结果下依次兑付 （1，1，1，1）\n2. 今天报价 3/2，明天在各结果下依次兑付 （3，2，1，0）\n3. 今天报价 1/2，明天在各结果下依次兑付 （1，0，1，2）\n\n能否给每种结果配一个严格为正的折算权重，使每份合约今天的报价恰好等于明天兑付的加权和？若不能，请配出一组买卖份数，使今天净支出不超过 0，明天任何结果下都不亏，且至少一处净赚。"
+        }
+      ],
+      "origin": "builtin",
+      "packet_id": "pkt_grp_639627f46f3f4bcc",
+      "reveal_policy": {
+        "group_review_requires": "all_items_answered_or_explicitly_revealed",
+        "hint_mode": "per_item_1_to_5",
+        "single_item_feedback": "independent_only"
+      },
+      "review_version": "gym-review/1",
+      "schema": "gym-reader-packet/1",
+      "unlock_dependencies": [
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_feedback:item_1",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_1"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_feedback:item_2",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_1",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_2",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_3",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_4",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_5",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        }
+      ]
+    },
+    "teacher_packet": {
+      "candidate_index": 0,
+      "domain_task": "duality_farkas/v1",
+      "generator_ref": "builtin:duality_farkas/twin@1",
+      "items": [
+        {
+          "certificate": {
+            "action": {
+              "op": "measure",
+              "q": [
+                "3/200",
+                "97/200",
+                "97/200",
+                "3/200"
+              ]
+            },
+            "proof": {
+              "source": {
+                "discount_sum": "1",
+                "farkas": {
+                  "dual_alternative": "p^T*w = q^T*(D^T*w) > 0 whenever D^T*w >= 0 and D^T*w != 0",
+                  "min_state_price": "3/200"
+                },
+                "kind": "no_arbitrage",
+                "normalized_measure": [
+                  "3/200",
+                  "97/200",
+                  "97/200",
+                  "3/200"
+                ],
+                "priced": [
+                  "1",
+                  "3/2",
+                  "53/100"
+                ]
+              }
+            }
+          },
+          "certificate_sha256": "sha256:9b5c765c70413601beb6e16b7d7dc38b3821b752abf6950963cf0831ecb4f282",
+          "conclusion": {
+            "kind": "no_arbitrage",
+            "skin": "arbitrage"
+          },
+          "item_id": "item_1",
+          "scope": "given_problem"
+        },
+        {
+          "certificate": {
+            "action": {
+              "op": "arbitrage",
+              "w": [
+                "-2",
+                "1",
+                "1"
+              ]
+            },
+            "proof": {
+              "source": {
+                "cost": "0",
+                "farkas": {
+                  "lp_form": "D*q<=p, -D*q<=-p, -I*q<0",
+                  "rhs_value": "0",
+                  "y_lower": [
+                    "2",
+                    "0",
+                    "0"
+                  ],
+                  "y_strict_pos": [
+                    "2",
+                    "0",
+                    "0",
+                    "0"
+                  ],
+                  "y_upper": [
+                    "0",
+                    "1",
+                    "1"
+                  ]
+                },
+                "kind": "arbitrage",
+                "state_payoffs": [
+                  "2",
+                  "0",
+                  "0",
+                  "0"
+                ]
+              }
+            }
+          },
+          "certificate_sha256": "sha256:12646470cfe53897f5b4d4875f9e5d18d7484517b270d91d379836e5e1ded6ab",
+          "conclusion": {
+            "cost": "0",
+            "kind": "arbitrage",
+            "skin": "arbitrage",
+            "state_payoffs": [
+              "2",
+              "0",
+              "0",
+              "0"
+            ]
+          },
+          "item_id": "item_2",
+          "scope": "given_problem"
+        }
+      ],
+      "origin": "builtin",
+      "packet_id": "pkt_grp_639627f46f3f4bcc",
+      "policy_version": "gate-a/1",
+      "reader_canonical_sha256": "sha256:dcb5ac772879921203918e05caa63f577101b1839ed900bdc6f1ec6c4f06f159",
+      "review": {
+        "contrast_spec": {
+          "branch_count": 2,
+          "kind": "quant",
+          "skin": "arbitrage"
+        },
+        "domain_task": "duality_farkas/v1",
+        "facts": [
+          {
+            "fact_id": "item_1.verdict",
+            "item_id": "item_1",
+            "label": "判定结论",
+            "source_ref": "certificate:item_1.proof.source.kind",
+            "value": "no_arbitrage"
+          },
+          {
+            "fact_id": "item_1.scope",
+            "item_id": "item_1",
+            "label": "结论作用域",
+            "source_ref": "certificate:item_1.scope",
+            "value": "given_problem"
+          },
+          {
+            "fact_id": "item_1.skin",
+            "item_id": "item_1",
+            "label": "问题场景",
+            "source_ref": "public:item_1.skin",
+            "value": "arbitrage"
+          },
+          {
+            "fact_id": "item_1.prices",
+            "item_id": "item_1",
+            "label": "今日报价",
+            "source_ref": "public:item_1.prices",
+            "value": "（1，3/2，53/100）"
+          },
+          {
+            "fact_id": "item_1.discount_sum",
+            "item_id": "item_1",
+            "label": "状态权重总和",
+            "source_ref": "certificate:item_1.proof.source.discount_sum",
+            "value": "1"
+          },
+          {
+            "fact_id": "item_2.verdict",
+            "item_id": "item_2",
+            "label": "判定结论",
+            "source_ref": "certificate:item_2.proof.source.kind",
+            "value": "arbitrage"
+          },
+          {
+            "fact_id": "item_2.scope",
+            "item_id": "item_2",
+            "label": "结论作用域",
+            "source_ref": "certificate:item_2.scope",
+            "value": "given_problem"
+          },
+          {
+            "fact_id": "item_2.skin",
+            "item_id": "item_2",
+            "label": "问题场景",
+            "source_ref": "public:item_2.skin",
+            "value": "arbitrage"
+          },
+          {
+            "fact_id": "item_2.prices",
+            "item_id": "item_2",
+            "label": "今日报价",
+            "source_ref": "public:item_2.prices",
+            "value": "（1，3/2，1/2）"
+          },
+          {
+            "fact_id": "item_2.cost",
+            "item_id": "item_2",
+            "label": "组合净支出",
+            "source_ref": "certificate:item_2.proof.source.cost",
+            "value": "0"
+          },
+          {
+            "fact_id": "item_2.state_payoffs",
+            "item_id": "item_2",
+            "label": "明日各情况兑付",
+            "source_ref": "certificate:item_2.proof.source.state_payoffs",
+            "value": "（2，0，0，0）"
+          },
+          {
+            "fact_id": "group.changed_fields",
+            "item_id": null,
+            "label": "对照改动位置",
+            "source_ref": "group:public_diff",
+            "value": "prices"
+          }
+        ],
+        "item_hints": {
+          "item_1": [
+            "先看前两份合约对各结果的权重之和与差有什么硬约束。",
+            "把每个结果的权重都设成未知正数，逐份合约对齐今天的报价。",
+            "注意每个结果的权重都必须严格大于 0，不能把某种可能彻底当成 0。",
+            "先定下极端结果的权重，再看中间结果还剩多少正余量。",
+            "核对这组严格为正的结果权重：（3/200，97/200，97/200，3/200）。"
+          ],
+          "item_2": [
+            "如果觉得某份合约报价偏低或偏高，试着用其余合约拼出和它相近的明日兑付。",
+            "让拼出来的组合在大多数结果下刚好相抵为零，只留下一两个结果净赚。",
+            "卖出偏贵的那一边、买进偏便宜的那一边，算一算今天总共要掏多少钱。",
+            "检查所有可能结果：有没有哪一种结果会倒贴钱？",
+            "按份数 （-2，1，1） 组合，今天净支出 0，明日各结果兑付 （2，0，0，0）。"
+          ]
+        },
+        "item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "reveal_policy": {
+          "group_review_requires": "all_items_answered_or_explicitly_revealed",
+          "hint_mode": "per_item_1_to_5",
+          "single_item_feedback": "independent_only"
+        },
+        "review_version": "gym-review/1",
+        "schema": "gym-review/1",
+        "stages": [
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_1",
+            "data": {
+              "changed_fields": [
+                "prices"
+              ],
+              "item_ids": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_2.verdict",
+              "item_2.scope",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 1,
+            "text": "本组共 2 道对照题，表面条件几乎一模一样（只动了 prices）。为什么改动这么小，最终结果却可能完全翻转？",
+            "title": "痛点直击"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_2",
+            "data": {
+              "conclusions": {
+                "item_1": {
+                  "kind": "no_arbitrage",
+                  "skin": "arbitrage"
+                },
+                "item_2": {
+                  "cost": "0",
+                  "kind": "arbitrage",
+                  "skin": "arbitrage",
+                  "state_payoffs": [
+                    "2",
+                    "0",
+                    "0",
+                    "0"
+                  ]
+                }
+              },
+              "scopes": {
+                "item_1": "given_problem",
+                "item_2": "given_problem"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_1.skin",
+              "item_1.prices",
+              "item_1.discount_sum",
+              "item_2.verdict",
+              "item_2.scope",
+              "item_2.skin",
+              "item_2.prices",
+              "item_2.cost",
+              "item_2.state_payoffs"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 2,
+            "text": "item_1：存在全为正的各情况权重（总和 1），把每份合约报价严丝合缝撑住。\nitem_2：可拼出今天净支出 0、明日兑付 （2，0，0，0） 的零风险白赚组合。",
+            "title": "构造因果"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_3",
+            "data": {
+              "changed_fields": {
+                "prices": [
+                  [
+                    "1",
+                    "3/2",
+                    "53/100"
+                  ],
+                  [
+                    "1",
+                    "3/2",
+                    "1/2"
+                  ]
+                ]
+              },
+              "contrast_spec": {
+                "branch_count": 2,
+                "kind": "quant",
+                "skin": "arbitrage"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_2.verdict",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 3,
+            "text": "对照 item_1 与 item_2：只改动了 prices。\nitem_1 判定为 no_arbitrage；item_2 判定为 arbitrage。",
+            "title": "孪生反差翻转"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_4",
+            "data": {
+              "roles": {
+                "D": "严格正状态价格测度与套利组合，或可行流分配与源汇割集",
+                "R": "线性不等式系统的 Farkas 择一性：金融报价无套利/套利与管网最大流/最小割",
+                "T": "原问题可行性与对偶阻断证书的精确有理数互证",
+                "X": "无套利测度 / 净赚套利组合，或满额可行流 / 严格不足的最小割证书"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_2.verdict"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 4,
+            "text": "R · 线性不等式系统的 Farkas 择一性：金融报价无套利/套利与管网最大流/最小割　D · 严格正状态价格测度与套利组合，或可行流分配与源汇割集　T · 原问题可行性与对偶阻断证书的精确有理数互证　X · 无套利测度 / 净赚套利组合，或满额可行流 / 严格不足的最小割证书",
+            "title": "事后命名"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_5",
+            "data": {
+              "domain_task": "duality_farkas/v1",
+              "item_ids": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_1.skin",
+              "item_1.prices",
+              "item_1.discount_sum",
+              "item_2.verdict",
+              "item_2.scope",
+              "item_2.skin",
+              "item_2.prices",
+              "item_2.cost",
+              "item_2.state_payoffs",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 5,
+            "text": "经济学第一基本定价定理、组合优化最大流最小割定理以及线性规划强对偶，在底层共享同一条 Farkas 择一结构。",
+            "title": "往高楼看一眼"
+          }
+        ],
+        "unlock_dependencies": [
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_feedback:item_1",
+            "kind": "single_item_feedback",
+            "requires_items": [
+              "item_1"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:1",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:2",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:3",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:4",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:5",
+            "kind": "progressive_hint",
+            "marks_exposed": true,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_feedback:item_2",
+            "kind": "single_item_feedback",
+            "requires_items": [
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:1",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:2",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:3",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:4",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:5",
+            "kind": "progressive_hint",
+            "marks_exposed": true,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_1",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_2",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_3",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_4",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_5",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          }
+        ]
+      },
+      "schema": "gym-teacher-packet/1",
+      "seed": "0"
+    }
+  }
+}
