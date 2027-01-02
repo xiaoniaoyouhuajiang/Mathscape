@@ -1,3 +1,4 @@
+mod common;
 use mathscape_store_sqlite::{
     AttachExistingStudyAssetRequest, CreateStudyAssetRequest, EPISTEMIC_ROLE_PI_SCAFFOLD,
     SetStudyAssetCanvasCardRequest, SqliteArtifactStore, StudyAssetAttachTarget,
@@ -25,17 +26,18 @@ fn v39_migrates_cleanly_to_v40_and_starts_empty() {
     let store = SqliteArtifactStore::prepare(&path).unwrap();
     drop(store);
 
-    Connection::open(&path)
-        .unwrap()
-        .execute_batch(
-            "DROP TABLE study_asset_writes;
+    let db = Connection::open(&path).unwrap();
+    common::rollback_gym(&db);
+    db.execute_batch(
+        "DROP TABLE study_asset_writes;
              DROP TABLE study_asset_links;
              DROP TABLE study_assets;
              DELETE FROM schema_migrations WHERE version = 40;
              PRAGMA user_version = 39;",
-        )
-        .unwrap();
+    )
+    .unwrap();
 
+    drop(db);
     assert!(SqliteArtifactStore::open(&path).is_err());
 
     let migrated = SqliteArtifactStore::prepare(&path).unwrap();

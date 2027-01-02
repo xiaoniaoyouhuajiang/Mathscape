@@ -305,3 +305,106 @@ fn managed_locations_never_follow_symbolic_links() {
     drop(pool);
     directory.cleanup();
 }
+
+#[test]
+fn private_graph_moves_with_the_workspace_and_only_reports_orphans() {
+    use mathscape_gym::{DomainTask, GeneratorRef, sha256_raw_bytes};
+    use mathscape_store_sqlite::gym::{Attachment, Builtin, Experiment};
+    let dir = TestDirectory::create("gym-move");
+    let root = dir.path().join("before");
+    let moved = dir.path().join("after");
+    let mut pool = ArtifactPool::create(&root).unwrap();
+    let child = sha256_raw_bytes(b"secret");
+    let hash = ContentHash::parse(child.as_str()).unwrap();
+    let guessed =
+        mathscape_domain::StableId::parse(format!("mathscape:artifact/sha256/{}", child.hex()))
+            .unwrap();
+    assert!(
+        pool.workspace()
+            .store_immutable(b"wrong", Some(&hash))
+            .is_err()
+    );
+    pool.gym()
+        .register_builtin(
+            &Builtin {
+                version: "v",
+                lineage: &GeneratorRef::parse("builtin").unwrap(),
+                revision: 1,
+                domain: DomainTask::LinearObservationV1,
+                payload: b"payload",
+                manifest: b"generator",
+            },
+            1,
+        )
+        .unwrap();
+    pool.gym()
+        .stage_experiment(
+            &Experiment {
+                scope: "s",
+                bundle: "b",
+                manifest: b"manifest",
+                stage: "stage",
+                version: "v",
+                proposal: b"proposal",
+                stage_bytes: b"stage",
+                round: "1",
+                attachments: &[Attachment {
+                    relation: "proof",
+                    ordinal: 0,
+                    digest: &child,
+                    bytes: b"secret",
+                }],
+            },
+            2,
+        )
+        .unwrap();
+    assert_eq!(pool.artifact_count().unwrap(), 0);
+    assert!(pool.read_bytes(&guessed, 0, 6).is_err());
+    pool.import_bytes(b"payload", metadata("same.pdf"), actor())
+        .unwrap();
+    pool.import_bytes(b"ordinary", metadata("ordinary.pdf"), actor())
+        .unwrap();
+    let (orphan, _) = pool
+        .workspace()
+        .store_immutable(b"crash before commit", None)
+        .unwrap();
+    drop(pool);
+    fs::rename(&root, &moved).unwrap();
+    let mut pool = ArtifactPool::open(&moved).unwrap();
+    assert_eq!(pool.gym().bundle_manifest("s", "b").unwrap(), b"manifest");
+    assert!(pool.gym().bundle_manifest("other", "b").is_err());
+    let report = pool.audit_portability().unwrap();
+    assert!(report.is_self_contained());
+    assert_eq!(report.gym_objects(), 6);
+    assert_eq!(report.managed_artifacts(), 2);
+    assert_eq!(report.orphan_objects(), std::slice::from_ref(&orphan));
+    assert!(pool.workspace().object_path(&orphan).exists());
+    let path = pool.workspace().object_path(&hash);
+    make_writable(&path);
+    fs::write(&path, b"SECRET").unwrap();
+    assert!(pool.gym().bundle_manifest("s", "b").is_err());
+    assert_eq!(pool.audit_portability().unwrap().corrupted_artifacts(), 1);
+    fs::remove_file(path).unwrap();
+    assert!(pool.gym().bundle_manifest("s", "b").is_err());
+    let audit = pool.audit_portability().unwrap();
+    assert_eq!(audit.missing_artifacts(), 1);
+    assert!(!audit.is_self_contained());
+    drop(pool);
+    dir.cleanup();
+}
+
+#[cfg(unix)]
+#[test]
+fn private_staging_and_object_parents_reject_symlinks() {
+    let dir = TestDirectory::create("gym-link");
+    let workspace = WorkspaceRoot::create(dir.path().join("workspace")).unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, workspace.objects_path().join("sha256")).unwrap();
+    assert!(workspace.store_immutable(b"private", None).is_err());
+    fs::remove_dir(workspace.staging_path()).unwrap();
+    symlink(&outside, workspace.staging_path()).unwrap();
+    assert!(workspace.store_immutable(b"private", None).is_err());
+    assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
+    dir.cleanup();
+}

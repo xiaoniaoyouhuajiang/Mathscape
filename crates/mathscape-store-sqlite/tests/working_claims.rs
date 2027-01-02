@@ -1,3 +1,4 @@
+mod common;
 use mathscape_store_sqlite::{
     InquiryMode, NewInquiry, SqliteArtifactStore, UpsertWorkingClaimInput, UserWorkingClaimAction,
     WorkingClaimInkRef, WorkingClaimStatus,
@@ -246,23 +247,24 @@ fn c2_migration_v38_to_v39_claim_promotion_and_async_review_loop() {
     std::fs::create_dir(&dir).unwrap();
     let db_path = dir.join("catalog.sqlite3");
 
-    // 1. Seed a v39 DB, roll back to v38 (dropping map_object_review_states), verify prepare() migrates cleanly.
+    // 1. Seed a current DB, roll back to v38 (dropping map_object_review_states), verify prepare() migrates cleanly.
     let mut initial = SqliteArtifactStore::prepare(&db_path).unwrap();
     let inq_id = "mathscape:inquiry/c2-demo";
     seed_inquiry(&mut initial, inq_id);
     drop(initial);
 
-    Connection::open(&db_path)
-        .unwrap()
-        .execute_batch(
-            "DROP TABLE study_asset_writes;
+    let db = Connection::open(&db_path).unwrap();
+    common::rollback_gym(&db);
+    db.execute_batch(
+        "DROP TABLE study_asset_writes;
              DROP TABLE study_asset_links;
              DROP TABLE study_assets;
              DROP TABLE map_object_review_states;
              DELETE FROM schema_migrations WHERE version >= 39;
              PRAGMA user_version = 38;",
-        )
-        .unwrap();
+    )
+    .unwrap();
+    drop(db);
     assert!(SqliteArtifactStore::open(&db_path).is_err());
 
     let mut store = SqliteArtifactStore::prepare(&db_path).unwrap();
