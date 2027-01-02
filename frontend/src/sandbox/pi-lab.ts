@@ -4,8 +4,13 @@
  * Hosts expanded interactive Math Scenes (Slice 2a `matrix_stepper`; ready for
  * Slice 2b `vector_space_3d` and `composite` split-pane views) without crowding
  * Xiao-Pi's compact dialogue column or disturbing the main landscape map.
+ *
+ * Also hosts the gym (`openPiLabGym`). There is one overlay at a time: opening anything closes and
+ * disposes what was there, and `modeEpoch` lets late async work notice that it is no longer shown.
  */
 import { t } from "../i18n";
+import { gymAvailable } from "./gym/ipc";
+import { createGymPanel, type GymPanelOptions } from "./gym/panel";
 import { createPiMascotSvg } from "./pi-mascot";
 import {
   renderMathScenePlayer,
@@ -23,8 +28,14 @@ import {
 
 let activeOverlay: HTMLElement | null = null;
 let keyListener: ((event: KeyboardEvent) => void) | null = null;
+let disposeContent: (() => void) | null = null;
+let modeEpoch = 0;
 
 export function closePiLab(): void {
+  modeEpoch += 1;
+  const dispose = disposeContent;
+  disposeContent = null;
+  dispose?.();
   if (keyListener) {
     window.removeEventListener("keydown", keyListener, true);
     keyListener = null;
@@ -43,12 +54,36 @@ export interface OpenPiLabSketchOptions {
   onRequestFix?: (sketch: StoredMathSketch, errorMessage: string) => void;
 }
 
+interface PiLabMountOptions {
+  /** Runs once when the overlay closes, whatever closed it. */
+  dispose?: () => void;
+  /** Returns true when Escape was used inside the content. */
+  handleEscape?: () => boolean;
+  /** A stray click outside must not drop typed answers. Defaults to true. */
+  closeOnBackdrop?: boolean;
+  hideGymEntry?: boolean;
+}
+
+/** Null when this build cannot open the gym (packaged builds until `feat/gym-2a-play`). */
+export function createPiLabGymButton(className: string): HTMLButtonElement | null {
+  if (!gymAvailable()) return null;
+  const entry = document.createElement("button");
+  entry.type = "button";
+  entry.className = `pi-lab-gym-entry ${className}`;
+  entry.textContent = t("gym.entry.label");
+  entry.title = t("gym.entry.title");
+  entry.onclick = () => openPiLabGym({ mode: "play" });
+  return entry;
+}
+
 function mountPiLabOverlay(
   title: string,
   dialogClass: string,
   content: HTMLElement,
+  options: PiLabMountOptions = {},
 ): void {
   closePiLab();
+  disposeContent = options.dispose ?? null;
 
   const overlay = document.createElement("div");
   overlay.className = "pi-lab-overlay";
@@ -79,7 +114,12 @@ function mountPiLabOverlay(
   closeBtn.setAttribute("aria-label", t("sandbox.scene.closeLab"));
   closeBtn.onclick = () => closePiLab();
 
-  topbar.append(brand, closeBtn);
+  const actions = document.createElement("div");
+  actions.className = "pi-lab-actions";
+  const gymEntry = options.hideGymEntry ? null : createPiLabGymButton("sandbox-btn sandbox-btn-quiet");
+  if (gymEntry) actions.append(gymEntry);
+  actions.append(closeBtn);
+  topbar.append(brand, actions);
 
   const body = document.createElement("div");
   body.className = "pi-lab-body";
@@ -89,14 +129,14 @@ function mountPiLabOverlay(
   overlay.append(dialog);
 
   overlay.addEventListener("click", (event) => {
-    if (event.target === overlay) closePiLab();
+    if (event.target === overlay && options.closeOnBackdrop !== false) closePiLab();
   });
 
   keyListener = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      closePiLab();
+      if (!options.handleEscape?.()) closePiLab();
     }
   };
   window.addEventListener("keydown", keyListener, true);
@@ -155,4 +195,28 @@ export function openPiLabSage(receipt: SageProbeReceipt): void {
     "pi-lab-dialog is-sage",
     card,
   );
+}
+
+export type OpenPiLabGymOptions = GymPanelOptions;
+
+/**
+ * Opens the gym. Learner plays get no side-ask and no dialogue hooks: everything they show comes
+ * from the play host. Closing keeps the play on the host, so it can be resumed by `playId`.
+ */
+export function openPiLabGym(options: OpenPiLabGymOptions): void {
+  closePiLab();
+  const returnFocus = document.activeElement as HTMLElement | null;
+  // `mountPiLabOverlay` closes once more, so the epoch is read after mounting.
+  let epoch = -1;
+  const panel = createGymPanel(options, () => epoch === modeEpoch);
+  mountPiLabOverlay(t("gym.title"), "pi-lab-dialog is-gym", panel.element, {
+    dispose: () => {
+      panel.dispose();
+      if (returnFocus?.isConnected) returnFocus.focus();
+    },
+    handleEscape: () => panel.handleEscape(),
+    closeOnBackdrop: false,
+    hideGymEntry: true,
+  });
+  epoch = modeEpoch;
 }

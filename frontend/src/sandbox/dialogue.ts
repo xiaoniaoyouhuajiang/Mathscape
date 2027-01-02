@@ -92,7 +92,7 @@ import {
   type DockMode,
 } from "./layout";
 import { dialogueRows } from "./steps";
-import { closePiLab } from "./pi-lab";
+import { closePiLab, createPiLabGymButton } from "./pi-lab";
 import type { StoredMathScene } from "./scene-card";
 import {
   locateExcerptUtf8Range,
@@ -696,6 +696,9 @@ export class SandboxDialogueDock {
     tabs.setAttribute("role", "group");
     tabs.setAttribute("aria-label", t("sandbox.tabs.aria"));
     tabs.append(this.dialogueTabButton, this.inquiryButton, this.curationTabButton);
+    // Opens an overlay instead of switching the dock, so it is not one of the pressed-state tabs.
+    const gymEntry = createPiLabGymButton("sandbox-dock-gym");
+    if (gymEntry) tabs.append(gymEntry);
 
     this.body = el("div", "sandbox-dock-body");
     const body = this.body;
