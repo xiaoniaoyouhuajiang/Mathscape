@@ -1,0 +1,942 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mathscape.local/schemas/gym/v1/gym_v1.schema.json",
+  "title": "Mathscape Gym Core Protocol & Artifact Schema (gym/1)",
+  "description": "Single source of truth for the gym/1 JSON-RPC 2.0 resident worker protocol and separated Reader/Teacher/Review/Distribution artifacts.",
+  "oneOf": [
+    { "$ref": "#/$defs/JsonRpcRequest" },
+    { "$ref": "#/$defs/JsonRpcSuccessResponse" },
+    { "$ref": "#/$defs/JsonRpcErrorResponse" },
+    { "$ref": "#/$defs/ReaderPacket" },
+    { "$ref": "#/$defs/TeacherPacket" },
+    { "$ref": "#/$defs/GateACheck" },
+    { "$ref": "#/$defs/DistributionManifest" }
+  ],
+  "$defs": {
+    "Sha256Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "U64SeedString": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,19})$"
+    },
+    "U64Seed": {
+      "oneOf": [
+        { "$ref": "#/$defs/U64SeedString" },
+        { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 }
+      ]
+    },
+    "ExactRational": {
+      "oneOf": [
+        { "type": "integer" },
+        { "type": "string", "pattern": "^-?(?:0|[1-9][0-9]*)(?:/[1-9][0-9]*)?$" }
+      ]
+    },
+    "DomainTask": {
+      "type": "string",
+      "enum": [
+        "linear_observation/v1",
+        "affine_orbit/v1",
+        "time_observation/v1",
+        "matrix_orbit/v1",
+        "duality_farkas/v1",
+        "inequality_tightness/v1"
+      ]
+    },
+    "LinearObservationPublic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task", "field", "A", "y", "c"],
+      "properties": {
+        "task": { "const": "linear_observation/v1" },
+        "field": { "const": "Q" },
+        "A": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": { "$ref": "#/$defs/ExactRational" }
+          }
+        },
+        "y": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": { "$ref": "#/$defs/ExactRational" }
+        },
+        "c": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/ExactRational" }
+        }
+      }
+    },
+    "AffineOrbitPublic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task", "field", "L", "M", "B", "initial", "N"],
+      "properties": {
+        "task": { "const": "affine_orbit/v1" },
+        "field": { "const": "Q" },
+        "L": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "M": { "type": "integer", "minimum": -10000, "maximum": 10000 },
+        "B": { "type": "integer", "minimum": -10000, "maximum": 10000 },
+        "initial": { "type": "integer", "minimum": -10000, "maximum": 10000 },
+        "N": { "type": "integer", "minimum": 1, "maximum": 64 }
+      }
+    },
+    "TimeObservationPublic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task", "field", "A", "P", "y", "c"],
+      "properties": {
+        "task": { "const": "time_observation/v1" },
+        "field": { "const": "Q" },
+        "A": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": { "$ref": "#/$defs/ExactRational" }
+          }
+        },
+        "P": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": { "$ref": "#/$defs/ExactRational" }
+          }
+        },
+        "y": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 9,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": { "$ref": "#/$defs/ExactRational" }
+          }
+        },
+        "c": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/ExactRational" }
+        }
+      }
+    },
+    "MatrixOrbitPublic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task", "field", "M", "goal"],
+      "properties": {
+        "task": { "const": "matrix_orbit/v1" },
+        "field": { "const": "Q" },
+        "M": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3,
+            "items": { "$ref": "#/$defs/ExactRational" }
+          }
+        },
+        "goal": { "type": "string", "enum": ["basis", "metric", "energy", "gain"] },
+        "tau": { "$ref": "#/$defs/ExactRational" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 32 }
+      }
+    },
+    "DualityFarkasPublic": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["task", "field", "skin", "payoffs", "prices"],
+          "properties": {
+            "task": { "const": "duality_farkas/v1" },
+            "field": { "const": "Q" },
+            "skin": { "const": "arbitrage" },
+            "payoffs": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": { "$ref": "#/$defs/ExactRational" }
+              }
+            },
+            "prices": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": { "$ref": "#/$defs/ExactRational" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["task", "field", "skin", "n", "source", "sink", "edges", "target"],
+          "properties": {
+            "task": { "const": "duality_farkas/v1" },
+            "field": { "const": "Q" },
+            "skin": { "const": "flow" },
+            "n": { "type": "integer", "minimum": 2, "maximum": 12 },
+            "source": { "type": "integer", "minimum": 0, "maximum": 11 },
+            "sink": { "type": "integer", "minimum": 0, "maximum": 11 },
+            "edges": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  { "type": "integer", "minimum": 0 },
+                  { "type": "integer", "minimum": 0 },
+                  { "$ref": "#/$defs/ExactRational" }
+                ],
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "target": { "$ref": "#/$defs/ExactRational" }
+          }
+        }
+      ]
+    },
+    "InequalityTightnessPublic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task", "field", "vars", "domain", "assumptions", "lhs", "rhs", "goal"],
+      "properties": {
+        "task": { "const": "inequality_tightness/v1" },
+        "field": { "const": "Q" },
+        "vars": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,7}$" }
+        },
+        "domain": { "type": "string", "enum": ["R", "R_>=0"] },
+        "assumptions": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "poly"],
+            "properties": {
+              "kind": { "type": "string", "enum": ["eq", "ge"] },
+              "poly": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "lhs": { "type": "string", "minLength": 1 },
+        "rhs": { "type": "string", "minLength": 1 },
+        "goal": { "type": "string", "enum": ["decide", "tightness"] }
+      }
+    },
+    "PublicProblem": {
+      "oneOf": [
+        { "$ref": "#/$defs/LinearObservationPublic" },
+        { "$ref": "#/$defs/AffineOrbitPublic" },
+        { "$ref": "#/$defs/TimeObservationPublic" },
+        { "$ref": "#/$defs/MatrixOrbitPublic" },
+        { "$ref": "#/$defs/DualityFarkasPublic" },
+        { "$ref": "#/$defs/InequalityTightnessPublic" }
+      ]
+    },
+    "RuntimeManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "protocol",
+        "core_version",
+        "core_sha256",
+        "verifier_sha256",
+        "schema_sha256",
+        "backend_kind",
+        "backend_version",
+        "python_version",
+        "os_arch",
+        "dependencies",
+        "capabilities",
+        "rng_algorithm",
+        "policy_version",
+        "repro_levels"
+      ],
+      "properties": {
+        "schema": { "const": "gym-runtime/1" },
+        "protocol": { "const": "gym/1" },
+        "core_version": { "type": "string" },
+        "core_sha256": { "$ref": "#/$defs/Sha256Digest" },
+        "verifier_sha256": { "$ref": "#/$defs/Sha256Digest" },
+        "schema_sha256": { "$ref": "#/$defs/Sha256Digest" },
+        "backend_kind": { "type": "string", "enum": ["sagemath", "sympy_fallback", "pure_python"] },
+        "backend_version": { "type": "string" },
+        "python_version": { "type": "string" },
+        "os_arch": { "type": "string" },
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sagemath", "sympy", "numpy", "scipy", "cvxopt", "z3", "egglog", "sage_cross_check"],
+          "properties": {
+            "sagemath": { "type": "boolean" },
+            "sympy": { "type": "boolean" },
+            "numpy": { "type": "boolean" },
+            "scipy": { "type": "boolean" },
+            "cvxopt": { "type": "boolean" },
+            "z3": { "type": "boolean" },
+            "egglog": { "type": "boolean" },
+            "sage_cross_check": { "type": "boolean" }
+          }
+        },
+        "rng_algorithm": { "type": "string" },
+        "policy_version": { "type": "string" },
+        "repro_levels": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["byte_replay", "math_reverify", "model_reproduce"] }
+        }
+      }
+    },
+    "DomainDescriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "task",
+        "domain_id",
+        "title",
+        "floor",
+        "goals",
+        "answer_formats",
+        "supported_edits",
+        "witness_ops",
+        "scopes",
+        "review_version",
+        "generators"
+      ],
+      "properties": {
+        "schema": { "const": "gym-domain/1" },
+        "task": { "$ref": "#/$defs/DomainTask" },
+        "domain_id": { "type": "string" },
+        "title": { "type": "string" },
+        "floor": { "type": "string" },
+        "goals": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "answer_formats": { "type": "object" },
+        "supported_edits": { "type": "array", "items": { "type": "string" } },
+        "witness_ops": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "scopes": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "review_version": { "const": "gym-review/1" },
+        "generators": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "GeneratorManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "generator_ref",
+        "version",
+        "domain_task",
+        "kind",
+        "param_schema",
+        "required_capabilities",
+        "supports_cursor",
+        "determinism",
+        "description"
+      ],
+      "properties": {
+        "schema": { "const": "gym-generator/1" },
+        "generator_ref": { "type": "string" },
+        "version": { "type": "string" },
+        "domain_task": { "$ref": "#/$defs/DomainTask" },
+        "kind": { "type": "string", "enum": ["builtin", "declarative_recipe"] },
+        "param_schema": { "type": "object" },
+        "required_capabilities": { "type": "array", "items": { "type": "string" } },
+        "supports_cursor": { "type": "boolean" },
+        "determinism": { "const": "seed_and_index" },
+        "description": { "type": "string" }
+      }
+    },
+    "CandidateItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id", "public"],
+      "properties": {
+        "item_id": { "type": "string", "minLength": 1 },
+        "public": { "$ref": "#/$defs/PublicProblem" }
+      }
+    },
+    "CandidateGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "group_id",
+        "domain_task",
+        "generator_ref",
+        "seed",
+        "candidate_index",
+        "items",
+        "contrast_spec",
+        "features",
+        "semantic_key"
+      ],
+      "properties": {
+        "schema": { "const": "gym-candidate-group/1" },
+        "group_id": { "type": "string", "minLength": 1 },
+        "domain_task": { "$ref": "#/$defs/DomainTask" },
+        "generator_ref": { "type": "string", "minLength": 1 },
+        "seed": { "$ref": "#/$defs/U64SeedString" },
+        "candidate_index": { "type": "integer", "minimum": 0 },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/CandidateItem" }
+        },
+        "contrast_spec": { "type": "object" },
+        "features": { "type": "object" },
+        "semantic_key": { "$ref": "#/$defs/Sha256Digest" }
+      }
+    },
+    "VerificationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "status", "domain_task", "conclusion", "scope", "certificate", "reason_code"],
+      "properties": {
+        "schema": { "const": "gym-verification/1" },
+        "status": { "type": "string", "enum": ["verified", "unknown", "unsupported", "invalid_input"] },
+        "domain_task": { "type": "string" },
+        "conclusion": { "type": ["object", "null"] },
+        "scope": { "type": ["string", "null"] },
+        "certificate": { "type": ["object", "null"] },
+        "reason_code": { "type": ["string", "null"] },
+        "details": { "type": "object" }
+      }
+    },
+    "RevealPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["single_item_feedback", "hint_mode", "group_review_requires"],
+      "properties": {
+        "single_item_feedback": { "const": "independent_only" },
+        "hint_mode": { "const": "per_item_1_to_5" },
+        "group_review_requires": { "const": "all_items_answered_or_explicitly_revealed" }
+      }
+    },
+    "UnlockDependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["block_id", "kind", "requires_items", "affected_item_ids"],
+      "properties": {
+        "block_id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["single_item_feedback", "progressive_hint", "group_review_stage"] },
+        "requires_items": { "type": "array", "items": { "type": "string" } },
+        "affected_item_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "marks_exposed": { "type": "boolean" }
+      }
+    },
+    "FactEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fact_id", "item_id", "label", "value", "source_ref"],
+      "properties": {
+        "fact_id": { "type": "string", "minLength": 1 },
+        "item_id": { "type": ["string", "null"] },
+        "label": { "type": "string", "minLength": 1 },
+        "value": { "type": "string" },
+        "source_ref": { "type": "string", "minLength": 1 }
+      }
+    },
+    "ReviewStage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage_index",
+        "block_id",
+        "title",
+        "text",
+        "fact_ids",
+        "affected_item_ids",
+        "requires_unlocked_items",
+        "data"
+      ],
+      "properties": {
+        "stage_index": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "block_id": { "type": "string", "pattern": "^stage_[1-5]$" },
+        "title": { "type": "string", "minLength": 1 },
+        "text": { "type": "string", "minLength": 1 },
+        "fact_ids": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "affected_item_ids": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "requires_unlocked_items": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "data": { "type": "object" }
+      }
+    },
+    "ReviewManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "review_version",
+        "domain_task",
+        "item_ids",
+        "contrast_spec",
+        "facts",
+        "stages",
+        "item_hints",
+        "reveal_policy",
+        "unlock_dependencies"
+      ],
+      "properties": {
+        "schema": { "const": "gym-review/1" },
+        "review_version": { "const": "gym-review/1" },
+        "domain_task": { "$ref": "#/$defs/DomainTask" },
+        "item_ids": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string" } },
+        "contrast_spec": { "type": "object" },
+        "facts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/FactEntry" } },
+        "stages": { "type": "array", "minItems": 5, "maxItems": 5, "items": { "$ref": "#/$defs/ReviewStage" } },
+        "item_hints": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 5,
+            "maxItems": 5,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        },
+        "reveal_policy": { "$ref": "#/$defs/RevealPolicy" },
+        "unlock_dependencies": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/UnlockDependency" }
+        }
+      }
+    },
+    "ReaderItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id", "prompt_title", "statement", "public", "answer_format", "hint_count"],
+      "properties": {
+        "item_id": { "type": "string", "minLength": 1 },
+        "prompt_title": { "type": "string", "minLength": 1 },
+        "statement": { "type": "string", "minLength": 1 },
+        "public": { "$ref": "#/$defs/PublicProblem" },
+        "answer_format": { "type": "object" },
+        "hint_count": { "type": "integer", "const": 5 }
+      }
+    },
+    "ReaderPacket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "packet_id",
+        "origin",
+        "experimental",
+        "group_id",
+        "domain_task",
+        "review_version",
+        "items",
+        "reveal_policy",
+        "unlock_dependencies"
+      ],
+      "properties": {
+        "schema": { "const": "gym-reader-packet/1" },
+        "packet_id": { "type": "string", "minLength": 1 },
+        "origin": { "type": "string", "enum": ["builtin", "experiment"] },
+        "experimental": { "type": "boolean" },
+        "group_id": { "type": "string", "minLength": 1 },
+        "domain_task": { "$ref": "#/$defs/DomainTask" },
+        "review_version": { "const": "gym-review/1" },
+        "items": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/ReaderItem" } },
+        "reveal_policy": { "$ref": "#/$defs/RevealPolicy" },
+        "unlock_dependencies": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/UnlockDependency" } }
+      }
+    },
+    "TeacherItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id", "conclusion", "scope", "certificate", "certificate_sha256"],
+      "properties": {
+        "item_id": { "type": "string", "minLength": 1 },
+        "conclusion": { "type": "object" },
+        "scope": { "type": "string" },
+        "certificate": { "type": "object" },
+        "certificate_sha256": { "$ref": "#/$defs/Sha256Digest" }
+      }
+    },
+    "TeacherPacket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "packet_id",
+        "origin",
+        "policy_version",
+        "reader_canonical_sha256",
+        "domain_task",
+        "generator_ref",
+        "seed",
+        "candidate_index",
+        "items",
+        "review"
+      ],
+      "properties": {
+        "schema": { "const": "gym-teacher-packet/1" },
+        "packet_id": { "type": "string", "minLength": 1 },
+        "origin": { "type": "string", "enum": ["builtin", "experiment"] },
+        "policy_version": { "type": "string" },
+        "reader_canonical_sha256": { "$ref": "#/$defs/Sha256Digest" },
+        "domain_task": { "$ref": "#/$defs/DomainTask" },
+        "generator_ref": { "type": ["string", "null"] },
+        "seed": { "oneOf": [{ "$ref": "#/$defs/U64SeedString" }, { "type": "null" }] },
+        "candidate_index": { "type": ["integer", "null"] },
+        "items": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/TeacherItem" } },
+        "review": { "$ref": "#/$defs/ReviewManifest" }
+      }
+    },
+    "GateACheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "policy_version", "passed", "failures"],
+      "properties": {
+        "schema": { "const": "gym-gate-a/1" },
+        "policy_version": { "type": "string" },
+        "passed": { "type": "boolean" },
+        "failures": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "DistributionManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name",
+        "version",
+        "protocol",
+        "policy_version",
+        "entry",
+        "required_python",
+        "optional_capabilities",
+        "schema_path",
+        "schema_sha256",
+        "verifier_sha256",
+        "core_sha256",
+        "verifier_files",
+        "file_count",
+        "total_bytes",
+        "files"
+      ],
+      "properties": {
+        "schema": { "const": "gym-distribution/1" },
+        "name": { "const": "mathscape-gym-core" },
+        "version": { "type": "string" },
+        "protocol": { "const": "gym/1" },
+        "policy_version": { "type": "string" },
+        "entry": { "const": "synthesis.gym.worker" },
+        "required_python": { "type": "string" },
+        "optional_capabilities": { "type": "array", "items": { "type": "string" } },
+        "schema_path": { "type": "string" },
+        "schema_sha256": { "$ref": "#/$defs/Sha256Digest" },
+        "verifier_sha256": { "$ref": "#/$defs/Sha256Digest" },
+        "core_sha256": { "$ref": "#/$defs/Sha256Digest" },
+        "verifier_files": { "type": "array", "items": { "type": "string" } },
+        "file_count": { "type": "integer", "minimum": 1 },
+        "total_bytes": { "type": "integer", "minimum": 1 },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "bytes", "sha256"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "bytes": { "type": "integer", "minimum": 0 },
+              "sha256": { "$ref": "#/$defs/Sha256Digest" }
+            }
+          }
+        }
+      }
+    },
+    "HelloParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": { "type": "string" },
+        "max_frame_bytes": { "type": "integer", "minimum": 16384, "maximum": 1048576 },
+        "required_capabilities": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "HelloResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "protocol", "protocol_major", "max_frame_bytes", "runtime", "domains", "generators", "limits"],
+      "properties": {
+        "schema": { "const": "gym-hello/1" },
+        "protocol": { "const": "gym/1" },
+        "protocol_major": { "const": 1 },
+        "max_frame_bytes": { "type": "integer", "minimum": 16384, "maximum": 1048576 },
+        "runtime": { "$ref": "#/$defs/RuntimeManifest" },
+        "domains": { "type": "array", "minItems": 6, "maxItems": 6, "items": { "$ref": "#/$defs/DomainDescriptor" } },
+        "generators": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/GeneratorManifest" } },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default_max_frame_bytes", "min_max_frame_bytes", "max_sample_count", "max_group_items", "max_actions_default"],
+          "properties": {
+            "default_max_frame_bytes": { "type": "integer" },
+            "min_max_frame_bytes": { "type": "integer" },
+            "max_sample_count": { "type": "integer" },
+            "max_group_items": { "type": "integer" },
+            "max_actions_default": { "type": "integer" }
+          }
+        }
+      }
+    },
+    "SampleParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generator_ref", "seed"],
+      "properties": {
+        "generator_ref": { "type": "string", "minLength": 1 },
+        "params": { "type": "object" },
+        "seed": { "$ref": "#/$defs/U64Seed" },
+        "start": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+        "count": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "limits": { "type": "object" }
+      }
+    },
+    "SampleResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "generator_ref",
+        "seed",
+        "start",
+        "next_cursor",
+        "attempted",
+        "accepted",
+        "rejected",
+        "rejection_counts",
+        "groups"
+      ],
+      "properties": {
+        "schema": { "const": "gym-sample-batch/1" },
+        "generator_ref": { "type": "string" },
+        "seed": { "$ref": "#/$defs/U64SeedString" },
+        "start": { "type": "integer", "minimum": 0 },
+        "next_cursor": { "type": "integer", "minimum": 0 },
+        "attempted": { "type": "integer", "minimum": 0 },
+        "accepted": { "type": "integer", "minimum": 0 },
+        "rejected": { "type": "integer", "minimum": 0 },
+        "rejection_counts": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "groups": { "type": "array", "items": { "$ref": "#/$defs/CandidateGroup" } }
+      }
+    },
+    "SolveParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["public"],
+      "properties": {
+        "public": { "type": "object" },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_actions": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "max_steps": { "type": "integer", "minimum": 0, "maximum": 10000 }
+          }
+        }
+      }
+    },
+    "VerifyParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["public", "witness"],
+      "properties": {
+        "public": { "$ref": "#/$defs/PublicProblem" },
+        "witness": { "type": "object" },
+        "claim": {},
+        "scope": { "type": "string" }
+      }
+    },
+    "VerifyResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "verdict",
+        "disproves_proposition",
+        "domain_task",
+        "reason_code",
+        "conclusion",
+        "scope",
+        "certificate"
+      ],
+      "properties": {
+        "schema": { "const": "gym-verify/1" },
+        "verdict": { "type": "string", "enum": ["accepted", "rejected", "unknown"] },
+        "disproves_proposition": { "const": false },
+        "domain_task": { "$ref": "#/$defs/DomainTask" },
+        "reason_code": { "type": ["string", "null"] },
+        "conclusion": { "type": ["object", "null"] },
+        "scope": { "type": ["string", "null"] },
+        "certificate": { "type": ["object", "null"] }
+      }
+    },
+    "ReviewParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items", "verified_records"],
+      "properties": {
+        "items": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/CandidateItem" } },
+        "verified_records": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "object" } },
+        "contrast_spec": { "type": "object" },
+        "review_version": { "const": "gym-review/1" }
+      }
+    },
+    "JudgeParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["public"],
+      "properties": {
+        "public": { "type": "object" },
+        "prediction": {},
+        "witness": { "type": "object" },
+        "scope": { "type": "string" },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_actions": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "max_steps": { "type": "integer", "minimum": 0, "maximum": 10000 }
+          }
+        }
+      }
+    },
+    "JudgeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "status",
+        "domain_task",
+        "prediction_verdict",
+        "witness_verdict",
+        "scope",
+        "reason_code",
+        "solved",
+        "witness_result",
+        "learner_projection"
+      ],
+      "properties": {
+        "schema": { "const": "gym-judge/1" },
+        "status": { "type": "string", "enum": ["verified", "unknown", "unsupported", "invalid_input"] },
+        "domain_task": { "type": "string" },
+        "prediction_verdict": { "type": "string", "enum": ["correct", "incorrect", "unknown", "not_provided"] },
+        "witness_verdict": { "type": "string", "enum": ["accepted", "rejected", "unknown", "not_provided"] },
+        "scope": { "type": ["string", "null"] },
+        "reason_code": { "type": ["string", "null"] },
+        "solved": { "$ref": "#/$defs/VerificationResult" },
+        "witness_result": { "oneOf": [{ "$ref": "#/$defs/VerifyResult" }, { "type": "null" }] },
+        "host_feedback": { "type": "object" },
+        "learner_projection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "prediction_verdict", "witness_verdict", "scope", "reason_code"],
+          "properties": {
+            "status": { "type": "string" },
+            "prediction_verdict": { "type": "string" },
+            "witness_verdict": { "type": "string" },
+            "scope": { "type": ["string", "null"] },
+            "reason_code": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "JsonRpcRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jsonrpc", "id", "method"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "method": {
+          "type": "string",
+          "enum": ["gym.hello", "gym.sample", "gym.solve", "gym.verify", "gym.review", "gym.judge"]
+        },
+        "params": { "type": "object" }
+      }
+    },
+    "JsonRpcSuccessResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jsonrpc", "id", "result"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "result": {
+          "oneOf": [
+            { "$ref": "#/$defs/HelloResult" },
+            { "$ref": "#/$defs/SampleResult" },
+            { "$ref": "#/$defs/VerificationResult" },
+            { "$ref": "#/$defs/VerifyResult" },
+            { "$ref": "#/$defs/ReviewManifest" },
+            { "$ref": "#/$defs/JudgeResult" }
+          ]
+        }
+      }
+    },
+    "JsonRpcErrorResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jsonrpc", "id", "error"],
+      "properties": {
+        "jsonrpc": { "const": "2.0" },
+        "id": { "type": ["string", "null"] },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message", "data"],
+          "properties": {
+            "code": { "type": "integer" },
+            "message": { "type": "string" },
+            "data": {
+              "type": "object",
+              "required": ["reason_code"],
+              "properties": {
+                "reason_code": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,933 @@
+{
+  "description": "Playable affine_orbit/v1 packet preserving exact value/fixed_point + exact rational judge.",
+  "fixture_id": "EXTRA-AFFINE",
+  "gate_a": {
+    "failures": [],
+    "passed": true,
+    "policy_version": "gate-a/1",
+    "schema": "gym-gate-a/1"
+  },
+  "judge_exchange": {
+    "request": {
+      "id": "extra-affine-judge",
+      "jsonrpc": "2.0",
+      "method": "gym.judge",
+      "params": {
+        "prediction": "1020",
+        "public": {
+          "B": 4,
+          "L": 1,
+          "M": 2,
+          "N": 8,
+          "field": "Q",
+          "initial": 0,
+          "task": "affine_orbit/v1"
+        }
+      }
+    },
+    "response": {
+      "id": "extra-affine-judge",
+      "jsonrpc": "2.0",
+      "result": {
+        "domain_task": "affine_orbit/v1",
+        "host_feedback": {
+          "certificate_sha256": "sha256:5dd19445bd661fb0995785fc9f3bafe795c7ba876f94c9e8bcb9d1e0a7917cd1",
+          "conclusion": {
+            "N": 8,
+            "fixed_point": "-4",
+            "has_fixed_point": true,
+            "kind": "evaluated_term",
+            "method": "translate",
+            "unique_fixed_point": true,
+            "value": "1020"
+          },
+          "scope": "given_problem",
+          "statement": "一台装置起初显示 x₀ = 0。每按一次按钮，读数按 **xₙ₊₁ = 2xₙ + 4** 更新，n 从 0 开始。\n\n请写出第 n 次后的读数，算出第 8 次的结果。如果可以重设起始值，能让读数一直保持不变吗？请说明理由。"
+        },
+        "learner_projection": {
+          "prediction_verdict": "correct",
+          "reason_code": null,
+          "scope": "given_problem",
+          "status": "verified",
+          "witness_verdict": "not_provided"
+        },
+        "prediction_verdict": "correct",
+        "reason_code": null,
+        "schema": "gym-judge/1",
+        "scope": "given_problem",
+        "solved": {
+          "certificate": {
+            "action": {
+              "op": "translate",
+              "value": "-4"
+            },
+            "proof": {
+              "T": {
+                "from": "affine",
+                "offset": "-4",
+                "to": "geometric"
+              },
+              "X": {
+                "fixed": "-4"
+              },
+              "source": {
+                "N": 8,
+                "fixed_point_exists": true,
+                "value": "1020"
+              },
+              "target": {
+                "end": "1024",
+                "ratio": "2",
+                "start": "4"
+              }
+            }
+          },
+          "conclusion": {
+            "N": 8,
+            "fixed_point": "-4",
+            "has_fixed_point": true,
+            "kind": "evaluated_term",
+            "method": "translate",
+            "unique_fixed_point": true,
+            "value": "1020"
+          },
+          "details": {
+            "tried_actions": 1
+          },
+          "domain_task": "affine_orbit/v1",
+          "reason_code": null,
+          "schema": "gym-verification/1",
+          "scope": "given_problem",
+          "status": "verified"
+        },
+        "status": "verified",
+        "witness_result": null,
+        "witness_verdict": "not_provided"
+      }
+    }
+  },
+  "reader_packet": {
+    "domain_task": "affine_orbit/v1",
+    "experimental": false,
+    "group_id": "grp_e24f118faed0b816",
+    "items": [
+      {
+        "answer_format": {
+          "asks": [
+            "value",
+            "fixed_point_if_any"
+          ],
+          "field": "Q",
+          "kind": "exact_rational"
+        },
+        "hint_count": 5,
+        "item_id": "item_1",
+        "prompt_title": "问题 1",
+        "public": {
+          "B": 4,
+          "L": 1,
+          "M": 1,
+          "N": 8,
+          "field": "Q",
+          "initial": 0,
+          "task": "affine_orbit/v1"
+        },
+        "statement": "一台装置起初显示 x₀ = 0。每按一次按钮，读数按 **xₙ₊₁ = xₙ + 4** 更新，n 从 0 开始。\n\n请写出第 n 次后的读数，算出第 8 次的结果。如果可以重设起始值，能让读数一直保持不变吗？请说明理由。"
+      },
+      {
+        "answer_format": {
+          "asks": [
+            "value",
+            "fixed_point_if_any"
+          ],
+          "field": "Q",
+          "kind": "exact_rational"
+        },
+        "hint_count": 5,
+        "item_id": "item_2",
+        "prompt_title": "问题 2",
+        "public": {
+          "B": 4,
+          "L": 1,
+          "M": 2,
+          "N": 8,
+          "field": "Q",
+          "initial": 0,
+          "task": "affine_orbit/v1"
+        },
+        "statement": "一台装置起初显示 x₀ = 0。每按一次按钮，读数按 **xₙ₊₁ = 2xₙ + 4** 更新，n 从 0 开始。\n\n请写出第 n 次后的读数，算出第 8 次的结果。如果可以重设起始值，能让读数一直保持不变吗？请说明理由。"
+      }
+    ],
+    "origin": "builtin",
+    "packet_id": "pkt_grp_e24f118faed0b816",
+    "reveal_policy": {
+      "group_review_requires": "all_items_answered_or_explicitly_revealed",
+      "hint_mode": "per_item_1_to_5",
+      "single_item_feedback": "independent_only"
+    },
+    "review_version": "gym-review/1",
+    "schema": "gym-reader-packet/1",
+    "unlock_dependencies": [
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_feedback:item_1",
+        "kind": "single_item_feedback",
+        "requires_items": [
+          "item_1"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:1",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:2",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:3",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:4",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:5",
+        "kind": "progressive_hint",
+        "marks_exposed": true,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_feedback:item_2",
+        "kind": "single_item_feedback",
+        "requires_items": [
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:1",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:2",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:3",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:4",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:5",
+        "kind": "progressive_hint",
+        "marks_exposed": true,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_1",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_2",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_3",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_4",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_5",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      }
+    ]
+  },
+  "teacher_packet": {
+    "candidate_index": 0,
+    "domain_task": "affine_orbit/v1",
+    "generator_ref": "builtin:affine_orbit/twin@1",
+    "items": [
+      {
+        "certificate": {
+          "action": {
+            "op": "drift",
+            "value": "4"
+          },
+          "proof": {
+            "T": {
+              "from": "affine",
+              "slope": "4",
+              "to": "constant"
+            },
+            "X": {
+              "step": "4"
+            },
+            "source": {
+              "N": 8,
+              "fixed_point_exists": false,
+              "value": "32"
+            },
+            "target": {
+              "end": "0",
+              "ratio": "1",
+              "start": "0"
+            }
+          }
+        },
+        "certificate_sha256": "sha256:475ebbdde5cf34332adb938bf7eb86636e815b46793017c488161dd73cf10584",
+        "conclusion": {
+          "N": 8,
+          "fixed_point": null,
+          "has_fixed_point": false,
+          "kind": "evaluated_term",
+          "method": "drift",
+          "unique_fixed_point": false,
+          "value": "32"
+        },
+        "item_id": "item_1",
+        "scope": "given_problem"
+      },
+      {
+        "certificate": {
+          "action": {
+            "op": "translate",
+            "value": "-4"
+          },
+          "proof": {
+            "T": {
+              "from": "affine",
+              "offset": "-4",
+              "to": "geometric"
+            },
+            "X": {
+              "fixed": "-4"
+            },
+            "source": {
+              "N": 8,
+              "fixed_point_exists": true,
+              "value": "1020"
+            },
+            "target": {
+              "end": "1024",
+              "ratio": "2",
+              "start": "4"
+            }
+          }
+        },
+        "certificate_sha256": "sha256:5dd19445bd661fb0995785fc9f3bafe795c7ba876f94c9e8bcb9d1e0a7917cd1",
+        "conclusion": {
+          "N": 8,
+          "fixed_point": "-4",
+          "has_fixed_point": true,
+          "kind": "evaluated_term",
+          "method": "translate",
+          "unique_fixed_point": true,
+          "value": "1020"
+        },
+        "item_id": "item_2",
+        "scope": "given_problem"
+      }
+    ],
+    "origin": "builtin",
+    "packet_id": "pkt_grp_e24f118faed0b816",
+    "policy_version": "gate-a/1",
+    "reader_canonical_sha256": "sha256:0724530d66767e0ef3e9ae7c73dd9513c6732a36fe8779316c311f29055c5f38",
+    "review": {
+      "contrast_spec": {
+        "branch_count": 2,
+        "kind": "drift_vs_translate"
+      },
+      "domain_task": "affine_orbit/v1",
+      "facts": [
+        {
+          "fact_id": "item_1.verdict",
+          "item_id": "item_1",
+          "label": "判定结论",
+          "source_ref": "certificate:item_1.proof.source.kind",
+          "value": "evaluated_term"
+        },
+        {
+          "fact_id": "item_1.scope",
+          "item_id": "item_1",
+          "label": "结论作用域",
+          "source_ref": "certificate:item_1.scope",
+          "value": "given_problem"
+        },
+        {
+          "fact_id": "item_1.steps",
+          "item_id": "item_1",
+          "label": "步数 N",
+          "source_ref": "public:item_1.N",
+          "value": "8"
+        },
+        {
+          "fact_id": "item_1.initial",
+          "item_id": "item_1",
+          "label": "起点",
+          "source_ref": "public:item_1.initial",
+          "value": "0"
+        },
+        {
+          "fact_id": "item_1.value",
+          "item_id": "item_1",
+          "label": "第 N 步数值",
+          "source_ref": "certificate:item_1.proof.source.value",
+          "value": "32"
+        },
+        {
+          "fact_id": "item_1.has_fixed_point",
+          "item_id": "item_1",
+          "label": "是否存在不动参照值",
+          "source_ref": "certificate:item_1.proof.source.fixed_point_exists",
+          "value": "否"
+        },
+        {
+          "fact_id": "item_2.verdict",
+          "item_id": "item_2",
+          "label": "判定结论",
+          "source_ref": "certificate:item_2.proof.source.kind",
+          "value": "evaluated_term"
+        },
+        {
+          "fact_id": "item_2.scope",
+          "item_id": "item_2",
+          "label": "结论作用域",
+          "source_ref": "certificate:item_2.scope",
+          "value": "given_problem"
+        },
+        {
+          "fact_id": "item_2.steps",
+          "item_id": "item_2",
+          "label": "步数 N",
+          "source_ref": "public:item_2.N",
+          "value": "8"
+        },
+        {
+          "fact_id": "item_2.initial",
+          "item_id": "item_2",
+          "label": "起点",
+          "source_ref": "public:item_2.initial",
+          "value": "0"
+        },
+        {
+          "fact_id": "item_2.value",
+          "item_id": "item_2",
+          "label": "第 N 步数值",
+          "source_ref": "certificate:item_2.proof.source.value",
+          "value": "1020"
+        },
+        {
+          "fact_id": "item_2.has_fixed_point",
+          "item_id": "item_2",
+          "label": "是否存在不动参照值",
+          "source_ref": "certificate:item_2.proof.source.fixed_point_exists",
+          "value": "是"
+        },
+        {
+          "fact_id": "item_2.fixed_point",
+          "item_id": "item_2",
+          "label": "唯一参照值",
+          "source_ref": "public:item_2.(L,M,B)",
+          "value": "-4"
+        },
+        {
+          "fact_id": "group.changed_fields",
+          "item_id": null,
+          "label": "对照改动位置",
+          "source_ref": "group:public_diff",
+          "value": "M"
+        }
+      ],
+      "item_hints": {
+        "item_1": [
+          "从 0 出发，你想先记下哪几次变化？",
+          "从 0 到 4 只按了一次。如果换个起点，哪些变化会跟着变？",
+          "在 xₙ₊₁ = xₙ + 4 的两边同时减去 xₙ，剩下什么？",
+          "换一个起点时，每一步的差还会是 4 吗？",
+          "把走过 n 步积累的变化扣掉。试写 yₙ = xₙ − 4n。"
+        ],
+        "item_2": [
+          "从 0 出发，你想先记下哪几次变化？",
+          "从 0 到 4 只按了一次。如果换个起点，哪些变化会跟着变？",
+          "假设按完还显示 s，xₙ₊₁ = 2xₙ + 4 会变成哪条关于 s 的等式？",
+          "如果找到这样一个数 s，下一次到 s 的带符号距离会变为这次的几倍？",
+          "试把 -4 当作新的零点，在更新式两边都减去它对应的那条等式。"
+        ]
+      },
+      "item_ids": [
+        "item_1",
+        "item_2"
+      ],
+      "reveal_policy": {
+        "group_review_requires": "all_items_answered_or_explicitly_revealed",
+        "hint_mode": "per_item_1_to_5",
+        "single_item_feedback": "independent_only"
+      },
+      "review_version": "gym-review/1",
+      "schema": "gym-review/1",
+      "stages": [
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_1",
+          "data": {
+            "changed_fields": [
+              "M"
+            ],
+            "item_ids": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_2.verdict",
+            "item_2.scope",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 1,
+          "text": "本组共 2 道对照题，表面条件几乎一模一样（只动了 M）。为什么改动这么小，最终结果却可能完全翻转？",
+          "title": "痛点直击"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_2",
+          "data": {
+            "conclusions": {
+              "item_1": {
+                "N": 8,
+                "fixed_point": null,
+                "has_fixed_point": false,
+                "kind": "evaluated_term",
+                "method": "drift",
+                "unique_fixed_point": false,
+                "value": "32"
+              },
+              "item_2": {
+                "N": 8,
+                "fixed_point": "-4",
+                "has_fixed_point": true,
+                "kind": "evaluated_term",
+                "method": "translate",
+                "unique_fixed_point": true,
+                "value": "1020"
+              }
+            },
+            "scopes": {
+              "item_1": "given_problem",
+              "item_2": "given_problem"
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_1.steps",
+            "item_1.initial",
+            "item_1.value",
+            "item_1.has_fixed_point",
+            "item_2.verdict",
+            "item_2.scope",
+            "item_2.steps",
+            "item_2.initial",
+            "item_2.value",
+            "item_2.has_fixed_point",
+            "item_2.fixed_point"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 2,
+          "text": "item_1：每一步固定平移，没有原地不动的参照值；经过 8 步后精确落在 32。\nitem_2：存在唯一不动参照值 -4；经过 8 步后精确落在 1020。",
+          "title": "构造因果"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_3",
+          "data": {
+            "changed_fields": {
+              "M": [
+                1,
+                2
+              ]
+            },
+            "contrast_spec": {
+              "branch_count": 2,
+              "kind": "drift_vs_translate"
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_2.verdict",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 3,
+          "text": "对照 item_1 与 item_2：只改动了 M。\nitem_1 判定为 evaluated_term；item_2 判定为 evaluated_term。",
+          "title": "孪生反差翻转"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_4",
+          "data": {
+            "roles": {
+              "D": "平移参照点 s（不动点）或常步长漂移 d，将仿射律化为纯等比或纯常值",
+              "R": "有理数域上一阶仿射递推 L·xₙ₊₁ = M·xₙ + B 的闭式求值",
+              "T": "坐标平移共轭 yₙ = xₙ − s 或线性去漂移 yₙ = xₙ − n·d",
+              "X": "精确有理数闭式结果与逐项递推独立核验一致"
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_2.verdict"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 4,
+          "text": "R · 有理数域上一阶仿射递推 L·xₙ₊₁ = M·xₙ + B 的闭式求值　D · 平移参照点 s（不动点）或常步长漂移 d，将仿射律化为纯等比或纯常值　T · 坐标平移共轭 yₙ = xₙ − s 或线性去漂移 yₙ = xₙ − n·d　X · 精确有理数闭式结果与逐项递推独立核验一致",
+          "title": "事后命名"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_5",
+          "data": {
+            "domain_task": "affine_orbit/v1",
+            "item_ids": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_1.steps",
+            "item_1.initial",
+            "item_1.value",
+            "item_1.has_fixed_point",
+            "item_2.verdict",
+            "item_2.scope",
+            "item_2.steps",
+            "item_2.initial",
+            "item_2.value",
+            "item_2.has_fixed_point",
+            "item_2.fixed_point",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 5,
+          "text": "高楼层的微分方程特解平移、不动点线性化与李群共轭，都在重复同一个“换参照原点消去常数项”的套路。",
+          "title": "往高楼看一眼"
+        }
+      ],
+      "unlock_dependencies": [
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_feedback:item_1",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_1"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_feedback:item_2",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_1",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_2",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_3",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_4",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_5",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        }
+      ]
+    },
+    "schema": "gym-teacher-packet/1",
+    "seed": "20270102"
+  }
+}

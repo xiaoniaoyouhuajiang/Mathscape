@@ -1,0 +1,255 @@
+{
+  "cases": [
+    {
+      "label": "invalid_json",
+      "raw_input_preview": "{not valid json",
+      "response": {
+        "error": {
+          "code": -32700,
+          "data": {
+            "reason_code": "invalid_json"
+          },
+          "message": "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "duplicate_key",
+      "raw_input_preview": "{\"jsonrpc\":\"2.0\",\"id\":\"d1\",\"id\":\"d2\",\"method\":\"gym.hello\"}",
+      "response": {
+        "error": {
+          "code": -32700,
+          "data": {
+            "reason_code": "duplicate_key"
+          },
+          "message": "duplicate JSON key: 'id'"
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "nonfinite_nan",
+      "raw_input_preview": "{\"jsonrpc\":\"2.0\",\"id\":\"n1\",\"method\":\"gym.hello\",\"params\":{\"max_frame_bytes\":NaN}}",
+      "response": {
+        "error": {
+          "code": -32700,
+          "data": {
+            "reason_code": "nonfinite_number"
+          },
+          "message": "non-finite JSON constant: NaN"
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "invalid_utf8",
+      "raw_input_preview": "<raw invalid UTF-8 bytes: 0xff 0xfe 0xfd>",
+      "response": {
+        "error": {
+          "code": -32700,
+          "data": {
+            "reason_code": "invalid_utf8"
+          },
+          "message": "invalid UTF-8 frame"
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "batch_array",
+      "raw_input_preview": "[{\"jsonrpc\":\"2.0\",\"id\":\"b1\",\"method\":\"gym.hello\"}]",
+      "response": {
+        "error": {
+          "code": -32600,
+          "data": {
+            "reason_code": "batch_unsupported"
+          },
+          "message": "request must be a JSON object"
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "non_string_id",
+      "raw_input_preview": "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"gym.hello\"}",
+      "response": {
+        "error": {
+          "code": -32600,
+          "data": {
+            "reason_code": "invalid_request_id"
+          },
+          "message": "id must be a non-empty string (1..128 chars)"
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "unknown_method",
+      "raw_input_preview": "{\"jsonrpc\":\"2.0\",\"id\":\"u1\",\"method\":\"gym.exec_shell\",\"params\":{}}",
+      "response": {
+        "error": {
+          "code": -32601,
+          "data": {
+            "reason_code": "method_not_found"
+          },
+          "message": "unknown method: gym.exec_shell"
+        },
+        "id": "u1",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "unsupported_protocol_major",
+      "raw_input_preview": "{\"jsonrpc\":\"2.0\",\"id\":\"p1\",\"method\":\"gym.hello\",\"params\":{\"protocol\":\"gym/2\"}}",
+      "response": {
+        "error": {
+          "code": -32602,
+          "data": {
+            "reason_code": "unsupported_protocol_major"
+          },
+          "message": "expected gym/1, got 'gym/2'"
+        },
+        "id": "p1",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "tiny_max_frame_bytes",
+      "raw_input_preview": "{\"jsonrpc\":\"2.0\",\"id\":\"f1\",\"method\":\"gym.hello\",\"params\":{\"max_frame_bytes\":128}}",
+      "response": {
+        "error": {
+          "code": -32602,
+          "data": {
+            "reason_code": "invalid_max_frame_bytes"
+          },
+          "message": "max_frame_bytes must be int in 16384..1048576"
+        },
+        "id": "f1",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "float_forbidden",
+      "raw_input_preview": "{\"jsonrpc\":\"2.0\",\"id\":\"fl1\",\"method\":\"gym.sample\",\"params\":{\"generator_ref\":\"builtin:linear_observation/twin@1\",\"seed\":\"1\",\"params\":{\"mode\":1.5}}}",
+      "response": {
+        "error": {
+          "code": -32602,
+          "data": {
+            "reason_code": "float_forbidden"
+          },
+          "message": "floating-point value forbidden at params.params.mode"
+        },
+        "id": "fl1",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "code_injection_forbidden",
+      "raw_input_preview": "{\"jsonrpc\":\"2.0\",\"id\":\"c1\",\"method\":\"gym.sample\",\"params\":{\"generator_ref\":\"builtin:linear_observation/twin@1\",\"seed\":\"1\",\"params\":{\"code\":\"import os\"}}}",
+      "response": {
+        "error": {
+          "code": -32602,
+          "data": {
+            "reason_code": "code_forbidden"
+          },
+          "message": "executable field forbidden at params.code"
+        },
+        "id": "c1",
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "solve_stray_teacher_key_invalid_input",
+      "raw_input_preview": "{\"jsonrpc\":\"2.0\",\"id\":\"inv1\",\"method\":\"gym.solve\",\"params\":{\"public\":{\"task\":\"linear_observation/v1\",\"field\":\"Q\",\"A\":[[1,1]],\"y\":[2],\"c\":[1,1],\"teacher\":{\"answer\":\"recoverable\"}}}}",
+      "response": {
+        "id": "inv1",
+        "jsonrpc": "2.0",
+        "result": {
+          "certificate": null,
+          "conclusion": null,
+          "details": {
+            "message": "invalid_problem"
+          },
+          "domain_task": "linear_observation/v1",
+          "reason_code": "invalid_problem",
+          "schema": "gym-verification/1",
+          "scope": null,
+          "status": "invalid_input"
+        }
+      }
+    },
+    {
+      "label": "solve_unsupported_task",
+      "raw_input_preview": "{\"jsonrpc\":\"2.0\",\"id\":\"uns1\",\"method\":\"gym.solve\",\"params\":{\"public\":{\"task\":\"galois_theory/v99\",\"field\":\"Q\"}}}",
+      "response": {
+        "id": "uns1",
+        "jsonrpc": "2.0",
+        "result": {
+          "certificate": null,
+          "conclusion": null,
+          "details": {
+            "message": "unsupported domain task: galois_theory/v99"
+          },
+          "domain_task": "galois_theory/v99",
+          "reason_code": "unknown_task",
+          "schema": "gym-verification/1",
+          "scope": null,
+          "status": "unsupported"
+        }
+      }
+    },
+    {
+      "label": "request_frame_too_large",
+      "raw_input_preview": "<request frame of 16584 bytes > 16384>",
+      "response": {
+        "error": {
+          "code": -32001,
+          "data": {
+            "actual_bytes": 16584,
+            "max_frame_bytes": 16384,
+            "reason_code": "request_frame_too_large"
+          },
+          "message": "incoming frame exceeds limit (16584 > 16384)"
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "label": "response_frame_too_large_no_truncation",
+      "request": {
+        "id": "big-out",
+        "jsonrpc": "2.0",
+        "method": "gym.sample",
+        "params": {
+          "count": 64,
+          "generator_ref": "builtin:linear_observation/twin@1",
+          "seed": "20270102",
+          "start": 0
+        }
+      },
+      "response": {
+        "error": {
+          "code": -32001,
+          "data": {
+            "actual_bytes": 60070,
+            "max_frame_bytes": 16384,
+            "reason_code": "response_frame_too_large"
+          },
+          "message": "response exceeds max_frame_bytes (60070 > 16384)"
+        },
+        "id": "big-out",
+        "jsonrpc": "2.0"
+      }
+    }
+  ],
+  "description": "Protocol error matrix (-32700, -32600, -32601, -32602, -32001) + distinct channel for invalid_input/unsupported.",
+  "fixture_id": "F5"
+}

@@ -1,0 +1,587 @@
+{
+  "description": "gym.hello normal handshake (6 domains, 7 generators, truthful RuntimeManifest) + missing capability error.",
+  "exchanges": [
+    {
+      "label": "hello_ok",
+      "request": {
+        "id": "f1-hello-ok",
+        "jsonrpc": "2.0",
+        "method": "gym.hello",
+        "params": {
+          "max_frame_bytes": 524288,
+          "protocol": "gym/1"
+        }
+      },
+      "response": {
+        "id": "f1-hello-ok",
+        "jsonrpc": "2.0",
+        "result": {
+          "domains": [
+            {
+              "answer_formats": {
+                "prediction": {
+                  "type": "enum",
+                  "values": [
+                    "recoverable",
+                    "ambiguous",
+                    "inconsistent"
+                  ]
+                },
+                "witness": {
+                  "ops": [
+                    "rows",
+                    "combine",
+                    "perturb",
+                    "contradiction",
+                    "source_certificate"
+                  ],
+                  "type": "action_or_certificate"
+                }
+              },
+              "domain_id": "linear_observation",
+              "floor": "1F-2F",
+              "generators": [
+                "builtin:linear_observation/twin@1",
+                "recipe:linear_observation/sign_graph@1"
+              ],
+              "goals": [
+                "determine_target"
+              ],
+              "review_version": "gym-review/1",
+              "schema": "gym-domain/1",
+              "scopes": [
+                "given_readings",
+                "given_problem"
+              ],
+              "supported_edits": [
+                "change_target",
+                "change_reading",
+                "change_row_coefficient",
+                "add_or_drop_row"
+              ],
+              "task": "linear_observation/v1",
+              "title": "线性观测与组合恢复",
+              "witness_ops": [
+                "rows",
+                "combine",
+                "perturb",
+                "contradiction",
+                "source_certificate"
+              ]
+            },
+            {
+              "answer_formats": {
+                "prediction": {
+                  "fields": [
+                    "value",
+                    "fixed_point",
+                    "prediction"
+                  ],
+                  "type": "exact_rational_or_status"
+                },
+                "witness": {
+                  "ops": [
+                    "translate",
+                    "drift"
+                  ],
+                  "type": "action"
+                }
+              },
+              "domain_id": "affine_orbit",
+              "floor": "1F",
+              "generators": [
+                "builtin:affine_orbit/twin@1"
+              ],
+              "goals": [
+                "evaluate_term",
+                "find_fixed_point"
+              ],
+              "review_version": "gym-review/1",
+              "schema": "gym-domain/1",
+              "scopes": [
+                "given_problem"
+              ],
+              "supported_edits": [
+                "change_multiplier",
+                "change_offset",
+                "change_initial",
+                "change_steps"
+              ],
+              "task": "affine_orbit/v1",
+              "title": "仿射递推与参照量平移",
+              "witness_ops": [
+                "translate",
+                "drift"
+              ]
+            },
+            {
+              "answer_formats": {
+                "prediction": {
+                  "type": "enum",
+                  "values": [
+                    "recoverable",
+                    "ambiguous",
+                    "inconsistent"
+                  ]
+                },
+                "witness": {
+                  "ops": [
+                    "weights",
+                    "eigen",
+                    "finite",
+                    "contradiction"
+                  ],
+                  "type": "action"
+                }
+              },
+              "domain_id": "time_observation",
+              "floor": "2F",
+              "generators": [
+                "builtin:time_observation/twin@1"
+              ],
+              "goals": [
+                "determine_initial_target"
+              ],
+              "review_version": "gym-review/1",
+              "schema": "gym-domain/1",
+              "scopes": [
+                "finite_horizon",
+                "all_time",
+                "given_readings"
+              ],
+              "supported_edits": [
+                "change_rounds",
+                "change_reading",
+                "change_target",
+                "change_transition"
+              ],
+              "task": "time_observation/v1",
+              "title": "跨时刻演化观测",
+              "witness_ops": [
+                "weights",
+                "eigen",
+                "finite",
+                "contradiction"
+              ]
+            },
+            {
+              "answer_formats": {
+                "prediction": {
+                  "type": "enum",
+                  "values": [
+                    "diagonal",
+                    "jordan",
+                    "contractive",
+                    "transient",
+                    "lyapunov"
+                  ]
+                },
+                "witness": {
+                  "ops": [
+                    "basis",
+                    "metric",
+                    "gain"
+                  ],
+                  "type": "action"
+                }
+              },
+              "domain_id": "matrix_orbit",
+              "floor": "2F-3F",
+              "generators": [
+                "builtin:matrix_orbit/twin@1"
+              ],
+              "goals": [
+                "basis",
+                "energy",
+                "metric",
+                "gain"
+              ],
+              "review_version": "gym-review/1",
+              "schema": "gym-domain/1",
+              "scopes": [
+                "given_problem"
+              ],
+              "supported_edits": [
+                "change_entry",
+                "change_goal",
+                "change_off_diagonal"
+              ],
+              "task": "matrix_orbit/v1",
+              "title": "矩阵轨道、瞬态放大与度量",
+              "witness_ops": [
+                "basis",
+                "metric",
+                "gain"
+              ]
+            },
+            {
+              "answer_formats": {
+                "prediction": {
+                  "type": "enum",
+                  "values": [
+                    "no_arbitrage",
+                    "arbitrage",
+                    "feasible_flow",
+                    "cut_blocked"
+                  ]
+                },
+                "witness": {
+                  "ops": [
+                    "measure",
+                    "arbitrage",
+                    "flow",
+                    "cut"
+                  ],
+                  "type": "action"
+                }
+              },
+              "domain_id": "duality_farkas",
+              "floor": "3F",
+              "generators": [
+                "builtin:duality_farkas/twin@1"
+              ],
+              "goals": [
+                "arbitrage_or_measure",
+                "flow_or_cut"
+              ],
+              "review_version": "gym-review/1",
+              "schema": "gym-domain/1",
+              "scopes": [
+                "given_problem"
+              ],
+              "supported_edits": [
+                "change_price",
+                "change_capacity",
+                "change_target_flow"
+              ],
+              "task": "duality_farkas/v1",
+              "title": "对偶择一：报价套利与管网最小割",
+              "witness_ops": [
+                "measure",
+                "arbitrage",
+                "flow",
+                "cut"
+              ]
+            },
+            {
+              "answer_formats": {
+                "prediction": {
+                  "type": "enum",
+                  "values": [
+                    "tight",
+                    "strict_gap",
+                    "counterexample",
+                    "valid"
+                  ]
+                },
+                "witness": {
+                  "ops": [
+                    "sos",
+                    "counterexample"
+                  ],
+                  "type": "action"
+                }
+              },
+              "domain_id": "inequality_tightness",
+              "floor": "3F",
+              "generators": [
+                "builtin:inequality_tightness/twin@1"
+              ],
+              "goals": [
+                "tightness",
+                "decide"
+              ],
+              "review_version": "gym-review/1",
+              "schema": "gym-domain/1",
+              "scopes": [
+                "given_problem"
+              ],
+              "supported_edits": [
+                "change_lhs",
+                "change_rhs",
+                "change_goal",
+                "change_assumption"
+              ],
+              "task": "inequality_tightness/v1",
+              "title": "不等式紧性、等号冲突与缩放探底",
+              "witness_ops": [
+                "sos",
+                "counterexample"
+              ]
+            }
+          ],
+          "generators": [
+            {
+              "description": "1F/2F linear observation twins and 5-vertex indirect sign-flip triads.",
+              "determinism": "seed_and_index",
+              "domain_task": "linear_observation/v1",
+              "generator_ref": "builtin:linear_observation/twin@1",
+              "kind": "builtin",
+              "param_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "auto",
+                      "combination",
+                      "redundancy",
+                      "tall",
+                      "triad"
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              "required_capabilities": [],
+              "schema": "gym-generator/1",
+              "supports_cursor": true,
+              "version": "1.0.0"
+            },
+            {
+              "description": "1F affine recurrence drift vs fixed-point translation twins.",
+              "determinism": "seed_and_index",
+              "domain_task": "affine_orbit/v1",
+              "generator_ref": "builtin:affine_orbit/twin@1",
+              "kind": "builtin",
+              "param_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "auto",
+                      "drift_vs_translate",
+                      "zero_vs_drift"
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              "required_capabilities": [],
+              "schema": "gym-generator/1",
+              "supports_cursor": true,
+              "version": "1.0.0"
+            },
+            {
+              "description": "2F multi-round transition observation twins (recoverable vs all-time unobservable).",
+              "determinism": "seed_and_index",
+              "domain_task": "time_observation/v1",
+              "generator_ref": "builtin:time_observation/twin@1",
+              "kind": "builtin",
+              "param_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "horizon": {
+                    "enum": [
+                      1,
+                      2
+                    ],
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "required_capabilities": [],
+              "schema": "gym-generator/1",
+              "supports_cursor": true,
+              "version": "1.0.0"
+            },
+            {
+              "description": "2F/3F matrix orbit Jordan, non-normal transient blow-up, and Lyapunov metric twins.",
+              "determinism": "seed_and_index",
+              "domain_task": "matrix_orbit/v1",
+              "generator_ref": "builtin:matrix_orbit/twin@1",
+              "kind": "builtin",
+              "param_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "auto",
+                      "jordan",
+                      "transient",
+                      "cascade_metric"
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              "required_capabilities": [],
+              "schema": "gym-generator/1",
+              "supports_cursor": true,
+              "version": "1.0.0"
+            },
+            {
+              "description": "3F Farkas duality twins (Quant arbitrage & network max-flow/min-cut).",
+              "determinism": "seed_and_index",
+              "domain_task": "duality_farkas/v1",
+              "generator_ref": "builtin:duality_farkas/twin@1",
+              "kind": "builtin",
+              "param_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "hi_bridge": {
+                    "maximum": 6,
+                    "minimum": 2,
+                    "type": "integer"
+                  },
+                  "hi_price": {
+                    "type": "string"
+                  },
+                  "skin": {
+                    "enum": [
+                      "auto",
+                      "arbitrage",
+                      "flow"
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              "required_capabilities": [],
+              "schema": "gym-generator/1",
+              "supports_cursor": true,
+              "version": "1.0.0"
+            },
+            {
+              "description": "3F inequality tightness twins (equality collision / domain unreachability & scaling probes).",
+              "determinism": "seed_and_index",
+              "domain_task": "inequality_tightness/v1",
+              "generator_ref": "builtin:inequality_tightness/twin@1",
+              "kind": "builtin",
+              "param_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "auto",
+                      "conflict",
+                      "probe"
+                    ]
+                  },
+                  "shift": {
+                    "maximum": 5,
+                    "minimum": 2,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "required_capabilities": [],
+              "schema": "gym-generator/1",
+              "supports_cursor": true,
+              "version": "1.0.0"
+            },
+            {
+              "description": "Bounded declarative sign-graph recipe for research exploration without executable code.",
+              "determinism": "seed_and_index",
+              "domain_task": "linear_observation/v1",
+              "generator_ref": "recipe:linear_observation/sign_graph@1",
+              "kind": "declarative_recipe",
+              "param_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "branches": {
+                    "type": "array"
+                  },
+                  "edges": {
+                    "type": "array"
+                  },
+                  "mutate_edge_index": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "n": {
+                    "maximum": 7,
+                    "minimum": 3,
+                    "type": "integer"
+                  },
+                  "target": {
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              },
+              "required_capabilities": [],
+              "schema": "gym-generator/1",
+              "supports_cursor": true,
+              "version": "1.0.0"
+            }
+          ],
+          "limits": {
+            "default_max_frame_bytes": 1048576,
+            "max_actions_default": 10000,
+            "max_group_items": 8,
+            "max_sample_count": 64,
+            "min_max_frame_bytes": 16384
+          },
+          "max_frame_bytes": 524288,
+          "protocol": "gym/1",
+          "protocol_major": 1,
+          "runtime": {
+            "backend_kind": "sagemath",
+            "backend_version": "SageMath 10.10",
+            "capabilities": {
+              "cvxopt": true,
+              "egglog": false,
+              "numpy": true,
+              "sage_cross_check": true,
+              "sagemath": true,
+              "scipy": true,
+              "sympy": true,
+              "z3": false
+            },
+            "core_sha256": "sha256:d5ffe175d7e690eaf196f07a3881455f5b91a6394a13799c5f5beeeb5684d8de",
+            "core_version": "0.1.0",
+            "dependencies": {
+              "cvxopt": "1.3.3",
+              "numpy": "2.4.4",
+              "sagemath": "10.10",
+              "scipy": "1.17.1",
+              "sympy": "1.14.0"
+            },
+            "os_arch": "darwin/arm64",
+            "policy_version": "gate-a/1",
+            "protocol": "gym/1",
+            "python_version": "3.14.7",
+            "repro_levels": [
+              "byte_replay",
+              "math_reverify",
+              "model_reproduce"
+            ],
+            "rng_algorithm": "sha256_indexed_mt19937",
+            "schema": "gym-runtime/1",
+            "schema_sha256": "sha256:9561667ce1bd454924b20944e4aa162242c02969b4a434f247b5a6fa31ad5c1c",
+            "verifier_sha256": "sha256:50f7d235c2c0b02c0a44ebb57eef992f84b4e67caf60aa45c3e15ff9292128ca"
+          },
+          "schema": "gym-hello/1"
+        }
+      }
+    },
+    {
+      "label": "hello_missing_capability",
+      "request": {
+        "id": "f1-hello-missing-cap",
+        "jsonrpc": "2.0",
+        "method": "gym.hello",
+        "params": {
+          "protocol": "gym/1",
+          "required_capabilities": [
+            "nonexistent_solver_v99"
+          ]
+        }
+      },
+      "response": {
+        "error": {
+          "code": -32002,
+          "data": {
+            "reason_code": "missing_required_capability"
+          },
+          "message": "missing required capabilities: nonexistent_solver_v99"
+        },
+        "id": "f1-hello-missing-cap",
+        "jsonrpc": "2.0"
+      }
+    }
+  ],
+  "fixture_id": "F1"
+}

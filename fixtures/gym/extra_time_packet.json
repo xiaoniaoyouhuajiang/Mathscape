@@ -1,0 +1,1294 @@
+{
+  "description": "Playable time_observation/v1 packet (all_time unobservable) + finite_horizon unobservable solve exchange.",
+  "finite_horizon_solve_exchange": {
+    "request": {
+      "id": "extra-time-finite-horizon",
+      "jsonrpc": "2.0",
+      "method": "gym.solve",
+      "params": {
+        "public": {
+          "A": [
+            [
+              "1",
+              "0"
+            ]
+          ],
+          "P": [
+            [
+              "0",
+              "1"
+            ],
+            [
+              "1",
+              "0"
+            ]
+          ],
+          "c": [
+            "0",
+            "1"
+          ],
+          "field": "Q",
+          "task": "time_observation/v1",
+          "y": [
+            [
+              "3"
+            ]
+          ]
+        }
+      }
+    },
+    "response": {
+      "id": "extra-time-finite-horizon",
+      "jsonrpc": "2.0",
+      "result": {
+        "certificate": {
+          "action": {
+            "h": [
+              "0",
+              "1"
+            ],
+            "op": "finite"
+          },
+          "proof": {
+            "T": {
+              "A": [
+                [
+                  "1",
+                  "0"
+                ]
+              ],
+              "c": [
+                "0",
+                "1"
+              ],
+              "field": "Q",
+              "task": "linear_observation/v1",
+              "y": [
+                "3"
+              ]
+            },
+            "X": {
+              "lambda": null,
+              "vector": [
+                "0",
+                "1"
+              ]
+            },
+            "source": {
+              "kind": "ambiguous",
+              "observations": [
+                [
+                  [
+                    "3"
+                  ]
+                ],
+                [
+                  [
+                    "3"
+                  ]
+                ]
+              ],
+              "other": [
+                "3",
+                "1"
+              ],
+              "scope": "finite",
+              "x": [
+                "3",
+                "0"
+              ]
+            },
+            "target": {
+              "kind": "ambiguous",
+              "other": [
+                "3",
+                "1"
+              ],
+              "x": [
+                "3",
+                "0"
+              ]
+            }
+          }
+        },
+        "conclusion": {
+          "kind": "ambiguous",
+          "permanent_unobservable": false
+        },
+        "details": {
+          "tried_actions": 1
+        },
+        "domain_task": "time_observation/v1",
+        "reason_code": null,
+        "schema": "gym-verification/1",
+        "scope": "finite_horizon",
+        "status": "verified"
+      }
+    }
+  },
+  "fixture_id": "EXTRA-TIME",
+  "gate_a": {
+    "failures": [],
+    "passed": true,
+    "policy_version": "gate-a/1",
+    "schema": "gym-gate-a/1"
+  },
+  "reader_packet": {
+    "domain_task": "time_observation/v1",
+    "experimental": false,
+    "group_id": "grp_865889b5d7a94539",
+    "items": [
+      {
+        "answer_format": {
+          "kind": "enum",
+          "values": [
+            "recoverable",
+            "ambiguous",
+            "inconsistent"
+          ]
+        },
+        "hint_count": 5,
+        "item_id": "item_1",
+        "prompt_title": "问题 1",
+        "public": {
+          "A": [
+            [
+              "1",
+              "1",
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "1",
+              "1",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "1",
+              "1"
+            ]
+          ],
+          "P": [
+            [
+              "1",
+              "0",
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "1",
+              "0"
+            ],
+            [
+              "0",
+              "1",
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "0",
+              "1"
+            ]
+          ],
+          "c": [
+            "1",
+            "0",
+            "0",
+            "0"
+          ],
+          "field": "Q",
+          "task": "time_observation/v1",
+          "y": [
+            [
+              "12",
+              "13",
+              "13"
+            ],
+            [
+              "13",
+              "13",
+              "12"
+            ]
+          ]
+        },
+        "statement": "装置的起始状态是 （a，b，c，d），每个数都可以是任意有理数。每按一次按钮，所有位置同时按当前值更新成 （a，c，b，d）。每轮按顺序读取 a + b、b + c、c + d，没有误差。\n\n第 0 轮 （12，13，13），第 1 轮 （13，13，12）。\n\n这些读数能确定最初的 a 吗？如果还不能，以后继续读能否保证确定？请说明理由。"
+      },
+      {
+        "answer_format": {
+          "kind": "enum",
+          "values": [
+            "recoverable",
+            "ambiguous",
+            "inconsistent"
+          ]
+        },
+        "hint_count": 5,
+        "item_id": "item_2",
+        "prompt_title": "问题 2",
+        "public": {
+          "A": [
+            [
+              "1",
+              "1",
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "1",
+              "1",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "1",
+              "1"
+            ]
+          ],
+          "P": [
+            [
+              "0",
+              "1",
+              "0",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "1",
+              "0"
+            ],
+            [
+              "0",
+              "0",
+              "0",
+              "1"
+            ],
+            [
+              "1",
+              "0",
+              "0",
+              "0"
+            ]
+          ],
+          "c": [
+            "1",
+            "0",
+            "0",
+            "0"
+          ],
+          "field": "Q",
+          "task": "time_observation/v1",
+          "y": [
+            [
+              "12",
+              "13",
+              "13"
+            ],
+            [
+              "13",
+              "13",
+              "12"
+            ]
+          ]
+        },
+        "statement": "装置的起始状态是 （a，b，c，d），每个数都可以是任意有理数。每按一次按钮，所有位置同时按当前值更新成 （b，c，d，a）。每轮按顺序读取 a + b、b + c、c + d，没有误差。\n\n第 0 轮 （12，13，13），第 1 轮 （13，13，12）。\n\n这些读数能确定最初的 a 吗？如果还不能，以后继续读能否保证确定？请说明理由。"
+      }
+    ],
+    "origin": "builtin",
+    "packet_id": "pkt_grp_865889b5d7a94539",
+    "reveal_policy": {
+      "group_review_requires": "all_items_answered_or_explicitly_revealed",
+      "hint_mode": "per_item_1_to_5",
+      "single_item_feedback": "independent_only"
+    },
+    "review_version": "gym-review/1",
+    "schema": "gym-reader-packet/1",
+    "unlock_dependencies": [
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_feedback:item_1",
+        "kind": "single_item_feedback",
+        "requires_items": [
+          "item_1"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:1",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:2",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:3",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:4",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1"
+        ],
+        "block_id": "item_hint:item_1:5",
+        "kind": "progressive_hint",
+        "marks_exposed": true,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_feedback:item_2",
+        "kind": "single_item_feedback",
+        "requires_items": [
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:1",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:2",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:3",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:4",
+        "kind": "progressive_hint",
+        "marks_exposed": false,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_2"
+        ],
+        "block_id": "item_hint:item_2:5",
+        "kind": "progressive_hint",
+        "marks_exposed": true,
+        "requires_items": []
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_1",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_2",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_3",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_4",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      },
+      {
+        "affected_item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "block_id": "stage_5",
+        "kind": "group_review_stage",
+        "marks_exposed": true,
+        "requires_items": [
+          "item_1",
+          "item_2"
+        ]
+      }
+    ]
+  },
+  "teacher_packet": {
+    "candidate_index": 0,
+    "domain_task": "time_observation/v1",
+    "generator_ref": "builtin:time_observation/twin@1",
+    "items": [
+      {
+        "certificate": {
+          "action": {
+            "op": "weights",
+            "vector": [
+              "1/2",
+              "-1/2",
+              "0",
+              "1/2",
+              "0",
+              "0"
+            ]
+          },
+          "proof": {
+            "T": {
+              "A": [
+                [
+                  "1",
+                  "1",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "1",
+                  "1",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "1",
+                  "1"
+                ],
+                [
+                  "1",
+                  "0",
+                  "1",
+                  "0"
+                ],
+                [
+                  "0",
+                  "1",
+                  "1",
+                  "0"
+                ],
+                [
+                  "0",
+                  "1",
+                  "0",
+                  "1"
+                ]
+              ],
+              "c": [
+                "1",
+                "0",
+                "0",
+                "0"
+              ],
+              "field": "Q",
+              "task": "linear_observation/v1",
+              "y": [
+                "12",
+                "13",
+                "13",
+                "13",
+                "13",
+                "12"
+              ]
+            },
+            "X": {
+              "lambda": null,
+              "vector": [
+                "1/2",
+                "-1/2",
+                "0",
+                "1/2",
+                "0",
+                "0"
+              ]
+            },
+            "source": {
+              "kind": "recoverable",
+              "value": "6",
+              "weights": [
+                "1/2",
+                "-1/2",
+                "0",
+                "1/2",
+                "0",
+                "0"
+              ],
+              "x": [
+                "6",
+                "6",
+                "7",
+                "6"
+              ]
+            },
+            "target": {
+              "kind": "recoverable",
+              "value": "6",
+              "weights": [
+                "1/2",
+                "-1/2",
+                "0",
+                "1/2",
+                "0",
+                "0"
+              ],
+              "x": [
+                "6",
+                "6",
+                "7",
+                "6"
+              ]
+            }
+          }
+        },
+        "certificate_sha256": "sha256:01cc6110c7e3a4f62c8ab1d17488a45a23568521a10a9eebbfcd96a407d5b6c3",
+        "conclusion": {
+          "kind": "recoverable",
+          "value": "6"
+        },
+        "item_id": "item_1",
+        "scope": "given_readings"
+      },
+      {
+        "certificate": {
+          "action": {
+            "h": [
+              "-1",
+              "1",
+              "-1",
+              "1"
+            ],
+            "lambda": "-1",
+            "op": "eigen"
+          },
+          "proof": {
+            "T": {
+              "A": [
+                [
+                  "1",
+                  "1",
+                  "0",
+                  "0"
+                ],
+                [
+                  "0",
+                  "1",
+                  "1",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "1",
+                  "1"
+                ],
+                [
+                  "0",
+                  "1",
+                  "1",
+                  "0"
+                ],
+                [
+                  "0",
+                  "0",
+                  "1",
+                  "1"
+                ],
+                [
+                  "1",
+                  "0",
+                  "0",
+                  "1"
+                ]
+              ],
+              "c": [
+                "1",
+                "0",
+                "0",
+                "0"
+              ],
+              "field": "Q",
+              "task": "linear_observation/v1",
+              "y": [
+                "12",
+                "13",
+                "13",
+                "13",
+                "13",
+                "12"
+              ]
+            },
+            "X": {
+              "lambda": "-1",
+              "vector": [
+                "-1",
+                "1",
+                "-1",
+                "1"
+              ]
+            },
+            "source": {
+              "kind": "ambiguous",
+              "observations": [
+                [
+                  [
+                    "12",
+                    "13",
+                    "13"
+                  ],
+                  [
+                    "13",
+                    "13",
+                    "12"
+                  ]
+                ],
+                [
+                  [
+                    "12",
+                    "13",
+                    "13"
+                  ],
+                  [
+                    "13",
+                    "13",
+                    "12"
+                  ]
+                ]
+              ],
+              "other": [
+                "11",
+                "1",
+                "12",
+                "1"
+              ],
+              "scope": "all_time",
+              "x": [
+                "12",
+                "0",
+                "13",
+                "0"
+              ]
+            },
+            "target": {
+              "kind": "ambiguous",
+              "other": [
+                "11",
+                "1",
+                "12",
+                "1"
+              ],
+              "x": [
+                "12",
+                "0",
+                "13",
+                "0"
+              ]
+            }
+          }
+        },
+        "certificate_sha256": "sha256:6b9ff85945709f8039d77eabad8346e84d1ac2d6b959b9b00d29974d595ce020",
+        "conclusion": {
+          "kind": "ambiguous",
+          "permanent_unobservable": true
+        },
+        "item_id": "item_2",
+        "scope": "all_time"
+      }
+    ],
+    "origin": "builtin",
+    "packet_id": "pkt_grp_865889b5d7a94539",
+    "policy_version": "gate-a/1",
+    "reader_canonical_sha256": "sha256:b61053d7cf972e4300d2c10f7bc42c210dd1bf911d64e65cb3c5923911cba61e",
+    "review": {
+      "contrast_spec": {
+        "branch_count": 2,
+        "horizon": 1,
+        "kind": "dynamic_transition_flip"
+      },
+      "domain_task": "time_observation/v1",
+      "facts": [
+        {
+          "fact_id": "item_1.verdict",
+          "item_id": "item_1",
+          "label": "判定结论",
+          "source_ref": "certificate:item_1.proof.source.kind",
+          "value": "recoverable"
+        },
+        {
+          "fact_id": "item_1.scope",
+          "item_id": "item_1",
+          "label": "结论作用域",
+          "source_ref": "certificate:item_1.scope",
+          "value": "given_readings"
+        },
+        {
+          "fact_id": "item_1.rounds",
+          "item_id": "item_1",
+          "label": "观测轮数",
+          "source_ref": "public:item_1.y",
+          "value": "2"
+        },
+        {
+          "fact_id": "item_1.target",
+          "item_id": "item_1",
+          "label": "初始待求组合",
+          "source_ref": "public:item_1.c",
+          "value": "a"
+        },
+        {
+          "fact_id": "item_1.value",
+          "item_id": "item_1",
+          "label": "唯一确定值",
+          "source_ref": "certificate:item_1.proof.source.value",
+          "value": "6"
+        },
+        {
+          "fact_id": "item_2.verdict",
+          "item_id": "item_2",
+          "label": "判定结论",
+          "source_ref": "certificate:item_2.proof.source.kind",
+          "value": "ambiguous"
+        },
+        {
+          "fact_id": "item_2.scope",
+          "item_id": "item_2",
+          "label": "结论作用域",
+          "source_ref": "certificate:item_2.scope",
+          "value": "all_time"
+        },
+        {
+          "fact_id": "item_2.rounds",
+          "item_id": "item_2",
+          "label": "观测轮数",
+          "source_ref": "public:item_2.y",
+          "value": "2"
+        },
+        {
+          "fact_id": "item_2.target",
+          "item_id": "item_2",
+          "label": "初始待求组合",
+          "source_ref": "public:item_2.c",
+          "value": "a"
+        },
+        {
+          "fact_id": "item_2.state_1",
+          "item_id": "item_2",
+          "label": "合法初态一",
+          "source_ref": "certificate:item_2.proof.source.x",
+          "value": "（12，0，13，0）"
+        },
+        {
+          "fact_id": "item_2.state_2",
+          "item_id": "item_2",
+          "label": "合法初态二",
+          "source_ref": "certificate:item_2.proof.source.other",
+          "value": "（11，1，12，1）"
+        },
+        {
+          "fact_id": "group.changed_fields",
+          "item_id": null,
+          "label": "对照改动位置",
+          "source_ref": "group:public_diff",
+          "value": "P"
+        }
+      ],
+      "item_hints": {
+        "item_1": [
+          "你要找的是最初的 a。第 0 轮发生在什么时候？",
+          "更新后排成 （a，c，b，d）。仪器第一对现在读的是原来哪两个位置？",
+          "把第一次更新后的 a + b 用最初的字母写出来。",
+          "让两个起点在第一轮前读起来一样。按一次按钮，它们之间的差怎样移动？",
+          "把每轮读数都写成原来几个数的和。到第 1 轮，试着只留下两倍的 a。如果不行，试试两组起点相差 (−1,1,−1,1) 会怎样。"
+        ],
+        "item_2": [
+          "你要找的是最初的 a。第 0 轮发生在什么时候？",
+          "更新后排成 （b，c，d，a）。仪器第一对现在读的是原来哪两个位置？",
+          "把第一次更新后的 a + b 用最初的字母写出来。",
+          "让两个起点在第一轮前读起来一样。按一次按钮，它们之间的差怎样移动？",
+          "把每轮读数都写成原来几个数的和。到第 1 轮，试着只留下两倍的 a。如果不行，试试两组起点相差 (−1,1,−1,1) 会怎样。"
+        ]
+      },
+      "item_ids": [
+        "item_1",
+        "item_2"
+      ],
+      "reveal_policy": {
+        "group_review_requires": "all_items_answered_or_explicitly_revealed",
+        "hint_mode": "per_item_1_to_5",
+        "single_item_feedback": "independent_only"
+      },
+      "review_version": "gym-review/1",
+      "schema": "gym-review/1",
+      "stages": [
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_1",
+          "data": {
+            "changed_fields": [
+              "P"
+            ],
+            "item_ids": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_2.verdict",
+            "item_2.scope",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 1,
+          "text": "本组共 2 道对照题，表面条件几乎一模一样（只动了 P）。为什么改动这么小，最终结果却可能完全翻转？",
+          "title": "痛点直击"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_2",
+          "data": {
+            "conclusions": {
+              "item_1": {
+                "kind": "recoverable",
+                "value": "6"
+              },
+              "item_2": {
+                "kind": "ambiguous",
+                "permanent_unobservable": true
+              }
+            },
+            "scopes": {
+              "item_1": "given_readings",
+              "item_2": "all_time"
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_1.rounds",
+            "item_1.target",
+            "item_1.value",
+            "item_2.verdict",
+            "item_2.scope",
+            "item_2.rounds",
+            "item_2.target",
+            "item_2.state_1",
+            "item_2.state_2"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 2,
+          "text": "item_1：把各轮读数回推到最初时刻，唯一锁定目标值为 6。\nitem_2：两组初态 （12，0，13，0） 与 （11，1，12，1） 在以后任意多轮读数中永远完全一致，永远分不开。",
+          "title": "构造因果"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_3",
+          "data": {
+            "changed_fields": {
+              "P": [
+                [
+                  [
+                    "1",
+                    "0",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "1",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "1",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "0",
+                    "1"
+                  ]
+                ],
+                [
+                  [
+                    "0",
+                    "1",
+                    "0",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "1",
+                    "0"
+                  ],
+                  [
+                    "0",
+                    "0",
+                    "0",
+                    "1"
+                  ],
+                  [
+                    "1",
+                    "0",
+                    "0",
+                    "0"
+                  ]
+                ]
+              ]
+            },
+            "contrast_spec": {
+              "branch_count": 2,
+              "horizon": 1,
+              "kind": "dynamic_transition_flip"
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_2.verdict",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 3,
+          "text": "对照 item_1 与 item_2：只改动了 P。\nitem_1 判定为 recoverable；item_2 判定为 ambiguous。",
+          "title": "孪生反差翻转"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_4",
+          "data": {
+            "roles": {
+              "D": "按时间展开的观测矩阵栈、有限时域核扰动与 P-不变特征不可观方向",
+              "R": "跨时刻线性演化 xₜ₊₁ = P xₜ 与观测 yₜ = A xₜ 下对初始目标 c·x₀ 的可观性判定",
+              "T": "把多轮演化拉平为等价观测栈，并将权重沿时间反向拉回初始时刻",
+              "X": "时间回拉组合权重、有限轮不可区分初态或跨全时域特征方向证书"
+            }
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_2.verdict"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 4,
+          "text": "R · 跨时刻线性演化 xₜ₊₁ = P xₜ 与观测 yₜ = A xₜ 下对初始目标 c·x₀ 的可观性判定　D · 按时间展开的观测矩阵栈、有限时域核扰动与 P-不变特征不可观方向　T · 把多轮演化拉平为等价观测栈，并将权重沿时间反向拉回初始时刻　X · 时间回拉组合权重、有限轮不可区分初态或跨全时域特征方向证书",
+          "title": "事后命名"
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_5",
+          "data": {
+            "domain_task": "time_observation/v1",
+            "item_ids": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          "fact_ids": [
+            "item_1.verdict",
+            "item_1.scope",
+            "item_1.rounds",
+            "item_1.target",
+            "item_1.value",
+            "item_2.verdict",
+            "item_2.scope",
+            "item_2.rounds",
+            "item_2.target",
+            "item_2.state_1",
+            "item_2.state_2",
+            "group.changed_fields"
+          ],
+          "requires_unlocked_items": [
+            "item_1",
+            "item_2"
+          ],
+          "stage_index": 5,
+          "text": "控制论中的 Kalman 可观性判据与 Hautus 特征检验，正区分“再多看几轮就能看清”与“特征子空间永远隐身”。",
+          "title": "往高楼看一眼"
+        }
+      ],
+      "unlock_dependencies": [
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_feedback:item_1",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_1"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_feedback:item_2",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_1",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_2",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_3",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_4",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_5",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        }
+      ]
+    },
+    "schema": "gym-teacher-packet/1",
+    "seed": "20270102"
+  }
+}

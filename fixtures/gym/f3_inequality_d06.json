@@ -1,0 +1,4499 @@
+{
+  "d06_relaxation_shift_2": {
+    "review_exchange": {
+      "request": {
+        "id": "f3-review-d06-shift2",
+        "jsonrpc": "2.0",
+        "method": "gym.review",
+        "params": {
+          "contrast_spec": {
+            "kind": "conflict",
+            "shift": 2
+          },
+          "items": [
+            {
+              "item_id": "item_1",
+              "public": {
+                "assumptions": [
+                  {
+                    "kind": "eq",
+                    "poly": "a + b - 2"
+                  }
+                ],
+                "domain": "R_>=0",
+                "field": "Q",
+                "goal": "tightness",
+                "lhs": "a^2 + b^2 + (a - 1)^2",
+                "rhs": "2",
+                "task": "inequality_tightness/v1",
+                "vars": [
+                  "a",
+                  "b"
+                ]
+              }
+            },
+            {
+              "item_id": "item_2",
+              "public": {
+                "assumptions": [
+                  {
+                    "kind": "eq",
+                    "poly": "a + b - 2"
+                  }
+                ],
+                "domain": "R_>=0",
+                "field": "Q",
+                "goal": "tightness",
+                "lhs": "a^2 + b^2 + (a - 2)^2",
+                "rhs": "2",
+                "task": "inequality_tightness/v1",
+                "vars": [
+                  "a",
+                  "b"
+                ]
+              }
+            }
+          ],
+          "verified_records": [
+            {
+              "action": {
+                "equality_point": [
+                  "1",
+                  "1"
+                ],
+                "gap": "0",
+                "op": "sos",
+                "quotients": [
+                  {
+                    "index": 0,
+                    "poly": "2*a - 2*b + 2"
+                  }
+                ],
+                "terms": [
+                  {
+                    "guard": "1",
+                    "poly": "-b + 1",
+                    "weight": "3"
+                  }
+                ]
+              },
+              "proof": {
+                "probes": {
+                  "boundary_axes": [
+                    {
+                      "point": [
+                        "2",
+                        "0"
+                      ],
+                      "slack": "3"
+                    },
+                    {
+                      "point": [
+                        "0",
+                        "2"
+                      ],
+                      "slack": "3"
+                    },
+                    {
+                      "point": [
+                        "1",
+                        "1"
+                      ],
+                      "slack": "0"
+                    }
+                  ],
+                  "homogeneity": {
+                    "assumptions_homogeneous": false,
+                    "homogeneous": false,
+                    "max_degree": 2,
+                    "min_degree": 0
+                  },
+                  "symmetric_ray": [
+                    {
+                      "point": [
+                        "1",
+                        "1"
+                      ],
+                      "slack": "0"
+                    }
+                  ]
+                },
+                "source": {
+                  "equality_point": [
+                    "1",
+                    "1"
+                  ],
+                  "gap": "0",
+                  "kind": "tight",
+                  "term_count": 1,
+                  "used_gram": false
+                }
+              }
+            },
+            {
+              "action": {
+                "gap": "2/3",
+                "op": "sos",
+                "quotients": [
+                  {
+                    "index": 0,
+                    "poly": "2*a - 2*b"
+                  }
+                ],
+                "relaxations": [
+                  {
+                    "from": "a^2 + b^2 + (a - 2)^2",
+                    "inputs": [
+                      "m0"
+                    ],
+                    "output": "s1",
+                    "quotients": [
+                      {
+                        "index": 0,
+                        "poly": "(1/2)*a + (1/2)*b + 1"
+                      }
+                    ],
+                    "sample_equal": [
+                      "1",
+                      "1"
+                    ],
+                    "terms": [
+                      {
+                        "guard": "1",
+                        "poly": "a - b",
+                        "weight": "1/2"
+                      }
+                    ],
+                    "to": "2 + (a - 2)^2"
+                  },
+                  {
+                    "from": "a^2 + b^2",
+                    "inputs": [
+                      "m0"
+                    ],
+                    "output": "unused_amgm",
+                    "sample_equal": [
+                      "1",
+                      "1"
+                    ],
+                    "terms": [
+                      {
+                        "guard": "1",
+                        "poly": "a - b",
+                        "weight": "1"
+                      }
+                    ],
+                    "to": "2*a*b"
+                  },
+                  {
+                    "from": "2 + (a - 2)^2",
+                    "inputs": [
+                      "s1"
+                    ],
+                    "output": "target",
+                    "sample_equal": [
+                      "2",
+                      "0"
+                    ],
+                    "terms": [
+                      {
+                        "guard": "1",
+                        "poly": "a - 2",
+                        "weight": "1"
+                      }
+                    ],
+                    "to": "2"
+                  }
+                ],
+                "terms": [
+                  {
+                    "guard": "1",
+                    "poly": "-(3/2)*b + 1",
+                    "weight": "4/3"
+                  }
+                ]
+              },
+              "proof": {
+                "probes": {
+                  "boundary_axes": [
+                    {
+                      "point": [
+                        "2",
+                        "0"
+                      ],
+                      "slack": "2"
+                    },
+                    {
+                      "point": [
+                        "0",
+                        "2"
+                      ],
+                      "slack": "6"
+                    },
+                    {
+                      "point": [
+                        "1",
+                        "1"
+                      ],
+                      "slack": "1"
+                    }
+                  ],
+                  "homogeneity": {
+                    "assumptions_homogeneous": false,
+                    "homogeneous": false,
+                    "max_degree": 2,
+                    "min_degree": 0
+                  },
+                  "symmetric_ray": [
+                    {
+                      "point": [
+                        "1",
+                        "1"
+                      ],
+                      "slack": "1"
+                    }
+                  ]
+                },
+                "source": {
+                  "equality_point": null,
+                  "gap": "2/3",
+                  "kind": "strict_gap",
+                  "term_count": 1,
+                  "used_gram": false
+                },
+                "traceback": {
+                  "conflict_step": 2,
+                  "pruned_outputs": [
+                    "unused_amgm"
+                  ],
+                  "used_steps": [
+                    {
+                      "from": "a^2 + b^2 + (a - 2)^2",
+                      "individually_tight": true,
+                      "output": "s1",
+                      "sample_equal": [
+                        "1",
+                        "1"
+                      ],
+                      "step": 1,
+                      "to": "2 + (a - 2)^2"
+                    },
+                    {
+                      "from": "2 + (a - 2)^2",
+                      "individually_tight": true,
+                      "output": "target",
+                      "sample_equal": [
+                        "2",
+                        "0"
+                      ],
+                      "step": 2,
+                      "to": "2"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "id": "f3-review-d06-shift2",
+        "jsonrpc": "2.0",
+        "result": {
+          "contrast_spec": {
+            "kind": "conflict",
+            "shift": 2
+          },
+          "domain_task": "inequality_tightness/v1",
+          "facts": [
+            {
+              "fact_id": "item_1.verdict",
+              "item_id": "item_1",
+              "label": "判定结论",
+              "source_ref": "certificate:item_1.proof.source.kind",
+              "value": "tight"
+            },
+            {
+              "fact_id": "item_1.scope",
+              "item_id": "item_1",
+              "label": "结论作用域",
+              "source_ref": "certificate:item_1.scope",
+              "value": "given_problem"
+            },
+            {
+              "fact_id": "item_1.lhs",
+              "item_id": "item_1",
+              "label": "左式",
+              "source_ref": "public:item_1.lhs",
+              "value": "a^2 + b^2 + (a - 1)^2"
+            },
+            {
+              "fact_id": "item_1.rhs",
+              "item_id": "item_1",
+              "label": "右式",
+              "source_ref": "public:item_1.rhs",
+              "value": "2"
+            },
+            {
+              "fact_id": "item_1.goal",
+              "item_id": "item_1",
+              "label": "考察目标",
+              "source_ref": "public:item_1.goal",
+              "value": "tightness"
+            },
+            {
+              "fact_id": "item_1.gap",
+              "item_id": "item_1",
+              "label": "最小差额",
+              "source_ref": "certificate:item_1.proof.source.gap",
+              "value": "0"
+            },
+            {
+              "fact_id": "item_1.equality_point",
+              "item_id": "item_1",
+              "label": "取等位置",
+              "source_ref": "certificate:item_1.proof.source.equality_point",
+              "value": "（1，1）"
+            },
+            {
+              "fact_id": "item_2.verdict",
+              "item_id": "item_2",
+              "label": "判定结论",
+              "source_ref": "certificate:item_2.proof.source.kind",
+              "value": "strict_gap"
+            },
+            {
+              "fact_id": "item_2.scope",
+              "item_id": "item_2",
+              "label": "结论作用域",
+              "source_ref": "certificate:item_2.scope",
+              "value": "given_problem"
+            },
+            {
+              "fact_id": "item_2.lhs",
+              "item_id": "item_2",
+              "label": "左式",
+              "source_ref": "public:item_2.lhs",
+              "value": "a^2 + b^2 + (a - 2)^2"
+            },
+            {
+              "fact_id": "item_2.rhs",
+              "item_id": "item_2",
+              "label": "右式",
+              "source_ref": "public:item_2.rhs",
+              "value": "2"
+            },
+            {
+              "fact_id": "item_2.goal",
+              "item_id": "item_2",
+              "label": "考察目标",
+              "source_ref": "public:item_2.goal",
+              "value": "tightness"
+            },
+            {
+              "fact_id": "item_2.gap",
+              "item_id": "item_2",
+              "label": "最小差额",
+              "source_ref": "certificate:item_2.proof.source.gap",
+              "value": "2/3"
+            },
+            {
+              "fact_id": "item_2.equality_point",
+              "item_id": "item_2",
+              "label": "取等位置",
+              "source_ref": "certificate:item_2.proof.source.equality_point",
+              "value": "无可行取等点"
+            },
+            {
+              "fact_id": "item_2.conflict_status",
+              "item_id": "item_2",
+              "label": "冲突核验状态",
+              "source_ref": "certificate:item_2.traceback.conflict_status",
+              "value": "certified"
+            },
+            {
+              "fact_id": "item_2.conflict_step",
+              "item_id": "item_2",
+              "label": "首次冲突步号",
+              "source_ref": "certificate:item_2.traceback.conflict_step",
+              "value": "2"
+            },
+            {
+              "fact_id": "item_2.unreachable_steps",
+              "item_id": "item_2",
+              "label": "单步不可达步号",
+              "source_ref": "certificate:item_2.traceback.unreachable_steps",
+              "value": "[]"
+            },
+            {
+              "fact_id": "group.changed_fields",
+              "item_id": null,
+              "label": "对照改动位置",
+              "source_ref": "group:public_diff",
+              "value": "lhs"
+            }
+          ],
+          "item_hints": {
+            "item_1": [
+              "先代全相等的数字或题目约束允许的简单整数，看看左右两边能不能刚好相等。",
+              "记下让左右相等的那组数字——如果能配成平方和，每一个平方括号在那组数字处都必须恰好等于 0！",
+              "围绕这组使等号成立的差值（例如两数之差或某数减常数）去凑平方项。",
+              "若有已知总和条件，先把总和乘上合适倍数垫进式子，再合并剩余项。",
+              "核对平方和拆解（共 1 项），在 （1，1） 处左右恰好相等。"
+            ],
+            "item_2": [
+              "先把原式拆成两段熟悉的非负块，看看每一段单独在什么数字下能等于 0。",
+              "第一段想取 0 所需的数字，和第二段想取 0 所需的数字，能同时满足吗？",
+              "既然两边抢同一个未知数、没法同时取 0，直接把已知和式代进去消掉一个字母。",
+              "对剩下的单字母式子配方，把平方项提出来，看看底下真正垫着多大的正数。",
+              "配方后左减右恒等于平方和外加正余量 2/3，永远取不到右边那个下界。"
+            ]
+          },
+          "item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "reveal_policy": {
+            "group_review_requires": "all_items_answered_or_explicitly_revealed",
+            "hint_mode": "per_item_1_to_5",
+            "single_item_feedback": "independent_only"
+          },
+          "review_version": "gym-review/1",
+          "schema": "gym-review/1",
+          "stages": [
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_1",
+              "data": {
+                "changed_fields": [
+                  "lhs"
+                ],
+                "item_ids": [
+                  "item_1",
+                  "item_2"
+                ]
+              },
+              "fact_ids": [
+                "item_1.verdict",
+                "item_1.scope",
+                "item_2.verdict",
+                "item_2.scope",
+                "group.changed_fields"
+              ],
+              "requires_unlocked_items": [
+                "item_1",
+                "item_2"
+              ],
+              "stage_index": 1,
+              "text": "对比本组 2 道不等式题：只靠随手代几个简单数字，能区分“刚好能取到等号”“永远差一截正余量”还是“根本就不成立”吗？",
+              "title": "痛点直击"
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_2",
+              "data": {
+                "conclusions": {
+                  "item_1": {
+                    "equality_attained": true,
+                    "equality_point": [
+                      "1",
+                      "1"
+                    ],
+                    "gap": "0",
+                    "goal": "tightness",
+                    "kind": "tight"
+                  },
+                  "item_2": {
+                    "equality_attained": false,
+                    "equality_point": null,
+                    "gap": "2/3",
+                    "goal": "tightness",
+                    "kind": "strict_gap",
+                    "traceback": {
+                      "conflict_status": "certified",
+                      "conflict_step": 2,
+                      "prefix_witness": [
+                        "1",
+                        "1"
+                      ],
+                      "pruned_outputs": [
+                        "unused_amgm"
+                      ],
+                      "unreachable_steps": []
+                    }
+                  }
+                },
+                "scopes": {
+                  "item_1": "given_problem",
+                  "item_2": "given_problem"
+                }
+              },
+              "fact_ids": [
+                "item_1.verdict",
+                "item_1.scope",
+                "item_1.lhs",
+                "item_1.rhs",
+                "item_1.goal",
+                "item_1.gap",
+                "item_1.equality_point",
+                "item_2.verdict",
+                "item_2.scope",
+                "item_2.lhs",
+                "item_2.rhs",
+                "item_2.goal",
+                "item_2.gap",
+                "item_2.equality_point",
+                "item_2.conflict_status",
+                "item_2.conflict_step",
+                "item_2.unreachable_steps"
+              ],
+              "requires_unlocked_items": [
+                "item_1",
+                "item_2"
+              ],
+              "stage_index": 2,
+              "text": "item_1：差式可写成非负平方之和，最小差额为 0，且在 （1，1） 处精准取等。\nitem_2：差式恒大于等于正余量 2/3，在题目范围内找不到同时取等的点（前 1 步还能共同取 0，叠加到第 2 步发生冲突）。",
+              "title": "构造因果"
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_3",
+              "data": {
+                "changed_fields": {
+                  "lhs": [
+                    "a^2 + b^2 + (a - 1)^2",
+                    "a^2 + b^2 + (a - 2)^2"
+                  ]
+                },
+                "contrast_spec": {
+                  "kind": "conflict",
+                  "shift": 2
+                }
+              },
+              "fact_ids": [
+                "item_1.verdict",
+                "item_2.verdict",
+                "group.changed_fields"
+              ],
+              "requires_unlocked_items": [
+                "item_1",
+                "item_2"
+              ],
+              "stage_index": 3,
+              "text": "对照 item_1 与 item_2：只改动了 lhs。\nitem_1 判定为 tight；item_2 判定为 strict_gap。",
+              "title": "孪生反差翻转"
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_4",
+              "data": {
+                "roles": {
+                  "D": "带非负权重的精确平方和（SOS/Gram LDLᵀ）证书、可行取等点、严格正余量或有理反例点",
+                  "R": "多项式不等式在 R 或非负象限 R_≥0 上的真伪、紧性、等号可达性与松弛回溯分析",
+                  "T": "量纲缩放探针扫描次数失配，并对每步松弛的取等条件做精确有理可行性回溯",
+                  "X": "可机检的精确平方和恒等式、冲突回溯判定或具体反例点代入证伪"
+                }
+              },
+              "fact_ids": [
+                "item_1.verdict",
+                "item_2.verdict"
+              ],
+              "requires_unlocked_items": [
+                "item_1",
+                "item_2"
+              ],
+              "stage_index": 4,
+              "text": "R · 多项式不等式在 R 或非负象限 R_≥0 上的真伪、紧性、等号可达性与松弛回溯分析　D · 带非负权重的精确平方和（SOS/Gram LDLᵀ）证书、可行取等点、严格正余量或有理反例点　T · 量纲缩放探针扫描次数失配，并对每步松弛的取等条件做精确有理可行性回溯　X · 可机检的精确平方和恒等式、冲突回溯判定或具体反例点代入证伪",
+              "title": "事后命名"
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_5",
+              "data": {
+                "domain_task": "inequality_tightness/v1",
+                "item_ids": [
+                  "item_1",
+                  "item_2"
+                ]
+              },
+              "fact_ids": [
+                "item_1.verdict",
+                "item_1.scope",
+                "item_1.lhs",
+                "item_1.rhs",
+                "item_1.goal",
+                "item_1.gap",
+                "item_1.equality_point",
+                "item_2.verdict",
+                "item_2.scope",
+                "item_2.lhs",
+                "item_2.rhs",
+                "item_2.goal",
+                "item_2.gap",
+                "item_2.equality_point",
+                "item_2.conflict_status",
+                "item_2.conflict_step",
+                "item_2.unreachable_steps",
+                "group.changed_fields"
+              ],
+              "requires_unlocked_items": [
+                "item_1",
+                "item_2"
+              ],
+              "stage_index": 5,
+              "text": "高阶分析估计（如 Sobolev / Gagliardo-Nirenberg）与半定规划 SOS 层级，同样先做缩放探针检查次数包络，再用正定分解锁定紧性与余量。",
+              "title": "往高楼看一眼"
+            }
+          ],
+          "unlock_dependencies": [
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_feedback:item_1",
+              "kind": "single_item_feedback",
+              "requires_items": [
+                "item_1"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_hint:item_1:1",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_hint:item_1:2",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_hint:item_1:3",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_hint:item_1:4",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_hint:item_1:5",
+              "kind": "progressive_hint",
+              "marks_exposed": true,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_feedback:item_2",
+              "kind": "single_item_feedback",
+              "requires_items": [
+                "item_2"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_hint:item_2:1",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_hint:item_2:2",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_hint:item_2:3",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_hint:item_2:4",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_hint:item_2:5",
+              "kind": "progressive_hint",
+              "marks_exposed": true,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_1",
+              "kind": "group_review_stage",
+              "marks_exposed": true,
+              "requires_items": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_2",
+              "kind": "group_review_stage",
+              "marks_exposed": true,
+              "requires_items": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_3",
+              "kind": "group_review_stage",
+              "marks_exposed": true,
+              "requires_items": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_4",
+              "kind": "group_review_stage",
+              "marks_exposed": true,
+              "requires_items": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_5",
+              "kind": "group_review_stage",
+              "marks_exposed": true,
+              "requires_items": [
+                "item_1",
+                "item_2"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "verify_exchange": {
+      "request": {
+        "id": "f3-verify-d06-shift2",
+        "jsonrpc": "2.0",
+        "method": "gym.verify",
+        "params": {
+          "public": {
+            "assumptions": [
+              {
+                "kind": "eq",
+                "poly": "a + b - 2"
+              }
+            ],
+            "domain": "R_>=0",
+            "field": "Q",
+            "goal": "tightness",
+            "lhs": "a^2 + b^2 + (a - 2)^2",
+            "rhs": "2",
+            "task": "inequality_tightness/v1",
+            "vars": [
+              "a",
+              "b"
+            ]
+          },
+          "witness": {
+            "gap": "2/3",
+            "op": "sos",
+            "quotients": [
+              {
+                "index": 0,
+                "poly": "2*a - 2*b"
+              }
+            ],
+            "relaxations": [
+              {
+                "from": "a^2 + b^2 + (a - 2)^2",
+                "inputs": [
+                  "m0"
+                ],
+                "output": "s1",
+                "quotients": [
+                  {
+                    "index": 0,
+                    "poly": "(1/2)*a + (1/2)*b + 1"
+                  }
+                ],
+                "sample_equal": [
+                  "1",
+                  "1"
+                ],
+                "terms": [
+                  {
+                    "guard": "1",
+                    "poly": "a - b",
+                    "weight": "1/2"
+                  }
+                ],
+                "to": "2 + (a - 2)^2"
+              },
+              {
+                "from": "a^2 + b^2",
+                "inputs": [
+                  "m0"
+                ],
+                "output": "unused_amgm",
+                "sample_equal": [
+                  "1",
+                  "1"
+                ],
+                "terms": [
+                  {
+                    "guard": "1",
+                    "poly": "a - b",
+                    "weight": "1"
+                  }
+                ],
+                "to": "2*a*b"
+              },
+              {
+                "from": "2 + (a - 2)^2",
+                "inputs": [
+                  "s1"
+                ],
+                "output": "target",
+                "sample_equal": [
+                  "2",
+                  "0"
+                ],
+                "terms": [
+                  {
+                    "guard": "1",
+                    "poly": "a - 2",
+                    "weight": "1"
+                  }
+                ],
+                "to": "2"
+              }
+            ],
+            "terms": [
+              {
+                "guard": "1",
+                "poly": "-(3/2)*b + 1",
+                "weight": "4/3"
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "id": "f3-verify-d06-shift2",
+        "jsonrpc": "2.0",
+        "result": {
+          "certificate": {
+            "action": {
+              "gap": "2/3",
+              "op": "sos",
+              "quotients": [
+                {
+                  "index": 0,
+                  "poly": "2*a - 2*b"
+                }
+              ],
+              "relaxations": [
+                {
+                  "from": "a^2 + b^2 + (a - 2)^2",
+                  "inputs": [
+                    "m0"
+                  ],
+                  "output": "s1",
+                  "quotients": [
+                    {
+                      "index": 0,
+                      "poly": "(1/2)*a + (1/2)*b + 1"
+                    }
+                  ],
+                  "sample_equal": [
+                    "1",
+                    "1"
+                  ],
+                  "terms": [
+                    {
+                      "guard": "1",
+                      "poly": "a - b",
+                      "weight": "1/2"
+                    }
+                  ],
+                  "to": "2 + (a - 2)^2"
+                },
+                {
+                  "from": "a^2 + b^2",
+                  "inputs": [
+                    "m0"
+                  ],
+                  "output": "unused_amgm",
+                  "sample_equal": [
+                    "1",
+                    "1"
+                  ],
+                  "terms": [
+                    {
+                      "guard": "1",
+                      "poly": "a - b",
+                      "weight": "1"
+                    }
+                  ],
+                  "to": "2*a*b"
+                },
+                {
+                  "from": "2 + (a - 2)^2",
+                  "inputs": [
+                    "s1"
+                  ],
+                  "output": "target",
+                  "sample_equal": [
+                    "2",
+                    "0"
+                  ],
+                  "terms": [
+                    {
+                      "guard": "1",
+                      "poly": "a - 2",
+                      "weight": "1"
+                    }
+                  ],
+                  "to": "2"
+                }
+              ],
+              "terms": [
+                {
+                  "guard": "1",
+                  "poly": "-(3/2)*b + 1",
+                  "weight": "4/3"
+                }
+              ]
+            },
+            "proof": {
+              "probes": {
+                "boundary_axes": [
+                  {
+                    "point": [
+                      "2",
+                      "0"
+                    ],
+                    "slack": "2"
+                  },
+                  {
+                    "point": [
+                      "0",
+                      "2"
+                    ],
+                    "slack": "6"
+                  },
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "1"
+                  }
+                ],
+                "homogeneity": {
+                  "assumptions_homogeneous": false,
+                  "homogeneous": false,
+                  "max_degree": 2,
+                  "min_degree": 0
+                },
+                "symmetric_ray": [
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "1"
+                  }
+                ]
+              },
+              "source": {
+                "equality_point": null,
+                "gap": "2/3",
+                "kind": "strict_gap",
+                "term_count": 1,
+                "used_gram": false
+              },
+              "traceback": {
+                "conflict_step": 2,
+                "pruned_outputs": [
+                  "unused_amgm"
+                ],
+                "used_steps": [
+                  {
+                    "from": "a^2 + b^2 + (a - 2)^2",
+                    "individually_tight": true,
+                    "output": "s1",
+                    "sample_equal": [
+                      "1",
+                      "1"
+                    ],
+                    "step": 1,
+                    "to": "2 + (a - 2)^2"
+                  },
+                  {
+                    "from": "2 + (a - 2)^2",
+                    "individually_tight": true,
+                    "output": "target",
+                    "sample_equal": [
+                      "2",
+                      "0"
+                    ],
+                    "step": 2,
+                    "to": "2"
+                  }
+                ]
+              }
+            }
+          },
+          "conclusion": {
+            "equality_attained": false,
+            "equality_point": null,
+            "gap": "2/3",
+            "goal": "tightness",
+            "kind": "strict_gap",
+            "traceback": {
+              "conflict_status": "certified",
+              "conflict_step": 2,
+              "prefix_witness": [
+                "1",
+                "1"
+              ],
+              "pruned_outputs": [
+                "unused_amgm"
+              ],
+              "unreachable_steps": []
+            }
+          },
+          "disproves_proposition": false,
+          "domain_task": "inequality_tightness/v1",
+          "reason_code": null,
+          "schema": "gym-verify/1",
+          "scope": "given_problem",
+          "verdict": "accepted"
+        }
+      }
+    }
+  },
+  "d06_relaxation_shift_3": {
+    "review_exchange": {
+      "request": {
+        "id": "f3-review-d06-shift3",
+        "jsonrpc": "2.0",
+        "method": "gym.review",
+        "params": {
+          "contrast_spec": {
+            "kind": "conflict",
+            "shift": 3
+          },
+          "items": [
+            {
+              "item_id": "item_1",
+              "public": {
+                "assumptions": [
+                  {
+                    "kind": "eq",
+                    "poly": "a + b - 2"
+                  }
+                ],
+                "domain": "R_>=0",
+                "field": "Q",
+                "goal": "tightness",
+                "lhs": "a^2 + b^2 + (a - 1)^2",
+                "rhs": "2",
+                "task": "inequality_tightness/v1",
+                "vars": [
+                  "a",
+                  "b"
+                ]
+              }
+            },
+            {
+              "item_id": "item_2",
+              "public": {
+                "assumptions": [
+                  {
+                    "kind": "eq",
+                    "poly": "a + b - 2"
+                  }
+                ],
+                "domain": "R_>=0",
+                "field": "Q",
+                "goal": "tightness",
+                "lhs": "a^2 + b^2 + (a - 3)^2",
+                "rhs": "2",
+                "task": "inequality_tightness/v1",
+                "vars": [
+                  "a",
+                  "b"
+                ]
+              }
+            }
+          ],
+          "verified_records": [
+            {
+              "action": {
+                "equality_point": [
+                  "1",
+                  "1"
+                ],
+                "gap": "0",
+                "op": "sos",
+                "quotients": [
+                  {
+                    "index": 0,
+                    "poly": "2*a - 2*b + 2"
+                  }
+                ],
+                "terms": [
+                  {
+                    "guard": "1",
+                    "poly": "-b + 1",
+                    "weight": "3"
+                  }
+                ]
+              },
+              "proof": {
+                "probes": {
+                  "boundary_axes": [
+                    {
+                      "point": [
+                        "2",
+                        "0"
+                      ],
+                      "slack": "3"
+                    },
+                    {
+                      "point": [
+                        "0",
+                        "2"
+                      ],
+                      "slack": "3"
+                    },
+                    {
+                      "point": [
+                        "1",
+                        "1"
+                      ],
+                      "slack": "0"
+                    }
+                  ],
+                  "homogeneity": {
+                    "assumptions_homogeneous": false,
+                    "homogeneous": false,
+                    "max_degree": 2,
+                    "min_degree": 0
+                  },
+                  "symmetric_ray": [
+                    {
+                      "point": [
+                        "1",
+                        "1"
+                      ],
+                      "slack": "0"
+                    }
+                  ]
+                },
+                "source": {
+                  "equality_point": [
+                    "1",
+                    "1"
+                  ],
+                  "gap": "0",
+                  "kind": "tight",
+                  "term_count": 1,
+                  "used_gram": false
+                }
+              }
+            },
+            {
+              "action": {
+                "gap": "8/3",
+                "op": "sos",
+                "quotients": [
+                  {
+                    "index": 0,
+                    "poly": "2*a - 2*b - 2"
+                  }
+                ],
+                "relaxations": [
+                  {
+                    "from": "a^2 + b^2 + (a - 3)^2",
+                    "inputs": [
+                      "m0"
+                    ],
+                    "output": "s1",
+                    "quotients": [
+                      {
+                        "index": 0,
+                        "poly": "(1/2)*a + (1/2)*b + 1"
+                      }
+                    ],
+                    "sample_equal": [
+                      "1",
+                      "1"
+                    ],
+                    "terms": [
+                      {
+                        "guard": "1",
+                        "poly": "a - b",
+                        "weight": "1/2"
+                      }
+                    ],
+                    "to": "2 + (a - 3)^2"
+                  },
+                  {
+                    "from": "a^2 + b^2",
+                    "inputs": [
+                      "m0"
+                    ],
+                    "output": "unused_amgm",
+                    "sample_equal": [
+                      "1",
+                      "1"
+                    ],
+                    "terms": [
+                      {
+                        "guard": "1",
+                        "poly": "a - b",
+                        "weight": "1"
+                      }
+                    ],
+                    "to": "2*a*b"
+                  },
+                  {
+                    "from": "2 + (a - 3)^2",
+                    "inputs": [
+                      "s1"
+                    ],
+                    "output": "target",
+                    "terms": [
+                      {
+                        "guard": "1",
+                        "poly": "a - 3",
+                        "weight": "1"
+                      }
+                    ],
+                    "to": "2"
+                  }
+                ],
+                "terms": [
+                  {
+                    "guard": "1",
+                    "poly": "-3*b + 1",
+                    "weight": "1/3"
+                  }
+                ]
+              },
+              "proof": {
+                "probes": {
+                  "boundary_axes": [
+                    {
+                      "point": [
+                        "2",
+                        "0"
+                      ],
+                      "slack": "3"
+                    },
+                    {
+                      "point": [
+                        "0",
+                        "2"
+                      ],
+                      "slack": "11"
+                    },
+                    {
+                      "point": [
+                        "1",
+                        "1"
+                      ],
+                      "slack": "4"
+                    }
+                  ],
+                  "homogeneity": {
+                    "assumptions_homogeneous": false,
+                    "homogeneous": false,
+                    "max_degree": 2,
+                    "min_degree": 0
+                  },
+                  "symmetric_ray": [
+                    {
+                      "point": [
+                        "1",
+                        "1"
+                      ],
+                      "slack": "4"
+                    }
+                  ]
+                },
+                "source": {
+                  "equality_point": null,
+                  "gap": "8/3",
+                  "kind": "strict_gap",
+                  "term_count": 1,
+                  "used_gram": false
+                },
+                "traceback": {
+                  "conflict_step": null,
+                  "pruned_outputs": [
+                    "unused_amgm"
+                  ],
+                  "used_steps": [
+                    {
+                      "from": "a^2 + b^2 + (a - 3)^2",
+                      "individually_tight": true,
+                      "output": "s1",
+                      "sample_equal": [
+                        "1",
+                        "1"
+                      ],
+                      "step": 1,
+                      "to": "2 + (a - 3)^2"
+                    },
+                    {
+                      "from": "2 + (a - 3)^2",
+                      "individually_tight": false,
+                      "output": "target",
+                      "sample_equal": null,
+                      "step": 2,
+                      "to": "2"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "id": "f3-review-d06-shift3",
+        "jsonrpc": "2.0",
+        "result": {
+          "contrast_spec": {
+            "kind": "conflict",
+            "shift": 3
+          },
+          "domain_task": "inequality_tightness/v1",
+          "facts": [
+            {
+              "fact_id": "item_1.verdict",
+              "item_id": "item_1",
+              "label": "判定结论",
+              "source_ref": "certificate:item_1.proof.source.kind",
+              "value": "tight"
+            },
+            {
+              "fact_id": "item_1.scope",
+              "item_id": "item_1",
+              "label": "结论作用域",
+              "source_ref": "certificate:item_1.scope",
+              "value": "given_problem"
+            },
+            {
+              "fact_id": "item_1.lhs",
+              "item_id": "item_1",
+              "label": "左式",
+              "source_ref": "public:item_1.lhs",
+              "value": "a^2 + b^2 + (a - 1)^2"
+            },
+            {
+              "fact_id": "item_1.rhs",
+              "item_id": "item_1",
+              "label": "右式",
+              "source_ref": "public:item_1.rhs",
+              "value": "2"
+            },
+            {
+              "fact_id": "item_1.goal",
+              "item_id": "item_1",
+              "label": "考察目标",
+              "source_ref": "public:item_1.goal",
+              "value": "tightness"
+            },
+            {
+              "fact_id": "item_1.gap",
+              "item_id": "item_1",
+              "label": "最小差额",
+              "source_ref": "certificate:item_1.proof.source.gap",
+              "value": "0"
+            },
+            {
+              "fact_id": "item_1.equality_point",
+              "item_id": "item_1",
+              "label": "取等位置",
+              "source_ref": "certificate:item_1.proof.source.equality_point",
+              "value": "（1，1）"
+            },
+            {
+              "fact_id": "item_2.verdict",
+              "item_id": "item_2",
+              "label": "判定结论",
+              "source_ref": "certificate:item_2.proof.source.kind",
+              "value": "strict_gap"
+            },
+            {
+              "fact_id": "item_2.scope",
+              "item_id": "item_2",
+              "label": "结论作用域",
+              "source_ref": "certificate:item_2.scope",
+              "value": "given_problem"
+            },
+            {
+              "fact_id": "item_2.lhs",
+              "item_id": "item_2",
+              "label": "左式",
+              "source_ref": "public:item_2.lhs",
+              "value": "a^2 + b^2 + (a - 3)^2"
+            },
+            {
+              "fact_id": "item_2.rhs",
+              "item_id": "item_2",
+              "label": "右式",
+              "source_ref": "public:item_2.rhs",
+              "value": "2"
+            },
+            {
+              "fact_id": "item_2.goal",
+              "item_id": "item_2",
+              "label": "考察目标",
+              "source_ref": "public:item_2.goal",
+              "value": "tightness"
+            },
+            {
+              "fact_id": "item_2.gap",
+              "item_id": "item_2",
+              "label": "最小差额",
+              "source_ref": "certificate:item_2.proof.source.gap",
+              "value": "8/3"
+            },
+            {
+              "fact_id": "item_2.equality_point",
+              "item_id": "item_2",
+              "label": "取等位置",
+              "source_ref": "certificate:item_2.proof.source.equality_point",
+              "value": "无可行取等点"
+            },
+            {
+              "fact_id": "item_2.conflict_status",
+              "item_id": "item_2",
+              "label": "冲突核验状态",
+              "source_ref": "certificate:item_2.traceback.conflict_status",
+              "value": "step_individually_unreachable"
+            },
+            {
+              "fact_id": "item_2.conflict_step",
+              "item_id": "item_2",
+              "label": "首次冲突步号",
+              "source_ref": "certificate:item_2.traceback.conflict_step",
+              "value": "无"
+            },
+            {
+              "fact_id": "item_2.unreachable_steps",
+              "item_id": "item_2",
+              "label": "单步不可达步号",
+              "source_ref": "certificate:item_2.traceback.unreachable_steps",
+              "value": "[2]"
+            },
+            {
+              "fact_id": "group.changed_fields",
+              "item_id": null,
+              "label": "对照改动位置",
+              "source_ref": "group:public_diff",
+              "value": "lhs"
+            }
+          ],
+          "item_hints": {
+            "item_1": [
+              "先代全相等的数字或题目约束允许的简单整数，看看左右两边能不能刚好相等。",
+              "记下让左右相等的那组数字——如果能配成平方和，每一个平方括号在那组数字处都必须恰好等于 0！",
+              "围绕这组使等号成立的差值（例如两数之差或某数减常数）去凑平方项。",
+              "若有已知总和条件，先把总和乘上合适倍数垫进式子，再合并剩余项。",
+              "核对平方和拆解（共 1 项），在 （1，1） 处左右恰好相等。"
+            ],
+            "item_2": [
+              "先把原式拆成两段熟悉的非负块，看看每一段单独在什么数字下能等于 0。",
+              "第一段想取 0 所需的数字，和第二段想取 0 所需的数字，能同时满足吗？",
+              "既然两边抢同一个未知数、没法同时取 0，直接把已知和式代进去消掉一个字母。",
+              "对剩下的单字母式子配方，把平方项提出来，看看底下真正垫着多大的正数。",
+              "配方后左减右恒等于平方和外加正余量 8/3，永远取不到右边那个下界。"
+            ]
+          },
+          "item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "reveal_policy": {
+            "group_review_requires": "all_items_answered_or_explicitly_revealed",
+            "hint_mode": "per_item_1_to_5",
+            "single_item_feedback": "independent_only"
+          },
+          "review_version": "gym-review/1",
+          "schema": "gym-review/1",
+          "stages": [
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_1",
+              "data": {
+                "changed_fields": [
+                  "lhs"
+                ],
+                "item_ids": [
+                  "item_1",
+                  "item_2"
+                ]
+              },
+              "fact_ids": [
+                "item_1.verdict",
+                "item_1.scope",
+                "item_2.verdict",
+                "item_2.scope",
+                "group.changed_fields"
+              ],
+              "requires_unlocked_items": [
+                "item_1",
+                "item_2"
+              ],
+              "stage_index": 1,
+              "text": "对比本组 2 道不等式题：只靠随手代几个简单数字，能区分“刚好能取到等号”“永远差一截正余量”还是“根本就不成立”吗？",
+              "title": "痛点直击"
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_2",
+              "data": {
+                "conclusions": {
+                  "item_1": {
+                    "equality_attained": true,
+                    "equality_point": [
+                      "1",
+                      "1"
+                    ],
+                    "gap": "0",
+                    "goal": "tightness",
+                    "kind": "tight"
+                  },
+                  "item_2": {
+                    "equality_attained": false,
+                    "equality_point": null,
+                    "gap": "8/3",
+                    "goal": "tightness",
+                    "kind": "strict_gap",
+                    "traceback": {
+                      "conflict_status": "step_individually_unreachable",
+                      "conflict_step": null,
+                      "prefix_witness": null,
+                      "pruned_outputs": [
+                        "unused_amgm"
+                      ],
+                      "unreachable_steps": [
+                        2
+                      ]
+                    }
+                  }
+                },
+                "scopes": {
+                  "item_1": "given_problem",
+                  "item_2": "given_problem"
+                }
+              },
+              "fact_ids": [
+                "item_1.verdict",
+                "item_1.scope",
+                "item_1.lhs",
+                "item_1.rhs",
+                "item_1.goal",
+                "item_1.gap",
+                "item_1.equality_point",
+                "item_2.verdict",
+                "item_2.scope",
+                "item_2.lhs",
+                "item_2.rhs",
+                "item_2.goal",
+                "item_2.gap",
+                "item_2.equality_point",
+                "item_2.conflict_status",
+                "item_2.conflict_step",
+                "item_2.unreachable_steps"
+              ],
+              "requires_unlocked_items": [
+                "item_1",
+                "item_2"
+              ],
+              "stage_index": 2,
+              "text": "item_1：差式可写成非负平方之和，最小差额为 0，且在 （1，1） 处精准取等。\nitem_2：差式恒大于等于正余量 8/3，在题目范围内找不到同时取等的点（第 [2] 步单独在允许范围里就取不到 0）。",
+              "title": "构造因果"
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_3",
+              "data": {
+                "changed_fields": {
+                  "lhs": [
+                    "a^2 + b^2 + (a - 1)^2",
+                    "a^2 + b^2 + (a - 3)^2"
+                  ]
+                },
+                "contrast_spec": {
+                  "kind": "conflict",
+                  "shift": 3
+                }
+              },
+              "fact_ids": [
+                "item_1.verdict",
+                "item_2.verdict",
+                "group.changed_fields"
+              ],
+              "requires_unlocked_items": [
+                "item_1",
+                "item_2"
+              ],
+              "stage_index": 3,
+              "text": "对照 item_1 与 item_2：只改动了 lhs。\nitem_1 判定为 tight；item_2 判定为 strict_gap。",
+              "title": "孪生反差翻转"
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_4",
+              "data": {
+                "roles": {
+                  "D": "带非负权重的精确平方和（SOS/Gram LDLᵀ）证书、可行取等点、严格正余量或有理反例点",
+                  "R": "多项式不等式在 R 或非负象限 R_≥0 上的真伪、紧性、等号可达性与松弛回溯分析",
+                  "T": "量纲缩放探针扫描次数失配，并对每步松弛的取等条件做精确有理可行性回溯",
+                  "X": "可机检的精确平方和恒等式、冲突回溯判定或具体反例点代入证伪"
+                }
+              },
+              "fact_ids": [
+                "item_1.verdict",
+                "item_2.verdict"
+              ],
+              "requires_unlocked_items": [
+                "item_1",
+                "item_2"
+              ],
+              "stage_index": 4,
+              "text": "R · 多项式不等式在 R 或非负象限 R_≥0 上的真伪、紧性、等号可达性与松弛回溯分析　D · 带非负权重的精确平方和（SOS/Gram LDLᵀ）证书、可行取等点、严格正余量或有理反例点　T · 量纲缩放探针扫描次数失配，并对每步松弛的取等条件做精确有理可行性回溯　X · 可机检的精确平方和恒等式、冲突回溯判定或具体反例点代入证伪",
+              "title": "事后命名"
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_5",
+              "data": {
+                "domain_task": "inequality_tightness/v1",
+                "item_ids": [
+                  "item_1",
+                  "item_2"
+                ]
+              },
+              "fact_ids": [
+                "item_1.verdict",
+                "item_1.scope",
+                "item_1.lhs",
+                "item_1.rhs",
+                "item_1.goal",
+                "item_1.gap",
+                "item_1.equality_point",
+                "item_2.verdict",
+                "item_2.scope",
+                "item_2.lhs",
+                "item_2.rhs",
+                "item_2.goal",
+                "item_2.gap",
+                "item_2.equality_point",
+                "item_2.conflict_status",
+                "item_2.conflict_step",
+                "item_2.unreachable_steps",
+                "group.changed_fields"
+              ],
+              "requires_unlocked_items": [
+                "item_1",
+                "item_2"
+              ],
+              "stage_index": 5,
+              "text": "高阶分析估计（如 Sobolev / Gagliardo-Nirenberg）与半定规划 SOS 层级，同样先做缩放探针检查次数包络，再用正定分解锁定紧性与余量。",
+              "title": "往高楼看一眼"
+            }
+          ],
+          "unlock_dependencies": [
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_feedback:item_1",
+              "kind": "single_item_feedback",
+              "requires_items": [
+                "item_1"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_hint:item_1:1",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_hint:item_1:2",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_hint:item_1:3",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_hint:item_1:4",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_1"
+              ],
+              "block_id": "item_hint:item_1:5",
+              "kind": "progressive_hint",
+              "marks_exposed": true,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_feedback:item_2",
+              "kind": "single_item_feedback",
+              "requires_items": [
+                "item_2"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_hint:item_2:1",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_hint:item_2:2",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_hint:item_2:3",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_hint:item_2:4",
+              "kind": "progressive_hint",
+              "marks_exposed": false,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_2"
+              ],
+              "block_id": "item_hint:item_2:5",
+              "kind": "progressive_hint",
+              "marks_exposed": true,
+              "requires_items": []
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_1",
+              "kind": "group_review_stage",
+              "marks_exposed": true,
+              "requires_items": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_2",
+              "kind": "group_review_stage",
+              "marks_exposed": true,
+              "requires_items": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_3",
+              "kind": "group_review_stage",
+              "marks_exposed": true,
+              "requires_items": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_4",
+              "kind": "group_review_stage",
+              "marks_exposed": true,
+              "requires_items": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            {
+              "affected_item_ids": [
+                "item_1",
+                "item_2"
+              ],
+              "block_id": "stage_5",
+              "kind": "group_review_stage",
+              "marks_exposed": true,
+              "requires_items": [
+                "item_1",
+                "item_2"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "verify_exchange": {
+      "request": {
+        "id": "f3-verify-d06-shift3",
+        "jsonrpc": "2.0",
+        "method": "gym.verify",
+        "params": {
+          "public": {
+            "assumptions": [
+              {
+                "kind": "eq",
+                "poly": "a + b - 2"
+              }
+            ],
+            "domain": "R_>=0",
+            "field": "Q",
+            "goal": "tightness",
+            "lhs": "a^2 + b^2 + (a - 3)^2",
+            "rhs": "2",
+            "task": "inequality_tightness/v1",
+            "vars": [
+              "a",
+              "b"
+            ]
+          },
+          "witness": {
+            "gap": "8/3",
+            "op": "sos",
+            "quotients": [
+              {
+                "index": 0,
+                "poly": "2*a - 2*b - 2"
+              }
+            ],
+            "relaxations": [
+              {
+                "from": "a^2 + b^2 + (a - 3)^2",
+                "inputs": [
+                  "m0"
+                ],
+                "output": "s1",
+                "quotients": [
+                  {
+                    "index": 0,
+                    "poly": "(1/2)*a + (1/2)*b + 1"
+                  }
+                ],
+                "sample_equal": [
+                  "1",
+                  "1"
+                ],
+                "terms": [
+                  {
+                    "guard": "1",
+                    "poly": "a - b",
+                    "weight": "1/2"
+                  }
+                ],
+                "to": "2 + (a - 3)^2"
+              },
+              {
+                "from": "a^2 + b^2",
+                "inputs": [
+                  "m0"
+                ],
+                "output": "unused_amgm",
+                "sample_equal": [
+                  "1",
+                  "1"
+                ],
+                "terms": [
+                  {
+                    "guard": "1",
+                    "poly": "a - b",
+                    "weight": "1"
+                  }
+                ],
+                "to": "2*a*b"
+              },
+              {
+                "from": "2 + (a - 3)^2",
+                "inputs": [
+                  "s1"
+                ],
+                "output": "target",
+                "terms": [
+                  {
+                    "guard": "1",
+                    "poly": "a - 3",
+                    "weight": "1"
+                  }
+                ],
+                "to": "2"
+              }
+            ],
+            "terms": [
+              {
+                "guard": "1",
+                "poly": "-3*b + 1",
+                "weight": "1/3"
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "id": "f3-verify-d06-shift3",
+        "jsonrpc": "2.0",
+        "result": {
+          "certificate": {
+            "action": {
+              "gap": "8/3",
+              "op": "sos",
+              "quotients": [
+                {
+                  "index": 0,
+                  "poly": "2*a - 2*b - 2"
+                }
+              ],
+              "relaxations": [
+                {
+                  "from": "a^2 + b^2 + (a - 3)^2",
+                  "inputs": [
+                    "m0"
+                  ],
+                  "output": "s1",
+                  "quotients": [
+                    {
+                      "index": 0,
+                      "poly": "(1/2)*a + (1/2)*b + 1"
+                    }
+                  ],
+                  "sample_equal": [
+                    "1",
+                    "1"
+                  ],
+                  "terms": [
+                    {
+                      "guard": "1",
+                      "poly": "a - b",
+                      "weight": "1/2"
+                    }
+                  ],
+                  "to": "2 + (a - 3)^2"
+                },
+                {
+                  "from": "a^2 + b^2",
+                  "inputs": [
+                    "m0"
+                  ],
+                  "output": "unused_amgm",
+                  "sample_equal": [
+                    "1",
+                    "1"
+                  ],
+                  "terms": [
+                    {
+                      "guard": "1",
+                      "poly": "a - b",
+                      "weight": "1"
+                    }
+                  ],
+                  "to": "2*a*b"
+                },
+                {
+                  "from": "2 + (a - 3)^2",
+                  "inputs": [
+                    "s1"
+                  ],
+                  "output": "target",
+                  "terms": [
+                    {
+                      "guard": "1",
+                      "poly": "a - 3",
+                      "weight": "1"
+                    }
+                  ],
+                  "to": "2"
+                }
+              ],
+              "terms": [
+                {
+                  "guard": "1",
+                  "poly": "-3*b + 1",
+                  "weight": "1/3"
+                }
+              ]
+            },
+            "proof": {
+              "probes": {
+                "boundary_axes": [
+                  {
+                    "point": [
+                      "2",
+                      "0"
+                    ],
+                    "slack": "3"
+                  },
+                  {
+                    "point": [
+                      "0",
+                      "2"
+                    ],
+                    "slack": "11"
+                  },
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "4"
+                  }
+                ],
+                "homogeneity": {
+                  "assumptions_homogeneous": false,
+                  "homogeneous": false,
+                  "max_degree": 2,
+                  "min_degree": 0
+                },
+                "symmetric_ray": [
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "4"
+                  }
+                ]
+              },
+              "source": {
+                "equality_point": null,
+                "gap": "8/3",
+                "kind": "strict_gap",
+                "term_count": 1,
+                "used_gram": false
+              },
+              "traceback": {
+                "conflict_step": null,
+                "pruned_outputs": [
+                  "unused_amgm"
+                ],
+                "used_steps": [
+                  {
+                    "from": "a^2 + b^2 + (a - 3)^2",
+                    "individually_tight": true,
+                    "output": "s1",
+                    "sample_equal": [
+                      "1",
+                      "1"
+                    ],
+                    "step": 1,
+                    "to": "2 + (a - 3)^2"
+                  },
+                  {
+                    "from": "2 + (a - 3)^2",
+                    "individually_tight": false,
+                    "output": "target",
+                    "sample_equal": null,
+                    "step": 2,
+                    "to": "2"
+                  }
+                ]
+              }
+            }
+          },
+          "conclusion": {
+            "equality_attained": false,
+            "equality_point": null,
+            "gap": "8/3",
+            "goal": "tightness",
+            "kind": "strict_gap",
+            "traceback": {
+              "conflict_status": "step_individually_unreachable",
+              "conflict_step": null,
+              "prefix_witness": null,
+              "pruned_outputs": [
+                "unused_amgm"
+              ],
+              "unreachable_steps": [
+                2
+              ]
+            }
+          },
+          "disproves_proposition": false,
+          "domain_task": "inequality_tightness/v1",
+          "reason_code": null,
+          "schema": "gym-verify/1",
+          "scope": "given_problem",
+          "verdict": "accepted"
+        }
+      }
+    }
+  },
+  "description": "Inequality D05/D06 pairs for shift=2 (certified 2-step collision) and shift=3 (step 2 individually unreachable), strict-gap valid (`decide`) without false equality promise, and 3-step traceback sample_equal invariance.",
+  "fixture_id": "F3",
+  "shift_2": {
+    "gate_a": {
+      "failures": [],
+      "passed": true,
+      "policy_version": "gate-a/1",
+      "schema": "gym-gate-a/1"
+    },
+    "reader_packet": {
+      "domain_task": "inequality_tightness/v1",
+      "experimental": false,
+      "group_id": "grp_d8f68661a5ce59cd",
+      "items": [
+        {
+          "answer_format": {
+            "goal": "tightness",
+            "kind": "enum",
+            "values": [
+              "tight",
+              "strict_gap",
+              "counterexample"
+            ]
+          },
+          "hint_count": 5,
+          "item_id": "item_1",
+          "prompt_title": "问题 1",
+          "public": {
+            "assumptions": [
+              {
+                "kind": "eq",
+                "poly": "a + b - 2"
+              }
+            ],
+            "domain": "R_>=0",
+            "field": "Q",
+            "goal": "tightness",
+            "lhs": "a^2 + b^2 + (a - 1)^2",
+            "rhs": "2",
+            "task": "inequality_tightness/v1",
+            "vars": [
+              "a",
+              "b"
+            ]
+          },
+          "statement": "已知未知数 （a，b）：所有未知数均为非负有理数（≥ 0），且满足 a + b - 2 = 0。\n\n判断下式是否恒成立，且左右两边能否真正取到相等（还是永远留有一段固定正差值，或能找出反例推翻）：\n\n    a^2 + b^2 + (a - 1)^2  ≥  2\n\n若恒成立，请把左减右（扣除正差值后）改写成若干平方项（或乘非负已知量）之和；若能取等请给出具体数字，若不成立请给出一组具体反例。"
+        },
+        {
+          "answer_format": {
+            "goal": "tightness",
+            "kind": "enum",
+            "values": [
+              "tight",
+              "strict_gap",
+              "counterexample"
+            ]
+          },
+          "hint_count": 5,
+          "item_id": "item_2",
+          "prompt_title": "问题 2",
+          "public": {
+            "assumptions": [
+              {
+                "kind": "eq",
+                "poly": "a + b - 2"
+              }
+            ],
+            "domain": "R_>=0",
+            "field": "Q",
+            "goal": "tightness",
+            "lhs": "a^2 + b^2 + (a - 2)^2",
+            "rhs": "2",
+            "task": "inequality_tightness/v1",
+            "vars": [
+              "a",
+              "b"
+            ]
+          },
+          "statement": "已知未知数 （a，b）：所有未知数均为非负有理数（≥ 0），且满足 a + b - 2 = 0。\n\n判断下式是否恒成立，且左右两边能否真正取到相等（还是永远留有一段固定正差值，或能找出反例推翻）：\n\n    a^2 + b^2 + (a - 2)^2  ≥  2\n\n若恒成立，请把左减右（扣除正差值后）改写成若干平方项（或乘非负已知量）之和；若能取等请给出具体数字，若不成立请给出一组具体反例。"
+        }
+      ],
+      "origin": "builtin",
+      "packet_id": "pkt_grp_d8f68661a5ce59cd",
+      "reveal_policy": {
+        "group_review_requires": "all_items_answered_or_explicitly_revealed",
+        "hint_mode": "per_item_1_to_5",
+        "single_item_feedback": "independent_only"
+      },
+      "review_version": "gym-review/1",
+      "schema": "gym-reader-packet/1",
+      "unlock_dependencies": [
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_feedback:item_1",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_1"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_feedback:item_2",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_1",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_2",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_3",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_4",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_5",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        }
+      ]
+    },
+    "teacher_packet": {
+      "candidate_index": 0,
+      "domain_task": "inequality_tightness/v1",
+      "generator_ref": "builtin:inequality_tightness/twin@1",
+      "items": [
+        {
+          "certificate": {
+            "action": {
+              "equality_point": [
+                "1",
+                "1"
+              ],
+              "gap": "0",
+              "op": "sos",
+              "quotients": [
+                {
+                  "index": 0,
+                  "poly": "2*a - 2*b + 2"
+                }
+              ],
+              "terms": [
+                {
+                  "guard": "1",
+                  "poly": "-b + 1",
+                  "weight": "3"
+                }
+              ]
+            },
+            "proof": {
+              "probes": {
+                "boundary_axes": [
+                  {
+                    "point": [
+                      "2",
+                      "0"
+                    ],
+                    "slack": "3"
+                  },
+                  {
+                    "point": [
+                      "0",
+                      "2"
+                    ],
+                    "slack": "3"
+                  },
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "0"
+                  }
+                ],
+                "homogeneity": {
+                  "assumptions_homogeneous": false,
+                  "homogeneous": false,
+                  "max_degree": 2,
+                  "min_degree": 0
+                },
+                "symmetric_ray": [
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "0"
+                  }
+                ]
+              },
+              "source": {
+                "equality_point": [
+                  "1",
+                  "1"
+                ],
+                "gap": "0",
+                "kind": "tight",
+                "term_count": 1,
+                "used_gram": false
+              }
+            }
+          },
+          "certificate_sha256": "sha256:dd3d83e529fbed40b874ac4a71c6b36dd3b1945f71210601c07f40589dc4aa6a",
+          "conclusion": {
+            "equality_attained": true,
+            "equality_point": [
+              "1",
+              "1"
+            ],
+            "gap": "0",
+            "goal": "tightness",
+            "kind": "tight"
+          },
+          "item_id": "item_1",
+          "scope": "given_problem"
+        },
+        {
+          "certificate": {
+            "action": {
+              "gap": "2/3",
+              "op": "sos",
+              "quotients": [
+                {
+                  "index": 0,
+                  "poly": "2*a - 2*b"
+                }
+              ],
+              "terms": [
+                {
+                  "guard": "1",
+                  "poly": "-(3/2)*b + 1",
+                  "weight": "4/3"
+                }
+              ]
+            },
+            "proof": {
+              "probes": {
+                "boundary_axes": [
+                  {
+                    "point": [
+                      "2",
+                      "0"
+                    ],
+                    "slack": "2"
+                  },
+                  {
+                    "point": [
+                      "0",
+                      "2"
+                    ],
+                    "slack": "6"
+                  },
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "1"
+                  }
+                ],
+                "homogeneity": {
+                  "assumptions_homogeneous": false,
+                  "homogeneous": false,
+                  "max_degree": 2,
+                  "min_degree": 0
+                },
+                "symmetric_ray": [
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "1"
+                  }
+                ]
+              },
+              "source": {
+                "equality_point": null,
+                "gap": "2/3",
+                "kind": "strict_gap",
+                "term_count": 1,
+                "used_gram": false
+              }
+            }
+          },
+          "certificate_sha256": "sha256:fe7a1c1843363def299be7722d7400b6259087c9f2022f5b0e6d41dce83cbc16",
+          "conclusion": {
+            "equality_attained": false,
+            "equality_point": null,
+            "gap": "2/3",
+            "goal": "tightness",
+            "kind": "strict_gap"
+          },
+          "item_id": "item_2",
+          "scope": "given_problem"
+        }
+      ],
+      "origin": "builtin",
+      "packet_id": "pkt_grp_d8f68661a5ce59cd",
+      "policy_version": "gate-a/1",
+      "reader_canonical_sha256": "sha256:a372b03eb41813777a04354c520537d0221fcc697116a940ac22491a20d31977",
+      "review": {
+        "contrast_spec": {
+          "branch_count": 2,
+          "kind": "conflict",
+          "shift": 2
+        },
+        "domain_task": "inequality_tightness/v1",
+        "facts": [
+          {
+            "fact_id": "item_1.verdict",
+            "item_id": "item_1",
+            "label": "判定结论",
+            "source_ref": "certificate:item_1.proof.source.kind",
+            "value": "tight"
+          },
+          {
+            "fact_id": "item_1.scope",
+            "item_id": "item_1",
+            "label": "结论作用域",
+            "source_ref": "certificate:item_1.scope",
+            "value": "given_problem"
+          },
+          {
+            "fact_id": "item_1.lhs",
+            "item_id": "item_1",
+            "label": "左式",
+            "source_ref": "public:item_1.lhs",
+            "value": "a^2 + b^2 + (a - 1)^2"
+          },
+          {
+            "fact_id": "item_1.rhs",
+            "item_id": "item_1",
+            "label": "右式",
+            "source_ref": "public:item_1.rhs",
+            "value": "2"
+          },
+          {
+            "fact_id": "item_1.goal",
+            "item_id": "item_1",
+            "label": "考察目标",
+            "source_ref": "public:item_1.goal",
+            "value": "tightness"
+          },
+          {
+            "fact_id": "item_1.gap",
+            "item_id": "item_1",
+            "label": "最小差额",
+            "source_ref": "certificate:item_1.proof.source.gap",
+            "value": "0"
+          },
+          {
+            "fact_id": "item_1.equality_point",
+            "item_id": "item_1",
+            "label": "取等位置",
+            "source_ref": "certificate:item_1.proof.source.equality_point",
+            "value": "（1，1）"
+          },
+          {
+            "fact_id": "item_2.verdict",
+            "item_id": "item_2",
+            "label": "判定结论",
+            "source_ref": "certificate:item_2.proof.source.kind",
+            "value": "strict_gap"
+          },
+          {
+            "fact_id": "item_2.scope",
+            "item_id": "item_2",
+            "label": "结论作用域",
+            "source_ref": "certificate:item_2.scope",
+            "value": "given_problem"
+          },
+          {
+            "fact_id": "item_2.lhs",
+            "item_id": "item_2",
+            "label": "左式",
+            "source_ref": "public:item_2.lhs",
+            "value": "a^2 + b^2 + (a - 2)^2"
+          },
+          {
+            "fact_id": "item_2.rhs",
+            "item_id": "item_2",
+            "label": "右式",
+            "source_ref": "public:item_2.rhs",
+            "value": "2"
+          },
+          {
+            "fact_id": "item_2.goal",
+            "item_id": "item_2",
+            "label": "考察目标",
+            "source_ref": "public:item_2.goal",
+            "value": "tightness"
+          },
+          {
+            "fact_id": "item_2.gap",
+            "item_id": "item_2",
+            "label": "最小差额",
+            "source_ref": "certificate:item_2.proof.source.gap",
+            "value": "2/3"
+          },
+          {
+            "fact_id": "item_2.equality_point",
+            "item_id": "item_2",
+            "label": "取等位置",
+            "source_ref": "certificate:item_2.proof.source.equality_point",
+            "value": "无可行取等点"
+          },
+          {
+            "fact_id": "group.changed_fields",
+            "item_id": null,
+            "label": "对照改动位置",
+            "source_ref": "group:public_diff",
+            "value": "lhs"
+          }
+        ],
+        "item_hints": {
+          "item_1": [
+            "先代全相等的数字或题目约束允许的简单整数，看看左右两边能不能刚好相等。",
+            "记下让左右相等的那组数字——如果能配成平方和，每一个平方括号在那组数字处都必须恰好等于 0！",
+            "围绕这组使等号成立的差值（例如两数之差或某数减常数）去凑平方项。",
+            "若有已知总和条件，先把总和乘上合适倍数垫进式子，再合并剩余项。",
+            "核对平方和拆解（共 1 项），在 （1，1） 处左右恰好相等。"
+          ],
+          "item_2": [
+            "先把原式拆成两段熟悉的非负块，看看每一段单独在什么数字下能等于 0。",
+            "第一段想取 0 所需的数字，和第二段想取 0 所需的数字，能同时满足吗？",
+            "既然两边抢同一个未知数、没法同时取 0，直接把已知和式代进去消掉一个字母。",
+            "对剩下的单字母式子配方，把平方项提出来，看看底下真正垫着多大的正数。",
+            "配方后左减右恒等于平方和外加正余量 2/3，永远取不到右边那个下界。"
+          ]
+        },
+        "item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "reveal_policy": {
+          "group_review_requires": "all_items_answered_or_explicitly_revealed",
+          "hint_mode": "per_item_1_to_5",
+          "single_item_feedback": "independent_only"
+        },
+        "review_version": "gym-review/1",
+        "schema": "gym-review/1",
+        "stages": [
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_1",
+            "data": {
+              "changed_fields": [
+                "lhs"
+              ],
+              "item_ids": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_2.verdict",
+              "item_2.scope",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 1,
+            "text": "对比本组 2 道不等式题：只靠随手代几个简单数字，能区分“刚好能取到等号”“永远差一截正余量”还是“根本就不成立”吗？",
+            "title": "痛点直击"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_2",
+            "data": {
+              "conclusions": {
+                "item_1": {
+                  "equality_attained": true,
+                  "equality_point": [
+                    "1",
+                    "1"
+                  ],
+                  "gap": "0",
+                  "goal": "tightness",
+                  "kind": "tight"
+                },
+                "item_2": {
+                  "equality_attained": false,
+                  "equality_point": null,
+                  "gap": "2/3",
+                  "goal": "tightness",
+                  "kind": "strict_gap"
+                }
+              },
+              "scopes": {
+                "item_1": "given_problem",
+                "item_2": "given_problem"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_1.lhs",
+              "item_1.rhs",
+              "item_1.goal",
+              "item_1.gap",
+              "item_1.equality_point",
+              "item_2.verdict",
+              "item_2.scope",
+              "item_2.lhs",
+              "item_2.rhs",
+              "item_2.goal",
+              "item_2.gap",
+              "item_2.equality_point"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 2,
+            "text": "item_1：差式可写成非负平方之和，最小差额为 0，且在 （1，1） 处精准取等。\nitem_2：差式恒大于等于正余量 2/3，在题目范围内找不到同时取等的点。",
+            "title": "构造因果"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_3",
+            "data": {
+              "changed_fields": {
+                "lhs": [
+                  "a^2 + b^2 + (a - 1)^2",
+                  "a^2 + b^2 + (a - 2)^2"
+                ]
+              },
+              "contrast_spec": {
+                "branch_count": 2,
+                "kind": "conflict",
+                "shift": 2
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_2.verdict",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 3,
+            "text": "对照 item_1 与 item_2：只改动了 lhs。\nitem_1 判定为 tight；item_2 判定为 strict_gap。",
+            "title": "孪生反差翻转"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_4",
+            "data": {
+              "roles": {
+                "D": "带非负权重的精确平方和（SOS/Gram LDLᵀ）证书、可行取等点、严格正余量或有理反例点",
+                "R": "多项式不等式在 R 或非负象限 R_≥0 上的真伪、紧性、等号可达性与松弛回溯分析",
+                "T": "量纲缩放探针扫描次数失配，并对每步松弛的取等条件做精确有理可行性回溯",
+                "X": "可机检的精确平方和恒等式、冲突回溯判定或具体反例点代入证伪"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_2.verdict"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 4,
+            "text": "R · 多项式不等式在 R 或非负象限 R_≥0 上的真伪、紧性、等号可达性与松弛回溯分析　D · 带非负权重的精确平方和（SOS/Gram LDLᵀ）证书、可行取等点、严格正余量或有理反例点　T · 量纲缩放探针扫描次数失配，并对每步松弛的取等条件做精确有理可行性回溯　X · 可机检的精确平方和恒等式、冲突回溯判定或具体反例点代入证伪",
+            "title": "事后命名"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_5",
+            "data": {
+              "domain_task": "inequality_tightness/v1",
+              "item_ids": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_1.lhs",
+              "item_1.rhs",
+              "item_1.goal",
+              "item_1.gap",
+              "item_1.equality_point",
+              "item_2.verdict",
+              "item_2.scope",
+              "item_2.lhs",
+              "item_2.rhs",
+              "item_2.goal",
+              "item_2.gap",
+              "item_2.equality_point",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 5,
+            "text": "高阶分析估计（如 Sobolev / Gagliardo-Nirenberg）与半定规划 SOS 层级，同样先做缩放探针检查次数包络，再用正定分解锁定紧性与余量。",
+            "title": "往高楼看一眼"
+          }
+        ],
+        "unlock_dependencies": [
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_feedback:item_1",
+            "kind": "single_item_feedback",
+            "requires_items": [
+              "item_1"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:1",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:2",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:3",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:4",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:5",
+            "kind": "progressive_hint",
+            "marks_exposed": true,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_feedback:item_2",
+            "kind": "single_item_feedback",
+            "requires_items": [
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:1",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:2",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:3",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:4",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:5",
+            "kind": "progressive_hint",
+            "marks_exposed": true,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_1",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_2",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_3",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_4",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_5",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          }
+        ]
+      },
+      "schema": "gym-teacher-packet/1",
+      "seed": "20270102"
+    }
+  },
+  "shift_3": {
+    "gate_a": {
+      "failures": [],
+      "passed": true,
+      "policy_version": "gate-a/1",
+      "schema": "gym-gate-a/1"
+    },
+    "reader_packet": {
+      "domain_task": "inequality_tightness/v1",
+      "experimental": false,
+      "group_id": "grp_3dc0f77cd8f1f816",
+      "items": [
+        {
+          "answer_format": {
+            "goal": "tightness",
+            "kind": "enum",
+            "values": [
+              "tight",
+              "strict_gap",
+              "counterexample"
+            ]
+          },
+          "hint_count": 5,
+          "item_id": "item_1",
+          "prompt_title": "问题 1",
+          "public": {
+            "assumptions": [
+              {
+                "kind": "eq",
+                "poly": "a + b - 2"
+              }
+            ],
+            "domain": "R_>=0",
+            "field": "Q",
+            "goal": "tightness",
+            "lhs": "a^2 + b^2 + (a - 1)^2",
+            "rhs": "2",
+            "task": "inequality_tightness/v1",
+            "vars": [
+              "a",
+              "b"
+            ]
+          },
+          "statement": "已知未知数 （a，b）：所有未知数均为非负有理数（≥ 0），且满足 a + b - 2 = 0。\n\n判断下式是否恒成立，且左右两边能否真正取到相等（还是永远留有一段固定正差值，或能找出反例推翻）：\n\n    a^2 + b^2 + (a - 1)^2  ≥  2\n\n若恒成立，请把左减右（扣除正差值后）改写成若干平方项（或乘非负已知量）之和；若能取等请给出具体数字，若不成立请给出一组具体反例。"
+        },
+        {
+          "answer_format": {
+            "goal": "tightness",
+            "kind": "enum",
+            "values": [
+              "tight",
+              "strict_gap",
+              "counterexample"
+            ]
+          },
+          "hint_count": 5,
+          "item_id": "item_2",
+          "prompt_title": "问题 2",
+          "public": {
+            "assumptions": [
+              {
+                "kind": "eq",
+                "poly": "a + b - 2"
+              }
+            ],
+            "domain": "R_>=0",
+            "field": "Q",
+            "goal": "tightness",
+            "lhs": "a^2 + b^2 + (a - 3)^2",
+            "rhs": "2",
+            "task": "inequality_tightness/v1",
+            "vars": [
+              "a",
+              "b"
+            ]
+          },
+          "statement": "已知未知数 （a，b）：所有未知数均为非负有理数（≥ 0），且满足 a + b - 2 = 0。\n\n判断下式是否恒成立，且左右两边能否真正取到相等（还是永远留有一段固定正差值，或能找出反例推翻）：\n\n    a^2 + b^2 + (a - 3)^2  ≥  2\n\n若恒成立，请把左减右（扣除正差值后）改写成若干平方项（或乘非负已知量）之和；若能取等请给出具体数字，若不成立请给出一组具体反例。"
+        }
+      ],
+      "origin": "builtin",
+      "packet_id": "pkt_grp_3dc0f77cd8f1f816",
+      "reveal_policy": {
+        "group_review_requires": "all_items_answered_or_explicitly_revealed",
+        "hint_mode": "per_item_1_to_5",
+        "single_item_feedback": "independent_only"
+      },
+      "review_version": "gym-review/1",
+      "schema": "gym-reader-packet/1",
+      "unlock_dependencies": [
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_feedback:item_1",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_1"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1"
+          ],
+          "block_id": "item_hint:item_1:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_feedback:item_2",
+          "kind": "single_item_feedback",
+          "requires_items": [
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:1",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:2",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:3",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:4",
+          "kind": "progressive_hint",
+          "marks_exposed": false,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_2"
+          ],
+          "block_id": "item_hint:item_2:5",
+          "kind": "progressive_hint",
+          "marks_exposed": true,
+          "requires_items": []
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_1",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_2",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_3",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_4",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        },
+        {
+          "affected_item_ids": [
+            "item_1",
+            "item_2"
+          ],
+          "block_id": "stage_5",
+          "kind": "group_review_stage",
+          "marks_exposed": true,
+          "requires_items": [
+            "item_1",
+            "item_2"
+          ]
+        }
+      ]
+    },
+    "teacher_packet": {
+      "candidate_index": 0,
+      "domain_task": "inequality_tightness/v1",
+      "generator_ref": "builtin:inequality_tightness/twin@1",
+      "items": [
+        {
+          "certificate": {
+            "action": {
+              "equality_point": [
+                "1",
+                "1"
+              ],
+              "gap": "0",
+              "op": "sos",
+              "quotients": [
+                {
+                  "index": 0,
+                  "poly": "2*a - 2*b + 2"
+                }
+              ],
+              "terms": [
+                {
+                  "guard": "1",
+                  "poly": "-b + 1",
+                  "weight": "3"
+                }
+              ]
+            },
+            "proof": {
+              "probes": {
+                "boundary_axes": [
+                  {
+                    "point": [
+                      "2",
+                      "0"
+                    ],
+                    "slack": "3"
+                  },
+                  {
+                    "point": [
+                      "0",
+                      "2"
+                    ],
+                    "slack": "3"
+                  },
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "0"
+                  }
+                ],
+                "homogeneity": {
+                  "assumptions_homogeneous": false,
+                  "homogeneous": false,
+                  "max_degree": 2,
+                  "min_degree": 0
+                },
+                "symmetric_ray": [
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "0"
+                  }
+                ]
+              },
+              "source": {
+                "equality_point": [
+                  "1",
+                  "1"
+                ],
+                "gap": "0",
+                "kind": "tight",
+                "term_count": 1,
+                "used_gram": false
+              }
+            }
+          },
+          "certificate_sha256": "sha256:dd3d83e529fbed40b874ac4a71c6b36dd3b1945f71210601c07f40589dc4aa6a",
+          "conclusion": {
+            "equality_attained": true,
+            "equality_point": [
+              "1",
+              "1"
+            ],
+            "gap": "0",
+            "goal": "tightness",
+            "kind": "tight"
+          },
+          "item_id": "item_1",
+          "scope": "given_problem"
+        },
+        {
+          "certificate": {
+            "action": {
+              "gap": "8/3",
+              "op": "sos",
+              "quotients": [
+                {
+                  "index": 0,
+                  "poly": "2*a - 2*b - 2"
+                }
+              ],
+              "terms": [
+                {
+                  "guard": "1",
+                  "poly": "-3*b + 1",
+                  "weight": "1/3"
+                }
+              ]
+            },
+            "proof": {
+              "probes": {
+                "boundary_axes": [
+                  {
+                    "point": [
+                      "2",
+                      "0"
+                    ],
+                    "slack": "3"
+                  },
+                  {
+                    "point": [
+                      "0",
+                      "2"
+                    ],
+                    "slack": "11"
+                  },
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "4"
+                  }
+                ],
+                "homogeneity": {
+                  "assumptions_homogeneous": false,
+                  "homogeneous": false,
+                  "max_degree": 2,
+                  "min_degree": 0
+                },
+                "symmetric_ray": [
+                  {
+                    "point": [
+                      "1",
+                      "1"
+                    ],
+                    "slack": "4"
+                  }
+                ]
+              },
+              "source": {
+                "equality_point": null,
+                "gap": "8/3",
+                "kind": "strict_gap",
+                "term_count": 1,
+                "used_gram": false
+              }
+            }
+          },
+          "certificate_sha256": "sha256:f0e896d70adf6ff869921c8c373619777f520d4accf0ed902385b35bbd8f1d30",
+          "conclusion": {
+            "equality_attained": false,
+            "equality_point": null,
+            "gap": "8/3",
+            "goal": "tightness",
+            "kind": "strict_gap"
+          },
+          "item_id": "item_2",
+          "scope": "given_problem"
+        }
+      ],
+      "origin": "builtin",
+      "packet_id": "pkt_grp_3dc0f77cd8f1f816",
+      "policy_version": "gate-a/1",
+      "reader_canonical_sha256": "sha256:489ac2ef7f8f7906ace7671d82d2a328cd6e3679af77f526c752432764204c3f",
+      "review": {
+        "contrast_spec": {
+          "branch_count": 2,
+          "kind": "conflict",
+          "shift": 3
+        },
+        "domain_task": "inequality_tightness/v1",
+        "facts": [
+          {
+            "fact_id": "item_1.verdict",
+            "item_id": "item_1",
+            "label": "判定结论",
+            "source_ref": "certificate:item_1.proof.source.kind",
+            "value": "tight"
+          },
+          {
+            "fact_id": "item_1.scope",
+            "item_id": "item_1",
+            "label": "结论作用域",
+            "source_ref": "certificate:item_1.scope",
+            "value": "given_problem"
+          },
+          {
+            "fact_id": "item_1.lhs",
+            "item_id": "item_1",
+            "label": "左式",
+            "source_ref": "public:item_1.lhs",
+            "value": "a^2 + b^2 + (a - 1)^2"
+          },
+          {
+            "fact_id": "item_1.rhs",
+            "item_id": "item_1",
+            "label": "右式",
+            "source_ref": "public:item_1.rhs",
+            "value": "2"
+          },
+          {
+            "fact_id": "item_1.goal",
+            "item_id": "item_1",
+            "label": "考察目标",
+            "source_ref": "public:item_1.goal",
+            "value": "tightness"
+          },
+          {
+            "fact_id": "item_1.gap",
+            "item_id": "item_1",
+            "label": "最小差额",
+            "source_ref": "certificate:item_1.proof.source.gap",
+            "value": "0"
+          },
+          {
+            "fact_id": "item_1.equality_point",
+            "item_id": "item_1",
+            "label": "取等位置",
+            "source_ref": "certificate:item_1.proof.source.equality_point",
+            "value": "（1，1）"
+          },
+          {
+            "fact_id": "item_2.verdict",
+            "item_id": "item_2",
+            "label": "判定结论",
+            "source_ref": "certificate:item_2.proof.source.kind",
+            "value": "strict_gap"
+          },
+          {
+            "fact_id": "item_2.scope",
+            "item_id": "item_2",
+            "label": "结论作用域",
+            "source_ref": "certificate:item_2.scope",
+            "value": "given_problem"
+          },
+          {
+            "fact_id": "item_2.lhs",
+            "item_id": "item_2",
+            "label": "左式",
+            "source_ref": "public:item_2.lhs",
+            "value": "a^2 + b^2 + (a - 3)^2"
+          },
+          {
+            "fact_id": "item_2.rhs",
+            "item_id": "item_2",
+            "label": "右式",
+            "source_ref": "public:item_2.rhs",
+            "value": "2"
+          },
+          {
+            "fact_id": "item_2.goal",
+            "item_id": "item_2",
+            "label": "考察目标",
+            "source_ref": "public:item_2.goal",
+            "value": "tightness"
+          },
+          {
+            "fact_id": "item_2.gap",
+            "item_id": "item_2",
+            "label": "最小差额",
+            "source_ref": "certificate:item_2.proof.source.gap",
+            "value": "8/3"
+          },
+          {
+            "fact_id": "item_2.equality_point",
+            "item_id": "item_2",
+            "label": "取等位置",
+            "source_ref": "certificate:item_2.proof.source.equality_point",
+            "value": "无可行取等点"
+          },
+          {
+            "fact_id": "group.changed_fields",
+            "item_id": null,
+            "label": "对照改动位置",
+            "source_ref": "group:public_diff",
+            "value": "lhs"
+          }
+        ],
+        "item_hints": {
+          "item_1": [
+            "先代全相等的数字或题目约束允许的简单整数，看看左右两边能不能刚好相等。",
+            "记下让左右相等的那组数字——如果能配成平方和，每一个平方括号在那组数字处都必须恰好等于 0！",
+            "围绕这组使等号成立的差值（例如两数之差或某数减常数）去凑平方项。",
+            "若有已知总和条件，先把总和乘上合适倍数垫进式子，再合并剩余项。",
+            "核对平方和拆解（共 1 项），在 （1，1） 处左右恰好相等。"
+          ],
+          "item_2": [
+            "先把原式拆成两段熟悉的非负块，看看每一段单独在什么数字下能等于 0。",
+            "第一段想取 0 所需的数字，和第二段想取 0 所需的数字，能同时满足吗？",
+            "既然两边抢同一个未知数、没法同时取 0，直接把已知和式代进去消掉一个字母。",
+            "对剩下的单字母式子配方，把平方项提出来，看看底下真正垫着多大的正数。",
+            "配方后左减右恒等于平方和外加正余量 8/3，永远取不到右边那个下界。"
+          ]
+        },
+        "item_ids": [
+          "item_1",
+          "item_2"
+        ],
+        "reveal_policy": {
+          "group_review_requires": "all_items_answered_or_explicitly_revealed",
+          "hint_mode": "per_item_1_to_5",
+          "single_item_feedback": "independent_only"
+        },
+        "review_version": "gym-review/1",
+        "schema": "gym-review/1",
+        "stages": [
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_1",
+            "data": {
+              "changed_fields": [
+                "lhs"
+              ],
+              "item_ids": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_2.verdict",
+              "item_2.scope",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 1,
+            "text": "对比本组 2 道不等式题：只靠随手代几个简单数字，能区分“刚好能取到等号”“永远差一截正余量”还是“根本就不成立”吗？",
+            "title": "痛点直击"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_2",
+            "data": {
+              "conclusions": {
+                "item_1": {
+                  "equality_attained": true,
+                  "equality_point": [
+                    "1",
+                    "1"
+                  ],
+                  "gap": "0",
+                  "goal": "tightness",
+                  "kind": "tight"
+                },
+                "item_2": {
+                  "equality_attained": false,
+                  "equality_point": null,
+                  "gap": "8/3",
+                  "goal": "tightness",
+                  "kind": "strict_gap"
+                }
+              },
+              "scopes": {
+                "item_1": "given_problem",
+                "item_2": "given_problem"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_1.lhs",
+              "item_1.rhs",
+              "item_1.goal",
+              "item_1.gap",
+              "item_1.equality_point",
+              "item_2.verdict",
+              "item_2.scope",
+              "item_2.lhs",
+              "item_2.rhs",
+              "item_2.goal",
+              "item_2.gap",
+              "item_2.equality_point"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 2,
+            "text": "item_1：差式可写成非负平方之和，最小差额为 0，且在 （1，1） 处精准取等。\nitem_2：差式恒大于等于正余量 8/3，在题目范围内找不到同时取等的点。",
+            "title": "构造因果"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_3",
+            "data": {
+              "changed_fields": {
+                "lhs": [
+                  "a^2 + b^2 + (a - 1)^2",
+                  "a^2 + b^2 + (a - 3)^2"
+                ]
+              },
+              "contrast_spec": {
+                "branch_count": 2,
+                "kind": "conflict",
+                "shift": 3
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_2.verdict",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 3,
+            "text": "对照 item_1 与 item_2：只改动了 lhs。\nitem_1 判定为 tight；item_2 判定为 strict_gap。",
+            "title": "孪生反差翻转"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_4",
+            "data": {
+              "roles": {
+                "D": "带非负权重的精确平方和（SOS/Gram LDLᵀ）证书、可行取等点、严格正余量或有理反例点",
+                "R": "多项式不等式在 R 或非负象限 R_≥0 上的真伪、紧性、等号可达性与松弛回溯分析",
+                "T": "量纲缩放探针扫描次数失配，并对每步松弛的取等条件做精确有理可行性回溯",
+                "X": "可机检的精确平方和恒等式、冲突回溯判定或具体反例点代入证伪"
+              }
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_2.verdict"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 4,
+            "text": "R · 多项式不等式在 R 或非负象限 R_≥0 上的真伪、紧性、等号可达性与松弛回溯分析　D · 带非负权重的精确平方和（SOS/Gram LDLᵀ）证书、可行取等点、严格正余量或有理反例点　T · 量纲缩放探针扫描次数失配，并对每步松弛的取等条件做精确有理可行性回溯　X · 可机检的精确平方和恒等式、冲突回溯判定或具体反例点代入证伪",
+            "title": "事后命名"
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_5",
+            "data": {
+              "domain_task": "inequality_tightness/v1",
+              "item_ids": [
+                "item_1",
+                "item_2"
+              ]
+            },
+            "fact_ids": [
+              "item_1.verdict",
+              "item_1.scope",
+              "item_1.lhs",
+              "item_1.rhs",
+              "item_1.goal",
+              "item_1.gap",
+              "item_1.equality_point",
+              "item_2.verdict",
+              "item_2.scope",
+              "item_2.lhs",
+              "item_2.rhs",
+              "item_2.goal",
+              "item_2.gap",
+              "item_2.equality_point",
+              "group.changed_fields"
+            ],
+            "requires_unlocked_items": [
+              "item_1",
+              "item_2"
+            ],
+            "stage_index": 5,
+            "text": "高阶分析估计（如 Sobolev / Gagliardo-Nirenberg）与半定规划 SOS 层级，同样先做缩放探针检查次数包络，再用正定分解锁定紧性与余量。",
+            "title": "往高楼看一眼"
+          }
+        ],
+        "unlock_dependencies": [
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_feedback:item_1",
+            "kind": "single_item_feedback",
+            "requires_items": [
+              "item_1"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:1",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:2",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:3",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:4",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1"
+            ],
+            "block_id": "item_hint:item_1:5",
+            "kind": "progressive_hint",
+            "marks_exposed": true,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_feedback:item_2",
+            "kind": "single_item_feedback",
+            "requires_items": [
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:1",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:2",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:3",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:4",
+            "kind": "progressive_hint",
+            "marks_exposed": false,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_2"
+            ],
+            "block_id": "item_hint:item_2:5",
+            "kind": "progressive_hint",
+            "marks_exposed": true,
+            "requires_items": []
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_1",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_2",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_3",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_4",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          },
+          {
+            "affected_item_ids": [
+              "item_1",
+              "item_2"
+            ],
+            "block_id": "stage_5",
+            "kind": "group_review_stage",
+            "marks_exposed": true,
+            "requires_items": [
+              "item_1",
+              "item_2"
+            ]
+          }
+        ]
+      },
+      "schema": "gym-teacher-packet/1",
+      "seed": "20270102"
+    }
+  },
+  "strict_gap_valid_exchange": {
+    "request": {
+      "id": "f3-solve-strict-valid",
+      "jsonrpc": "2.0",
+      "method": "gym.solve",
+      "params": {
+        "public": {
+          "assumptions": [],
+          "domain": "R",
+          "field": "Q",
+          "goal": "decide",
+          "lhs": "x^2 + y^2 + 1",
+          "rhs": "0",
+          "task": "inequality_tightness/v1",
+          "vars": [
+            "x",
+            "y"
+          ]
+        }
+      }
+    },
+    "response": {
+      "id": "f3-solve-strict-valid",
+      "jsonrpc": "2.0",
+      "result": {
+        "certificate": {
+          "action": {
+            "gap": "1",
+            "op": "sos",
+            "terms": [
+              {
+                "guard": "1",
+                "poly": "x",
+                "weight": "1"
+              },
+              {
+                "guard": "1",
+                "poly": "y",
+                "weight": "1"
+              }
+            ]
+          },
+          "proof": {
+            "probes": {
+              "boundary_axes": [
+                {
+                  "point": [
+                    "0",
+                    "0"
+                  ],
+                  "slack": "1"
+                },
+                {
+                  "point": [
+                    "1",
+                    "0"
+                  ],
+                  "slack": "2"
+                },
+                {
+                  "point": [
+                    "0",
+                    "1"
+                  ],
+                  "slack": "2"
+                }
+              ],
+              "homogeneity": {
+                "assumptions_homogeneous": true,
+                "homogeneous": false,
+                "max_degree": 2,
+                "min_degree": 0
+              },
+              "symmetric_ray": [
+                {
+                  "point": [
+                    "1",
+                    "1"
+                  ],
+                  "slack": "3"
+                },
+                {
+                  "point": [
+                    "1/2",
+                    "1/2"
+                  ],
+                  "slack": "3/2"
+                },
+                {
+                  "point": [
+                    "2",
+                    "2"
+                  ],
+                  "slack": "9"
+                }
+              ]
+            },
+            "source": {
+              "equality_point": null,
+              "gap": "1",
+              "kind": "valid",
+              "term_count": 2,
+              "used_gram": false
+            }
+          }
+        },
+        "conclusion": {
+          "equality_attained": false,
+          "equality_point": null,
+          "gap": "1",
+          "goal": "decide",
+          "kind": "valid"
+        },
+        "details": {
+          "tried_actions": 1
+        },
+        "domain_task": "inequality_tightness/v1",
+        "reason_code": null,
+        "schema": "gym-verification/1",
+        "scope": "given_problem",
+        "status": "verified"
+      }
+    }
+  },
+  "three_step_traceback_invariance": {
+    "by_step1_sample_y": {
+      "-7/3": {
+        "conflict_status": "certified",
+        "conflict_step": 3,
+        "prefix_witness": [
+          "0",
+          "0"
+        ],
+        "pruned_outputs": [],
+        "unreachable_steps": [],
+        "used_steps": [
+          {
+            "from": "x^2 + y^2 + (y - 1)^2",
+            "individually_tight": true,
+            "output": "s1",
+            "sample_equal": [
+              "0",
+              "-7/3"
+            ],
+            "step": 1,
+            "to": "y^2 + (y - 1)^2"
+          },
+          {
+            "from": "y^2 + (y - 1)^2",
+            "individually_tight": true,
+            "output": "s2",
+            "sample_equal": [
+              "0",
+              "0"
+            ],
+            "step": 2,
+            "to": "(y - 1)^2"
+          },
+          {
+            "from": "(y - 1)^2",
+            "individually_tight": true,
+            "output": "target",
+            "sample_equal": [
+              "0",
+              "1"
+            ],
+            "step": 3,
+            "to": "0"
+          }
+        ]
+      },
+      "0": {
+        "conflict_status": "certified",
+        "conflict_step": 3,
+        "prefix_witness": [
+          "0",
+          "0"
+        ],
+        "pruned_outputs": [],
+        "unreachable_steps": [],
+        "used_steps": [
+          {
+            "from": "x^2 + y^2 + (y - 1)^2",
+            "individually_tight": true,
+            "output": "s1",
+            "sample_equal": [
+              "0",
+              "0"
+            ],
+            "step": 1,
+            "to": "y^2 + (y - 1)^2"
+          },
+          {
+            "from": "y^2 + (y - 1)^2",
+            "individually_tight": true,
+            "output": "s2",
+            "sample_equal": [
+              "0",
+              "0"
+            ],
+            "step": 2,
+            "to": "(y - 1)^2"
+          },
+          {
+            "from": "(y - 1)^2",
+            "individually_tight": true,
+            "output": "target",
+            "sample_equal": [
+              "0",
+              "1"
+            ],
+            "step": 3,
+            "to": "0"
+          }
+        ]
+      },
+      "1": {
+        "conflict_status": "certified",
+        "conflict_step": 3,
+        "prefix_witness": [
+          "0",
+          "0"
+        ],
+        "pruned_outputs": [],
+        "unreachable_steps": [],
+        "used_steps": [
+          {
+            "from": "x^2 + y^2 + (y - 1)^2",
+            "individually_tight": true,
+            "output": "s1",
+            "sample_equal": [
+              "0",
+              "1"
+            ],
+            "step": 1,
+            "to": "y^2 + (y - 1)^2"
+          },
+          {
+            "from": "y^2 + (y - 1)^2",
+            "individually_tight": true,
+            "output": "s2",
+            "sample_equal": [
+              "0",
+              "0"
+            ],
+            "step": 2,
+            "to": "(y - 1)^2"
+          },
+          {
+            "from": "(y - 1)^2",
+            "individually_tight": true,
+            "output": "target",
+            "sample_equal": [
+              "0",
+              "1"
+            ],
+            "step": 3,
+            "to": "0"
+          }
+        ]
+      },
+      "99": {
+        "conflict_status": "certified",
+        "conflict_step": 3,
+        "prefix_witness": [
+          "0",
+          "0"
+        ],
+        "pruned_outputs": [],
+        "unreachable_steps": [],
+        "used_steps": [
+          {
+            "from": "x^2 + y^2 + (y - 1)^2",
+            "individually_tight": true,
+            "output": "s1",
+            "sample_equal": [
+              "0",
+              "99"
+            ],
+            "step": 1,
+            "to": "y^2 + (y - 1)^2"
+          },
+          {
+            "from": "y^2 + (y - 1)^2",
+            "individually_tight": true,
+            "output": "s2",
+            "sample_equal": [
+              "0",
+              "0"
+            ],
+            "step": 2,
+            "to": "(y - 1)^2"
+          },
+          {
+            "from": "(y - 1)^2",
+            "individually_tight": true,
+            "output": "target",
+            "sample_equal": [
+              "0",
+              "1"
+            ],
+            "step": 3,
+            "to": "0"
+          }
+        ]
+      }
+    },
+    "public": {
+      "assumptions": [],
+      "domain": "R",
+      "field": "Q",
+      "goal": "tightness",
+      "lhs": "x^2 + y^2 + (y - 1)^2",
+      "rhs": "0",
+      "task": "inequality_tightness/v1",
+      "vars": [
+        "x",
+        "y"
+      ]
+    }
+  }
+}

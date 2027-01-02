@@ -27,6 +27,7 @@ mathscape-artifact = { path = "crates/mathscape-artifact" }
 mathscape-domain = { path = "crates/mathscape-domain" }
 mathscape-fixture = { path = "crates/mathscape-fixture" }
 mathscape-graph = { path = "crates/mathscape-graph" }
+mathscape-gym = { path = "crates/mathscape-gym" }
 mathscape-ink-raster = { path = "crates/mathscape-ink-raster" }
 mathscape-llm = { path = "crates/mathscape-llm" }
 mathscape-mcp = { path = "crates/mathscape-mcp" }
