@@ -112,6 +112,14 @@ export function isValidExactRationalString(value: unknown): value is ExactRation
 }
 
 /**
+ * `ItemPlayState.answer` is a frozen progress flag that shares its name with the forbidden
+ * answer key. Only its two enum values pass; any other value under `answer` is a spoiler.
+ */
+function isAnswerProgressFlag(key: string, value: unknown): boolean {
+  return key === "answer" && (value === "unanswered" || value === "submitted");
+}
+
+/**
  * Recursively scan a JSON payload for forbidden spoiler keys.
  * Returns the first violating JSONPath, or `null` when clean.
  */
@@ -128,7 +136,7 @@ export function findSpoilerKeyPath(value: unknown, path = "$"): string | null {
   if (value !== null && typeof value === "object") {
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       const nextPath = `${path}.${k}`;
-      if (FORBIDDEN_READER_KEYS.has(k.toLowerCase())) {
+      if (FORBIDDEN_READER_KEYS.has(k.toLowerCase()) && !isAnswerProgressFlag(k, v)) {
         return nextPath;
       }
       const hit = findSpoilerKeyPath(v, nextPath);
