@@ -14,6 +14,7 @@ use mathscape_domain::{
     MediaType, RevisionId, RightsRecord, RightsStatus, SchemaVersion, SourceArtifact,
     SourceRelation, StableId, StorageKind, Timestamp,
 };
+use mathscape_store_sqlite::gym::{self, GymError, Object, ObjectPool};
 use mathscape_store_sqlite::{RegistrationOutcome, SqliteArtifactStore};
 use sha2::{Digest, Sha256};
 
@@ -129,6 +130,8 @@ impl ArtifactVerification {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PortabilityReport {
     managed_artifacts: u64,
+    gym_objects: u64,
+    orphan_objects: Vec<ContentHash>,
     external_artifacts: u64,
     missing_artifacts: u64,
     corrupted_artifacts: u64,
@@ -137,6 +140,15 @@ pub struct PortabilityReport {
 }
 
 impl PortabilityReport {
+    pub const fn gym_objects(&self) -> u64 {
+        self.gym_objects
+    }
+    /// Physical objects with neither a managed location nor a reachable gym reference.
+    /// Diagnostic only. Concurrent imports may still be in flight.
+    pub fn orphan_objects(&self) -> &[ContentHash] {
+        &self.orphan_objects
+    }
+
     pub const fn managed_artifacts(&self) -> u64 {
         self.managed_artifacts
     }
@@ -227,26 +239,12 @@ impl ArtifactPool {
         metadata: ArtifactMetadata,
         actor: ActorRef,
     ) -> Result<ManagedArtifact, ArtifactPoolError> {
-        let staged = unique_path(&self.workspace.staging_path(), "bytes");
-        let write_result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&staged)
-                .map_err(|error| io_error("create staged byte artifact", &staged, error))?;
-            file.write_all(bytes)
-                .map_err(|error| io_error("write staged byte artifact", &staged, error))?;
-            file.sync_all()
-                .map_err(|error| io_error("sync staged byte artifact", &staged, error))?;
-            Ok::<(), ArtifactPoolError>(())
-        })();
-        if let Err(error) = write_result {
-            let _ = fs::remove_file(&staged);
-            return Err(error);
-        }
-        let result = self.import_file_inner(&staged, None, metadata, actor);
-        let _ = fs::remove_file(&staged);
-        result
+        let (hash, size) = self.workspace.store_immutable(bytes, None)?;
+        self.register_managed(hash, size, metadata, actor)
+    }
+
+    pub fn gym(&mut self) -> gym::Repository<'_> {
+        self.catalog.gym(&self.workspace)
     }
 
     fn import_file_inner(
@@ -263,41 +261,20 @@ impl ArtifactPool {
             return Err(ArtifactPoolError::SourceNotFile(source.to_owned()));
         }
 
-        let staged = unique_path(&self.workspace.staging_path(), "import");
-        let (content_hash, byte_size) = match copy_and_hash(source, &staged) {
-            Ok(observation) => observation,
-            Err(error) => {
-                if staged.exists() {
-                    quarantine(&self.workspace, &staged, "copy-failed")?;
-                }
-                return Err(error);
-            }
-        };
-        if let Some(expected_hash) = expected_hash
-            && expected_hash != &content_hash
-        {
-            let quarantine = quarantine(&self.workspace, &staged, "digest-mismatch")?;
-            return Err(ArtifactPoolError::DigestMismatch {
-                expected: expected_hash.clone(),
-                actual: content_hash,
-                quarantine,
-            });
-        }
+        let file = File::open(source).map_err(|e| io_error("open import source", source, e))?;
+        let (hash, size) = self
+            .workspace
+            .stage_and_promote(BufReader::new(file), expected_hash)?;
+        self.register_managed(hash, size, metadata, actor)
+    }
 
-        let destination = self.workspace.object_path(&content_hash);
-        if let Err(error) = promote_noclobber(
-            &self.workspace,
-            &staged,
-            &destination,
-            &content_hash,
-            byte_size,
-        ) {
-            if staged.exists() {
-                quarantine(&self.workspace, &staged, "promotion-failed")?;
-            }
-            return Err(error);
-        }
-
+    fn register_managed(
+        &mut self,
+        content_hash: ContentHash,
+        byte_size: u64,
+        metadata: ArtifactMetadata,
+        actor: ActorRef,
+    ) -> Result<ManagedArtifact, ArtifactPoolError> {
         let digest = digest(&content_hash);
         let stable_id = StableId::parse(format!("mathscape:artifact/sha256/{digest}"))?;
         let location_id = StableId::parse(format!(
@@ -442,6 +419,7 @@ impl ArtifactPool {
 
     pub fn audit_portability(&self) -> Result<PortabilityReport, ArtifactPoolError> {
         let mut report = PortabilityReport::default();
+        let mut referenced = HashSet::new();
         let mut managed = HashSet::new();
         let mut external = HashSet::new();
         let mut missing = HashSet::new();
@@ -452,6 +430,7 @@ impl ArtifactPool {
                 StorageKind::Managed => {
                     managed.insert(location.artifact_id().clone());
                     let path = self.workspace.resolve_pool_uri(location.uri())?;
+                    referenced.insert(path.clone());
                     match fs::symlink_metadata(&path) {
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                             missing.insert(location.artifact_id().clone());
@@ -464,7 +443,28 @@ impl ArtifactPool {
                         Err(_) => {
                             unavailable.insert(location.artifact_id().clone());
                         }
-                        Ok(_) => {}
+                        Ok(_) => {
+                            if self
+                                .workspace
+                                .validate_object_parent(path.parent().expect("object parent"))
+                                .is_err()
+                                || self.workspace.object_path(location.content_hash()) != path
+                            {
+                                corrupted.insert(location.artifact_id().clone());
+                            } else {
+                                match hash_file(&path) {
+                                    Ok((h, n))
+                                        if h == *location.content_hash()
+                                            && n == location.byte_size() => {}
+                                    Ok(_) => {
+                                        corrupted.insert(location.artifact_id().clone());
+                                    }
+                                    Err(_) => {
+                                        unavailable.insert(location.artifact_id().clone());
+                                    }
+                                }
+                            }
+                        }
                     }
                     if location.status() == LocationStatus::Missing {
                         missing.insert(location.artifact_id().clone());
@@ -488,6 +488,40 @@ impl ArtifactPool {
                 }
             }
         }
+        self.catalog.gym_check_integrity()?;
+        for (raw, size) in self.catalog.gym_reachable()? {
+            let hash = ContentHash::parse(raw)?;
+            let path = self.workspace.object_path(&hash);
+            referenced.insert(path.clone());
+            report.gym_objects += 1;
+            let id = StableId::parse(format!("mathscape:artifact/sha256/{}", digest(&hash)))?;
+            match self
+                .workspace
+                .read_immutable(&hash, size, gym::MAX_OBJECT_BYTES)
+            {
+                Ok(_) => {}
+                Err(ArtifactPoolError::Io { source, .. })
+                    if source.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    missing.insert(id);
+                }
+                Err(ArtifactPoolError::Io { .. }) => {
+                    unavailable.insert(id);
+                }
+                Err(_) => {
+                    corrupted.insert(id);
+                }
+            }
+        }
+        self.workspace.find_orphans(
+            &self.workspace.objects_path(),
+            0,
+            &referenced,
+            &mut report.orphan_objects,
+        )?;
+        report
+            .orphan_objects
+            .sort_by(|a, b| a.as_str().cmp(b.as_str()));
         report.managed_artifacts = managed.len() as u64;
         report.external_artifacts = external.len() as u64;
         report.missing_artifacts = missing.len() as u64;
@@ -530,6 +564,8 @@ impl ArtifactPool {
                 ArtifactPoolError::MissingManagedLocation(artifact_id.as_str().to_owned())
             })?;
         let path = self.workspace.resolve_pool_uri(location.uri())?;
+        self.workspace
+            .validate_object_parent(path.parent().expect("object parent"))?;
         ensure_regular_nonsymlink(&path)?;
         Ok(path)
     }
@@ -563,24 +599,22 @@ impl ArtifactPool {
 }
 
 fn copy_and_hash(
-    source: &Path,
+    mut reader: impl Read,
     destination: &Path,
 ) -> Result<(ContentHash, u64), ArtifactPoolError> {
-    let source_file =
-        File::open(source).map_err(|error| io_error("open import source", source, error))?;
     let mut destination_file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(destination)
         .map_err(|error| io_error("create staged artifact", destination, error))?;
-    let mut reader = BufReader::new(source_file);
+
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     let mut byte_size = 0_u64;
     loop {
         let read = reader
             .read(&mut buffer)
-            .map_err(|error| io_error("read import source", source, error))?;
+            .map_err(|error| io_error("read import source", destination, error))?;
         if read == 0 {
             break;
         }
@@ -633,9 +667,7 @@ fn promote_noclobber(
     let parent = destination
         .parent()
         .expect("managed object path always has a parent");
-    fs::create_dir_all(parent)
-        .map_err(|error| io_error("create managed object directory", parent, error))?;
-    workspace.validate_object_parent(parent)?;
+    workspace.create_object_parent(parent)?;
     match fs::hard_link(staged, destination) {
         Ok(()) => {
             protect_managed_object(destination)?;
@@ -780,5 +812,124 @@ fn rights_status(status: RightsStatus) -> &'static str {
         RightsStatus::Permitted => "permitted",
         RightsStatus::Restricted => "restricted",
         RightsStatus::Prohibited => "prohibited",
+    }
+}
+
+impl WorkspaceRoot {
+    /// Shared staging + digest check + atomic no-clobber promotion. No catalog write.
+    pub fn store_immutable(
+        &self,
+        bytes: &[u8],
+        expected: Option<&ContentHash>,
+    ) -> Result<(ContentHash, u64), ArtifactPoolError> {
+        self.stage_and_promote(bytes, expected)
+    }
+    fn stage_and_promote(
+        &self,
+        reader: impl Read,
+        expected_hash: Option<&ContentHash>,
+    ) -> Result<(ContentHash, u64), ArtifactPoolError> {
+        self.check_directory(&self.staging_path())?;
+        self.check_directory(&self.quarantine_path())?;
+        let staged = unique_path(&self.staging_path(), "import");
+        let (content_hash, byte_size) = match copy_and_hash(reader, &staged) {
+            Ok(observation) => observation,
+            Err(error) => {
+                if staged.exists() {
+                    quarantine(self, &staged, "copy-failed")?;
+                }
+                return Err(error);
+            }
+        };
+        if let Some(expected_hash) = expected_hash
+            && expected_hash != &content_hash
+        {
+            let quarantine = quarantine(self, &staged, "digest-mismatch")?;
+            return Err(ArtifactPoolError::DigestMismatch {
+                expected: expected_hash.clone(),
+                actual: content_hash,
+                quarantine,
+            });
+        }
+
+        let destination = self.object_path(&content_hash);
+        if let Err(error) = promote_noclobber(self, &staged, &destination, &content_hash, byte_size)
+        {
+            if staged.exists() {
+                quarantine(self, &staged, "promotion-failed")?;
+            }
+            return Err(error);
+        }
+
+        Ok((content_hash, byte_size))
+    }
+
+    // Keep raw digest reads private. Only a repository-issued reference can
+    // cross the adapter boundary, and a managed artifact requires a location.
+    fn read_immutable(
+        &self,
+        hash: &ContentHash,
+        size: u64,
+        limit: u64,
+    ) -> Result<Vec<u8>, ArtifactPoolError> {
+        let path = self.object_path(hash);
+        self.validate_object_parent(path.parent().expect("object parent"))?;
+        ensure_regular_nonsymlink(&path)?;
+        if size > limit {
+            return Err(ArtifactPoolError::InvalidReadRange);
+        }
+        let mut bytes = Vec::new();
+        File::open(&path)
+            .and_then(|f| f.take(size + 1).read_to_end(&mut bytes))
+            .map_err(|e| io_error("read immutable object", &path, e))?;
+        if bytes.len() as u64 != size
+            || hash.as_str() != mathscape_gym::sha256_raw_bytes(&bytes).as_str()
+        {
+            return Err(ArtifactPoolError::ManagedObjectConflict {
+                path,
+                expected: hash.clone(),
+            });
+        }
+        Ok(bytes)
+    }
+
+    fn find_orphans(
+        &self,
+        dir: &Path,
+        depth: u8,
+        refs: &HashSet<PathBuf>,
+        out: &mut Vec<ContentHash>,
+    ) -> Result<(), ArtifactPoolError> {
+        self.check_directory(dir)?;
+        let error = |e| io_error("enumerate managed objects", dir, e);
+        for entry in fs::read_dir(dir).map_err(error)? {
+            let entry = entry.map_err(error)?;
+            let kind = entry.file_type().map_err(error)?;
+            let path = entry.path();
+            if kind.is_dir() && depth < 3 {
+                self.find_orphans(&path, depth + 1, refs, out)?;
+            } else if kind.is_file()
+                && !refs.contains(&path)
+                && let Ok(hash) =
+                    ContentHash::parse(format!("sha256:{}", entry.file_name().to_string_lossy()))
+                && self.object_path(&hash) == path
+            {
+                out.push(hash);
+            }
+        }
+        Ok(())
+    }
+}
+impl ObjectPool for WorkspaceRoot {
+    fn promote(&self, obj: &Object, bytes: &[u8]) -> gym::Result<()> {
+        let hash = ContentHash::parse(obj.hash().as_str()).map_err(|_| GymError::Object)?;
+        self.store_immutable(bytes, Some(&hash))
+            .map_err(|_| GymError::Object)?;
+        Ok(())
+    }
+    fn read_verified(&self, obj: &Object, limit: u64) -> gym::Result<Vec<u8>> {
+        let hash = ContentHash::parse(obj.hash().as_str()).map_err(|_| GymError::Object)?;
+        self.read_immutable(&hash, obj.size(), limit)
+            .map_err(|_| GymError::Object)
     }
 }

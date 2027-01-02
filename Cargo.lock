@@ -3382,6 +3382,7 @@ name = "mathscape-artifact"
 version = "0.1.0"
 dependencies = [
  "mathscape-domain",
+ "mathscape-gym",
  "mathscape-store-sqlite",
  "sha2 0.10.9",
  "thiserror 2.0.20",
@@ -3635,6 +3636,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "mathscape-domain",
+ "mathscape-gym",
  "mathscape-llm",
  "rusqlite",
  "serde",

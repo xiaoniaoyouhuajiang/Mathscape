@@ -7,6 +7,7 @@ mod canonical_ensure;
 mod canonical_markdown;
 mod curation;
 mod discovery;
+pub mod gym;
 mod ink;
 mod ink_evidence;
 mod ink_graph;
@@ -196,7 +197,8 @@ const STUDY_ROUTES_MIGRATION: &str = include_str!("../../../migrations/0036_stud
 const WORKING_CLAIMS_MIGRATION: &str = include_str!("../../../migrations/0037_working_claims.sql");
 const C2_REVIEW_LOOP_MIGRATION: &str = include_str!("../../../migrations/0039_c2_review_loop.sql");
 const STUDY_ASSETS_MIGRATION: &str = include_str!("../../../migrations/0040_study_assets.sql");
-const SUPPORTED_SCHEMA_VERSION: i64 = 40;
+const GYM_MIGRATION: &str = include_str!("../../../migrations/0041_gym.sql");
+const SUPPORTED_SCHEMA_VERSION: i64 = 41;
 
 #[derive(Debug, Error)]
 pub enum SqliteStoreError {
@@ -536,6 +538,7 @@ impl SqliteArtifactStore {
         object_review::validate_schema(&connection)?;
         study_assets::validate_schema(&connection)?;
         curation::validate_schema(&connection)?;
+        gym::validate_schema(&connection)?;
         Ok(Self { connection })
     }
 
@@ -1788,6 +1791,18 @@ impl SqliteArtifactStore {
                 connection.execute_batch(STUDY_ASSETS_MIGRATION)?;
             }
         }
+        if version < 41 {
+            let applied: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 41)",
+                [],
+                |row| row.get(0),
+            )?;
+            if applied {
+                connection.pragma_update(None, "user_version", 41)?;
+            } else {
+                connection.execute_batch(GYM_MIGRATION)?;
+            }
+        }
         validate_registration_schema(&connection)?;
         connection.prepare("SELECT request_id, request_json, plan_fingerprint, commit_id, receipt_json FROM map_change_requests LIMIT 0")?;
         connection.prepare("SELECT commit_id, object_id, previous_revision, current_revision, action, reason FROM map_edit_operations LIMIT 0")?;
@@ -1816,6 +1831,7 @@ impl SqliteArtifactStore {
         object_review::validate_schema(&connection)?;
         study_assets::validate_schema(&connection)?;
         curation::validate_schema(&connection)?;
+        gym::validate_schema(&connection)?;
         Ok(Self { connection })
     }
 

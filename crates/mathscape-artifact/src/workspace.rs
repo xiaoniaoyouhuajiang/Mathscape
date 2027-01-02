@@ -98,13 +98,35 @@ impl WorkspaceRoot {
     }
 
     pub(crate) fn validate_object_parent(&self, parent: &Path) -> Result<(), ArtifactPoolError> {
-        let object_root = self.objects_path();
-        let objects = fs::canonicalize(&object_root)
-            .map_err(|source| io_error("canonicalize managed object root", &object_root, source))?;
-        let parent = fs::canonicalize(parent)
-            .map_err(|source| io_error("canonicalize managed object directory", parent, source))?;
-        if !parent.starts_with(&objects) {
-            return Err(ArtifactPoolError::UnsafeManagedPath(parent));
+        if !parent.starts_with(self.objects_path()) {
+            return Err(ArtifactPoolError::UnsafeManagedPath(parent.to_owned()));
+        }
+        self.check_directory(parent)
+    }
+
+    pub(crate) fn check_directory(&self, path: &Path) -> Result<(), ArtifactPoolError> {
+        let actual =
+            fs::canonicalize(path).map_err(|e| io_error("resolve managed directory", path, e))?;
+        if actual != path || !actual.starts_with(&self.root) {
+            return Err(ArtifactPoolError::UnsafeManagedPath(path.to_owned()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn create_object_parent(&self, parent: &Path) -> Result<(), ArtifactPoolError> {
+        let mut dir = self.objects_path();
+        self.check_directory(&dir)?;
+        for part in parent
+            .strip_prefix(&dir)
+            .map_err(|_| ArtifactPoolError::UnsafeManagedPath(parent.to_owned()))?
+        {
+            dir.push(part);
+            match fs::create_dir(&dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(io_error("create object directory", &dir, e)),
+            }
+            self.check_directory(&dir)?;
         }
         Ok(())
     }
